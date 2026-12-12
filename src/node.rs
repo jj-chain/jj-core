@@ -1699,7 +1699,11 @@ pub fn run(o: HashMap<String, String>) {
     let (mut last_bind, mut last_cleanup, mut last_mail) = (Instant::now(), Instant::now(), Instant::now());
     let cleanup_interval = Duration::from_secs(if number("cleanup-interval", 0) != 0 { number("cleanup-interval", 0) as u64 } else { 300 });
     loop {
-        match receiver.recv_timeout(Duration::from_millis(50)) {
+        let dbg_ev = receiver.recv_timeout(Duration::from_millis(50));
+        let dbg_t = Instant::now();
+        let dbg_kind = match &dbg_ev { Ok(e) => format!("{:?}", std::mem::discriminant(e)), Err(_) => String::new() };
+        let dbg_tip0 = d.z.tip.clone();
+        match dbg_ev {
             Ok(Event::Request { method, path_, body, who, response }) => { d.request_from = who; let y = d.request(&method, &path_, &body); d.request_from = None; let _ = response.send(y); }
             Ok(Event::Block { block, sender, propagate, response }) => { let r = d.block_arrived(&block, sender.as_deref(), propagate); if let Some(c) = response { let _ = c.send(r); } }
             Ok(Event::Sig { hash_, address, sig, sender }) => d.add_sig(&hash_, &address, &sig, sender.as_deref()),
@@ -1739,8 +1743,8 @@ pub fn run(o: HashMap<String, String>) {
                 };
                 if let Some(n) = note { d.write_(&format!("name bind {} {}", name_, n)); }
             }
-            Ok(Event::MiningJob { reward, response }) => { let _ = response.send(d.mining_job(&reward)); }
-            Ok(Event::MiningResult { no, nonce, response }) => { let _ = response.send(d.mining_result(no, nonce)); }
+            Ok(Event::MiningJob { reward, response }) => { let j = d.mining_job(&reward); d.write_(&format!("DBG job -> {:?} tip {}", j.as_ref().map(|w| w["job_id"].clone()), &d.z.tip[..8])); let _ = response.send(j); }
+            Ok(Event::MiningResult { no, nonce, response }) => { let r = d.mining_result(no, nonce); d.write_(&format!("DBG result job {} -> {:?}; tip {} -> {}", no, r, &dbg_tip0[..8], &d.z.tip[..8])); let _ = response.send(r); }
             Ok(Event::Clock(y)) => {
                 if (y - d.clock_diff).abs() > 2000 { if let Some(f) = &clock_file { let _ = std::fs::write(f, json!({ "fark": y }).to_string()); } }
                 d.clock_diff = y;
@@ -1749,6 +1753,7 @@ pub fn run(o: HashMap<String, String>) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(_) => break,
         }
+        if dbg_t.elapsed() > Duration::from_millis(300) { d.write_(&format!("DBG slow event {} took {} ms", dbg_kind, dbg_t.elapsed().as_millis())); }
         finality_height.store(d.z.finalized_height, Ordering::Relaxed);
         if last_bind.elapsed() > Duration::from_secs(5) { last_bind = Instant::now(); d.reward_bind(); }
         if last_cleanup.elapsed() > cleanup_interval { last_cleanup = Instant::now(); d.clean_files(); d.check_site_stake(); }

@@ -87,6 +87,7 @@ fn main() {
             line.send_(json!({ "id": seq, "jsonrpc": "2.0", "method": "submit", "params": { "id": session, "job_id": i.no, "nonce": hex::encode(bad.to_le_bytes()), "result": hex::encode(value(m, &data).1), "algo": i.algo } }));
             let mut none = None;
             let c = line.response(seq, &mut none);
+            if none.is_some() { println!("  DBG a job notification was dropped during the cheat submit"); }
             check(format!("result missing the target rejected (\"{}\")", c["error"]["message"].as_str().unwrap_or("")), c["error"]["message"] == "Low difficulty share");
             if let Some(old) = &old_work {
                 seq += 1;
@@ -114,7 +115,9 @@ fn main() {
             Some(hash_) => {
                 seq += 1;
                 line.send_(json!({ "id": seq, "jsonrpc": "2.0", "method": "submit", "params": { "id": session, "job_id": i.no, "nonce": hex::encode(nonce.to_le_bytes()), "result": hex::encode(hash_), "algo": i.algo } }));
+                let dbg_s = Instant::now();
                 let c = line.response(seq, &mut work);
+                println!("  DBG submit job {} height {} -> {} in {} ms; job already here: {}", i.no, i.height, c, dbg_s.elapsed().as_millis(), work.is_some());
                 if c["result"]["status"] == "OK" { found += 1; old_work = Some(i.no.clone()); println!("  block {} found and accepted (nonce {})", i.height, nonce); }
                 else if c["error"]["message"] == "Block expired" { println!("  another miner was first for block {}", i.height); }       // normal with several miners
                 else { check(format!("block {} result should have been accepted, rejected: {}", i.height, c["error"]["message"]), false); }
@@ -122,6 +125,9 @@ fn main() {
                 while work.is_none() {                                           // after acceptance a new job notification is expected
                     for v in line.lines_(Duration::from_millis(200)) { if v["method"] == "job" { work = decode_work(&v["params"]); } }
                     if t.elapsed() > Duration::from_secs(10) { panic!("no new job"); }
+                }
+                println!("  DBG next job {:?} after {} ms", work.as_ref().map(|w| w.no.clone()), t.elapsed().as_millis());
+                {
                 }
             }
         }

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'debug/**']
   pull_request:
 
 permissions:
@@ -36,25 +36,13 @@ jobs:
       - name: Build
         run: cargo build --release
 
-      - name: Rust tests
-        run: cargo test --release
-
-      - name: Known defects (expected to fail until fixed; does not fail the build)
-        continue-on-error: true
-        run: cargo test --release --no-fail-fast -- --ignored
-
-      - name: End-to-end suites (local nodes only, no outside network)
+      - name: mining-test repeated (debug, no-new-job #40)
         run: |
-          failed=""
-          for t in format-test fee-test node-test public-port-test metrics-test network-test network-id-test \
-                   mining-test wallet-test mail-test gateway-test supervisor-test rx-finality-test \
-                   attack-public attack-sync bridge-test bridge-sol-test bridge-ud-test bridge-base-kaia-test supervisor-control-test faucet-test \
-                   mail-privacy-test site-serving-test gateway-adversarial-test; do
-            [ -f "tests/e2e/$t.mjs" ] || continue
-            echo "::group::$t"
-            start=$(date +%s)
-            node "tests/e2e/$t.mjs" || failed="$failed $t"
-            echo "$t took $(( $(date +%s) - start )) s"
+          fails=0
+          for i in 1 2 3 4 5 6 7 8; do
+            echo "::group::run $i"
+            node tests/e2e/mining-test.mjs > out.txt 2>&1 || fails=$((fails+1))
+            grep -E "FAIL|DBG|panick|result:" out.txt | head -150
             echo "::endgroup::"
           done
-          if [ -n "$failed" ]; then echo "failed suites:$failed"; exit 1; fi
+          echo "failed runs: $fails"
