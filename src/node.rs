@@ -1743,8 +1743,8 @@ pub fn run(o: HashMap<String, String>) {
                 };
                 if let Some(n) = note { d.write_(&format!("name bind {} {}", name_, n)); }
             }
-            Ok(Event::MiningJob { reward, response }) => { let j = d.mining_job(&reward); d.write_(&format!("DBG job -> {:?} tip {}", j.as_ref().map(|w| w["job_id"].clone()), &d.z.tip[..8])); let _ = response.send(j); }
-            Ok(Event::MiningResult { no, nonce, response }) => { let r = d.mining_result(no, nonce); d.write_(&format!("DBG result job {} -> {:?}; tip {} -> {}", no, r, &dbg_tip0[..8], &d.z.tip[..8])); let _ = response.send(r); }
+            Ok(Event::MiningJob { reward, response }) => { let j = d.mining_job(&reward); d.write_(&format!("DBG job -> {:?} tip {}", j.as_ref().map(|w| w["job_id"].clone()), d.z.tip.chars().take(8).collect::<String>())); let _ = response.send(j); }
+            Ok(Event::MiningResult { no, nonce, response }) => { let r = d.mining_result(no, nonce); d.write_(&format!("DBG result job {} -> {:?}; tip {} -> {}", no, r, dbg_tip0.chars().take(8).collect::<String>(), d.z.tip.chars().take(8).collect::<String>())); let _ = response.send(r); }
             Ok(Event::Clock(y)) => {
                 if (y - d.clock_diff).abs() > 2000 { if let Some(f) = &clock_file { let _ = std::fs::write(f, json!({ "fark": y }).to_string()); } }
                 d.clock_diff = y;
