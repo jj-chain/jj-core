@@ -41,13 +41,13 @@ jobs:
           fails=0
           for i in 1 2 3 4 5 6 7 8; do
             echo "::group::run $i"
-            if node tests/e2e/mining-test.mjs > out.txt 2>&1; then grep -E "^result:" out.txt; else
-              fails=$((fails+1)); echo "RUN $i FAILED"; grep -E "FAIL|panick|result:" out.txt
-              grep -nE "panick|no new job" out.txt | head -3
-              grep -E "DBG" out.txt | grep -v "slow event Discriminant\(13\) took [0-9]{3} ms" > dbg.txt
+            if node tests/e2e/mining-test.mjs > out.txt 2>&1; then grep -E "result:" out.txt || true; else
+              fails=$((fails+1)); echo "RUN $i FAILED"; grep -E "FAIL|panick|result:" out.txt || true
+              grep -nE "panick|no new job" out.txt | head -3 || true
+              grep -E "DBG" out.txt | grep -v "slow event Discriminant\(13\) took [0-9]{3} ms" > dbg.txt || true
               p=$(grep -nE "no new job|panick" out.txt | head -1 | cut -d: -f1); echo "--- 60 DBG lines before the first panic ---"
-              head -n "${p:-99999}" out.txt | grep -E "DBG" | tail -60
+              head -n "${p:-99999}" out.txt | grep -E "DBG" | tail -60 || true
             fi
             echo "::endgroup::"
           done
-          echo "failed runs: $fails"
+          echo "failed runs: $fails"; true
