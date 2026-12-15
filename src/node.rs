@@ -303,6 +303,8 @@ enum Event {
     Query { what: Query, response: mpsc::Sender<bool> },
     FileEntry(Vec<u8>),
     Clock(i64, usize),
+    /// a peer's /tip answer: its highest v2 final as it claims it (None: no claim) and its pinned identity (final_claims.rs)
+    FinalClaim { peer: String, id: Option<String>, claim: Option<fin::Checkpoint> },
     /// name bridge: verified bind record (signature and name owner checked in the calling thread)
     Bind { log: Value, owner: String, sender: Option<String>, response: mpsc::Sender<Result<(), &'static str>> },
     /// name bridge: the name's owner changed (or it expired, or it is gone), the bind is dropped
@@ -468,6 +470,8 @@ struct Node {
     peer_set: Arc<Mutex<PeerSet>>, tip_seen: (String, Instant), stall_warn_ms: i64, peer_warnings: Vec<String>,
     /// peers whose rules differ from ours only above the tip (rules.rs)
     rule_notes: Arc<Mutex<crate::rules::Notes>>,
+    /// finals claimed by peers that this node cannot verify (final_claims.rs): warnings only
+    final_claims: crate::final_claims::Claims,
     data: Option<PathBuf>, finality_on: bool, finality_min: usize, identity: Identity, reward: String, faucet: bool,
     sigs: HashMap<String, Vec<(String, String)>>, sig_order: VecDeque<String>, signed_by_me: HashMap<i64, String>,
     clock: ClockGuard, clock_offset: i64, mined: u64,
@@ -739,6 +743,8 @@ impl Node {
             "member": set.contains(&self.identity.address), "candidate": fin::candidates(self.z.state(), &self.z.config).contains(&self.identity.address),
             "recovery": br.lock(hf.height) == fin::Lock::Recovery, "noFinalityBlocks": gap, "warning": gap > rules.epoch_blocks / 2,
             "halted": self.halted, "voteLog": self.vote_log_text(), "votes": self.own_votes.len(), "pendingVotes": self.z.pending_votes.len(), "checkpoint": self.z.checkpoint });
+        let claims = self.final_claims.status(local_time());
+        if !claims.is_empty() { st["unverifiedFinals"] = json!(claims); }          // only while there are any
         if self.z.config.bond_height.is_some() {              // without the key /status is unchanged
             let d = self.z.state();
             st["bonds"] = json!({ "count": d.bonds.0.len(), "total": d.bonds.total(), "requiredFrom": f.sets.bonded_from,
@@ -1149,7 +1155,11 @@ impl Node {
         let client_only = self.request_plain && crate::p2p::context().map(|c| c.mode == crate::p2p::Mode::Require).unwrap_or(false);
         if let Some(k) = sender { if !client_only { self.add_candidate(k); } }
         match (outbox, path_) {
-            (_, "/tip") => j(200, json!({ "tepe": self.z.tip, "yukseklik": height_ })),
+            (_, "/tip") => {
+                let mut t = json!({ "tepe": self.z.tip, "yukseklik": height_ });
+                if let Some(f) = crate::final_claims::own_final(&self.z) { t["final"] = json!({ "height": f.height, "hash": f.hash }); }          // without v2 data the answer is unchanged
+                j(200, t)
+            }
             (_, "/rules") => j(200, self.rules.clone()),
             (false, "/metrics.json") => { let mut y = j(200, self.metrics()); y.extra.push(("cache-control", "no-store".into())); y }
             (_, "/time") => j(200, json!({ "saat": self.local() })),
@@ -1177,7 +1187,7 @@ impl Node {
                     "gerekenIs": required as i64, "sonZaman": self.z.blocks.get(&self.z.tip).and_then(|b| b.time_), "agSaati": self.now_(), "saatFarki": self.clock.diff,
                     "bagSayisi": self.binds.len(), "kopru": self.bridge_on, "p2p": crate::p2p::context().map(|c| c.status()), "rulesHash": crate::rules::hash(&self.rules), "esSayisi": self.peers.lock().unwrap().len(), "trafik": { "giden": OUTGOING.load(Ordering::Relaxed), "gelen": INCOMING.load(Ordering::Relaxed) } });
                 if self.z.config.finality_v2_height.is_some() { st["finalityV2"] = self.v2_status(); }          // without the key /status is unchanged
-                let warnings: Vec<String> = self.peer_warnings.iter().cloned().chain(self.rule_notes.lock().unwrap().lines()).collect();
+                let warnings: Vec<String> = self.peer_warnings.iter().cloned().chain(self.rule_notes.lock().unwrap().lines()).chain(self.final_claims.lines(local_time())).collect();
                 if !warnings.is_empty() { st["peerWarnings"] = json!(warnings); }          // only while there is something to warn about
                 if let Some(w) = self.clock.warning() { st["clockWarning"] = w; }          // only while the clock is beyond the cap
                 j(200, st)
@@ -1744,7 +1754,7 @@ pub fn run(o: HashMap<String, String>) {
     let block_time_ms = rules.get("blockTime").and_then(|v| v.as_f64()).unwrap_or(crate::chain::BLOCK_TIME);
     let stall_warn_ms = if o.contains_key("stall-warn") { number("stall-warn", 0).max(1).saturating_mul(1000) } else { ((30.0 * block_time_ms) as i64).max(600_000) };
     let mut d = Node { z: Chain::new_(config), name, self_addr: self_addr.clone(), port, peers: common_peers.clone(), candidates: candidates.clone(), rules, difficulty, data,
-        peer_set: peer_set.clone(), tip_seen: (String::new(), Instant::now()), stall_warn_ms, peer_warnings: Vec::new(), rule_notes: Arc::new(Mutex::new(crate::rules::Notes::default())), finality_on: o.get("finality").map(|k| k != "0").unwrap_or(true), finality_min, identity, reward, faucet: o.get("faucet").map(|k| k != "0").unwrap_or(false),
+        peer_set: peer_set.clone(), tip_seen: (String::new(), Instant::now()), stall_warn_ms, peer_warnings: Vec::new(), rule_notes: Arc::new(Mutex::new(crate::rules::Notes::default())), final_claims: crate::final_claims::Claims::new(((5.0 * block_time_ms) as i64).max(120_000)), finality_on: o.get("finality").map(|k| k != "0").unwrap_or(true), finality_min, identity, reward, faucet: o.get("faucet").map(|k| k != "0").unwrap_or(false),
         sigs: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock, clock_offset, mined: 0,
         envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0,
         sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: number("file-hold", 900) * 1000, binds: BTreeMap::new(), bridge_on: bridge.open_(), bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: (number("bind-fail-limit", BIND_FAIL_LIMIT as i64).max(1)) as u32, bind_max_age: if o.contains_key("bind-max-age") { number("bind-max-age", 0).max(0) * 86_400_000 } else { BIND_MAX_AGE_MS }, gateway_requests: Vec::new(), gateway_key: gateway_key.clone(), gateway_wait: number("gateway-wait", 120) * 1000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_: main_.clone(), busy: Arc::new(AtomicBool::new(false)), busy_public: Arc::new(AtomicBool::new(false)), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
@@ -1835,6 +1845,7 @@ pub fn run(o: HashMap<String, String>) {
     let pick = |peers: &Peers, r: &mut Rng| -> Option<String> { let l = peers.lock().unwrap(); if l.is_empty() { None } else { Some(l[(r.next_() % l.len() as u64) as usize].clone()) } };
     {
         let (main1, peers1, busy1, root1, set1) = (main_.clone(), common_peers.clone(), d.busy.clone(), d.z.root.clone(), peer_set.clone());
+        let v2_set = d.z.config.finality_v2_height.is_some();
         // a node of another network cannot be a peer: every peer in the list (including those given with --peers) is polled now and then; if the network name in its rules
         // does not match ours, it is removed from the list. Blocks cannot be added anyway because of the root; this avoids useless traffic and reveals a wrong setup early.
         {
@@ -1874,7 +1885,13 @@ pub fn run(o: HashMap<String, String>) {
             loop {
                 std::thread::sleep(Duration::from_millis(2500));
                 let peer = match pick(&peers1, &mut r) { Some(e) => e, None => continue };
-                let tip = match peer_json(&format!("{}/tip", peer), 3000).and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); t } None => continue };
+                let answer = peer_json(&format!("{}/tip", peer), 3000);
+                let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); t } None => continue };
+                // while blocks are being downloaded our own final is expected to be behind: no comparison
+                if v2_set && !busy1.load(Ordering::SeqCst) {
+                    let id = crate::p2p::context().and_then(|c| c.pins.lock().unwrap().pinned_id(&peer).map(String::from));
+                    let _ = main1.send(Event::FinalClaim { peer: peer.clone(), id, claim: answer.as_ref().and_then(crate::final_claims::parse) });
+                }
                 if tip == root1 { continue; }
                 if busy1.load(Ordering::SeqCst) || ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
                 if let Some(b) = peer_json(&format!("{}/block/{}", peer, tip), 3000) { serve_block(&main1, b, Some(peer)); }
@@ -2121,12 +2138,15 @@ pub fn run(o: HashMap<String, String>) {
                 take_clock(&mut d.clock, (y, answers), &clock_file, &d.name);
                 clock_ok = true;
             }
+            Ok(Event::FinalClaim { peer, id, claim }) => {
+                if d.peers.lock().unwrap().contains(&peer) { if let Some(l) = d.final_claims.seen(&d.z, &peer, id.as_deref(), claim, local_time()) { d.write_(&format!("PEER WARNING: {}", l)); } }
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(_) => break,
         }
         finality_height.store(d.z.finalized_height, Ordering::Relaxed);
         tip_height.store(d.height(), Ordering::Relaxed);
-        if last_bind.elapsed() > Duration::from_secs(5) { last_bind = Instant::now(); d.reward_bind(); d.check_peer_warnings(); }
+        if last_bind.elapsed() > Duration::from_secs(5) { last_bind = Instant::now(); d.reward_bind(); d.check_peer_warnings(); let l = d.peers.lock().unwrap().clone(); d.final_claims.keep(&l); }
         if last_cleanup.elapsed() > cleanup_interval { last_cleanup = Instant::now(); d.clean_files(); d.check_site_stake(); }
         if last_mail.elapsed() > Duration::from_secs(3600) {           // mail older than a month is dropped
             last_mail = Instant::now();

@@ -1089,7 +1089,8 @@ pub fn share_block_at<T: BlockTree + ?Sized>(tree: &T, a: &Checkpoint, b: &Check
 /// the chain of `candidate` (whose branch state is `candidate_state`)? Never to a chain without the current branch's highest
 /// final F. Below tip - E (the candidate does not share the current chain's block at tip - E) only when the candidate is
 /// better in finality without RECOVERY: its highest final is above F and none of its finals above F is RECOVERY. That is
-/// how the side of a partition longer than E that did not finalize follows the side that did. `allow_deep`: the operator
+/// what lets the side of a partition longer than E that did not finalize follow the side that did, once it has the other side's
+/// blocks; a running node does not load a fork deeper than stateDepth (`sync_chain`, `Chain::prune_tree`). `allow_deep`: the operator
 /// override (`--allow-deep-reorg`), which lifts all of it.
 pub fn reorg_allowed<T: BlockTree + ?Sized>(tree: &T, current: &BranchState, candidate: &Checkpoint, candidate_state: &BranchState, rules: &Rules, allow_deep: bool) -> bool {
     if allow_deep { return true; }

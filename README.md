@@ -67,8 +67,16 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
 - `--allow-deep-reorg` (off by default) lifts the finality v2 depth rule. From `finalityV2Height` on a node never switches
   below max(its highest final block, tip - `finalityEpochBlocks`): the other chain must contain that final block and share the
   block E below the tip, unless it contains that final block, has a higher final, and none of its finals above ours is
-  RECOVERY (so after a partition longer than E the side that did not finalize follows the side that did). Use the flag only as a deliberate operator decision, for example to follow a
+  RECOVERY. Use the flag only as a deliberate operator decision, for example to follow a
   chain chosen after a CONFLICTING FINALITY halt; it applies to that node only and is not a consensus rule.
+- **A running node does not load a fork deeper than `stateDepth`** (300 blocks by default, always less than E): sync stops there and
+  older states are gone. So after a longer partition the side that did not finalize does NOT follow the other side on its own,
+  although the depth rule would allow it, and two sides that both finalized (through RECOVERY) stay split without a
+  CONFLICTING FINALITY halt; `--allow-deep-reorg` and `--finality-checkpoint` do not load the missing blocks either. What a node does is
+  warn, when a peer claims a final block that conflicts with its own, or one above it while its own final stands still: in the log and in
+  `/status` (`peerWarnings`, and `finalityV2.unverifiedFinals` with the peer's address and identity). A claim is not proof, and it
+  stops nothing. Find out from operators you trust which chain is right. To follow the other one, stop the node, move `zincir.jsonl` out
+  of the data directory (keep everything else, above all `kimlik.json` and `oy-kaydi.jsonl`) and start it with `--peers` on that chain.
 - The HTTP API is on `--port`. The site gateway is on `--port + 10`, at `http://<name>.jj.localhost:<port+10>/`.
 - For the other options, see the header of [`src/node.rs`](src/node.rs).
 

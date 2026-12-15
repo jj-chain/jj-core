@@ -528,6 +528,11 @@ Node settings only; no consensus effect (`src/peers.rs`).
 - A found peer that has not answered for 10 min (`--peer-drop <s>`) is dropped.
 - **Warnings.** `/status` has `peerWarnings` (absent when empty), and the log has `PEER WARNING`, when no new block has arrived
   for `--stall-warn <s>` (default: 30 block times, at least 10 min), or when 2 or more outgoing peers are all in one group.
+- **Finals claimed by peers** (`src/final_claims.rs`; only with finality v2 active at the tip). `/tip` then also has `final`:
+  `{ height, hash }`, the node's highest final. A peer whose claim conflicts with this node's highest final, or stays above it while this
+  node's final has not moved for 5 block times (at least 2 min), is named in `peerWarnings`, in the log (at most once an hour per
+  peer and kind) and in `/status` `finalityV2.unverifiedFinals` (`peer`, `identity`, `height`, `hash`, `kind`, `since`). A claim is not
+  proof: it never halts the node or changes its tip or votes.
 - `--discovery 0` (tests) keeps the old behaviour: exactly `--peers`, no anchors, no seeds, no announcements.
 
 ## Node-to-node transport (Noise)
