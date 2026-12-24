@@ -57,10 +57,11 @@ static LPWSTR* argumanlar(int& n) {
 #endif
   LPWSTR* v = CommandLineToArgvW(satir, &n);
 #ifdef JJ_IN_JJNET
-  if (n > 1 && !wcscmp(v[1], L"picture")) {
-    v++;
-    n--;
-  }
+  for (const wchar_t* k : {L"picture", L"--setup"}) // --setup: the setup in the browser is over by now (src/picture.rs), and it is no option of the picture
+    if (n > 1 && !wcscmp(v[1], k)) {
+      v++;
+      n--;
+    }
 #endif
   return v;
 }

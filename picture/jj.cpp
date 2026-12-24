@@ -447,6 +447,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     surekli("kayitlar", kayitDongu);
     surekli("kutu", kutuDongu);
     surekli("takas", takasDongu);
+    surekli("yarim isim", yarimIsimBak);
     surekli("ag listesi", agListeDongu);
     if (!izleAdres.empty()) surekli("izleme", izleDongu);
   }

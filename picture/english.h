@@ -1,5 +1,11 @@
 // The English of the picture: on the left the Turkish text exactly as in the code, on the right the English. A new text for the screen is added here too (texts.py lists what is missing).
 static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
+  { L"Gizle", L"Hide" },
+  { L"Yarım kalan isim", L"Unfinished name" },
+  { L"{1} için isim alımı yarım kaldı, depozitosu kilitli. İsmi aynı hesapla yeniden al: iş kaldığı yerden sürer. Ağın verdiği süre içinde almazsan depozito yanar.", L"The purchase of {1} was not finished, and its deposit is locked. Buy the name again with the same account: it goes on where it stopped. If you do not within the time the network gives, the deposit burns." },
+  { L"HATA: JJ düğümün şu an cevap vermiyor. Hiçbir şey yapılmadı; birazdan yeniden dene.", L"HATA: Your JJ node does not answer right now. Nothing was done; try again in a moment." },
+  { L"JJ düğümün şu an cevap vermiyor. Hiçbir şey yapılmadı; yazdıkların duruyor, birazdan yeniden dene.", L"Your JJ node does not answer right now. Nothing was done; what you typed stays, try again in a moment." },
+  { L"Resim açık kalıyor. Başka bir ağı, ortadaki JJ'ye tıklayınca açılan pencereden seçebilirsin.\n\nYeni bir düğüm kurulsun mu?", L"The picture stays open. You can choose another network in the window that opens when you click the JJ in the middle.\n\nSet up a new node?" },
   { L"Ağın ücreti yükseldi: JJ'leri almak {1} tutuyor, onayladığından fazla.", L"The network's fee has risen: taking the JJ costs {1}, more than you agreed to." },
   { L"Adresiyle açılan bir site", L"A site opened by its address" },
   { L"Uzun: tamamı aşağıda, metnin başında", L"Long: all of it is below, before the text" },
@@ -788,6 +794,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Mesaj yok.", L"No messages." },
 };
 static const struct { const char *tr, *en; } DIL_DAR[] = {
+  { "yarim kalan bir isim alimi var", "a name purchase was not finished" },
   { "Site adı geçerli bir ad değil. İstek gösterilmeden reddedildi.", "The name of the site is not a valid name. The request was refused without being shown." },
   { "Sitenin yazısı olduğu gibi gösterilemiyor (görünmeyen işaretler var ya da çok uzun). İstek gösterilmeden reddedildi.", "The text of the site cannot be shown exactly as it is (it has marks that are not seen, or it is too long). The request was refused without being shown." },
   { "Bu isteğe zaten cevap verildi. Hiçbir şey yapılmadı.", "This request has already been answered. Nothing was done." },

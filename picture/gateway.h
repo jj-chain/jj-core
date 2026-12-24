@@ -584,7 +584,7 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
   DWORD kod;
   std::string gir = cuzdanGirdi({"gateway-job", is, k.site}, parola, ek, k.yer);
   Silen girSil(gir);
-  const ParaYolda yolda(k.tur == "ode");
+  const ParaYolda yolda(k.tur == "ode" ? 1 : 0);
   std::string c = cuzdanYap(gir, kod), sonuc, hata, sebep;
   size_t i = 0;
   while (i < c.size()) {

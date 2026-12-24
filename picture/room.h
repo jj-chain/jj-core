@@ -405,6 +405,7 @@ static void kendiDugumum() { // it was closed (computer switched off, or stopped
 }
 static void agAyarYaz(const wchar_t* ad, const std::wstring& v);
 static void kurulumAc();
+static int denemeEvet = -1; // check build: the answer to the questions about a folder (klasorIzni, kendiSor)
 #ifdef JJ_DENETIM
 static int denemeMesgul = 0; // check build: a job of this many ms is waited for when the question at the start is due
 #endif
@@ -443,7 +444,18 @@ static void kendiSor() {
   if (!oldu) kayit("kendi dugumu acilamadi");
   if (!IsWindow(ana)) return; // the program was closed while the question stood there: no setup after that
   soruluyor = false; // after a no the folder stays in the menu, and at the next start it is asked about again
-  if (!evet && (ilk || acilmaz)) kurulumAc();
+  if (evet || !(ilk || acilmaz)) return;
+  if (!ilk) { // the folder stands in the settings from earlier: the picture does not close over it. It stays, with its list of networks, and the setup is offered
+    gunluk("kurulum soruldu");
+    soruluyor = true;
+    const bool kur = denetim ? denemeEvet == 1
+                             : MessageBoxW(ana, D(L"Resim açık kalıyor. Başka bir ağı, ortadaki JJ'ye tıklayınca açılan pencereden seçebilirsin.\n\nYeni bir düğüm kurulsun mu?"), L"JJ",
+                                           MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDYES;
+    if (!IsWindow(ana)) return;
+    soruluyor = false;
+    if (!kur) return;
+  }
+  kurulumAc();
 }
 static void agListeDongu() {
   WSADATA w;
@@ -519,7 +531,7 @@ static void agGec(const AgSecenek& a) {
   if (a.kapi == agKapi && a.acik) return;
   if (isDurdurur(&a)) return;
   if (!a.acik && !klasorIzni(yolu(a.klasor))) return;
-  if (takasDurdurur()) return;
+  if (takasDurdurur(&a)) return;
   const std::wstring benim = baslattigim();
   std::wstring birakilan;
   {
@@ -569,6 +581,7 @@ static void agGec(const AgSecenek& a) {
     l.push_back(v[i]);
   }
   l.insert(l.end(), {L"--ag", std::to_wstring(a.kapi)});
+  if (acilisVar()) acilisYaz(true, a.kapi); // the entry that starts it with Windows names the network
   std::wstring k = Komut(l).satir();
   if (tekKopya) {
     ReleaseMutex(tekKopya);
@@ -2109,6 +2122,7 @@ static bool odakGeri(HWND h, UINT m, WPARAM w, HWND& tut) { // tut: where it was
   SetFocus(git);
   return true;
 }
+static bool odaOkuyor = false; // the room reads the list it opens with: what is typed meanwhile is for the next press
 static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == WM_ACTIVATE && LOWORD(w) != WA_INACTIVE) odaGorulmedi = false;
   if (odakGeri(h, m, w, odaOdakTut)) return 0;
@@ -2209,10 +2223,18 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       DWORD kod;
       const int no = odaNo;
       const KasaYeri yer = simdikiKasa();
+      const std::wstring okunuyor = D(L"Okunuyor…");
+      if (odaDurumYazi.empty()) odaDurum(okunuyor);
+      struct Bit {
+        ~Bit() { odaOkuyor = false; }
+      } bit;
+      odaOkuyor = true;
       std::string c = cuzdanKomutu({o.acilis}, "", kod, "", yer);
       if (no != odaNo) return 0;
+      if (odaDurumYazi == okunuyor) odaDurumYazi.clear();
       if (ozCikti) odaListeKur(o.acilis, c, yer);
       if (no != odaNo) return 0;
+      if (ozRenk == 3 && !isimSuruyor && odaDurumYazi.empty()) odaDurumYazi = yarimIsimler(yer);
     } else
       SetWindowTextW(ozCikti, ozRenk == 1 ? D(L"Mesajlarını görmek için Gelenler'e geç ve kasa parolanı yaz.")
                                           : D(L"Maillerini görmek için Gelen kutusu'na geç ve kasa parolanı yaz."));
@@ -2565,6 +2587,7 @@ static int ozellikDene(int renk, const std::wstring& png,
         Sleep(2);
       }
       gunluk("oda durumu: %s", dar(odaDurumYazi).c_str());
+      gunluk("oda parolasi: %d harf", GetWindowTextLengthW(ozParola));
     }
     if (FILE* f = _wfopen(denemeSonuc.c_str(), L"wb")) {
       std::string y = dar(odaDurumYazi);

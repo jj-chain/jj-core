@@ -156,11 +156,13 @@ static void izleDongu();
 static std::wstring izleOzet();
 static void agDongu() {
   std::string asilTepe;
+  ULONGLONG sonCevap = 0; // when the node last said which network it is
   while (calisiyor) {
     const std::string govde = kapiIstek(agKapi, L"GET", L"/status", "", 4000); // while it works on a block the node can answer late
     std::map<std::string, std::string> d = jsonAlanlar(govde);
     const bool tamam = !d["yukseklik"].empty() && isdigit((unsigned char)d["yukseklik"][0]);
     if (tamam) {
+      sonCevap = GetTickCount64();
       const std::string odul = jsonCoz(d["odul"]);
       const int y = jsonAdet(d["yukseklik"]);
       agBakiye = odul.empty() || d["bakiye"].empty() ? 0 : jsonTam(jsonAlan(d["bakiye"], 0, odul.c_str()));
@@ -217,8 +219,11 @@ static void agDongu() {
       agMail = jsonAdet(d["mailSayisi"]);
       agSite = jsonAdet(d["siteIstek"]);
     } else {
-      agAsil = -1;
-      { // the name of the network goes with the node: another one can answer next, and until it has said which it is no wallet is open
+      asilTepe.clear(); // a chain without a name is looked at again, whoever answers next
+      // The name of the network goes with the node: another one can answer next, and until it has said which it is no wallet is open. One late answer is not the end of the node, though:
+      // for ten seconds the name stays. If it is another node after all, the wallet program refuses (--expect-network)
+      if (!govde.empty() || GetTickCount64() - sonCevap > 10000) {
+        agAsil = -1;
         std::lock_guard<std::mutex> k(agKilit);
         agAgi.clear();
         agAgiVar = agDenemeIsaret = false;

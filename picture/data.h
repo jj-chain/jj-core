@@ -39,8 +39,9 @@ static std::wstring sistemKlasoru() {
   return n && n < MAX_PATH ? y : L"C:\\Windows\\System32";
 }
 static DWORD anaIs = 0; // the thread of the windows
-static bool kapanisIletisi(MSG& m); // for the window that asks before closing: true: done, false: not for it
-// while the wallet works the window does not freeze: drawing and timers go on. Keyboard and mouse are not taken meanwhile (no second job on top of half a one).
+static bool beklerkenIletisi(MSG& m); // a key or the mouse while a job is waited for (tray.h): true: done, false: not now
+// while the wallet works the window does not freeze: drawing and timers go on. Of keyboard and mouse only what begins no job is taken meanwhile (no second job on top of half a one),
+// and over everything else the pointer says that something is under way.
 static bool beklerkenCiz() {
   MSG m;
   while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
@@ -48,7 +49,8 @@ static bool beklerkenCiz() {
       PostQuitMessage((int)m.wParam);
       return false;
     }
-    if (kapanisIletisi(m)) continue; // it can stand there while a job is waited for, and has to be answered
+    if (beklerkenIletisi(m)) continue;
+    if (m.message == WM_MOUSEMOVE) SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     if ((m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) || (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST) ||
         (m.message >= WM_NCMOUSEMOVE && m.message <= WM_NCXBUTTONDBLCLK))
       continue;

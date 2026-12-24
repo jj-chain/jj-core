@@ -302,6 +302,15 @@ static void gorusGuncelle(
 static NOTIFYICONDATAW tepsi{};
 static UINT tepsiYeniden = 0;
 static bool tepsiVar = false;
+static void tepsiHaber(const wchar_t* ust, const std::wstring& y) { // a notice from the icon
+  if (!tepsiVar || denetim) return;
+  NOTIFYICONDATAW t = tepsi;
+  t.uFlags = NIF_INFO;
+  wcsncpy_s(t.szInfoTitle, ust, _TRUNCATE);
+  wcsncpy_s(t.szInfo, y.c_str(), _TRUNCATE);
+  t.dwInfoFlags = NIIF_USER;
+  Shell_NotifyIconW(NIM_MODIFY, &t);
+}
 static std::wstring yeniYazi() { // unread messages and mail in words: "2 yeni mesaj · 1 yeni mail"
   std::wstring y;
   const int m = yeniKutu[0], l = yeniKutu[1];
@@ -393,7 +402,7 @@ static std::wstring agAdi(const AgSecenek& a);
 static void agGec(const AgSecenek& a);
 static void kapat();
 static bool acilisVar();
-static void acilisYaz(bool ac);
+static void acilisYaz(bool ac, int kapi = 0);
 static std::wstring dugumKaydiYolu();
 static std::wstring dugumGunlugu() {
   std::wstring k;
@@ -408,10 +417,11 @@ static void dilKur();
 static bool pencereAcik();
 static void menuYap(int c, POINT p);
 static void takasAc();
-static void tepsiPenceresiAc(POINT f);
-static void menuAc() {
-  POINT p;
+static void tepsiPenceresiAc(POINT f, bool dugme);
+static void menuAc(bool simge) { // simge: opened at the icon next to the clock, otherwise on the picture
+  POINT p{merkezX, merkezY};
   GetCursorPos(&p);
+  const bool mesgul = beklenen > 0; // what would begin a second job waits until the first is done
   HMENU m = CreatePopupMenu();
   wchar_t s[200];
   swprintf(s, 200, D(L"%d blok · %d JJ basıldı · %d işlem · %d mesaj · %d mail · %d site ve isim"), blok, basilan, islemSayisi, mesajSayisi,
@@ -463,10 +473,10 @@ static void menuAc() {
   else wcscpy(s, D(L"Ağın durumu…"));
   menuEkle(m, MF_STRING, 8, s);
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
-  menuEkle(m, MF_STRING, 20, D(L"Kehribar: cüzdan ve kazma…"));
-  menuEkle(m, MF_STRING, 21, D(L"Turkuaz: mesaj…"));
-  menuEkle(m, MF_STRING, 22, D(L"Yeşil: mail…"));
-  menuEkle(m, MF_STRING, 23, D(L"Menekşe: site ve isim…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 20, D(L"Kehribar: cüzdan ve kazma…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 21, D(L"Turkuaz: mesaj…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 22, D(L"Yeşil: mail…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 23, D(L"Menekşe: site ve isim…"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   menuEkle(m, MF_STRING, 4, D(L"Büyüt"));
   menuEkle(m, MF_STRING, 5, D(L"Küçült"));
@@ -475,7 +485,7 @@ static void menuAc() {
   menuEkle(m, MF_STRING | (ustte ? MF_CHECKED : 0), 2, D(L"Hep üstte"));
   menuEkle(m, MF_STRING | (acilisVar() ? MF_CHECKED : 0), 10, D(L"Windows açılınca başla"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
-  if (kasaYok()) menuEkle(m, MF_STRING, 6, D(L"Cüzdan kur…"));
+  if (kasaYok()) menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 6, D(L"Cüzdan kur…"));
   else menuEkle(m, MF_STRING | MF_GRAYED, 0, cuzdanKasasi().empty() ? agAsil == 0 ? D(L"Cüzdan: bu ağ tanınmıyor") : D(L"Cüzdan: düğüm cevap vermiyor") : D(L"Bu ağdaki cüzdanın kurulu"));
   menuEkle(m, MF_STRING | (pencereAcik() ? MF_GRAYED : 0), 13, ingilizce ? L"Türkçe" : L"English");
   menuEkle(m, MF_STRING, 11, D(L"Günlüğü aç"));
@@ -485,9 +495,11 @@ static void menuAc() {
   SetForegroundWindow(ana);
   int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, ana, nullptr);
   DestroyMenu(m);
+  if (simge) p = POINT{merkezX, merkezY}; // the mouse is beside the clock: the picture grows where it stands and does not wander towards that corner
   menuYap(c, p);
 }
 static void menuYap(int c, POINT p) { // the right-click menu and the window of the icon do the same things
+  if (beklenen > 0 && (c == 6 || c >= 20)) return; // a job began while the menu was open
   if (c == 2) ustte = !ustte;
   if (c == 7) {
     dalga = !dalga;
@@ -562,17 +574,17 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_APP + 4: kapiPenceresiAc(); return 0;
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
   case WM_APP + 7:
-    if (LOWORD(l) == WM_RBUTTONUP) menuAc();
+    if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);
     else if (LOWORD(l) == WM_LBUTTONUP || LOWORD(l) == NIN_BALLOONUSERCLICK) {
       POINT f;
       GetCursorPos(&f);
-      tepsiPenceresiAc(f);
+      tepsiPenceresiAc(f, LOWORD(l) == WM_LBUTTONUP);
     }
     return 0; // the icon in the notification area was clicked      // a site wants something from the wallet (said by kapiDongu)
   case WM_APP + 9: {
     RECT r{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &r, 0);
-    tepsiPenceresiAc(POINT{r.right, r.bottom});
+    tepsiPenceresiAc(POINT{r.right, r.bottom}, false);
     return 0;
   } // the program was started a second time: this window instead of a second copy
 #ifdef JJ_DENETIM
@@ -616,7 +628,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
           gorusTasi();
         }
         float ux = (p.x - merkezX) / ol, uy = (p.y - merkezY) / ol;
-        if (perdeden) {
+        if (perdeden || beklenen > 0) { // while a job is waited for the picture can be moved, but nothing opens
         } else if (hypotf(ux, uy) > 70) {
           float a = atan2f(uy, ux);
           if (a < 0) a += 2 * PI;
@@ -630,7 +642,13 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     }
     return 0;
   case WM_CAPTURECHANGED: surukleniyor = false; return 0;
-  case WM_RBUTTONUP: menuAc(); return 0;
+  case WM_RBUTTONUP: menuAc(false); return 0;
+  case WM_SETCURSOR:
+    if (beklenen > 0) {
+      SetCursor(LoadCursorW(nullptr, IDC_APPSTARTING));
+      return TRUE;
+    }
+    break;
   case WM_MOUSEWHEEL: {
     POINT c{(short)LOWORD(l), (short)HIWORD(l)};
     tekerYer = c;

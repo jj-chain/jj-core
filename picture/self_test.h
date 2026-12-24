@@ -219,6 +219,41 @@ static int kendiniDene(const std::wstring& yol) {
     bak("environment", say(a, L"JJ_INPUT=json") == 1 && say(a, L"JJ_INPUT=") == 1 && say(b, L"JJ_INPUT=") == 0);
     SetEnvironmentVariableW(L"JJ_INPUT", nullptr);
   }
+  // what is put into a sentence is not searched for the place again: a file can be called {1}
+  bak("a name with the mark of a place in it", yerKoy(L"a {1} b {1}", L"x{1}y") == L"a x{1}y b x{1}y" && yerKoy(L"{1}", L"") == L"");
+  // money on its way is counted, and not while the user is only asked about the fee
+  {
+    const ParaYolda a(1);
+    {
+      const ParaYolda b(1), c(2);
+      bak("two payments and a name that is handed over", paraYolda[1] == 2 && paraYolda[2] == 1);
+    }
+    bak("the first payment is still on its way when the second is done", surenIs() == 2 && paraYolda[1] == 1 && !paraYolda[2]);
+  }
+  {
+    const std::wstring once = denemeCuzdan, program = yol + L".cmd";
+    if (FILE* p = _wfopen(program.c_str(), L"wb")) {
+      fputs("@ping -n 2 127.0.0.1 >nul\r\n@echo ERROR: the node asks for a network fee of 0.05 JJ, to accept it add --fee 0.05\r\n@exit /b 1\r\n", p);
+      fclose(p);
+    }
+    denemeCuzdan = program;
+    std::atomic<bool> bitti{false}, yolda{false};
+    std::thread bakan([&] {
+      for (; !bitti; Sleep(5)) yolda = yolda || paraGidiyor();
+    });
+    int soruldu = 0, sorarken = 0;
+    DWORD kod = 0;
+    cuzdanUcretli("{\"kalan\":[\"send\"],\"sec\":{\"a\":\"b\"}}", kod, 1, [&](const std::wstring&) {
+      soruldu++;
+      sorarken = surenIs();
+      return false;
+    });
+    bitti = true;
+    bakan.join();
+    bak("money is on its way while the wallet works, not while the fee is asked about", yolda && soruldu == 1 && sorarken == 0 && surenIs() == 0);
+    denemeCuzdan = once;
+    DeleteFileW(program.c_str());
+  }
   // the last check of a swap: Enter on the button that goes back does not lock
   {
     HANDLE oku = nullptr, yaz = nullptr;
@@ -259,6 +294,46 @@ static int kendiniDene(const std::wstring& yol) {
     bak("a locked swap: Windows is asked not to end", kapanmaz() != nullptr && takasDurdurur() && takasG == TG_KAPAT && takasCikis);
     takasKur(TG_TAKASLAR);
     bak("the wish to close goes with the question", !takasCikis);
+    AgSecenek baska{};
+    baska.kapi = 5;
+    takasDurdurur(&baska);
+    bak("a locked swap, another network: the question remembers which", takasCikis && takasCikisGec && takasCikisAg.kapi == 5);
+    takasKur(TG_TAKASLAR);
+    // the terms of an offer are being read, which can take a minute: the window can be hidden, and the question before closing can be answered
+    auto acik = [&](int d) { return GetDlgItem(takasPencere, d) && IsWindowEnabled(GetDlgItem(takasPencere, d)); };
+    auto iste = [&] {
+      takasBekler = 0;
+      takasIstendi = false;
+      takasSecili = TakasIlan();
+      takasSecili.jj = takasSecili.en = {150000000, 8, "JJ"};
+      takasKur(TG_ISTEK);
+      takasKomut(TK_ANA);
+      return takasBekler > 0 && takasIstendi;
+    };
+    auto cevap = [&](int no) { takasGeldi("{\"type\":\"answer\",\"to\":" + std::to_string(no) + ",\"ok\":true}"); };
+    bak("the terms are asked for, and the window can be hidden", iste() && acik(TK_GIZLE));
+    takasKomut(TK_GIZLE);
+    bak("hidden, it still waits for the terms", takasG == TG_ISTEK && takasBekler);
+    takasDurdurur();
+    int no = takasBekler;
+    cevap(no);
+    bak("terms that come under the question before closing: nothing was sent, and nothing says so", takasG == TG_KAPAT && takasSoz.empty() && !takasBekler);
+    bak("asked for again", iste());
+    takasDurdurur();
+    no = takasBekler;
+    takasKomut(TK_GERI);
+    cevap(no);
+    bak("back from the question before closing while the terms are read", takasG == TG_TAKASLAR && !takasBekler && takasSoz.empty());
+    takasSartAc(s);
+    bak("the last check can be hidden too", acik(TK_GIZLE));
+    // while a job is waited for the pointer says so, and a press that would begin something is dropped
+    takasKur(TG_TAKASLAR);
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    PostMessageW(takasPencere, WM_MOUSEMOVE, 0, 0);
+    PostMessageW(GetDlgItem(takasPencere, TK_ILANLAR), WM_KEYDOWN, VK_SPACE, 0);
+    PostMessageW(GetDlgItem(takasPencere, TK_ILANLAR), WM_KEYUP, VK_SPACE, 0);
+    beklerkenCiz();
+    bak("while a job is waited for", GetCursor() == LoadCursorW(nullptr, IDC_WAIT) && takasG == TG_TAKASLAR);
     takasAcik.clear();
     bak("no swap: it may", !kapanmaz());
     takasYaz = nullptr;

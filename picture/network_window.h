@@ -158,7 +158,6 @@ static std::vector<AgSecenek> bilinenAglar() {
   std::lock_guard<std::mutex> k(agListeKilit);
   return agListe;
 }
-static int denemeEvet = -1; // check build: the answer to the question below
 // May the node of this folder be started? If this program did not make it and nobody was asked yet: the summary and the question now
 static bool klasorIzni(const std::wstring& y, bool* acilmaz) {
   KlasorOzet o;

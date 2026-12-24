@@ -142,7 +142,7 @@ ALLOW = {
     'ucretMiktar ucretNe kapanAd kapanKapi kapanKlasor kapanDurum': 'the same for the fee and for the node that is stopped when the picture closes',
     'takasIlan takasAcik takasBenim takasBenAdres takasSoru': 'the lists of the swap desk: read for takasYerim and cleared with it (takasYereGec, takasKapat)',
     'takasYerNo takasNesil takasNo takasHazir takasIlanVar takasIlanOkunuyor takasPostasi takasPostaKilit takasAcikMasa takasSayi': 'to which place, desk or question an answer belongs',
-    'takasG takasPan takasPencere takasA takasYaz takasBekler takasBas takasDevam takasYer takasSatar takasParaNo takasSartIlk takasRed takasCikis': 'the window of the desk: view, fields, buttons',
+    'takasG takasPan takasPencere takasA takasYaz takasBekler takasBas takasDevam takasYer takasSatar takasParaNo takasSartIlk takasRed takasCikis takasCikisGec takasCikisAg takasIstendi': 'the window of the desk: view, fields, buttons',
     'takasSoz takasSorun takasSonDurum takasEk': 'its sentences',
     'onayPan onayPencere onayAlan onayYap onayCevap onayAcildi ucretPan ucretPencere ucretKabul ucretCevap kapanPan kapanPencere': 'the other windows, likewise',
     'kapiPan kapiPencere kapiMetin kapiParola kapiIzin kapiKilit kapiBekliyor kapiCalisiyor kapiSoylendi kapiYanitKilit kapiYanitli kazmaEvet parolaDolu': 'likewise',
@@ -180,6 +180,7 @@ CAPTURE = {
 }
 # not looked into: what they do is no sentence that somebody agrees to
 PASS = {
+    'yerSusuyor': 'whether the node says at all which network it is: can only refuse', 'baskaYer': 'only compares with the present place: what was drawn for another one goes', 'tepsiHaber': 'a notice beside the clock',
     'kayit': 'writes the log', 'gunluk': 'writes the log of the check build', 'takasHaber': 'a notice beside the clock', 'arkada': 'runs what it is given, and that is looked at where it stands. In the thread of the windows it lets their messages through until that is done, so timers and notices run in between: whoever calls it looks afterwards whether his window and his place are still the same',
     'isci': 'runs what it is given in a thread of its own, and that is looked at where it stands',
     'kutuBasla': 'what counts as read in the inbox', 'kutuOkundu': 'the same', 'kapat': 'closes the picture. It reads which node belongs to it and asks whether that one is to stop: that window (kapanPenceresi) is looked at itself', 'agGec': 'goes to another network: asks by itself (klasorIzni)', 'agListeBak': 'reads the list of networks again for the next menu', 'kasaPenceresiAc': 'opens the window of the wallet, which is looked at itself',
