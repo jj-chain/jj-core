@@ -983,7 +983,7 @@ static void ozCalistir(int i) {
       kayit("isim alma bitti, kod %lu", k);
       HWND p = ozPencere;
       if (p) PostMessageW(p, WM_APP + 5, 0, 0);
-      if (!p || ozRenk != 3) tepsiHaber(D(L"İsim alma işi bitti"), D(L"Sonucu menekşe odada, Site ve isim'de yazıyor.")); // the user is somewhere else: where to look
+      if (!p || ozRenk != 3) tepsiHaber(D(L"İsim alımı bitti"), D(L"Sonucu görmek için Site ve isim odasını aç.")); // the user is somewhere else: where to look
     });
     return;
   }

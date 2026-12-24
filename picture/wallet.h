@@ -609,7 +609,10 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
       if (!o.empty()) s += o + "\r\n";
     } else ::kayit("cuzdan: %s: taninmayan satir, %d karakter", komut.c_str(), (int)l.size()); // its content is not written: nobody knows what it is
   }
-  if (s.empty() && kod) s = D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
+  if (s.empty() && kod) {
+    ::kayit("cuzdan: %s olmadi: cikis kodu %lu (%08lx), %d karakter cikti", komut.c_str(), kod, kod, (int)c.size()); // a crash says nothing itself. Only the name of the job, never what it was about
+    s = D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
+  }
   return s;
 }
 static int olc(int v) { return MulDiv(v, GetDpiForSystem(), 96); }

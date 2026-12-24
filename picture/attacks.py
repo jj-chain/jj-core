@@ -413,8 +413,8 @@ def make_wallet():
         assert wallet('create').returncode == 0
 
 
-def wallet_that_says(*lines, wait=0, old=False, slow=('gateway-job', 'name-register', 'send')):
-    """a wallet program of our own making: finds every recipient, answers a job with these lines, those in `slow` after `wait` seconds. old: it does not know --expect-network"""
+def wallet_that_says(*lines, wait=0, old=False, slow=('gateway-job', 'name-register', 'send'), code=1):
+    """a wallet program of our own making: finds every recipient, answers a job with these lines, those in `slow` after `wait` seconds. old: it does not know --expect-network. code: what it ends with; without lines it prints nothing at all"""
     address = wallet('address', '0').stdout.decode().strip()
     py, cmd = work / 'wallet.py', work / 'wallet.cmd'
     py.write_text(f"""import json, sys, time
@@ -430,8 +430,9 @@ else:
     open({str(work / 'jobs.txt')!r}, 'a').write(job[0] + '\\n')
     open({str(work / 'whole.txt')!r}, 'a').write(json.dumps(job) + '\\n')
     time.sleep({wait} if job[0] in {slow!r} else 0)
-    print({chr(10).join(lines)!r})
-    sys.exit(1)
+    if {bool(lines)}:
+        print({chr(10).join(lines)!r})
+    sys.exit({code})
 """)
     cmd.write_text(f'@"{sys.executable}" "{py}"\n')
     return cmd
@@ -588,6 +589,10 @@ def closing():
         code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: x', wait=wait), '--onay-dene', 'dogru', seconds=90)
         room = [x for x in log.splitlines() if 'oda soz: ' in x]
         check(f'the name is bought while {where}: its room says how it ended', code == 0 and len(room) == 3 and [not x.endswith('soz: ') for x in room] == [False, True, False], f'{code} {room} {log[-900:]}')
+    # the wallet program crashes without a word: the sentence on the screen points to the log, so the log says which job it was and how it ended, and nothing of what the job was about
+    code, log = go('isim:abcde;bekle:7000', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says(wait=3, code=-1073741819), '--onay-dene', 'dogru')
+    line = [x for x in log.splitlines() if 'c0000005' in x]
+    check('the wallet program crashes without a word: the log names the job and the code', code == 0 and len(line) == 2 and ' names ' in line[0] and ' name-register ' in line[1] and not any('abcde' in x for x in line), f'{code} {line} {log[-600:]}')
     # money that is on its way: the same question, and it can be answered while the window waits for the wallet program. Windows itself is told why it should not end now
     slow, address = wallet_that_says('ERROR: x', wait=50), wallet('address', '0').stdout.decode().strip()
     for language, steps, times, what in [

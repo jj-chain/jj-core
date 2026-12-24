@@ -1,8 +1,8 @@
 // The English of the picture: on the left the Turkish text exactly as in the code, on the right the English. A new text for the screen is added here too (texts.py lists what is missing).
 static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Gizle", L"Hide" },
-  { L"İsim alma işi bitti", L"The name purchase has ended" },
-  { L"Sonucu menekşe odada, Site ve isim'de yazıyor.", L"The result is in the violet room, Site and name." },
+  { L"İsim alımı bitti", L"The name purchase has ended" },
+  { L"Sonucu görmek için Site ve isim odasını aç.", L"Open the Site and name room to see the result." },
   { L"Yarım kalan isim", L"Unfinished name" },
   { L"{1} için isim alımı yarım kaldı, depozitosu kilitli. İsmi aynı hesapla yeniden al: iş kaldığı yerden sürer. Ağın verdiği süre içinde almazsan depozito yanar.", L"The purchase of {1} was not finished, and its deposit is locked. Buy the name again with the same account: it goes on where it stopped. If you do not within the time the network gives, the deposit burns." },
   { L"HATA: JJ düğümün şu an cevap vermiyor. Hiçbir şey yapılmadı; birazdan yeniden dene.", L"HATA: Your JJ node does not answer right now. Nothing was done; try again in a moment." },
@@ -999,6 +999,7 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "suren is birakiliyor", "the work under way is left alone" },
   { "isim alma bitti, kod %lu", "registering a name ended, code %lu" },
   { "kapi: dugum %d anahtari %s", "port: node %d %s the key" },
+  { "cuzdan: %s olmadi: cikis kodu %lu (%08lx), %d karakter cikti", "wallet: %s failed: exit code %lu (%08lx), %d characters of output" },
   { "cuzdan: taninmayan %s: %s", "wallet: unknown %s: %s" },
   { "ag secimi: %s", "network choice: %s" },
   { "ag secimi: kapi %d", "network choice: port %d" },
