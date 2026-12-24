@@ -2205,7 +2205,8 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     break;
   case DM_GETDEFID: return MAKELONG(O_SEC, DC_HASDEFID);
-  case WM_APP + 5: {
+  case WM_APP + 5: { // the name bought in the background is done. Only the room of the names takes the result: until it is open, and not on its way out, the result waits
+    if (ozRenk != 3 || odaSonuyor || odaKapaniyor) return 0;
     std::string c;
     DWORD k;
     {
@@ -2213,9 +2214,9 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       c.swap(isimSonuc);
       k = isimKod;
     }
-    if (!c.empty() && ozRenk == 3) odaSonuc("name-register", c, k, simdikiKasa());
+    if (!c.empty()) odaSonuc("name-register", c, k, simdikiKasa());
     return 0;
-  }                  // the name bought in the background is done
+  }
   case WM_APP + 2: { // what is shown at the start (balance, names); asked for after the room is visible
     const Ozellik& o = OZELLIK[ozRenk];
     if (!ozCikti) return 0;
