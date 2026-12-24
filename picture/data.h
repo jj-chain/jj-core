@@ -50,7 +50,8 @@ static bool beklerkenCiz() {
       return false;
     }
     if (beklerkenIletisi(m)) continue;
-    if (m.message == WM_MOUSEMOVE) SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    if (m.message == WM_MOUSEMOVE || m.message == WM_NCMOUSEMOVE) SetCursor(LoadCursorW(nullptr, IDC_WAIT)); // the surface of a small window counts as its title bar
+    if (m.message == WM_LBUTTONUP && GetCapture() == m.hwnd) ReleaseCapture(); // pressed before the job began: the button must not keep the mouse
     if ((m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) || (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST) ||
         (m.message >= WM_NCMOUSEMOVE && m.message <= WM_NCXBUTTONDBLCLK))
       continue;

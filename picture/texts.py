@@ -142,10 +142,10 @@ ALLOW = {
     'ucretMiktar ucretNe kapanAd kapanKapi kapanKlasor kapanDurum': 'the same for the fee and for the node that is stopped when the picture closes',
     'takasIlan takasAcik takasBenim takasBenAdres takasSoru': 'the lists of the swap desk: read for takasYerim and cleared with it (takasYereGec, takasKapat)',
     'takasYerNo takasNesil takasNo takasHazir takasIlanVar takasIlanOkunuyor takasPostasi takasPostaKilit takasAcikMasa takasSayi': 'to which place, desk or question an answer belongs',
-    'takasG takasPan takasPencere takasA takasYaz takasBekler takasBas takasDevam takasYer takasSatar takasParaNo takasSartIlk takasRed takasCikis takasCikisGec takasCikisAg takasIstendi': 'the window of the desk: view, fields, buttons',
+    'takasG takasPan takasPencere takasA takasYaz takasBekler takasBas takasDevam takasYer takasSatar takasParaNo takasSartIlk takasRed takasCikis takasCikisGec takasCikisAg takasIstendi takasBirak': 'the window of the desk: view, fields, buttons',
     'takasSoz takasSorun takasSonDurum takasEk': 'its sentences',
     'onayPan onayPencere onayAlan onayYap onayCevap onayAcildi ucretPan ucretPencere ucretKabul ucretCevap kapanPan kapanPencere': 'the other windows, likewise',
-    'kapiPan kapiPencere kapiMetin kapiParola kapiIzin kapiKilit kapiBekliyor kapiCalisiyor kapiSoylendi kapiYanitKilit kapiYanitli kazmaEvet parolaDolu': 'likewise',
+    'kapiPan kapiPencere kapiMetin kapiParola kapiIzin kapiKilit kapiBekliyor kapiCalisiyor kapiSoylendi kapiYanitKilit kapiYanitli kazmaEvet parolaDolu odaSustu': 'likewise',
     'kasaPan kasaPencere kasaAdimi kasaSonuc kasaKelime sinaNo kS kSec kVazgec kDosya kP1 kP2 kKur kGoster': 'likewise',
     'ozPencere ozParola ozAlan ozRenk odaNo OZELLIK odaSekme odaDurumYazi panelAlanEski tepsiUzerinde': 'likewise',
     'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet': 'the name that is being bought, the money on its way, and the question before that is cut off',
@@ -164,6 +164,7 @@ ONLY = {
     ('kaziyorNotu', 'agBekler'): 'the note beside the button', ('kaziyorNotu', 'agHiz'): 'the note beside the button', ('cuzdanYap', 'ciktiGizli'): 'keeps secrets out of the log',
     ('odaOnde', 'sahne'): 'which window owns the new one', ('odaOnde', 'odaHazir'): 'the same', ('odaOnde', 'denemeArkada'): 'the check build',
     ('panelAc', 'yuk'): 'a parameter of its own has this name', ('radyal', 'PW'): 'the size of the picture', ('radyal', 'PH'): 'the size of the picture',
+    ('kapanDursunMu', 'agAciliyor'): 'can only refuse: a node that still opens takes no order to stop',
     ('kendiSor', 'beklenen'): 'the question waits until no job is waited for', ('kendiSor', 'ilkKlasor'): 'what is written into the settings after the yes; the question is about the folder of kendiBul, which is this one', ('kendiSor', 'ilkKapi'): 'the same',
     ('kurulumAc', 'tekKopya'): 'lets the next picture open', ('ayarYolu', 'agKlasor'): 'the check build',
     ('takasOkut', 'agVar'): 'reads again only while a node answers',
@@ -180,12 +181,12 @@ CAPTURE = {
 }
 # not looked into: what they do is no sentence that somebody agrees to
 PASS = {
-    'yerSusuyor': 'whether the node says at all which network it is: can only refuse', 'baskaYer': 'only compares with the present place: what was drawn for another one goes', 'tepsiHaber': 'a notice beside the clock',
+    'agSessiz': 'whether the node answers at all: can only refuse', 'yerSusuyor': 'the same for a place that was known', 'baskaYer': 'only compares with the present place: what was drawn for another one goes', 'tepsiHaber': 'a notice beside the clock',
     'kayit': 'writes the log', 'gunluk': 'writes the log of the check build', 'takasHaber': 'a notice beside the clock', 'arkada': 'runs what it is given, and that is looked at where it stands. In the thread of the windows it lets their messages through until that is done, so timers and notices run in between: whoever calls it looks afterwards whether his window and his place are still the same',
     'isci': 'runs what it is given in a thread of its own, and that is looked at where it stands',
     'kutuBasla': 'what counts as read in the inbox', 'kutuOkundu': 'the same', 'kapat': 'closes the picture. It reads which node belongs to it and asks whether that one is to stop: that window (kapanPenceresi) is looked at itself', 'agGec': 'goes to another network: asks by itself (klasorIzni)', 'agListeBak': 'reads the list of networks again for the next menu', 'kasaPenceresiAc': 'opens the window of the wallet, which is looked at itself',
     'kasaBittiGoster': 'after the wallet is made: its result, and the list of the wallet room read again for the present place', 'odaYenile': 'draws the whole room again, with what the picture knows at this moment (node, mining, lists). What stands below its password is parolaYeriYazi, and that is looked at itself', 'odaYerlesim': 'places the fields',
-    'odaBitti': 'after the work: its result. The list beside it is then read again for the present place, which can be another one than that of the work', 'odaKalanGoster': 'the result of work whose room was left', 'kazmaBak': 'after the work: the numbers about mining', 'jjnetKomutu': 'the path of jjnet, and in the check build another one', 'kendiBul': 'which node belongs to the picture, and whether it runs: the question that follows (klasorIzni) is about its folder and is looked at itself', 'cuzdanKaydi': 'writes the log', 'yerlestir': 'where a window opens',
+    'odaBitti': 'after the work: its result. The list beside it is then read again for the present place, which can be another one than that of the work', 'isKaldi': 'the result of work whose room was left', 'kazmaBak': 'after the work: the numbers about mining', 'jjnetKomutu': 'the path of jjnet, and in the check build another one', 'kendiBul': 'which node belongs to the picture, and whether it runs: the question that follows (klasorIzni) is about its folder and is looked at itself', 'cuzdanKaydi': 'writes the log', 'yerlestir': 'where a window opens',
     'klasorBilgisi': 'asks jjnet what the folder that is given will do. It follows the folder and keeps the answer until a file in it changes; it reads nothing about the network that is listened to',
     'hataTurkce': 'turns a sentence of the wallet program, which has ended by then, into the user\'s language. If the wallet says that no node answers it names the port of the node that is listened to now, which can be another one than the wallet asked: a hint beside a failure, never part of what is agreed to',
 }

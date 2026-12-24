@@ -54,12 +54,10 @@ static KasaYeri simdikiKasa() {
   return y;
 }
 // A form was drawn for the place y. baskaYer: another one is chosen by now, or the node says another network. yerSusuyor: which network it is cannot be told, because the node does
-// not answer: that is no other place, so nothing that was typed goes, but nothing is done either until it answers
-static bool yerSusuyor(const KasaYeri& y) { return y.belli && !simdikiKasa().belli; }
-static bool baskaYer(const KasaYeri& y) {
-  const KasaYeri s = simdikiKasa();
-  return !(s == y) && (s.belli || !y.belli);
-}
+// not answer: that is no other place, so nothing that was typed goes, but nothing is done either until it answers. A node that answers and names no network we know is another place
+static bool agSessiz() { return !agCevapli && !simdikiKasa().belli; }
+static bool yerSusuyor(const KasaYeri& y) { return y.belli && agSessiz(); }
+static bool baskaYer(const KasaYeri& y) { return !(simdikiKasa() == y) && !yerSusuyor(y); }
 static std::wstring cuzdanKasasi() { return simdikiKasa().yol; }
 static bool kasasiYok(const KasaYeri& y) { return !y.yol.empty() && GetFileAttributesW(y.yol.c_str()) == INVALID_FILE_ATTRIBUTES; } // the network is known and has no wallet yet
 static bool kasaYok() { return kasasiYok(simdikiKasa()); }

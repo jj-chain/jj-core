@@ -12,6 +12,12 @@ static bool pencereAcik() {
 static Panel tepsiPan;
 static HWND tepsiPencere = nullptr;
 static DWORD tepsiKapandi = 0, tepsiAcildi = 0;
+#ifdef JJ_DENETIM
+static int denemeCift = 0;
+static DWORD ciftSure() { return denemeCift ? (DWORD)denemeCift : GetDoubleClickTime(); }
+#else
+static DWORD ciftSure() { return GetDoubleClickTime(); }
+#endif
 static POINT tepsiKose{0, 0};
 enum { KT_BAS = 600 }; // KT_BAS + the number in menuYap
 struct TepsiSatir {
@@ -50,6 +56,13 @@ static std::vector<TepsiSatir> tepsiSatirlari() {
   if (GetFileAttributesW(dugumGunlugu().c_str()) != INVALID_FILE_ATTRIBUTES) s.push_back({12, 4, D(L"Düğümün günlüğünü aç"), false});
   s.push_back({9, 4, D(L"Kapat"), true});
   return s;
+}
+static void tepsiAcikMi() { // while a job is waited for, the rows that would begin another one, and the language, are not to be pressed
+  for (int i = 1; i < 30; i++)
+    if (HWND d = GetDlgItem(tepsiPencere, KT_BAS + i)) {
+      const bool acik = !(beklenen > 0 && (isBaslatir(i) || i == 13)) && !(i == 13 && pencereAcik());
+      if (!!IsWindowEnabled(d) != acik) EnableWindow(d, acik);
+    }
 }
 static void tepsiCizim(Panel& P, Gdiplus::Graphics& g) {
   Gdiplus::FontFamily aile(L"Segoe UI"), hafif(L"Segoe UI Light");
@@ -113,6 +126,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
         GetWindowTextW(d, e, 80);
         if (r.yazi != e) SetWindowTextW(d, r.yazi.c_str());
       }
+    tepsiAcikMi();
     panelCiz(tepsiPan);
     return 0;
   }
@@ -128,7 +142,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   case WM_ACTIVATE:
     if (LOWORD(w) == WA_INACTIVE && !denemeKay) {
-      if (const DWORD acik = GetTickCount() - tepsiAcildi, cift = GetDoubleClickTime(); acik < cift) { // it can be the second half of the double click that opened it: looked at when that is known
+      if (const DWORD acik = GetTickCount() - tepsiAcildi, cift = ciftSure(); acik < cift) { // it can be the second half of the double click that opened it: looked at when that is known
         SetTimer(h, 2, cift - acik + 50, nullptr);
         return 0;
       }
@@ -164,7 +178,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   return DefWindowProcW(h, m, w, l);
 }
 static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the icon; a second one closes it, unless both are one double click. Otherwise it is wanted: open, or in front
-  if (tepsiPencere && (!dugme || GetTickCount() - tepsiAcildi < GetDoubleClickTime())) {
+  if (tepsiPencere && (!dugme || GetTickCount() - tepsiAcildi < ciftSure())) {
     if (!denemeKay) SetForegroundWindow(tepsiPencere);
     return;
   }
@@ -188,7 +202,7 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
     if (!ilk) ilk = d;
     if (s.is != 4) y += 34;
   } // larger and smaller stand side by side
-  if (HWND d = GetDlgItem(tepsiPencere, KT_BAS + 13); d && pencereAcik()) EnableWindow(d, FALSE);
+  tepsiAcikMi();
   panelCiz(tepsiPan);
   SetTimer(tepsiPencere, 1, 1000, nullptr);
   panelGoster(tepsiPan);
@@ -226,6 +240,13 @@ static void kapanCizim(Panel& P, Gdiplus::Graphics& g) {
       yerKoy(D(L"{1} için çalışan düğümü bu resim başlattı. Çalışmaya devam ederse zinciri izler, kazma açıksa kazar. Durursa resmi yeniden açtığında o da açılır."), kapanAd).c_str(),
       -1, &f, Gdiplus::RectF(F(56), F(146), F(608), F(80)), &sf, &soluk);
   if (!kapanDurum.empty()) g.DrawString(kapanDurum.c_str(), -1, &f, Gdiplus::RectF(F(56), F(226), F(608), F(52)), &sf, &beyaz);
+}
+static void kapanDursunMu() { // a node that still opens its chain takes no order to stop: the button waits for it
+  const HWND d = GetDlgItem(kapanPencere, KP_DURSUN);
+  if (!d || !IsWindowEnabled(GetDlgItem(kapanPencere, KP_KALSIN)) || !!IsWindowEnabled(d) != agAciliyor) return;
+  EnableWindow(d, !agAciliyor);
+  kapanDurum = agAciliyor ? D(L"Düğüm daha açılıyor; açılınca durdurulabilir.") : L"";
+  panelCiz(kapanPan);
 }
 static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   LRESULT s;
@@ -271,6 +292,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     return 0;
   case WM_TIMER:
     if (kapanIs && !(surenIs() & kapanIs)) DestroyWindow(h); // it is done meanwhile: the question is no longer true
+    else if (!kapanIs) kapanDursunMu();
     return 0;
   case WM_CLOSE: DestroyWindow(h); return 0;
   case WM_DESTROY:
@@ -292,6 +314,8 @@ static bool kapanPenceresi() {
   HWND v = panelDugme(kapanPan, D(L"Çalışsın, resim kapansın"), KP_KALSIN, 1, 56, 290, 256, 52);
   panelDugme(kapanPan, D(L"Düğümü de durdur"), KP_DURSUN, 0, 328, 290, 190, 52);
   panelDugme(kapanPan, D(L"Vazgeç"), KP_VAZGEC, 0, 534, 290, 130, 52);
+  kapanDursunMu();
+  SetTimer(kapanPencere, 1, 500, nullptr);
   panelCiz(kapanPan);
   panelGoster(kapanPan);
   if (!denemeKay) SetFocus(v);
@@ -306,10 +330,11 @@ static bool kapanisIletisi(MSG& m) {
   }
   return true;
 }
-// What is let through while a job is waited for: the question before closing, leaving a window or hiding the desk, moving and sizing the picture, the settings beside the icon, and letters for a
-// room that is only reading its list. None of it begins a job; whoever waits looks afterwards whether his window and his room are still there
+// What is let through while a job is waited for: the question before closing; leaving a room or a window with Esc, except where that would hide how the job ends; hiding the desk; moving and sizing
+// the picture; in the window of the icon the rows for size, place, waves, always on top, start with Windows, the two logs and closing (which asks); the key Tab in a room; and letters for a room that
+// is only reading its list. None of it begins a job; whoever waits looks afterwards whether his window and his room are still there
 static bool beklerkenIletisi(MSG& m) {
-  if (kapanisIletisi(m)) return true;
+  if (kapanisIletisi(m) || (m.message == WM_NCMOUSEMOVE && kapanPencere && m.hwnd == kapanPencere)) return true;
   const bool tus = m.message == WM_KEYDOWN || m.message == WM_KEYUP || m.message == WM_CHAR || m.message == WM_DEADCHAR,
              fare = m.message == WM_MOUSEMOVE || m.message == WM_LBUTTONDOWN || m.message == WM_LBUTTONUP || m.message == WM_LBUTTONDBLCLK;
   if (!tus && !fare && m.message != WM_MOUSEWHEEL) return false;
@@ -324,14 +349,16 @@ static bool beklerkenIletisi(MSG& m) {
   if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE)
     for (HWND p : {ozPencere, durumPencere, tepsiPencere, takasPencere})
       if (icinde(p)) {
+        if ((p == durumPencere && agGeciyor) || (p == takasPencere && takasIlanVeriliyor())) return false;
         SendMessageW(p, WM_COMMAND, IDCANCEL, 0);
         return true;
       }
   const int kim = GetDlgCtrlID(m.hwnd), ayar = kim - KT_BAS;
+  const bool sekme = (m.message == WM_KEYDOWN || m.message == WM_KEYUP) && m.wParam == VK_TAB; // only moves the focus
   if (icinde(takasPencere) && kim == TK_GIZLE) return fare ? gonder() : pencereIletisi(takasPencere, m) || gonder();
-  if (icinde(tepsiPencere) && fare && (ayar == 2 || ayar == 3 || ayar == 4 || ayar == 5 || ayar == 7 || ayar == 9)) return gonder();
+  if (icinde(tepsiPencere) && (sekme || (ayar > 0 && ayar < 13 && !isBaslatir(ayar)))) return fare ? gonder() : pencereIletisi(tepsiPencere, m) || gonder();
   if (!icinde(ozPencere) || m.hwnd == ozPencere) return false;
-  bool olur = m.hwnd == ozCik;
+  bool olur = m.hwnd == ozCik || sekme;
   if (!olur && odaOkuyor) {
     const LONG_PTR st = GetWindowLongPtrW(m.hwnd, GWL_STYLE);
     olur = m.hwnd == ozParola || m.hwnd == ozHesap || m.hwnd == ozAlan[0] || m.hwnd == ozAlan[1] || m.hwnd == ozAlan[2];
@@ -391,25 +418,24 @@ static void kapat() {
   }
   if (kapanKlasor.empty() || !kapanPenceresi()) DestroyWindow(ana);
 }
-// ---------------------------------------------------------------- starting with Windows: off at first, switched on only in the menu (the user's own Run entry; it opens the picture with the network and the watched address that it has now)
+// ---------------------------------------------------------------- starting with Windows: off at first, switched on only in the menu (the user's own Run entry; it starts the picture without options, which then goes to the network chosen last and to the address watched there)
 #ifdef JJ_DENETIM
 static const wchar_t* ACILIS = L"Software\\JJDeneme\\Run"; // the check build does not touch the real entry
 #else
 static const wchar_t* ACILIS = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 #endif
-static std::wstring acilisKomut(int kapi) {
-  std::vector<std::wstring> l = resimKomutu();
-  if (demo) l.push_back(L"--demo");
-  if (kapi) l.insert(l.end(), {L"--ag", std::to_wstring(kapi)});
-  if (!izleAdres.empty()) l.insert(l.end(), {L"--izle-adres", genis(izleAdres)});
-  return Komut(l).satir();
-}
-static bool acilisVar() { // whatever the network in it: the entry is ours if it starts this file as the picture. One for a copy somewhere else does not count as "on"
+static std::wstring acilisKomut() { return Komut(resimKomutu()).satir(); }
+static std::wstring acilisOku() {
   DWORD n = 0;
-  if (RegGetValueW(HKEY_CURRENT_USER, ACILIS, L"JJ", RRF_RT_REG_SZ, nullptr, nullptr, &n) != ERROR_SUCCESS || n > 65536) return false;
+  if (RegGetValueW(HKEY_CURRENT_USER, ACILIS, L"JJ", RRF_RT_REG_SZ, nullptr, nullptr, &n) != ERROR_SUCCESS || n > 65536) return L"";
   std::wstring t(n / sizeof(wchar_t) + 1, L'\0');
   n = (DWORD)(t.size() * sizeof(wchar_t));
-  if (RegGetValueW(HKEY_CURRENT_USER, ACILIS, L"JJ", RRF_RT_REG_SZ, nullptr, &t[0], &n) != ERROR_SUCCESS || !t[0]) return false;
+  if (RegGetValueW(HKEY_CURRENT_USER, ACILIS, L"JJ", RRF_RT_REG_SZ, nullptr, &t[0], &n) != ERROR_SUCCESS) return L"";
+  return t.c_str();
+}
+static bool acilisVar() { // the entry is ours if it starts this file as the picture, whatever options stand behind that. One for a copy somewhere else does not count as "on"
+  const std::wstring t = acilisOku();
+  if (t.empty()) return false;
   int k = 0;
   LPWSTR* v = CommandLineToArgvW(t.c_str(), &k);
   const std::vector<std::wstring> l = resimKomutu();
@@ -418,10 +444,16 @@ static bool acilisVar() { // whatever the network in it: the entry is ours if it
   LocalFree(v);
   return ayni;
 }
-static void acilisYaz(bool ac, int kapi) { // kapi: the network that is gone to, 0: the present one
-  const std::wstring k = acilisKomut(kapi ? kapi : agKapi);
+static LSTATUS acilisKoy(bool ac) {
+  const std::wstring k = acilisKomut();
   const LSTATUS s = ac ? RegSetKeyValueW(HKEY_CURRENT_USER, ACILIS, L"JJ", REG_SZ, k.c_str(), (DWORD)((k.size() + 1) * sizeof(wchar_t)))
                        : RegDeleteKeyValueW(HKEY_CURRENT_USER, ACILIS, L"JJ");
   kayit("acilista baslama: %s, sonuc %ld", ac ? D("acik") : D("kapali"), (long)s);
-  if (s != ERROR_SUCCESS) bilgi(D(L"Windows bu ayarı kaydetmedi; değişiklik olmadı."));
+  return s;
+}
+static void acilisDuzelt() { // an entry with options would go before what was chosen since: only the plain one stays
+  if (acilisVar() && acilisOku() != acilisKomut()) acilisKoy(true);
+}
+static void acilisYaz(bool ac) {
+  if (acilisKoy(ac) != ERROR_SUCCESS) bilgi(D(L"Windows bu ayarı kaydetmedi; değişiklik olmadı."));
 }

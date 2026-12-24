@@ -124,6 +124,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
       n--;
       break;
     } // the only option without a value
+  bool izleVerildi = false;
   for (int i = 1; i + 1 < n; i += 2) {
     std::wstring k = a[i];
     if (k == L"--ag") {
@@ -132,6 +133,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     }
     if (k == L"--izle-adres") {
       izleAdres = dar(a[i + 1]);
+      izleVerildi = true;
       continue;
     }
 #ifndef JJ_DENETIM
@@ -148,6 +150,11 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     else if (k == L"--gezgin-dene") gezginYolu = a[i + 1];
     else if (k == L"--odeme-dene") odemeDene = _wtoi(a[i + 1]);
     else if (k == L"--gunluk") gunlukYolu = a[i + 1];
+    else if (k == L"--cift-dene") denemeCift = _wtoi(a[i + 1]); // how long a double click may take, for a slow computer
+    else if (k == L"--fare-dene") {
+      denemeFare = true;
+      swscanf(a[i + 1], L"%ld,%ld", &denemeFareYer.x, &denemeFareYer.y);
+    }
     else if (k == L"--tohum-dosyasi") tohumDosyasi = a[i + 1];
     else if (k == L"--pencere-dene") pencereYolu = a[i + 1];
     else if (k == L"--kasa-dene") kasaDeneKasa = a[i + 1];
@@ -394,6 +401,11 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   gorusKirp = true;
   ekranOku();
   ayarOku();
+  if (agKapi) { // the watched address belongs to the network it was given for, and is remembered with it: a start without options shows it too. --izle-adres "" forgets it
+    if (!izleVerildi) izleAdres = dar(izleAyar(agKapi));
+    else if (izleAdres.empty() || jj1Dogru(izleAdres)) izleAyarYaz(agKapi, genis(izleAdres));
+  }
+  acilisDuzelt();
 #ifdef JJ_IN_JJNET
   if (ilkDugum) { // this picture starts it if it does not run (kendiDugumum), and asks about it when it closes
     if (yerelKlasor(klasor) && klasorKimin(klasor).empty()) {
@@ -447,7 +459,6 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     surekli("kayitlar", kayitDongu);
     surekli("kutu", kutuDongu);
     surekli("takas", takasDongu);
-    surekli("yarim isim", yarimIsimBak);
     surekli("ag listesi", agListeDongu);
     if (!izleAdres.empty()) surekli("izleme", izleDongu);
   }

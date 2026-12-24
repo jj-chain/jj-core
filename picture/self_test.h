@@ -324,6 +324,14 @@ static int kendiniDene(const std::wstring& yol) {
     takasKomut(TK_GERI);
     cevap(no);
     bak("back from the question before closing while the terms are read", takasG == TG_TAKASLAR && !takasBekler && takasSoz.empty());
+    bak("asked for once more", iste());
+    takasDurdurur();
+    takasKomut(TK_GIZLE);
+    bak("hidden from the question before closing: the question is gone with its wish", takasG == TG_TAKASLAR && !takasCikis);
+    takasDurdurur();
+    SendMessageW(takasPencere, WM_CLOSE, 0, 0);
+    bak("and so with the cross of the window", takasG == TG_TAKASLAR && !takasCikis);
+    takasBekler = 0;
     takasSartAc(s);
     bak("the last check can be hidden too", acik(TK_GIZLE));
     // while a job is waited for the pointer says so, and a press that would begin something is dropped
@@ -334,9 +342,64 @@ static int kendiniDene(const std::wstring& yol) {
     PostMessageW(GetDlgItem(takasPencere, TK_ILANLAR), WM_KEYUP, VK_SPACE, 0);
     beklerkenCiz();
     bak("while a job is waited for", GetCursor() == LoadCursorW(nullptr, IDC_WAIT) && takasG == TG_TAKASLAR);
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    PostMessageW(takasPencere, WM_NCMOUSEMOVE, HTCAPTION, 0);
+    beklerkenCiz();
+    bak("the same on the surface of a window, which counts as its title bar", GetCursor() == LoadCursorW(nullptr, IDC_WAIT));
+    SetCapture(takasPencere);
+    PostMessageW(takasPencere, WM_LBUTTONUP, 0, 0);
+    beklerkenCiz();
+    bak("a button that was pressed before the job began does not keep the mouse", GetCapture() != takasPencere);
     takasAcik.clear();
     bak("no swap: it may", !kapanmaz());
     takasYaz = nullptr;
+    // an offer is posted without the desk: Esc would end the window that has to say how it went
+    auto esc = [&] {
+      MSG k{};
+      k.hwnd = takasPencere;
+      k.message = WM_KEYDOWN;
+      k.wParam = VK_ESCAPE;
+      return beklerkenIletisi(k);
+    };
+    takasBekler = -1;
+    esc();
+    bak("Esc while an offer is posted: the window stays", takasPencere != nullptr);
+    takasBekler = 0;
+    // a node that is silent for a while, and one whose network is known only later
+    const HWND pencere = takasPencere;
+    auto ag = [](const char* ad, bool var, bool cevap) {
+      std::lock_guard<std::mutex> k(agKilit);
+      agAgi = ad;
+      agAgiVar = var;
+      agCevapli = cevap;
+    };
+    ag("attack-test-1", true, true);
+    takasYerim = simdikiKasa();
+    ag("", false, false);
+    parolaYer = takasYerim;
+    parolaDolu = false;
+    parolaYeriYazi();
+    bak("a silent node does not make a known place unknown", parolaYer == takasYerim && yerSusuyor(parolaYer) && !baskaYer(parolaYer) && !takasYerEski());
+    ag("", false, true);
+    bak("a node that answers and names no network we know is another place", !yerSusuyor(parolaYer) && baskaYer(parolaYer));
+    takasYerim = parolaYer = simdikiKasa();
+    parolaDolu = true;
+    takasKur(TG_ILANLAR);
+    SetWindowTextW(takasA[0], L"attack-pass-1");
+    ag("attack-test-1", true, true);
+    bak("the network becomes known: the desk does nothing, keeps the password and does not speak of a change",
+        takasYerDegisti() && takasPencere == pencere && takasYerim.belli && GetWindowTextLengthW(takasA[0]) == 13 && takasSoz == D(L"Ağ şimdi belli oldu. Hiçbir şey yapılmadı. Üstteki satıra bak, sonra düğmeye bir daha bas.") && !takasYerDegisti());
+    bak("the same in a room", parolaYerDegisti() && parolaDolu && parolaYer.belli && !parolaYerDegisti());
+    parolaDolu = false;
+    ag("", false, false);
+    // work whose room was left: no sentence goes under, and its fee is not asked about in another room
+    odaKalan.clear();
+    isKaldi(L"a");
+    isKaldi(L"b");
+    bak("two results of rooms that were left are both kept", odaKalan == L"a\nb");
+    odaKalan.clear();
+    odaNo++;
+    bak("the room in which the work began is gone", odaDuruyor(odaNo, ozPencere) && !odaDuruyor(odaNo - 1, ozPencere));
     DestroyWindow(takasPencere);
     CloseHandle(yaz);
     CloseHandle(oku);

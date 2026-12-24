@@ -323,7 +323,7 @@ static void durumAc(int bas) { // bas: the first note to show (if they do not al
   }
   if (!demo && bas == 0) {
     static std::wstring kayit;
-    if (kayit.empty()) {
+    if (kayit.empty() && !beklenen) {
       DWORD kod = 0;
       const std::string c = calistir(jjnetKomutu({L"--version"}), "", kod);
       const size_t i = c.find("commit ");

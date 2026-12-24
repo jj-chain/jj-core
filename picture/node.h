@@ -152,11 +152,12 @@ static int asilZincirMi(int kapi) {
   return kapiIstek(kapi, L"GET", L"/rules", "").empty() ? -1 : 0;
 }
 static std::string izleAdres;
+static std::atomic<bool> agCevapli{false}; // the node has answered, whatever its network is; false: it has said nothing for ten seconds, or is not open yet
 static void izleDongu();
 static std::wstring izleOzet();
 static void agDongu() {
   std::string asilTepe;
-  ULONGLONG sonCevap = 0; // when the node last said which network it is
+  ULONGLONG sonCevap = 0, sonAsil = 0; // when the node last said which network it is, and when the chain without a name was last known by its first block
   while (calisiyor) {
     const std::string govde = kapiIstek(agKapi, L"GET", L"/status", "", 4000); // while it works on a block the node can answer late
     std::map<std::string, std::string> d = jsonAlanlar(govde);
@@ -189,8 +190,12 @@ static void agDongu() {
       const std::string ag = !kr.empty() && kr[0] == '{' ? jsonCoz(jsonAlan(kr, 0, "network")) : "";
       const bool kuralVar = !kr.empty() && kr[0] == '{';
       if (!kuralVar || !ag.empty()) agAsil = -1;
-      else if (agAsil != 1 || d["tepe"] != asilTepe) agAsil = asilZincirMi(agKapi); // asked again at every new last block: another chain, or another node, may answer now
-      asilTepe = d["tepe"];
+      else if (agAsil != 1 || d["tepe"] != asilTepe) { // asked again at every new last block: another chain, or another node, may answer now
+        const int a = asilZincirMi(agKapi);
+        if (a >= 0) sonAsil = GetTickCount64();
+        if (a >= 0 || agAsil != 1 || GetTickCount64() - sonAsil > 9000) agAsil = a; // one late answer changes nothing here either
+        asilTepe = a < 0 ? "" : d["tepe"];
+      }
       {
         std::lock_guard<std::mutex> k(agKilit);
         agAd = jsonCoz(d["ad"]);
@@ -200,6 +205,8 @@ static void agDongu() {
         agDenemeIsaret = !d["testNetwork"].empty();
         agAgiVar = kuralVar; // a node that does not say its rules: which network it is is not known
       }
+      agCevapli = true;
+      sonCevap = GetTickCount64(); // the questions between took their time too
       agMaden = d["mining"] == "true" ? 1 : d["mining"] == "false" ? 0 : -1;
       {
         static int once = -1;
@@ -221,8 +228,10 @@ static void agDongu() {
     } else {
       asilTepe.clear(); // a chain without a name is looked at again, whoever answers next
       // The name of the network goes with the node: another one can answer next, and until it has said which it is no wallet is open. One late answer is not the end of the node, though:
-      // for ten seconds the name stays. If it is another node after all, the wallet program refuses (--expect-network)
-      if (!govde.empty() || GetTickCount64() - sonCevap > 10000) {
+      // the second one in a row is (a question waits 4 s, and one follows the other after 1 s). If it is another node after all, the wallet program refuses (--expect-network), and a chain without
+      // a name is looked at again before a password goes to it (cuzdanKomutu)
+      if (!govde.empty() || GetTickCount64() - sonCevap > 9000) {
+        agCevapli = false;
         agAsil = -1;
         std::lock_guard<std::mutex> k(agKilit);
         agAgi.clear();

@@ -302,7 +302,9 @@ static void gorusGuncelle(
 static NOTIFYICONDATAW tepsi{};
 static UINT tepsiYeniden = 0;
 static bool tepsiVar = false;
+static std::string dar(const std::wstring& w);
 static void tepsiHaber(const wchar_t* ust, const std::wstring& y) { // a notice from the icon
+  kayit("haber: %s", dar(ust).c_str()); // its title only: no amounts in the log
   if (!tepsiVar || denetim) return;
   NOTIFYICONDATAW t = tepsi;
   t.uFlags = NIF_INFO;
@@ -402,7 +404,7 @@ static std::wstring agAdi(const AgSecenek& a);
 static void agGec(const AgSecenek& a);
 static void kapat();
 static bool acilisVar();
-static void acilisYaz(bool ac, int kapi = 0);
+static void acilisYaz(bool ac);
 static std::wstring dugumKaydiYolu();
 static std::wstring dugumGunlugu() {
   std::wstring k;
@@ -415,12 +417,20 @@ static std::wstring dugumGunlugu() {
 } // output of the node the picture started, otherwise that of the supervisor
 static void dilKur();
 static bool pencereAcik();
+static void isimBitti();
 static void menuYap(int c, POINT p);
 static void takasAc();
 static void tepsiPenceresiAc(POINT f, bool dugme);
+#ifdef JJ_DENETIM
+static bool denemeFare = false; // check build: where the mouse is when the menu opens; on a desktop that nobody sees it is nowhere
+static POINT denemeFareYer{0, 0};
+#endif
 static void menuAc(bool simge) { // simge: opened at the icon next to the clock, otherwise on the picture
   POINT p{merkezX, merkezY};
   GetCursorPos(&p);
+#ifdef JJ_DENETIM
+  if (denemeFare) p = denemeFareYer;
+#endif
   const bool mesgul = beklenen > 0; // what would begin a second job waits until the first is done
   HMENU m = CreatePopupMenu();
   wchar_t s[200];
@@ -471,7 +481,7 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
   if (agAcilamadi) wcscpy(s, D(L"Ağın durumu: düğüm açılamadı…"));
   else if (notSayisi) swprintf(s, 200, D(L"Ağın durumu: %d not…"), notSayisi);
   else wcscpy(s, D(L"Ağın durumu…"));
-  menuEkle(m, MF_STRING, 8, s);
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 8, s);
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 20, D(L"Kehribar: cüzdan ve kazma…"));
   menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 21, D(L"Turkuaz: mesaj…"));
@@ -498,8 +508,9 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
   if (simge) p = POINT{merkezX, merkezY}; // the mouse is beside the clock: the picture grows where it stands and does not wander towards that corner
   menuYap(c, p);
 }
+static bool isBaslatir(int c) { return c == 6 || c == 8 || c >= 20; } // the rows that open a window with work of its own (8 asks jjnet for its version): not while a job is waited for
 static void menuYap(int c, POINT p) { // the right-click menu and the window of the icon do the same things
-  if (beklenen > 0 && (c == 6 || c >= 20)) return; // a job began while the menu was open
+  if (beklenen > 0 && isBaslatir(c)) return; // a job began while the menu was open
   if (c == 2) ustte = !ustte;
   if (c == 7) {
     dalga = !dalga;
@@ -572,6 +583,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   }
 #endif
   case WM_APP + 4: kapiPenceresiAc(); return 0;
+  case WM_APP + 8: isimBitti(); return 0; // the name bought in the background is done
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
   case WM_APP + 7:
     if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);
