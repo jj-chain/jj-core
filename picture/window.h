@@ -401,6 +401,7 @@ static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kut
 static bool haberGeri(int kutu, int oda = -1);
 static void haberGeldi();
 static void odaSec(int renk);
+static void zincirKart();
 static bool haberTiklandi(UINT ne);
 enum { PAROLA_SAAT = 3 }; // timer of the main window: watch.h
 static void parolaBekci(ULONGLONG simdi, bool ayrildi);
@@ -640,6 +641,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     return 0;
   case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
+  case WM_APP + 15: zincirKart(); return 0; // JJ or a name has come (said by zincirHaber)
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;
     if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);

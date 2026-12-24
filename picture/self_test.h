@@ -1139,7 +1139,11 @@ static int kendiniDene(const std::wstring& yol) {
       yeniKutu[0] = m;
       yeniKutu[1] = l;
     };
-    auto ileti = [](UINT m, WPARAM w, LPARAM l) { anaIslem(nullptr, m, w, l); };
+    auto ileti = [](UINT m, WPARAM w, LPARAM l) {
+      const bool once = std::exchange(denemeArkada, denemeArkada || m == WM_APP + 12); // in front the room itself says it (notices.h)
+      anaIslem(nullptr, m, w, l);
+      denemeArkada = once;
+    };
     auto kapa = [] {
       if (sahne) DestroyWindow(sahne);
       if (ozPencere) DestroyWindow(ozPencere);
@@ -2286,6 +2290,208 @@ static int kendiniDene(const std::wstring& yol) {
     takasYerim.belli = true;
     bak("the desk says why it is closed", yok == D(L"Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?") && takasYok(takasYerim) == std::wstring(D(L"Takas şimdilik yalnız deneme ağlarında açık.")));
     takasYerim = e;
+  }
+  { // news of another room inside a room (notices.h)
+    denemeKay = 30000;
+    MSG m;
+    auto kapa = [] {
+      if (sahne) DestroyWindow(sahne);
+      if (ozPencere) DestroyWindow(ozPencere);
+    };
+    auto gir = [&](int r) { // the room is entered and has fully appeared
+      ozellikAc(r);
+      for (const ULONGLONG son = GetTickCount64() + 20000; !(odaHazir && odaYaziBitti) && GetTickCount64() < son; Sleep(2))
+        while (GetTickCount64() < son && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+      kartSaat();
+    };
+    auto gorunur = [](int i) { return kartPen[i] && IsWindowVisible(kartPen[i]); };
+    auto haber = [&](int n) { // through the same door as kutuDongu
+      yeniKutu[0] = yeniKutu[1] = 1;
+      kutuDendi[0] = kutuDendi[1] = 0;
+      anaIslem(nullptr, WM_APP + 12, n, 0);
+      kartSaat();
+    };
+    auto tikla = [](int i) { SendMessageW(kartPen[i], WM_LBUTTONUP, 0, 0); };
+    kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    kartT = -1;
+    gir(0);
+    haberSira.clear();
+    haberVar = haberVerildi = false;
+    haber(1);
+    bak("card: a message in the wallet, and no notice of Windows", gorunur(4) && !haberVar && kartSira.size() == 1 && kartSira[0].renk == 1);
+    bak("card: it never takes the keyboard", kartPen[4] && (GetWindowLongW(kartPen[4], GWL_EXSTYLE) & WS_EX_NOACTIVATE) && SendMessageW(kartPen[4], WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
+    haber(2);
+    bak("card: one at a time, the next one waits with its light", kartSira.size() == 2 && kartSira[0].renk == 1 && gorunur(2) && !gorunur(1));
+    kartT = KART_SURE + KART_GIDIS;
+    kartSaat();
+    bak("card: after its time it is a light, and the next one comes", gorunur(1) && kartSira.size() == 1 && kartSira[0].renk == 2);
+    kartSaat();
+    bak("card: the next one is shown", gorunur(4));
+    EnableWindow(ozPencere, FALSE);
+    kartSaat();
+    bak("card: nothing over a question", !gorunur(4) && !gorunur(1) && !kartGit(1));
+    EnableWindow(ozPencere, TRUE);
+    kartSaat();
+    bak("card: it comes again after the question", gorunur(4) && gorunur(1) && kartSira[0].renk == 2);
+    denemeArkada = true;
+    kartT = 5000;
+    Sleep(20);
+    kartSaat();
+    bak("card: behind another program its time stands still", kartT == 5000);
+    haber(1);
+    bak("card: behind another program Windows says it", haberVar && haberBu.oda == 1 && kartSira.size() == 1);
+    haberVar = haberVerildi = false;
+    denemeArkada = false;
+    {
+      const HWND ust = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, penX + denemeKay, penY, 50, 50, ozPencere, nullptr, ornek, nullptr);
+      SetWindowPos(ust, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      kartGizle(4);
+      kartSaat();
+      bool altta = false;
+      for (HWND h = ust; h; h = GetWindow(h, GW_HWNDNEXT)) altta |= h == kartPen[4];
+      bool odaAlt = false;
+      for (HWND h = kartPen[4]; h; h = GetWindow(h, GW_HWNDNEXT)) odaAlt |= h == ozPencere;
+      bak("card: above the room, below every other window of the program", gorunur(4) && altta && odaAlt);
+      DestroyWindow(ust);
+    }
+    SetWindowTextW(ozAlan[0], L"ayse.jj");
+    const HWND once = ozPencere;
+    denemeHiz = 6;
+    auto varsin = [&] {
+      for (const ULONGLONG son = GetTickCount64() + 20000; (akisVar() || !odaHazir || !odaYaziBitti) && GetTickCount64() < son; Sleep(2))
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+      kartSaat();
+      return ozPencere && odaHazir && odaYaziBitti;
+    };
+    SetWindowTextW(ozHesap, L"3");
+    tikla(4);
+    const bool yolda = akisVar();
+    bak("card: a click leads there, to the received ones of the first account, and what is written waits", yolda && varsin() && ozRenk == 2 && odaSekme == 1 && !hesapNo() && odaTaslak[0].var && odaTaslak[0].alan[0] == L"ayse.jj" && odaTaslak[0].hesap == 3);
+    odaGec(0);
+    bak("card: and stands there again", varsin() && ozRenk == 0 && alanOku(ozAlan[0]) == "ayse.jj" && ozPencere != once);
+    haber(2);
+    odaIste++; // the way is closed
+    const HWND duran = ozPencere;
+    const bool kaldi = gorunur(4) && !kartGit(2);
+    kartSaat();
+    bak("card: where the way is closed the room stays with its text, says where the news is, and the light stays", kaldi && ozPencere == duran && alanOku(ozAlan[0]) == "ayse.jj" && odaBaska == 4 && kartIsik[2] && gorunur(2) && !gorunur(4));
+    odaIste--;
+    odaBaska = 0;
+    SetWindowTextW(ozAlan[0], L"");
+    SetWindowTextW(ozHesap, L"0");
+    gir(2);
+    bak("card: the light of the room that is visited is out, the other stays", !kartIsik[2] && !gorunur(2) && gorunur(1) && kartSira.empty() && !gorunur(4));
+    kartIsik[0] = false;
+    agKazdigi = agKazdigi + 1;
+    kartSaat();
+    bak("card: a mined block is only a light", gorunur(0) && !gorunur(4));
+    tikla(1);
+    bak("card: a click on a light goes there", varsin() && ozRenk == 1);
+    denemeHiz = 1;
+    gir(1);
+    denemeHaberOnde = true;
+    haber(1);
+    denemeHaberOnde = false;
+    bak("card: nothing about the room one is in", kartSira.empty() && !kartIsik[1]);
+    { // from the blocks
+      const std::string B = std::string(88, 'b'), C = std::string(88, 'c'), Y = std::string(88, 'd');
+      auto tx = [](const std::string& tur, const std::string& gon, const std::string& ek, const std::string& imza) {
+        return "{\"tur\":\"" + tur + "\",\"gon\":\"" + gon + "\"," + ek + ",\"imza\":\"" + imza + "\"}";
+      };
+      const std::string blok = "{\"txler\":[" + tx("para", Y, "\"al\":\"" + B + "\",\"miktar\":200000000", "1") + "," + tx("para", B, "\"al\":\"" + C + "\",\"miktar\":7", "2") + "," +
+                               tx("para", B, "\"al\":\"" + Y + "\",\"miktar\":7", "3") + "," + tx("para", Y, "\"al\":\"" + Y + "\",\"miktar\":7", "4") + "," +
+                               tx("isim", C, "\"isim\":\"defne\"", "5") + "," + tx("isim", Y, "\"isim\":\"baska\"", "6") + "," + tx("devir", Y, "\"al\":\"" + B + "\",\"isim\":\"deniz\"", "7") + "," +
+                               tx("para", Y, "\"al\":\"" + B + "\",\"miktar\":-5", "8") + "]}";
+      std::map<std::string, bool> g;
+      ZincirHaber h;
+      blokHaberi(blok, {B, C}, g, h);
+      bak("blocks: only what came from others", h.para == 200000000 && h.isim == std::vector<std::string>({"defne", "deniz"}));
+      blokHaberi(blok, {B, C}, g, h);
+      bak("blocks: nothing is said twice", h.para == 200000000 && h.isim.size() == 2);
+      zincirGelen = ZincirHaber{h.para, {"defne"}};
+      anaIslem(nullptr, WM_APP + 15, 0, 0);
+      kartSaat();
+      bak("blocks: JJ in amber, the name in violet", gorunur(4) && kartSira.size() == 2 && kartSira[0].renk == 0 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(200000000)) && kartSira[1].renk == 3 &&
+                                                          kartSira[1].ust == yerKoy(D(L"{1} artık senin"), L"defne.jj"));
+    }
+    { // places: every room, every colour, several screens
+      const int w0 = penW, h0 = penH;
+      const float s0 = penS;
+      bool form = true, icinde = true, sigar = true, isik = true, zit = true;
+      auto kes = [](const RECT& a, const RECT& b) {
+        RECT c;
+        return IntersectRect(&c, &a, &b) != 0;
+      };
+      for (const auto& e : {std::pair<int, int>{1920, 1080}, {2560, 1440}, {3840, 2160}, {1366, 768}, {1280, 1024}, {1024, 768}, {3440, 1440}, {1080, 1920}}) {
+        penW = e.first;
+        penH = e.second;
+        penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
+        const int sag = penW - ow(154);
+        const RECT f{sag - ow(894), ow(300), sag, penH}, c{sag - ow(180), ow(54), sag, ow(98)}, ekran{0, 0, penW, penH};
+        const Kart ornekler[] = {{0, yerKoy(D(L"{1} geldi"), jjYaz(123456700000000LL)), D(L"Bakiyen arttı. Hareketler'de görünür.")},
+                                 {1, D(L"Yeni mesaj"), D(L"Açmak için parolan gerekir.")},
+                                 {3, yerKoy(D(L"{1} artık senin"), L"defne-deniz.jj"), D(L"Ağ, sahibi olarak seni gösteriyor.")}};
+        for (const Kart& k : ornekler) {
+          const KartOlcu o = kartOlc(k);
+          sigar &= o.sigar;
+          for (int oda = 0; oda < 4; oda++)
+            for (int renk = 0; renk < 4; renk++) {
+              if (oda == renk) continue;
+              const RECT r = kartYer(oda, renk, o.w, o.h);
+              RECT u;
+              form &= !kes(r, f) && !kes(r, c);
+              icinde &= UnionRect(&u, &r, &ekran) && EqualRect(&u, &ekran);
+              const POINT p = kartIsikYer(oda, renk);
+              const int y = ow(24);
+              const RECT q{p.x - y, p.y - y, p.x + y, p.y + y};
+              isik &= !kes(q, f) && !kes(q, c) && PtInRect(&ekran, p);
+              for (int yon = 0; yon < 4; yon++) { // nor on the name of a room at an edge
+                if (const int k2 = KOMSU[oda][yon]; k2 >= 0) {
+                  RECT ad = kenarYaziYeri(yon);
+                  if (yon == UST || yon == ALT) ad = RECT{penW / 2 - kartAdEni(k2) / 2, ad.top, penW / 2 + kartAdEni(k2) / 2, ad.bottom};
+                  isik &= !kes(q, ad);
+                }
+              }
+            }
+        }
+      }
+      penW = w0;
+      penH = h0;
+      penS = s0;
+      for (int r = 0; r < 4; r++) {
+        const Gdiplus::Color z = kartZemin(r);
+        zit &= 1.05f / (isiklilik(z.GetR(), z.GetG(), z.GetB()) + 0.05f) >= 4.5f;
+      }
+      bak("card: never over the form or the way out", form);
+      bak("card: on the screen", icinde);
+      bak("card: its text stands there to its end", sigar);
+      bak("card: the light neither", isik);
+      bak("card: contrast", zit);
+      int a, b, c, d;
+      kartYon(0, 1, a, b);
+      kartYon(0, 3, c, d);
+      bak("card: from the side of its colour", a == -1 && b == 0 && c == 0 && d == -1);
+    }
+    kapa();
+    kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    gir(3);
+    haber(3);
+    bak("card: a light never lies on a card", gorunur(4) && kartSira[0].renk == 1 && gorunur(2));
+    kartSira.erase(kartSira.begin());
+    kartCizili = false;
+    kartSaat();
+    bak("card: the light below it waits", gorunur(4) && kartSira[0].renk == 2 && !gorunur(1));
+    kapa();
+    bak("card: gone with the room", !kartPen[4] && !kartPen[0] && !kartPen[1]);
+    kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    yeniKutu[0] = yeniKutu[1] = 0;
+    agKazdigi = 0;
+    haberVar = haberVerildi = false;
+    kutuDendi[0] = kutuDendi[1] = 0;
+    denemeKay = 0;
   }
   // the last check of a swap: Enter on the button that goes back does not lock
   {

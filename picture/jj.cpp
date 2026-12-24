@@ -68,6 +68,7 @@ using std::max;
 #include "room.h"
 #include "edges.h"
 #include "news.h"
+#include "notices.h"
 #include "panels.h"
 #include "wallet_window.h"
 #include "confirm.h"

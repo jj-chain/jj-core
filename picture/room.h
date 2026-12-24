@@ -2530,7 +2530,9 @@ static void odaBosYaz() {
 static void odaBosBak() { // the network or the wallet is another one: the sentence follows, unless something else was written there meanwhile
   if (ozCikti && !OZELLIK[ozRenk].acilis && !odaBosYazi.empty() && alanOku(ozCikti) == dar(odaBosYazi)) odaBosYaz();
 }
+static void kartSaat();
 static void odaSaat() {
+  kartSaat(); // news of the other rooms
   double simdi = simdiMs();
   if (akisYolda()) return akisSaat();
   if (odaAciliyor) {

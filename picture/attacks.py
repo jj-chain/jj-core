@@ -1864,6 +1864,29 @@ def news():
     check('nor is one lost when the date was put right before the first count', code == 0 and asked and min(asked) < 20 and rounds[0] > 1 and said == ['2'], f'{code} {asked[:3]} {rounds} {said} {log[-700:]}')
 
 
+def income():
+    """JJ and a name that come in while the picture runs are read from the blocks; not what was there before, and no name that the node gives to another"""
+    ours, other, tips = 'A' * 88, 'C' * 88, [0]
+    keys = work / 'income.json'
+    keys.write_text(json.dumps({'adresler': [ours]}))
+    pays = lambda sig: {'tur': 'para', 'gon': other, 'al': ours, 'miktar': 100, 'imza': sig}
+    names = [{'tur': 'isim', 'gon': ours, 'isim': n, 'imza': n} for n in ('defne', 'baska')]
+    chain = [{'hash': str(i) * 64, 'onceki': str(i - 1) * 64, 'yukseklik': i + 1, 'txler': t} for i, t in enumerate(([pays('old')], [pays('new')], names))]
+
+    def answers(h, path, body):
+        if path == '/tip':
+            tips[0] += 1
+            return {'tepe': chain[0 if tips[0] < 2 else 2]['hash']}
+        for b in chain:
+            if path == '/block/' + b['hash']:
+                return b
+        return {'/rules': {'network': NET}, '/status': status(kural={'network': NET}), '/name/defne': {'sahip': ours}, '/name/baska': {'sahip': other}}.get(path, {})
+
+    code, log = picture(Node(answers).port, '--takas-tam', 1, '--takas-dene', 'bekle:20000', '--kasa-yolu', keys, seconds=60)
+    said = [line.split('zincir haberi: ')[1].strip() for line in log.splitlines() if 'zincir haberi: ' in line]
+    check('income: once, only what is new and ours', code == 0 and tips[0] >= 3 and said == ['JJ 1, isim 1'], f'{code} {tips} {said} {log[-500:]}')
+
+
 def planted_libraries():
     """a download folder can hold a library that is no library of ours"""
     d = work / 'downloads'
@@ -1887,7 +1910,7 @@ def planted_libraries():
 
 
 try:
-    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, closing, the_icon, while_it_works):
+    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, closing, the_icon, while_it_works):
         if len(sys.argv) < 3 or attack.__name__ in sys.argv[2:]:
             attack()
 finally:
