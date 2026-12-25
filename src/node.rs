@@ -703,17 +703,17 @@ fn serve_block(main_: &mpsc::Sender<Event>, block: Value, sender: Option<String>
 /// Mining that waits for a peer (`Node::hold`). `armed`: this run may still have to wait. `alone`: --mine-alone 1. `others`: whom this node could ask: its seeds, the
 /// peers it remembers, and those that were its peers in this run. `itself`: addresses that turned out to be this node. `since`: when the wait began (network time, ms).
 /// `said`: when it was last in the log, if somebody wants to mine. `words`: the last tip that each peer named while this node was armed (None: no answer). `known_on`:
-/// our tip when one of them last named a block of ours, `first`: when that happened first. `from`: what was asked before this does not count.
+/// our tip when one of them last named a block of ours, `doubt_to`: `DOUBT` after the first time. `from`: what was asked before this does not count.
 /// `looked`: the time of the last look, on the clock of this computer; `slept`: how long it slept (ms) while `slept_on` was the tip and no peer named a block of ours
 #[derive(Default)]
-struct Held { armed: bool, alone: bool, others: Vec<String>, itself: Vec<String>, since: Option<i64>, said: Option<Instant>, words: BTreeMap<String, Option<String>>, known_on: String, first: Option<Instant>, from: Option<Instant>, looked: Option<i64>, slept: i64, slept_on: String }
+struct Held { armed: bool, alone: bool, others: Vec<String>, itself: Vec<String>, since: Option<i64>, said: Option<Instant>, words: BTreeMap<String, Option<String>>, known_on: String, doubt_to: Option<Instant>, from: Option<Instant>, looked: Option<i64>, slept: i64, slept_on: String }
 impl Held {
     /// A pause between two looks that is longer than this is no work, but sleep (ms)
     const SLEEP: i64 = 60_000;
     /// So long an unknown tip, or a fetch, keeps the node waiting after another peer has named a block of ours
     const DOUBT: Duration = Duration::from_secs(3600);
     /// From now on this node may have to wait; nothing that was said before counts
-    fn arm(&mut self) { (self.armed, self.slept, self.known_on, self.first, self.from) = (true, 0, String::new(), None, Some(Instant::now())); self.words.clear(); }
+    fn arm(&mut self) { (self.armed, self.slept, self.known_on, self.doubt_to, self.from) = (true, 0, String::new(), None, Some(Instant::now())); self.words.clear(); }
 }
 /// Whom could a node ask that has just started? `known`: the peers it remembers. Its own address is nobody, also if it is the seed of its network
 fn others_to_ask(discovery: bool, own: &str, seeds: &[String], anchors: &[String], known: &[String]) -> Vec<String> {
@@ -1015,7 +1015,7 @@ impl Node {
         if !self.held.armed { return false; }
         { let l = self.peers.lock().unwrap(); self.held.words.retain(|p, _| l.contains(p)); }
         let old = self.tip_age().map_or(false, |t| is_old(t, self.block_time()));
-        let doubt = self.held.first.map_or(true, |t| t.elapsed() < Held::DOUBT) && (self.busy.load(Ordering::SeqCst) || self.held.words.values().flatten().any(|t| *t != self.z.root && !self.z.blocks.contains_key(t)));
+        let doubt = self.held.doubt_to.map_or(true, |t| Instant::now() < t) && (self.busy.load(Ordering::SeqCst) || self.held.words.values().flatten().any(|t| *t != self.z.root && !self.z.blocks.contains_key(t)));
         let word = self.held.known_on == self.z.tip && !doubt;
         if !old || self.held.others.is_empty() || word {
             let all = self.peers.lock().unwrap().iter().all(|p| self.is_own(p) || self.held.words.contains_key(p));
@@ -1048,7 +1048,7 @@ impl Node {
         if self.held.from.map_or(false, |f| at < f) || self.is_own(&peer) { return; }
         if tip.as_ref().map_or(false, |t| self.z.blocks.contains_key(t) && !self.z.is_ignored(t)) {
             self.held.slept = 0;
-            if self.held.armed { self.held.known_on = self.z.tip.clone(); self.held.first.get_or_insert(at); }
+            if self.held.armed { self.held.known_on = self.z.tip.clone(); self.held.doubt_to.get_or_insert(at + Held::DOUBT); }
         }
         if self.held.armed && (self.held.words.len() < 1000 || self.held.words.contains_key(&peer)) { self.held.words.insert(peer, tip); }
     }
@@ -3566,9 +3566,13 @@ mod tests {
             says(&mut d, "a", &tip);
             if busy { d.busy.store(true, Ordering::SeqCst); } else { says(&mut d, "b", "unknown"); }
             assert!(d.hold(true));
-            d.held.first = Instant::now().checked_sub(Duration::from_secs(3599));
+            // an hour from the first word, and a later word does not move it. An Instant cannot go back beyond the start of the machine, so the trial moves the end
+            let end = d.held.doubt_to.unwrap();
+            says(&mut d, "a", &tip);
+            assert!(d.held.doubt_to == Some(end) && (3540..=3600).contains(&(end - Instant::now()).as_secs()));
+            d.held.doubt_to = Some(Instant::now() + Duration::from_secs(60));
             assert!(d.hold(true));
-            d.held.first = Instant::now().checked_sub(Duration::from_secs(3600));
+            d.held.doubt_to = Some(Instant::now());
             assert!(!d.hold(true));
         }
         // several sleeps count together, as long as nothing is heard between them
