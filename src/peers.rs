@@ -224,6 +224,13 @@ impl PeerSet {
     }
     pub fn set_group(&mut self, url: &str, group: String) { if let Some(e) = self.entries.iter_mut().find(|e| e.url == url) { e.group = group; } }
     pub fn remove(&mut self, url: &str) { self.entries.retain(|e| !same(&e.url, url)); self.fixed.retain(|u| !same(u, url)); self.names.unpin(url); }
+    /// Those of `plain` (they answered like old nodes, and encryption is required) leave, and are given back. The operator's own stay: nothing is sent to them in
+    /// plain either, and one wrong answer, of a proxy for instance, must not cost the node its only peer
+    pub fn drop_plain(&mut self, plain: Vec<String>) -> Vec<String> {
+        let out: Vec<String> = plain.into_iter().filter(|u| self.contains(u) && !self.fixed.iter().any(|f| same(f, u))).collect();
+        for u in &out { self.remove(u); }
+        out
+    }
     /// `urls` in the order in which this node trusts them to say something true: the operator's --peers, then peers it chose itself, then peers
     /// that announced themselves; those not in the set are left out
     pub fn by_trust(&self, urls: &[String]) -> Vec<String> {

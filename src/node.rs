@@ -322,12 +322,15 @@ impl Turns {
         let back = std::mem::take(&mut self.all_mute);
         for (_, a) in self.about.iter_mut().filter(|(p, _)| back || *p == peer) { (a.mute, a.slow, a.ask_from) = (0, 0, None); }
     }
-    /// The block whose chain was to be fetched from this peer
-    fn awaited(&self, peer: &str) -> Option<String> { self.about.get(peer).and_then(|a| a.awaited.clone()) }
+    /// Peers whose chain was to be fetched have served their block when it is `known`. Not only in their own turn: one that was slow twice has none for a minute
+    fn arrived(&mut self, known: impl Fn(&str) -> bool, now: Instant) {
+        let l: Vec<String> = self.about.iter().filter(|(_, a)| a.awaited.as_deref().map_or(false, &known)).map(|(p, _)| p.clone()).collect();
+        for p in l { self.served(&p, now); }
+    }
     /// May this one be asked for its block? Not during its pause, unless no other peer has given a good block lately, or all those are in a pause that ends later
     fn may_fetch(&self, peers: &[String], peer: &str, now: Instant) -> bool {
         let Some(own) = self.about.get(peer).and_then(|a| a.fetch_from).filter(|t| *t > now) else { return true };
-        let instead = |p: &String, a: &About| a.mute < 2 && a.of_use(now) && a.fetch_from.filter(|t| *t > now).map_or(true, |t| (t, p.as_str()) < (own, peer));
+        let instead = |p: &String, a: &About| a.mute < 2 && a.of_use(now) && !later(a.ask_from, now) && a.fetch_from.filter(|t| *t > now).map_or(true, |t| (t, p.as_str()) < (own, peer));
         !peers.iter().filter(|p| *p != peer).any(|p| self.about.get(p).map_or(false, |a| instead(p, a)))
     }
     /// What came of asking for the block `tip`. None: it did not come. Some(None): taken; Some(Some(why)): what the node said to it (`serve_block`)
@@ -2782,10 +2785,9 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     first_ = false;
                     // under "require" a peer that turned out to be a plain (old) node is dropped
                     if let Some(ctx) = crate::p2p::context() {
-                        for e in ctx.pins.lock().unwrap().refused_plain() {
-                            let mut set = set0.lock().unwrap();
-                            if set.contains(&e) { set.remove(&e); *peers0.lock().unwrap() = set.all(); println!("{} {} PEER DROPPED (plain peer, p2p encryption required): {}", clock_text(), name0, e); }
-                        }
+                        let plain = ctx.pins.lock().unwrap().refused_plain();
+                        let dropped = { let mut set = set0.lock().unwrap(); let l = set.drop_plain(plain); if !l.is_empty() { *peers0.lock().unwrap() = set.all(); } l };
+                        for e in dropped { println!("{} {} PEER DROPPED (plain peer, p2p encryption required): {}", clock_text(), name0, e); }
                     }
                     let list: Vec<String> = peers0.lock().unwrap().clone();
                     notes0.lock().unwrap().keep(&list);
@@ -2811,6 +2813,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
             loop {
                 std::thread::sleep(Duration::from_millis(2500));
                 let list = peers1.lock().unwrap().clone();
+                turns.arrived(|h| ask(&main1, Query::BlockKnown(h.into())), Instant::now());
                 let peer = match turns.next_(&list, &mut r, Instant::now()) { Some(e) => e, None => continue };
                 let (answer, slow) = peer_tip(&peer, turns.all_mute).map_or((None, false), |(t, slow)| (Some(t), slow));
                 let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); if slow { turns.slow(&peer, Instant::now()); } else { turns.spoke(&peer); } t } None => { turns.silent(&peer, Instant::now()); continue } };
@@ -2830,7 +2833,6 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 }
                 if tip == root1 { continue; }
                 if busy1.load(Ordering::SeqCst) { continue; }
-                if turns.awaited(&peer).map_or(false, |h| ask(&main1, Query::BlockKnown(h))) { turns.served(&peer, Instant::now()); }
                 if ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
                 if !turns.may_fetch(&list, &peer, Instant::now()) { continue; }
                 let came = block_of(&peer, &tip).map(|b| serve_block(&main1, b, Some(peer.clone())));
@@ -3302,9 +3304,11 @@ mod tests {
         let mut t = Turns::new(600_000);
         t.asked("x", "h", None, now);
         t.asked("x", "tip", Some(Some("unknown-parent")), now);
-        assert_eq!((t.awaited("x").as_deref(), t.awaited("good")), (Some("tip"), None));
-        t.served("x", now);
-        assert_eq!((t.awaited("x"), t.about["x"].missed), (None, 0));
+        assert_eq!((t.about["x"].awaited.as_deref(), t.about.contains_key("good")), (Some("tip"), false));
+        t.arrived(|h| h == "another", now);
+        assert!(t.about["x"].awaited.is_some());
+        t.arrived(|h| h == "tip", now);
+        assert_eq!((&t.about["x"].awaited, t.about["x"].missed), (&None, 0));
     }
     /// Slow is not mute: the only peer that gives good blocks is asked in every round, and a quick one that lies does not lose its pause for it
     #[test]
@@ -3351,6 +3355,26 @@ mod tests {
             t.asked("slow", "h", Some(None), now);
             assert_eq!(round(&mut t, &l, &mut r, now), all);
         }
+        // one missing tip after a slow one, beside another one of use
+        let mut t = Turns::new(600_000);
+        for p in ["liar", "slow"] { t.served(p, now); }
+        t.slow("slow", now);
+        t.silent("slow", now);
+        assert_eq!(round(&mut t, &l, &mut r, now), "liar");
+        // its chain had to be fetched first: when that is here, the pause ends before its next turn
+        let mut t = Turns::new(600_000);
+        t.spoke("liar");
+        for _ in 0..2 { t.slow("slow", now); }
+        t.asked("slow", "tip", Some(Some("unknown-parent")), now);
+        assert_eq!(round(&mut t, &l, &mut r, now), "liar");
+        t.arrived(|h| h == "tip", now);
+        assert_eq!(round(&mut t, &l, &mut r, now), "liar slow");
+        // the slow one is in a pause when the other one misses its blocks: nobody else can be asked, so this one is
+        let mut t = Turns::new(600_000);
+        for p in ["liar", "slow"] { t.served(p, now); }
+        for _ in 0..2 { t.slow("slow", now); }
+        for _ in 0..2 { t.asked("liar", "h", None, now); }
+        assert!(round(&mut t, &l, &mut r, now) == "liar" && t.may_fetch(&l, "liar", now));
         // the other one gave a good block once, and is in its own pause for blocks since then
         let mut t = Turns::new(600_000);
         for p in ["liar", "slow"] { t.served(p, now); }

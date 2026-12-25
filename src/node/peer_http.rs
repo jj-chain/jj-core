@@ -101,10 +101,10 @@ pub(super) fn json_at(ctx: &Context, address: SocketAddr, url: &str, duration_ms
 /// the handshake it takes `TIP_MOST` at most. `all_slow`: every peer is slow or silent, so it is the own line, and each has `TIP_ALONE`: else none of them would
 /// count as answering, and all would be dropped
 pub(super) fn peer_tip(peer: &str, all_slow: bool) -> Option<(Value, bool)> { tip_of(p2p::context()?, peer, if all_slow { TIP_ALONE } else { TIP_MOST }) }
-const TIP_MOST: Duration = Duration::from_secs(6);
+pub(super) const TIP_MOST: Duration = Duration::from_secs(6);
 const TIP_ALONE: Duration = Duration::from_secs(15);
 const SLOW_TIP: Duration = Duration::from_secs(3);
-fn tip_of(ctx: &Context, peer: &str, most: Duration) -> Option<(Value, bool)> {
+pub(super) fn tip_of(ctx: &Context, peer: &str, most: Duration) -> Option<(Value, bool)> {
     let (begin, url, duration) = (Instant::now(), format!("{}/tip", peer), Duration::from_secs(3));
     let answer = json_of(send_at(ctx, target(&ctx.names, &url, duration)?.2, "GET", &url, None, duration, Some(begin + most)))?;
     Some((answer, begin.elapsed() > SLOW_TIP))

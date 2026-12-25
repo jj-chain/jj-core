@@ -84,6 +84,15 @@ fn saved_anchors_are_split_into_addresses_and_names() {
     let not = |a: &str| same(a, "http://HOME.example:7803");
     assert_eq!(split_anchors(v(&["http://8.8.1.1:1", "http://home.example:7803", "http://a.example:1", "http://[2001:db8::1]:1"]), not), (v(&["http://8.8.1.1:1", "http://[2001:db8::1]:1"]), v(&["http://a.example:1"])));
 }
+/// Encryption is required, and somebody answered like an old node
+#[test]
+fn a_plain_answer_does_not_cost_the_operators_own_peer() {
+    let mut s = set();
+    s.add_fixed("http://own.example:1", group_of("http://own.example:1"), 0);
+    s.admit("http://8.8.1.1:1", Origin::Outgoing, "v4:8.8".into(), 0).unwrap();
+    assert_eq!(s.drop_plain(vec!["http://OWN.example:1".into(), "http://8.8.1.1:1".into(), "http://9.9.1.1:1".into()]), ["http://8.8.1.1:1"]);
+    assert_eq!((s.all(), s.fixed.len()), (vec!["http://own.example:1".to_string()], 1));
+}
 /// A name without an address was no try, and it does not stand before the others for that
 #[test]
 fn a_remembered_name_without_an_address_is_tried_in_the_next_round() {

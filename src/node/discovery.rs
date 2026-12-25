@@ -1,6 +1,6 @@
 //! One round of the discovery: which addresses are looked at, what they are asked, and which become peers. A name is looked up once in a round; the network
 //! group comes from that address, the peer is asked there, and it keeps the address as long as it is a peer (`PeerSet::admit_at`).
-use super::{is_peer_address, peer_http::{json_at, peer_address}};
+use super::{is_peer_address, peer_http::{json_at, peer_address, tip_of, TIP_MOST}};
 use crate::names::{server, Missing};
 use crate::p2p::Context;
 use crate::peers::{Announced, group_at, group_before, next_round, same, Known, Origin, PeerSet};
@@ -33,8 +33,9 @@ impl Discovery {
     /// `theirs`: from the /peers of a peer; `announced`: by the nodes themselves, with their networks; `chance(n)`: a number below n. `changed` is called at once when the set has changed, with the new peer if there is one
     pub fn round(&mut self, a: &Around, theirs: Vec<String>, mut announced: Vec<Announced>, chance: impl FnMut(usize) -> usize, mut changed: impl FnMut(Option<&str>)) {
         let now_ms = (a.now)();
+        let left = self.leave_itself(a);
         let moved = self.moved(a, now_ms, &mut announced);
-        if !moved.is_empty() { changed(None); }
+        if left || !moved.is_empty() { changed(None); }
         let place = |u: &str, origins: &[Origin], group: &str| a.set.lock().unwrap().place(u, origins, group).is_some();
         // a late name waits in the turns of all who announced it
         let mut by: HashMap<String, Vec<Announced>> = HashMap::new();
@@ -91,6 +92,13 @@ impl Discovery {
         self.late.retain(|u, _| self.waiting.iter().any(|x| server(&x.url) == *u));
         self.late.extend(late);
     }
+    /// An address that shows our own identity leaves. A saved anchor given by a number becomes a peer without a question, and may be this node itself
+    fn leave_itself(&self, a: &Around) -> bool {
+        let l: Vec<String> = { let set = a.set.lock().unwrap(); set.all().into_iter().filter(|u| !set.fixed.contains(u)).collect() };
+        let own: Vec<String> = { let pins = a.ctx.pins.lock().unwrap(); l.into_iter().filter(|u| pins.pinned_id(u) == Some(a.ctx.local.id.as_str())).collect() };
+        for u in &own { a.set.lock().unwrap().remove(u); }
+        !own.is_empty()
+    }
     /// Peers that fell silent and whose names have another address by now leave, and are judged at the new one in this round. One that still
     /// answers at the address it is held to stays: it was only not asked in the meantime, or its name has several addresses. Those that were outgoing are given
     /// back, the others are put to the announced ones. A name that takes longer than `NAME` is not noticed to have moved, unless its answer is still kept in the next round
@@ -100,7 +108,8 @@ impl Discovery {
         let (ctx, set) = (a.ctx, a.set);
         let gone = |u: &str, held: SocketAddr| {
             if ctx.names.look_past(&crate::names::server(u), NAME).map_or(true, |x| x == held) { return false; }
-            let here = json_at(ctx, held, &format!("{}/tip", u), QUESTION_MS).map_or(false, |t| t["tepe"].is_string());
+            // with the limits of the tip poll, which goes to the held address as well: who is good enough for it does not leave here
+            let here = tip_of(ctx, u, TIP_MOST).map_or(false, |t| t.0["tepe"].is_string());
             if here { set.lock().unwrap().mark_ok(u, now_ms); }
             !here
         };
@@ -109,7 +118,8 @@ impl Discovery {
             l.into_iter().map(|t| t.and_then(|t| t.join().ok()).unwrap_or(false)).collect()
         });
         for ((u, origin, _), _) in quiet.into_iter().zip(gone).filter(|x| x.1) {
-            a.set.lock().unwrap().remove(&u);
+            // the tip poll may have heard from it in the meantime
+            { let mut set = a.set.lock().unwrap(); if !set.quiet(now_ms).iter().any(|q| q.0 == u) { continue; } set.remove(&u); }
             if origin == Origin::Outgoing { out.push(u); } else { announced.push(Announced { url: u, by: String::new() }); }
         }
         out
@@ -131,12 +141,14 @@ mod tests {
     const NAMED: &str = "http://peer.example:7803";
     /// a node that writes down what it is asked
     fn node() -> (SocketAddr, Arc<Mutex<Vec<String>>>) { node_until(Default::default()) }
-    fn node_until(silent: Arc<AtomicBool>) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    fn node_until(silent: Arc<AtomicBool>) -> (SocketAddr, Arc<Mutex<Vec<String>>>) { node_after(silent, Default::default()) }
+    fn node_after(silent: Arc<AtomicBool>, ms: Arc<AtomicU64>) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let (address, asked) = (l.local_addr().unwrap(), Arc::new(Mutex::new(Vec::new())));
         let a = asked.clone();
         std::thread::spawn(move || for mut c in l.incoming().flatten() {
             if silent.load(Ordering::SeqCst) { continue; }
+            std::thread::sleep(Duration::from_millis(ms.load(Ordering::SeqCst)));
             let mut lines = BufReader::new(c.try_clone().unwrap()).lines().map_while(|l| l.ok());
             let path = lines.next().and_then(|l| l.split(' ').nth(1).map(String::from)).unwrap_or_default();
             for l in lines { if l.is_empty() { break; } }
@@ -248,7 +260,8 @@ mod tests {
         let (second, asked2) = node();
         for announced in [false, true] {
             let (moved, silent) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-            let first = node_until(silent.clone()).0;
+            let late = Arc::new(AtomicU64::new(0));
+            let first = node_after(silent.clone(), late.clone()).0;
             let m = moved.clone();
             let a = around(Names::new(move |_| { std::thread::sleep(Duration::from_millis(300)); Some(if m.load(Ordering::SeqCst) { second } else { first }) }, Duration::ZERO));
             let mut d = Discovery::default();
@@ -258,6 +271,8 @@ mod tests {
             silent.store(false, Ordering::SeqCst);
             moved.store(true, Ordering::SeqCst);
             let before = asked2.lock().unwrap().len();
+            // it needs 2.5 s, which is quick enough for the tip poll
+            late.store(2500, Ordering::SeqCst);
             assert!(go(&mut d, &a, &[], &[], 120_000).is_empty(), "it was only not asked");
             assert_eq!(a.0.names.pinned(NAMED), Some(first));
             silent.store(true, Ordering::SeqCst);
@@ -292,6 +307,39 @@ mod tests {
             assert_eq!(go(&mut Discovery::default(), &a, &[NAMED], &[], 0).len(), if own { 0 } else { 1 });
             assert_eq!(a.0.pins.lock().unwrap().pinned_id(NAMED).is_none(), own);
         }
+    }
+    /// A saved anchor is a peer without a question, and turns out to be the node itself. It leaves, so it is not saved again. The operator's own entry stays
+    #[test]
+    fn an_anchor_that_is_the_node_itself_leaves() {
+        let a = around(Names::new(|_| None, Duration::ZERO));
+        let own = a.0.local.id.clone();
+        let l = ["http://8.8.1.1:1", "http://9.9.1.1:1", "http://7.7.1.1:1"];
+        for u in &l[..2] { set(&a).add_anchor(u, crate::peers::group_of(u), 0); set(&a).mark_ok(u, 1); }
+        set(&a).add_fixed(l[2], crate::peers::group_of(l[2]), 0);
+        { let mut pins = a.0.pins.lock().unwrap(); pins.record(l[0], &own, &[1; 32], 0); pins.record(l[1], &Identity::new_().address, &[2; 32], 0); pins.record(l[2], &own, &[1; 32], 0); }
+        let mut told = false;
+        Discovery::default().round(&Around { ctx: &a.0, set: &a.1, seeds: &[], own: "", fits: &|_| true, now: &|| 1, pause_ms: 1 }, vec![], vec![], |_| 0, |u| told |= u.is_none());
+        let mut left = set(&a).all();
+        left.sort();
+        assert_eq!((left, set(&a).anchors(2), told), (vec![l[2].to_string(), l[1].to_string()], vec![l[1].to_string()], true));
+    }
+    /// Its name has moved, and nobody answers at the old address; but the tip poll heard from it while that was found out
+    #[test]
+    fn a_peer_heard_in_the_meantime_does_not_leave() {
+        let ((second, _), silent, moved) = (node(), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let first = node_until(silent.clone()).0;
+        let cell: Arc<std::sync::OnceLock<&'static Mutex<PeerSet>>> = Default::default();
+        let (c, m) = (cell.clone(), moved.clone());
+        let a: &'static (Context, Mutex<PeerSet>) = Box::leak(Box::new(around(Names::new(move |_| {
+            if !m.load(Ordering::SeqCst) { return Some(first); }
+            c.get().unwrap().lock().unwrap().mark_ok(NAMED, 200_000);
+            Some(second)
+        }, Duration::ZERO))));
+        let _ = cell.set(&a.1);
+        assert_eq!(go(&mut Discovery::default(), a, &[NAMED], &[], 0), [NAMED]);
+        for x in [&silent, &moved] { x.store(true, Ordering::SeqCst); }
+        assert!(go(&mut Discovery::default(), a, &[], &[], 240_000).is_empty());
+        assert_eq!(a.0.names.pinned(NAMED), Some(first));
     }
     /// A round can take long: a peer counts as heard from the moment it was taken in
     #[test]
