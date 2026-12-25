@@ -909,18 +909,21 @@ static bool parolaYerDegisti() {
   odaDurum(D(L"HATA: Bu sırada ağ ya da hesap değişti. Hiçbir şey yapılmadı. Parolanın altındaki yeni haline bak, sonra yeniden dene."));
   return true;
 }
-// A message or mail has gone: its text leaves the fields, the recipient stays. Only what was sent goes. Keys are dropped while the wallet works (beklerkenCiz), so nothing
-// is typed meanwhile; the comparison is a guard for a text that has come into the field in another way
-static void gidenSil(const std::vector<std::string>& giden) { // command, recipient, the fields after it
-  for (size_t k = 1; k + 1 < giden.size() && k < 3; k++)
-    if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) SetWindowTextW(ozAlan[k], L"");
-}
-// What was given to a job from the fields of a room (its colour) does not wait there any more, as long as nobody changes it; if the job fails, it does. For the question before the program closes
+// What was given to a job from the fields of a room (its colour), as long as nobody changes it: it does not wait there any more. If the job fails, it does
 static std::array<std::wstring, 3> odaVerilen[4];
 static std::wstring alanHam(HWND a) { // the text of a field as it stands there
   std::wstring s((size_t)(a ? GetWindowTextLengthW(a) : 0) + 1, 0);
   s.resize(a ? (size_t)GetWindowTextW(a, &s[0], (int)s.size()) : 0);
   return s;
+}
+// A message or mail has gone: its text leaves the fields, the recipient stays. Only what was sent goes. Keys are dropped while the wallet works (beklerkenCiz), so nothing
+// is typed meanwhile; the comparison is a guard for a text that has come into the field in another way
+static void gidenSil(const std::vector<std::string>& giden) { // command, recipient, the fields after it
+  for (size_t k = 1; k + 1 < giden.size() && k < 3; k++)
+    if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) {
+      SetWindowTextW(ozAlan[k], L"");
+      odaVerilen[ozRenk][k].clear(); // the same text, written once more, is a new one
+    }
 }
 static int odaIste = 0, odaIsteNo = 0; // a job has the password it needs, and in which room (odaNo) it began: the field there is empty because of that, and nothing is asked for
 static int isteBasla() { // gives back what isteBitti puts there again
@@ -1050,6 +1053,8 @@ static void ozCalistir(int i) {
     return;
   }
   const Iste iste;
+  const bool alanli = *o.alanlar[i] != 0; // the others leave what stands in the fields as it is
+  if (alanli) odaVerilen[renk] = {}; // refused at the last check, it was not given to anything
   std::string ek;
   if (paraIsi(komut.c_str())) {
     SetWindowTextW(ozParola, L"");
@@ -1093,17 +1098,16 @@ static void ozCalistir(int i) {
         isimBiten = biten;
       }
       kayit("isim alma bitti, kod %lu", k);
-      HWND p = ozPencere;
-      if (p) PostMessageW(p, WM_APP + 5, 0, 0);
+      if (ana) PostMessageW(ana, WM_APP + 13, 0, 0); // whichever room is open by now, or none (isimBitti)
     });
     return;
   }
-  odaVerilen[renk] = verilen;
+  if (alanli) odaVerilen[renk] = verilen;
   if (no == odaNo) odaDurum(D(L"Çalışıyor, birkaç saniye sürer…"));
   HCURSOR imlec = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
   std::string c = komut == "#sayfa" ? sayfaYayinla(kalan[1], kalan[2], parola, kod, yer) : cuzdanKomutu(kalan, parola, kod, ek, yer);
   SetCursor(imlec);
-  if (kod) odaVerilen[renk] = {};
+  if (kod && alanli) odaVerilen[renk] = {};
   if (!parola.empty() && no == odaNo) SetWindowTextW(ozParola, L""); // after every piece of work the password is asked again
   if (!kod && (komut == "msg-send" || komut == "mail-send")) {
     c = dar(saatDakika(_time64(nullptr) * 1000)) + "   \u00B7   " + c;

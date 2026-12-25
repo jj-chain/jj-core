@@ -12,14 +12,28 @@ static const int KOMSU[4][4] = {{1, -1, 3, -1}, {-1, 0, 2, -1}, {-1, 3, -1, 1}, 
 struct OdaTaslak {
   bool var = false;
   std::wstring alan[3];
-  int sekme = 0, odak = -1;
+  std::wstring soz; // what became of it, if it was given to a job and was not done, or if that is not known
+  int sekme = 0, odak = -1, hesap = 0;
   DWORD bas = 0, son = 0;
 };
 static OdaTaslak odaTaslak[4];
 static bool odaKutuIste = false; // a notice leads to the received ones
+static void taslakVerilen(int renk) { // what was given to a job, and is done, does not wait
+  OdaTaslak& t = odaTaslak[renk];
+  t.var = false;
+  for (int i = 0; i < 3; i++) {
+    std::wstring& v = odaVerilen[renk][i];
+    if (!v.empty() && t.alan[i] == v) {
+      t.alan[i].clear();
+      v.clear();
+    }
+    t.var |= !t.alan[i].empty();
+  }
+}
 static void taslakAl() { // the room is left for another one
   OdaTaslak t;
   t.sekme = odaSekme;
+  t.hesap = hesapNo();
   const HWND odak = GetFocus();
   for (int i = 0; i < 3; i++) {
     if (!ozAlan[i]) continue;
@@ -29,13 +43,27 @@ static void taslakAl() { // the room is left for another one
     t.odak = i;
     SendMessageW(ozAlan[i], EM_GETSEL, (WPARAM)&t.bas, (LPARAM)&t.son);
   }
-  odaTaslak[ozRenk] = t.var ? std::move(t) : OdaTaslak{};
+  if (!taslakSoz.empty()) t.soz = std::exchange(taslakSoz, std::wstring());
+  else if (odaSonucKotu && odaSonucDurur() && !odaGorulmedi) t.soz = odaSonucSoz; // one that nobody has seen waits by itself (odaKalan)
+  odaTaslak[ozRenk] = std::move(t);
+  if (ozRenk != 3 || !(isimSuruyor || isimVar())) taslakVerilen(ozRenk); // a name that is being bought may come back
+  if (!odaTaslak[ozRenk].var) odaTaslak[ozRenk] = OdaTaslak{};
 }
 static bool taslakKoy() { // a room is made: what waited there stands in it again
   taslakOdak = -1;
+  taslakSoz.clear();
   const OdaTaslak t = std::exchange(odaTaslak[ozRenk], OdaTaslak{});
   const bool kutu = std::exchange(odaKutuIste, false);
+  for (int i = 0; i < 3; i++)
+    if (t.alan[i].empty()) odaVerilen[ozRenk][i].clear(); // the field is empty: what is written now is a new text, also when it is the same one
+  if (kutu && odaSekme != 1) odaSekmeSec(1); // also when they were counted as read meanwhile
   if (!t.var) return false;
+  taslakSoz = t.soz;
+  if (t.hesap != hesapNo()) { // the text was written for this account
+    SetWindowTextW(ozHesap, std::to_wstring(t.hesap).c_str());
+    seciliHesap = t.hesap;
+    if (kutu) odaAnaKutu = true; // and the received ones that the notice meant are in the box of the first one: that is said
+  }
   for (int i = 0; i < 3; i++)
     if (ozAlan[i]) SetWindowTextW(ozAlan[i], t.alan[i].c_str());
   if (ozRenk && !kutu) odaSekmeSec(t.sekme); // the first room has fields only in its first tab
@@ -332,13 +360,32 @@ static bool odaSoruVar() { // a window that waits for an answer, wherever it sta
 }
 static bool gecOlur(bool onde) { // onde: only if the room itself has the keys, and nothing else is being followed
   if (!sahne || !ozPencere || !odaHazir || !odaYaziBitti || odaSonuyor || akis || beklenen > 0 || odaIste || !IsWindowEnabled(ozPencere) || odaSoruVar()) return false;
+  GUITHREADINFO i{};
+  i.cbSize = sizeof i;
+  if (GetGUIThreadInfo(GetCurrentThreadId(), &i) && (i.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) return false; // the menu of a field
   if (!onde) return true;
   return !secimSuruyor && (denemeKay ? !denemeArkada : GetForegroundWindow() == ozPencere);
 }
-static bool odaGec(int renk) {
+static bool baskaEkran() { // the room was made for a screen that is not there any more, or has another size by now
+  MONITORINFO mi{};
+  mi.cbSize = sizeof mi;
+  if (!GetMonitorInfoW(MonitorFromPoint(POINT{merkezX, merkezY}, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+  const RECT &r = mi.rcMonitor, o{penX, penY, penX + penW, penY + penH};
+  return !EqualRect(&r, &o);
+}
+static bool odaGec(int renk, bool anaHesap = false) { // anaHesap: to the boxes of the first account; the text that waits keeps its own
   if (renk < 0 || renk > 3 || renk == ozRenk || !gecOlur(false)) return false;
-  if (odaGorulmedi && !odaDurumYazi.empty()) odaKalan.push_back({ozRenk, odaDurumYazi}); // as in ozellikAc
+  const bool yeni = baskaEkran();
+  if (!yeni && odaGorulmedi && !odaDurumYazi.empty()) odaKalan.push_back({ozRenk, odaDurumYazi, false, odaSonucKotu}); // as in ozellikAc
   taslakAl();
+  if (anaHesap) {
+    if (ozHesap) SetWindowTextW(ozHesap, L"0");
+    seciliHesap = 0;
+  }
+  if (yeni) {
+    ozellikAc(renk);
+    return true;
+  }
   akis = std::make_shared<OdaAkis>();
   OdaAkis& A = *akis;
   A.yol = {ozRenk};
@@ -396,7 +443,7 @@ static float kenarYakin[4] = {0, 0, 0, 0};
 static int kenarTut = -1;       // the edge at which the mouse waits
 static double kenarBas = 0;     // since when
 static float kenarDolu = 0;     // how much of the time is over
-static bool kenarUzak = false;  // in this room the mouse has been away from the edges: one that lies there when a room opens leads nowhere
+static bool kenarUzak = false;  // the mouse has been away from the edges since the room was opened, and since something held it back: one that only lies there leads nowhere
 static RECT kenarYeri(int yon) {
   const int u = ow(120);
   switch (yon) {
@@ -525,7 +572,8 @@ static void kenarSaat() { // with each frame of the open room
   }
   if (bizde && uz[0] >= dar && uz[1] >= dar && uz[2] >= dar && uz[3] >= dar) kenarUzak = true;
   const double simdi = simdiMs();
-  if (tut >= 0 && (!kenarUzak || basili || (sonTus && GetTickCount64() - sonTus < KENAR_TUS) || !gecOlur(true))) tut = -1;
+  if (tut >= 0 && (basili || (sonTus && GetTickCount64() - sonTus < KENAR_TUS) || !gecOlur(true))) kenarUzak = false; // held back: when that is over, a mouse that only lies there leads nowhere
+  if (!kenarUzak) tut = -1;
   if (tut != kenarTut) kenarBas = simdi;
   kenarTut = tut;
   kenarDolu = tut < 0 ? 0 : (float)std::min(1.0, (simdi - kenarBas) / KENAR_BEKLE);
@@ -558,7 +606,7 @@ static bool kenarTikla(POINT p) {
 static bool odaTusu(const MSG& m) { // Alt+arrow in a room. True: it is not for the field
   if (!ozPencere || (m.hwnd != ozPencere && !IsChild(ozPencere, m.hwnd))) return false;
   if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) sonTus = GetTickCount64();
-  if (m.message != WM_SYSKEYDOWN || !(m.lParam & (1 << 29))) return false;
+  if (m.message != WM_SYSKEYDOWN || !(m.lParam & (1 << 29)) || !(m.lParam & (1 << 24))) return false; // Alt and the digits of the number pad write a letter: only the arrow keys themselves have bit 24
   const int y = m.wParam == VK_LEFT ? SOL : m.wParam == VK_RIGHT ? SAG : m.wParam == VK_UP ? UST : m.wParam == VK_DOWN ? ALT : -1;
   if (y < 0) return false;
   if (!(m.lParam & (1 << 30)) && KOMSU[ozRenk][y] >= 0 && gecOlur(true)) odaGec(KOMSU[ozRenk][y]);

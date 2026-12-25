@@ -19,7 +19,7 @@ along the web to the next colour; the desktop is not shown in between.
 - A chain without a name is the real JJ chain only if its first block is the known one; any other is an unknown private network, and no wallet is opened there.
 - Swaps are for test coins and networks with a name only.
 - What was typed in a room and not sent waits there while another room is open: in the memory of the program, never in a file. The password goes at every step from room to
-  room. Before the program closes it says that such a text would be lost.
+  room. Before the program closes, or begins anew for another network, it says that such a text would be lost; when Windows itself ends, it does not. What was sent does not wait.
 - Nothing is written on the picture itself. It does not start with Windows unless that is switched on in its menu.
 
 ## Folders from somebody else

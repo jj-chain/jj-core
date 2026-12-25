@@ -184,10 +184,10 @@ static void odaOne() {
   if (!denemeKay && IsWindowVisible(ozPencere)) SetForegroundWindow(odaUstu());
 }
 static void odaGecOne() { // chosen outside of the room, maybe while another program was in front
-  if (!denemeKay && sahne) SetForegroundWindow(ozPencere);
+  if (!denemeKay && sahne) SetForegroundWindow(akisVar() ? ozPencere : sahne); // opened anew (odaGec): it comes to the front by itself when it is there
 }
 static void odaSec(int renk) { // a room was chosen from the icon or in the picture. The one that is open only comes forward; from it the view goes over to the other one
-  if (ozPencere && !odaSonuyor && (ozRenk == renk || (odaYazili() && odaSecilen != renk && !gecOlur(false)))) { // from room to room the text waits; only where that way is closed is it lost
+  if (ozPencere && !odaSonuyor && (ozRenk == renk || (odaYazili() && odaSecilen != renk && odaHazir && odaYaziBitti && !gecOlur(false)))) { // from room to room the text waits; only where that way is closed is it lost
     if (ozRenk != renk) {
       odaSecilen = renk;
       odaYenile();
@@ -200,12 +200,8 @@ static void odaSec(int renk) { // a room was chosen from the icon or in the pict
 static void haberAc(const Haber& h) {
   const bool burasi = ozPencere && !odaSonuyor && ozRenk == h.oda, baskaHesap = burasi && (h.kutu & 3) && hesapNo(); // the boxes of the first account are the ones that are counted
   if (ozPencere && !burasi && gecOlur(false) && !(odaGorulmedi && !odaDurumYazi.empty())) { // what is written here waits
-    if (h.kutu & 3) {
-      if (ozHesap) SetWindowTextW(ozHesap, L"0");
-      seciliHesap = 0;
-      odaKutuIste = true;
-    }
-    if (odaGec(h.oda)) odaGecOne();
+    odaKutuIste = (h.kutu & 3) != 0;
+    if (odaGec(h.oda, odaKutuIste)) odaGecOne();
     return;
   }
   if (odaDolu() || (burasi && !baskaHesap)) { // what is written there stays
@@ -218,6 +214,7 @@ static void haberAc(const Haber& h) {
   if (h.kutu & 3) {
     if (ozHesap) SetWindowTextW(ozHesap, L"0");
     seciliHesap = 0;
+    odaKutuIste = true;
   }
   if (!denemeKay) SetForegroundWindow(ana); // now, while the click counts: after the passage Windows may refuse it
   ozellikAc(h.oda);

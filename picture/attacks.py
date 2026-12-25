@@ -350,6 +350,19 @@ def closing():
         code, log = go(steps.format(address), '--dil', language, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', slow, '--onay-dene', 'dogru', seconds=40)
         check(what, code == 0 and (log.count(asked) or log.count('asked first')) == times and (work / 'jobs.txt').read_text().split()[-1] == 'send', f'{code} {log[-600:]}')
         check('and no password is missing meanwhile', 'takas-dene: odeme, eksik: .' in log, log[-600:])
+    # a payment that has ended: not done, its text waits, with the sentence; done, it neither waits nor comes back
+    for word, end in [('not done', 1), ('done', 0)]:
+        program = wallet_that_says('ERROR: z' if end else 'z')
+        py = work / 'wallet.py'
+        py.write_text(py.read_text()[:-len('sys.exit(1)\n')] + f'sys.exit({end})\n')
+        code, log = go(f'ode:{address};oda:1;oda:0;kapat;bekle:700;kapan:{474 if end else 0}' + (';cikti' if end else ''), '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', program, '--onay-dene', 'dogru', '--dil', 'tr')
+        back = next((x for x in log.splitlines() if 'takas-dene: oda 0,' in x), '')
+        good = (f'[{address}|1.5]' in back and 'soz [HATA: ' in back) if end else 'alanlar [|]' in back
+        check(f'a payment that was {word}, from room to room and closed', code == 0 and log.count(asked) == end and good, f'{code} {log.count(asked)} {back} {log[-500:]}')
+    # the purchase of a name ends while another room is open
+    code, log = go('isim:abcde;oda:1;bekle:9000;oda:1;oda:3;kapat;bekle:700;kapan:474;cikti', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: z', wait=7), '--onay-dene', 'dogru', '--dil', 'tr')
+    said = [x for x in log.splitlines() if 'takas-dene: oda ' in x]
+    check('a name that was not bought, while another room is open: that room says so, and it stands in its own', code == 0 and len(said) == 3 and 'haber var' not in said[0] and 'haber var' in said[1] and '[abcde|' in said[2] and 'soz [HATA: ' in said[2], f'{code} {said} {log[-500:]}')
     # a name is in the list of its owner only some blocks after the wallet has said that it is done
     began, program = time.time(), wallet_that_says('done', wait=1)
     blocks = Node(lambda h, path, body: {'bos': True, 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': rules, '/status': status(rulesHash='aa', kural=rules, yukseklik=41 + int(time.time() - began) // 3)}.get(path, {}))

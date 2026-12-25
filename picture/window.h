@@ -399,6 +399,7 @@ enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16 }; //
 static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
 static bool haberGeri(int kutu, int oda = -1);
 static void haberGeldi();
+static void isimBitti();
 static void odaSec(int renk);
 static bool haberTiklandi(UINT ne);
 enum { PAROLA_SAAT = 3 }; // timer of the main window: watch.h
@@ -615,6 +616,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     if (l & 3) haberGeri((int)l & 3);
     kutuHaber((int)w);
     return 0;
+  case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;

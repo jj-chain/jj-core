@@ -1440,6 +1440,19 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!d) return 10;
       PostMessageW(d, WM_KEYDOWN, VK_RETURN, 0);
       return 0;
+    } else if (ne == L"ode") { // a payment, to its end
+      ozellikAc(0);
+      don(2500);
+      if (!ozPencere || !ozAna) return 8;
+      SetWindowTextW(ozAlan[0], v.c_str());
+      SetWindowTextW(ozAlan[1], L"1.5");
+      SetWindowTextW(ozParola, denemeParola.c_str());
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+    } else if (ne == L"oda") { // a row of the icon; and what stands in that room then
+      odaSec(_wtoi(v.c_str()));
+      for (int k = 0; k < 200 && (akisVar() || !odaHazir || !odaYaziBitti); k++) don(50);
+      don(700);
+      gunluk("takas-dene: oda %d, alanlar [%s|%s], soz [%s]", ozPencere ? ozRenk : -1, alanOku(ozAlan[0]).c_str(), alanOku(ozAlan[1]).c_str(), dar(odaDurumYazi).c_str());
     } else if (ne == L"oturum") {
       if (SendMessageW(ana, WM_QUERYENDSESSION, 0, 0) != _wtoi(v.c_str())) return 11;
     } else if (ne == L"kapan") {
