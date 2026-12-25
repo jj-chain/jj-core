@@ -881,26 +881,25 @@ def closing():
     code, log = go(f'gonder:{address};birak;sonra;bekle:500;kapat;cikti', *sending, '--cuzdan-programi', wallet_that_says(f'sent: 1.5 JJ -> {address}  (processed in the next block)', wait=7, code=0), seconds=90)
     last = log.split('kapanirken soylendi: ')
     check('a payment is done after its room was left, and the program closes: a notice, and the sentence is said before the end', code == 0 and told(log) == ['0'] and len(last) == 2 and address in last[1], f'{code} {told(log)} {log[-900:]}')
-    # the rules change while the user says yes, and he has left the room before that is seen: he learns that nothing was sent
+    # the rules change while the user says yes, and he has left the room before that is seen: he learns that nothing was sent.
+    # They change with the second question to the wallet program, the one for the full address: the terms were read before it, and the window opens after it, however fast that goes
     (work / 'jobs.txt').unlink(missing_ok=True)
-    seen = []
     def moves(h, path, body):
         if path == '/rules':
-            seen.append(time.time())
             return rules
         if path != '/status':
             return {}
-        moved = '"resolve"' in (work / 'calls.txt').read_text() and any(time.time() - t > .3 for t in seen if t > (work / 'calls.txt').stat().st_mtime)
+        moved = (work / 'calls.txt').read_text() == 'old?address'
         time.sleep(1.5 if moved else 0)
         return status(rulesHash='bb' if moved else 'aa', kural=rules)
     (work / 'calls.txt').write_text('')
     program = wallet_that_says('ERROR: x')
     py = work / 'wallet.py'
-    py.write_text(py.read_text().replace("job = record['kalan']\n", f"job = record['kalan']\nif job[0] == 'resolve' and record['sec'].get('expect-network') == '?': open({str(work / 'calls.txt')!r}, 'a').write(json.dumps(job))\n"))
+    py.write_text(py.read_text().replace("job = record['kalan']\n", f"job = record['kalan']\nif job[0] == 'resolve': open({str(work / 'calls.txt')!r}, 'a').write('old?' if record['sec'].get('expect-network') == '?' else 'address')\n"))
     code, log = picture(Node(moves).port, '--takas-tam', 1, '--takas-dene', f'reddet:{address};oda:0', '--dil', 'en', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', program, '--onay-dene', 'dogru', seconds=60)
     room = [x for x in log.splitlines() if 'oda soz: ' in x]
     sent = (work / 'jobs.txt').exists() and 'send' in (work / 'jobs.txt').read_text().split()
-    check('the payment was refused after the yes and its room is left: said', code == 0 and not sent and told(log) == ['0'] and len(room) == 1 and any(x in room[0] for x in ('onaylarken', 'While you were')), f'{code} {told(log)} {room} {log[-900:]}')
+    check('the payment was refused after the yes and its room is left: said', code == 0 and not sent and told(log) == ['0'] and len(room) == 1 and any(x in room[0] for x in ('onaylarken', 'While you were')), f'{code} sent {sent} {told(log)} {room} {log[-900:]}')
     # a higher fee is asked for after the room was left: no answer can count as a yes to it
     fee = 'ERROR: the node asks for a network fee of 0.05 JJ, the standard minimum is 0.001 JJ; this wallet pays at most 0.01 JJ without asking; add --fee 0.05'
     for leave, sent in (('bekle:100', 5), ('birak', 1)):
