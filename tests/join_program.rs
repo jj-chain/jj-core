@@ -4,6 +4,7 @@
 mod common;
 use common::{checkpoint, Dir, Key};
 use serde_json::{json, Value};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -87,9 +88,11 @@ impl Node {
     }
     /// with a catalogue of one network, join-1. With --check-entry its user has said yes to the folder as it is now
     fn known(d: &Dir, port: u16, data: &Path, key: &Key, seeds: &[&str], checkpoint: Option<&str>, options: &[(&str, &str)]) -> Node {
-        let catalogue = json!({ "networks": [{ "name": "join-1", "label": "Test", "state": "open", "rulesHash": jj_core::rules::hash(&serde_json::from_str(&std::fs::read_to_string(data.join("rules.json")).unwrap_or(rules().to_string())).unwrap()), "seeds": seeds, "checkpoint": checkpoint }] });
+        // `start-time` is no option of the node: it goes into the catalogue
+        let start = options.iter().find(|x| x.0 == "start-time").map(|x| x.1.parse::<i64>().unwrap());
+        let catalogue = json!({ "networks": [{ "name": "join-1", "label": "Test", "state": "open", "rulesHash": jj_core::rules::hash(&serde_json::from_str(&std::fs::read_to_string(data.join("rules.json")).unwrap_or(rules().to_string())).unwrap()), "seeds": seeds, "checkpoint": checkpoint, "startTime": start }] });
         let mut o = json!({ "port": port.to_string(), "data": data.to_string_lossy(), "difficulty": "8", "discovery-interval": "1", "rate": "200" });
-        for (k, v) in options { o[*k] = json!(v); }
+        for (k, v) in options.iter().filter(|x| x.0 != "start-time") { o[*k] = json!(v); }
         let state = d.0.join("state");
         if options.contains(&("check-entry", "1")) { jj_core::own_folders::yes(&state.join(if cfg!(windows) { "JJ" } else { "jj" }).join("folders.json"), data, &jj_core::join::Decides::read(data).unwrap().digest(), true).unwrap(); }
         let mut c = Command::new(std::env::current_exe().unwrap());
@@ -163,6 +166,50 @@ fn a_new_node_follows_only_the_chain_with_the_signed_block() {
     let mut n = Node::known(&d, port, &dir, &k, &[&au], None, &[]);
     assert_eq!(n.exit(), Some(3), "{}", n.log());
     assert!(n.log().contains("CHECKPOINT CONFLICT"), "{}", n.log());
+}
+/// The start in the list reaches the node: without a chain it looks at no block that is higher than its network can be. One second is five blocks here
+#[test]
+fn the_start_of_the_network_limits_what_a_new_node_follows() {
+    let d = Dir::new("start");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    for (name, start, height, why) in [("listed", Some((now + 3_600_000).to_string()), 1002, "height"), ("low", Some((now + 3_600_000).to_string()), 1000, "hash"), ("unlisted", None, 1002, "hash")] {
+        let dir = d.0.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+        let mut options = vec![("mine", "0"), ("discovery", "0"), (jj_core::join::FROM_GENESIS, "1")];
+        if let Some(s) = &start { options.push(("start-time", s)); }
+        let n = Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &options);
+        until("it answers", 30, || n.height() == 0);
+        let body = json!({ "blok": { "yukseklik": height, "hash": "x" } }).to_string();
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", n.port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(c, "POST /block HTTP/1.0\r\nHost: 127.0.0.1:{}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}", n.port, body.len(), body).unwrap();
+        let mut answer = String::new();
+        let _ = c.read_to_string(&mut answer);
+        assert!(answer.contains(&format!("{{\"sonuc\":\"{why}\"}}")), "{name}: {answer}\n{}", n.log());
+    }
+}
+/// A node with a chain compares the listed start with its own first block, at its start
+#[test]
+fn a_wrong_start_in_the_list_shows_itself_at_the_next_start() {
+    let d = Dir::new("start-wrong");
+    let dir = d.0.join("n");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+    let start = |time: Option<&str>, mine: &str| {
+        let mut options = vec![("mine", mine), ("discovery", "0"), (jj_core::join::FROM_GENESIS, "1")];
+        if let Some(t) = time { options.push(("start-time", t)); }
+        Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &options)
+    };
+    let n = start(None, "1");
+    until("it has blocks", 60, || n.height() >= 2);
+    let first = n.chain()[0]["zaman"].as_i64().unwrap();
+    drop(n);
+    for (time, differs) in [(first, false), (first + 1, true)] {
+        let n = start(Some(&time.to_string()), "0");
+        until("it answers", 30, || n.height() >= 2);
+        assert_eq!(n.log().contains("START TIME DIFFERS"), differs, "{}", n.log());
+    }
 }
 /// A node that followed X's chain before there was a checkpoint: it gets A's chain, leaves X's, and says so
 #[test]

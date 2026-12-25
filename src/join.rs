@@ -50,6 +50,8 @@ pub struct Network {
     pub test: bool,
     /// its first start needs no checkpoint and no consent (`parse`: only with `test`, and never with a checkpoint)
     pub free_start: bool,
+    /// the time of its first block (ms). It bounds what a node without a chain follows (`node::ceiling`); no rule depends on it
+    pub start_time: Option<i64>,
 }
 /// what a node on a test network says in its log, in /status and in the setup
 pub const TEST_NETWORK: &str = "test network, coins have no value";
@@ -65,7 +67,7 @@ impl Trust {
         let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let mut networks: Vec<Network> = Vec::new();
         for n in v["networks"].as_array().ok_or("no list of networks")? {
-            const KEYS: [&str; 8] = ["name", "label", "state", "rulesHash", "seeds", "checkpoint", "test", "startWithoutCheckpoint"];
+            const KEYS: [&str; 9] = ["name", "label", "state", "rulesHash", "seeds", "checkpoint", "test", "startWithoutCheckpoint", "startTime"];
             let o = n.as_object().ok_or("an entry is not an object")?;
             if let Some(k) = o.keys().find(|k| !KEYS.contains(&k.as_str())) { return Err(format!("unknown key '{}'", k)); }
             let text = |k: &str| n[k].as_str().map(String::from).ok_or(format!("'{}' is missing", k));
@@ -83,7 +85,8 @@ impl Trust {
             if without && !test { return Err(format!("{}: only a test network may start without a checkpoint", name)); }
             // an entry with a checkpoint always asks for it, also if it turns out not to be valid
             let free_start = without && checkpoint.is_none();
-            networks.push(Network { label: text("label")?, name, state, rules_hash, seeds, checkpoint, test, free_start });
+            let start_time = match &n["startTime"] { Value::Null => None, t => Some(t.as_i64().filter(|t| *t > 0).ok_or(format!("{}: startTime is not a time in ms", name))?) };
+            networks.push(Network { label: text("label")?, name, state, rules_hash, seeds, checkpoint, test, free_start, start_time });
         }
         if let Some(k) = checkpoint_keys.iter().chain(release_keys).find(|k| crate::sshsig::public_key(k).is_none()) { return Err(format!("not an Ed25519 public key: {}", k)); }
         let own = |l: &[&str]| l.iter().map(|k| k.to_string()).collect();
@@ -295,6 +298,8 @@ pub struct Entry {
     pub network: Option<String>,
     /// the entry is a test network
     pub test: bool,
+    /// the time of the first block, if the list has it
+    pub start_time: Option<i64>,
     /// the checkpoint is older than `OLD_AFTER_DAYS`: its age
     pub old_days: Option<i64>,
     /// for the start log and the setup page
@@ -310,7 +315,7 @@ pub fn entry(trust: &Trust, g: &Given) -> Result<Entry, String> {
             return Err(format!("OTHER RULES: these rules name the network '{}', but their hash is {} and the known network of that name has {}; use its rules, or another name for a network of your own", n.name, hash, if n.rules_hash.is_empty() { "none yet" } else { &n.rules_hash }));
         }
     }
-    let mut e = Entry { seeds: known.map(|n| n.seeds.clone()).unwrap_or_default(), network: known.map(|n| n.name.clone()), test: known.map_or(false, |n| n.test), ..Entry::default() };
+    let mut e = Entry { seeds: known.map(|n| n.seeds.clone()).unwrap_or_default(), network: known.map(|n| n.name.clone()), test: known.map_or(false, |n| n.test), start_time: known.and_then(|n| n.start_time), ..Entry::default() };
     if e.test { e.notes.push(TEST_NETWORK.to_uppercase()); }
     let check = |text: &str| -> Result<Checkpoint, String> {
         let c = Checkpoint::verify(text, trust)?;

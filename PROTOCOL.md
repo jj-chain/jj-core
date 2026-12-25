@@ -604,7 +604,7 @@ there too. A node given `--network` never takes this path.
 
 Node behaviour, not a block validity rule (`src/join.rs`, `src/pin.rs`). The rules hash of no network changes.
 
-**The list** (`assets/networks.json`) is part of the program: `name`, `label`, `state`, `rulesHash`, `seeds`, `checkpoint`, `test`, `startWithoutCheckpoint`. No option, environment variable
+**The list** (`assets/networks.json`) is part of the program: `name`, `label`, `state`, `rulesHash`, `seeds`, `checkpoint`, `test`, `startWithoutCheckpoint`, `startTime`. No option, environment variable
 or file adds to it. No network in it is open today; `jj-fable-test-1` stands in it as planned, without a seed. `--join <name>` uses the entry's rules hash as `--rules-hash` and asks its seeds for the rules after the `--peers`.
 A network is recognised by its rules hash, however the node got the rules; its seeds are then added to those of the rules.
 
@@ -612,6 +612,11 @@ A network is recognised by its rules hash, however the node got the rules; its s
 entry may also have `startWithoutCheckpoint: true`: its first start then needs neither a checkpoint nor `--trust-peers-from-genesis`, and the setup shows one line instead
 of asking. A list with `startWithoutCheckpoint` on any other entry is refused, and the program with it does not start. As soon as the entry has a `checkpoint`,
 `startWithoutCheckpoint` is ignored, also if that checkpoint turns out not to be valid.
+
+`startTime` is the time of the network's first block (ms). A node does not follow a chain that claims to be higher than its own tip by more than ten times the blocks expected since that tip, and 1000. A node without
+a chain counts from `startTime`, so that what it follows has a limit that fits the age of the network. The rules allow many blocks in a short time, so this is a margin, not a proof. If the network is
+not in the list, or has no `startTime`, a node without a chain follows up to 2,000,000 blocks. A node that has the chain compares `startTime` with the time of its own block 1 at each start. If they differ, it says so in its log
+(`START TIME DIFFERS`) and does not use the listed one.
 
 **A checkpoint file** is the signed text, six lines ending in `\n`, and directly after it the SSH signature block of `ssh-keygen -Y sign` (SSHSIG
 version 1, `ssh-ed25519`, SHA-512 or SHA-256, namespace `jj-checkpoint`). `block` is a final block of the network, `height` its height, `date` the UTC day of

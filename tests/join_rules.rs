@@ -39,8 +39,9 @@ fn a_bad_catalogue_is_not_read() {
     let good = json!({ "name": "a", "label": "A", "state": "open", "rulesHash": "0".repeat(64), "seeds": ["http://192.0.2.1:7801"], "checkpoint": null });
     let read = |key: &str, v: Value| { let mut n = good.clone(); n[key] = v; Trust::parse(&json!({ "networks": [n] }).to_string(), &[], &[]) };
     assert!(read("label", json!("B")).is_ok());
+    for (v, start) in [(json!(5), Some(5)), (Value::Null, None)] { assert_eq!(read("startTime", v).unwrap().networks[0].start_time, start); }
     for (key, v) in [("name", json!("A b")), ("state", json!("on")), ("rulesHash", json!("0")), ("rulesHash", json!("")), ("seeds", json!(["192.0.2.1"])), ("seeds", json!([1])), ("seeds", Value::Null),
-        ("checkpoint", json!({})), ("label", Value::Null), ("more", json!(1))] { assert!(read(key, v.clone()).is_err(), "{key} {v}"); }
+        ("checkpoint", json!({})), ("label", Value::Null), ("more", json!(1)), ("startTime", json!("1")), ("startTime", json!(0)), ("startTime", json!(1.5))] { assert!(read(key, v.clone()).is_err(), "{key} {v}"); }
     assert!(Trust::parse(&json!({ "networks": [good, good] }).to_string(), &[], &[]).is_err(), "listed twice");
     assert!(Trust::parse("{}", &[], &[]).is_err() && Trust::parse("", &[], &[]).is_err());
     for (r, c) in [(&["ssh-rsa AAAA"][..], &[][..]), (&[], &["ssh-rsa AAAA"])] { assert!(Trust::parse("{\"networks\":[]}", r, c).is_err(), "only Ed25519 keys"); }
