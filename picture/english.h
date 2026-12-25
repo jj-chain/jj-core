@@ -658,7 +658,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Takas tamamlandı.", L"The swap is complete." },
   { L"Takas olmadı. Kilitlediğin tutar geri döndü.", L"The swap did not happen. What you locked has returned." },
   { L"Takas olmadı. Kilidin öteki ağa hiç ulaşmadı, {1} hâlâ adresinde.", L"The swap did not happen. Your lock never reached the other network; the {1} is still at your address." },
-  { L"İsteğin düğümde artık yok ve cevap gelmedi. Bir şey kilitlemedin.", L"Your node does not hold your request any more, and no answer came. You have locked nothing." },
+  { L"İsteğin düğümde artık yok. Bir şey kilitlemedin.", L"Your node does not hold your request any more. You have locked nothing." },
   { L"İsteğin süresi doldu. Bir şey kilitlemedin.", L"The time of your request is over. You have locked nothing." },
   { L"{1} alınamadan karşı tarafa döndü. Karşı taraf JJ'lerini almazsa onlar da kendiliğinden döner.", L"{1} went back to the other side before it could be taken. If the other side does not take your JJ, they return by themselves too." },
   { L"JJ'ler zamanında alınamadı, satıcıya döndü.", L"The JJ could not be taken in time and went back to the seller." },

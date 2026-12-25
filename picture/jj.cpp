@@ -45,6 +45,7 @@ using std::max;
 #include <gdiplus.h>
 #include <malloc.h>
 #include <new>
+#include <optional>
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
 
@@ -359,7 +360,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     std::wstring neden;
     const KasaYeri yer = simdikiKasa();
     const bool para = paraIsi(kalan[0].c_str());
-    const bool olur = !para || onayAl(kalan, ek, neden, ozPencere, ozRenk, yer);
+    std::optional<ParaYolda> yolda;
+    const bool olur = !para || onayAl(kalan, ek, neden, ozPencere, ozRenk, yer, yolda);
     std::string c = !olur                                      ? dar(neden)
                     : kalan[0] == "#sayfa" && kalan.size() > 2 ? sayfaYayinla(kalan[1], kalan[2], dar(ozParolaDene), kod, yer)
                                                                : cuzdanKomutu(kalan, dar(ozParolaDene), kod, ek, yer);

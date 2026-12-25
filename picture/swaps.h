@@ -93,7 +93,7 @@ static const TakasDurum TAKAS_DURUM[] = {
     {"returned", L"Takas olmadı. Kilitlediğin tutar geri döndü.", L"", L""},
     {"not-sent", L"Takas olmadı. Kilidin öteki ağa hiç ulaşmadı, {1} hâlâ adresinde.", L"", L""},
     {"over", L"İsteğin süresi doldu. Bir şey kilitlemedin.", L"", L""},
-    {"take-gone", L"İsteğin düğümde artık yok ve cevap gelmedi. Bir şey kilitlemedin.", L"", L""},
+    {"take-gone", L"İsteğin düğümde artık yok. Bir şey kilitlemedin.", L"", L""},
     {"coins-gone", L"{1} alınamadan karşı tarafa döndü. Karşı taraf JJ'lerini almazsa onlar da kendiliğinden döner.", L"", L""},
     {"jj-missed", L"JJ'ler zamanında alınamadı, satıcıya döndü.", L"", L""},
     {"jj-gone", L"JJ kilidi kapandı ve JJ'leri bu program almadı. Sen de almadıysan satıcıya döndü.", L"", L""},
@@ -430,9 +430,11 @@ static void takasOkuCalis(std::vector<std::string> kalan, UINT ileti) { // readi
     takasPosta(p, ileti, yer, !kod && jsonDogru(s) ? (ileti == TKM_ILAN ? ben + "\n" : "") + s : "");
   });
 }
+static bool& masaAyrildi();
 static void takasYereGec(bool soyle) { // soyle: say it even if nothing was typed
   const bool bilinmez = !takasYerim.belli; // drawn while the network was not known: nothing has changed, it is only seen now, or not even that
   const TakasGorunum g = bilinmez && takasG == TG_TAKASLAR ? TG_TAKASLAR : TG_ILANLAR; // the view stays, and with it what was typed
+  const bool ayrildi = masaAyrildi(); // the user has left the computer: an empty field forgets it, but it is the same password that comes back
   std::wstring yazili;
   Silen yaziliSil(yazili);
   if (bilinmez && (takasG == TG_ILANLAR || takasG == TG_TAKASLAR) && takasA[0]) alanGenis(takasA[0], yazili);
@@ -455,7 +457,10 @@ static void takasYereGec(bool soyle) { // soyle: say it even if nothing was type
              : yeniBelli ? D(L"Ağ şimdi belli oldu. Hiçbir şey yapılmadı. Üstteki satıra bak, sonra düğmeye bir daha bas.")
                          : D(L"Bu sırada ağ ya da hesap değişti. Üstteki yeni haline bak, sonra yeniden dene.");
   takasKur(g);
-  if (!yazili.empty() && takasA[0]) SetWindowTextW(takasA[0], yazili.c_str());
+  if (!yazili.empty() && takasA[0]) {
+    SetWindowTextW(takasA[0], yazili.c_str());
+    masaAyrildi() = ayrildi;
+  }
 }
 static void takasOkut() { // the lists of the place on the screen
   if (!takasPencere || !agVar || !takasAgi(takasYerim) || takasYerim.yol.empty()) return;
@@ -1368,7 +1373,7 @@ static void takasDongu() {
 // --takas-tam 1: while the whole picture runs outside the screen · kapat: as if the picture were closed · agdegis: as if another network were chosen in the menu (only with a locked swap) · uyari: waits for the warning · ag:<name>: as if another network were chosen · zaman: the timer · gun:<n>: the date of the computer jumps by so many days · yazili:<field>: how much is typed there · soz: which place and which sentence the window has · cikti: waits for the end of the picture
 // isim:<name>: buys that name in the room (--parola-dene, --onay-dene dogru) · kapan:<id>: presses a button of the window that asks before closing, 0: there must be none, <id>:<png>: an image of it first · aggec: another network, without a locked swap · mesgul:<ms>: a job is waited for · oda:<n>: opens that room, its sentence goes to the log · birak: leaves the room that is open · masadurur: the desk is open, with its swap · solarken: the name is bought while its room fades out · sonra: what follows is done when the payment of gonder is over
 // agkapali:<folder>: a network whose node does not run · acik:<n>: opens that room and leaves it open · odasoz: its sentence · odayaz:<text>: as if a job had left this sentence there · kilitle:<0|1>: the room as it is under a window that asks · isimsonuc:<text>: a name purchase ends with this
-// gonder:<address>: sends 1.5 there in the room, as isim:; the steps after it are done while that is waited for · mesaj:<address>: the same with a message, whose fee is not approved beforehand · reddet:<address>: the same payment, and the room is left as soon as the question is answered · enter:<id>: the last step after gonder: the key Enter on a button of the window that asks, for the loop that waits · oturum:<0|1>: what Windows hears when it wants to end
+// gonder:<address>: sends 1.5 there in the room, as isim:; the steps after it are done while that is waited for · mesaj:<address>: the same with a message, whose fee is not approved beforehand · reddet:<address>: the same payment, and the room is left as soon as the question is answered · okurken:<address>: the same payment, and the room is left while its terms are read · evette:<address>: the same payment, and the program closes right after the yes · evette:<name>: the same with the purchase of a name · bitince:<address>: the same, and the program closes while the room reads its list again after it · baskaoda:<send|name-transfer|name-register>,<address>: another room opens while the question stands there, and then comes the answer · enter:<id>: the last step after gonder: the key Enter on a button of the window that asks, for the loop that waits · oturum:<0|1>: what Windows hears when it wants to end
 static HWND kapanisPenceresi() {
   HWND p = nullptr;
   DWORD kim = 0;
@@ -1494,7 +1499,8 @@ static int takasAdimlar(const std::wstring& adimlar) {
       gonderSonuc = 12; // it was never on its way
       mesajBas = GetTickCount();
       SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR no, DWORD) {
-        if (mesaj ? GetTickCount() - mesajBas < 4000 || !beklenen : !paraGidiyor()) return;
+        if (!mesaj && !paraGidiyor()) mesajBas = GetTickCount(); // the mark begins with the yes; the wallet program has the work a little later
+        if (GetTickCount() - mesajBas < (mesaj ? 4000u : 2000u) || !beklenen) return;
         KillTimer(nullptr, no);
         odaEksikBak();
         gunluk("takas-dene: odeme, eksik: %s.", dar(odaEksikYazi).c_str());
@@ -1504,25 +1510,35 @@ static int takasAdimlar(const std::wstring& adimlar) {
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
       if (sonra == std::wstring::npos || gonderSonuc) return gonderSonuc;
       cikti = false;
-    } else if (ne == L"reddet") {
-      ozellikAc(0);
+    } else if (ne == L"reddet" || ne == L"okurken" || ne == L"evette" || ne == L"bitince" || ne == L"baskaoda") {
+      const size_t kv = v.find(L',');
+      const std::wstring is = ne == L"baskaoda" ? v.substr(0, kv) : ne == L"evette" && v.size() < 40 ? L"name-register" : L"send", kime = ne == L"baskaoda" ? v.substr(kv + 1) : v;
+      ozellikAc(is == L"send" ? 0 : 3);
       don(1500);
+      if (is == L"name-transfer") odaSekmeSec(4);
       if (!ozPencere || !ozAna) return 8;
-      SetWindowTextW(ozAlan[0], v.c_str());
-      SetWindowTextW(ozAlan[1], L"1.5");
+      SetWindowTextW(ozAlan[0], is == L"send" || ne == L"evette" ? kime.c_str() : L"abcde");
+      if (is != L"name-register") SetWindowTextW(ozAlan[1], is == L"send" ? L"1.5" : kime.c_str());
       SetWindowTextW(ozParola, denemeParola.c_str());
-      static bool soruldu;
-      soruldu = false;
+      static bool soruldu, oldu, yolda;
+      static wchar_t neZaman;
+      soruldu = oldu = yolda = false;
+      neZaman = ne == L"bitince" ? L'B' : ne[0];
       SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR no, DWORD) {
-        if (onayPencere) soruldu = true;
-        else if (soruldu) {
-          KillTimer(nullptr, no);
-          odaKapat();
-        }
+        soruldu |= onayPencere != nullptr;
+        yolda |= paraGidiyor();
+        if (neZaman == L'B' && (!yolda || paraGidiyor() || !beklenen)) return;
+        if (neZaman == L'o' ? soruldu || !beklenen : neZaman == L'b' ? !onayPencere : !soruldu || onayPencere) return;
+        KillTimer(nullptr, no);
+        oldu = true;
+        if (neZaman == L'e' || neZaman == L'B') PostMessageW(ana, WM_APP + 11, 0, 0);
+        else if (neZaman == L'b') ozellikAc(1);
+        else odaKapat();
       });
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
-      if (!soruldu) return 15;
+      if (!oldu || soruldu == (ne == L"okurken")) return 15;
       don(2500);
+      gunluk("takas-dene: simdi oda %d", ozPencere ? ozRenk : -1);
     } else if (ne == L"enter") {
       const HWND d = GetDlgItem(kapanisPenceresi(), _wtoi(v.c_str()));
       if (!d) return 10;

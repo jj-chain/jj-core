@@ -1743,12 +1743,16 @@ static std::wstring odaSozu(const std::string& c, DWORD kod) {
   while (!y.empty() && (y.back() == L'\n' || y.back() == L'\r' || y.back() == L' ')) y.pop_back();
   return y.empty() ? (kod ? D(L"Olmadı.") : D(L"Tamam.")) : y;
 }
+static std::vector<std::wstring> odaYazilan; // what was done, while its room still reads its list again: nobody has seen the sentence yet
 static std::wstring odaKalanAl() { // how work ended that nobody has seen: of rooms that were left, below the button of a room that is behind another program, and of a name
   std::wstring y;
   for (const OdaKalan& k : odaKalan) y += (y.empty() ? L"" : L"\n") + k.yazi;
   odaKalan.clear();
   if (ozPencere && odaGorulmedi && !odaDurumYazi.empty()) y += (y.empty() ? L"" : L"\n") + odaDurumYazi;
   odaGorulmedi = false;
+  for (const std::wstring& bu : odaYazilan)
+    if (y.find(bu) == std::wstring::npos) y += (y.empty() ? L"" : L"\n") + bu;
+  odaYazilan.clear();
   {
     std::lock_guard<std::mutex> k(isimKilit);
     if (!isimSonuc.empty()) y += (y.empty() ? L"" : L"\n") + odaSozu(isimSonuc, isimKod);
@@ -1775,7 +1779,9 @@ static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, 
       const int renk = ozRenk;
       const int no = odaNo;
       const KasaYeri simdi = simdikiKasa();
+      odaYazilan.push_back(bu);
       const std::string l = cuzdanKomutu({OZELLIK[ozRenk].acilis}, "", k2, "", simdi);
+      if (!odaYazilan.empty()) odaYazilan.pop_back();
       if (no == odaNo) odaListeKur(OZELLIK[ozRenk].acilis, l, simdi);
       if (no != odaNo) {
         if (std::any_of(odaKalan.begin(), odaKalan.end(), [&](const OdaKalan& k) { return k.oda == renk && k.yazi.find(bu) != std::wstring::npos; })) isHaberi(renk); // it waits already, with one that nobody had seen (ozellikAc)

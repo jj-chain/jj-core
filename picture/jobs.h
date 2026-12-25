@@ -403,8 +403,8 @@ static bool ucretIstegi(const std::string& c, std::string& sec) { // sec: the fe
   }
   return !sec.empty() && sec.size() <= 20 && sec.back() != '.' && sec == y[0];
 }
-// Money that is on its way, counted: payments [1] and names that are handed over [2]. The purchase of a name has isimSuruyor
-static std::atomic<int> paraYolda[3]{};
+// Money that is on its way, counted: payments [1] and names that are handed over [2]. The purchase of a name has isimSuruyor, and [3] from the yes until that
+static std::atomic<int> paraYolda[4]{};
 struct ParaYolda {
   const int ne;
   explicit ParaYolda(int n) : ne(n) {
@@ -466,7 +466,7 @@ static bool zincirAyni(const KasaYeri& yer) {
   return asil == 1;
 }
 static const char* ZINCIR_BASKA() { return D("HATA: Düğüm cevap vermiyor ya da başka bir zincirde. Hiçbir şey gönderilmedi.\r\n"); }
-// oda: the room of the press, taken before anything was waited for
+// oda: the room of the press, taken before anything was waited for; a question about the fee is for that one only
 static std::string
 cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, DWORD& kod,
              const std::string& ek, const KasaYeri& yer, const OdaYeri oda = odaYeri()) { // ek: the approved fee; for approved work the fee is not asked again, and if it has risen the work stops
@@ -476,11 +476,12 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
   }
   const int para = kalan[0] == "send" ? 1 : kalan[0] == "name-transfer" ? 2 : 0;
   const ParaYolda yolda(para); // from here on closing asks
+  const int simdi = odaNo;     // not oda.no: the question about a payment stays when its room is left, and its yes counts
   if (!parola.empty() && !zincirAyni(yer)) {
     kod = 1;
     return ZINCIR_BASKA();
   }
-  if (!parola.empty() && oda.no != odaNo) { // left while that was asked
+  if (!parola.empty() && simdi != odaNo) { // left while that was asked
     kod = 1;
     return D("HATA: Odadan çıktın. Hiçbir şey gönderilmedi.\r\n");
   }
@@ -583,8 +584,8 @@ static bool onaySor(HWND sahip, int renk, const Onay& o);
 // reads the terms from the node, asks, and after a yes looks whether they have changed. The recipient in kalan becomes the full address, the amount an exact number: what is signed is what was shown.
 // site: its name if a site asks for the payment (shown in the confirm window); sahip: the window locked while the confirm window is open
 // yer: read by the caller when the work began; it does the work there after the yes, and reads nothing anew
-// vazgecti: the user said no to the question, so he knows that nothing was sent
-static bool onayAl(std::vector<std::string>& kalan, std::string& ek, std::wstring& hata, HWND sahip, int renk, const KasaYeri& yer, const std::wstring& site = L"", bool* vazgecti = nullptr) {
+// yolda: from the yes on closing asks, until the caller lets go of it; vazgecti: the user said no to the question, so he knows that nothing was sent
+static bool onayAl(std::vector<std::string>& kalan, std::string& ek, std::wstring& hata, HWND sahip, int renk, const KasaYeri& yer, std::optional<ParaYolda>& yolda, const std::wstring& site = L"", bool* vazgecti = nullptr) {
   Onay o;
   o.yer = yer;
   bool oldu = false;
@@ -606,8 +607,10 @@ static bool onayAl(std::vector<std::string>& kalan, std::string& ek, std::wstrin
     hata = D(L"Vazgeçildi. Hiçbir şey gönderilmedi.");
     return false;
   }
+  yolda.emplace(o.komut == "send" ? 1 : o.komut == "name-transfer" ? 2 : 3);
   arkada([&] { oldu = onayGecerli(o); });
   if (!oldu) {
+    yolda.reset();
     hata = D(L"HATA: Sen onaylarken ağın kuralı, ücreti ya da seçili hesap değişti. Hiçbir şey gönderilmedi; yeniden dene.");
     return false;
   }
@@ -1048,12 +1051,17 @@ static void ozCalistir(int i) {
   }
   const Iste iste;
   std::string ek;
+  std::optional<ParaYolda> yolda;
   if (paraIsi(komut.c_str())) {
+    if (komut == "name-register") { // for the question at closing, which can come from the yes on
+      std::lock_guard<std::mutex> kl(isimKilit);
+      isimAdi = isimSade(kalan[1]);
+    }
     SetWindowTextW(ozParola, L"");
     std::wstring hata;
     odaDurum(D(L"Şartlar düğümden okunuyor…"));
     bool vazgecti = false;
-    if (!onayAl(kalan, ek, hata, ozPencere, ozRenk, yer, L"", &vazgecti)) {
+    if (!onayAl(kalan, ek, hata, ozPencere, ozRenk, yer, yolda, L"", &vazgecti)) {
       if (!vazgecti) odaBitti(no, komut, dar(hata), 1, yer); // refused after the yes: said like any other result, wherever the user is by now
       else if (no == odaNo) odaDurum(hata);
       return;
@@ -1070,6 +1078,7 @@ static void ozCalistir(int i) {
       std::lock_guard<std::mutex> kl(isimKilit);
       isimAdi = kalan[1];
     }
+    yolda.reset(); // isimSuruyor says it from here on
     if (no == odaNo) odaDurum(isimSurerYazi());
     const auto g = std::make_shared<std::string>(cuzdanGirdi(kalan, parola, ek, yer)); // one copy, whoever holds the work
     if (no == odaNo) SetWindowTextW(ozParola, L"");
@@ -1093,6 +1102,7 @@ static void ozCalistir(int i) {
   if (no == odaNo) odaDurum(D(L"Çalışıyor, birkaç saniye sürer…"));
   HCURSOR imlec = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
   std::string c = komut == "#sayfa" ? sayfaYayinla(kalan[1], kalan[2], parola, kod, yer, oda) : cuzdanKomutu(kalan, parola, kod, ek, yer, oda);
+  yolda.reset(); // it has ended: what follows only shows it
   SetCursor(imlec);
   if (!parola.empty() && no == odaNo) SetWindowTextW(ozParola, L""); // after every piece of work the password is asked again
   if (!kod && (komut == "msg-send" || komut == "mail-send")) {

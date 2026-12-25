@@ -897,7 +897,7 @@ An amount is `coin`, `units` (whole number of the smallest unit), `places` and `
 silent node can hide it.
 
 States of a request: `waiting-for-answer`, `asked`, `asked-late`, `declined` (also in `ended`, for a take of an offer to buy), `lock-awaited`, `answered`, `answer-refused`, `answer-unseen`. Of a swap: `locking-jj`, `jj-locked`, `other-lock-wrong`, `taking-coins`, `coins-arriving`, `locking-coins`, `coins-locked`, `coins-taken`, `coins-returning`, `taking-jj`, `jj-unseen`, `leaked`, `trouble`. At
-the end: `complete`, `returned`, `not-sent`, `over`, `take-gone` (the node does not hold the take any more and no answer came; if it comes back, it leaves `ended`), `coins-gone`, `jj-missed`, `jj-gone`, `leaked-lost`.
+the end: `complete`, `returned`, `not-sent`, `over`, `take-gone` (the node does not hold the take any more; if it comes back, it leaves `ended`), `coins-gone`, `jj-missed`, `jj-gone`, `leaked-lost`.
 
 Lines to it, each with a number `nr` of one's choice; it answers each with `{"type":"answer","to":<nr>,"ok":...}`:
 

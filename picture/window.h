@@ -437,12 +437,7 @@ static void tepsiPenceresiAc(POINT f, bool dugme);
 static bool denemeFare = false; // check build: where the mouse is when the menu opens; on a desktop that nobody sees it is nowhere
 static POINT denemeFareYer{0, 0};
 #endif
-static void menuAc(bool simge) { // simge: opened at the icon next to the clock, otherwise on the picture
-  POINT p{merkezX, merkezY};
-  GetCursorPos(&p);
-#ifdef JJ_DENETIM
-  if (denemeFare) p = denemeFareYer;
-#endif
+static HMENU menuKur() {
   const bool mesgul = beklenen > 0; // what would begin a second job waits until the first is done
   HMENU m = CreatePopupMenu();
   wchar_t s[200];
@@ -516,6 +511,15 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
   if (GetFileAttributesW(dugumGunlugu().c_str()) != INVALID_FILE_ATTRIBUTES) menuEkle(m, MF_STRING, 12, D(L"Düğümün günlüğünü aç"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   menuEkle(m, MF_STRING, 9, D(L"Kapat"));
+  return m;
+}
+static void menuAc(bool simge) { // simge: opened at the icon next to the clock, otherwise on the picture
+  POINT p{merkezX, merkezY};
+  GetCursorPos(&p);
+#ifdef JJ_DENETIM
+  if (denemeFare) p = denemeFareYer;
+#endif
+  const HMENU m = menuKur();
   SetForegroundWindow(ana);
   int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, ana, nullptr);
   DestroyMenu(m);

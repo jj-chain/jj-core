@@ -103,6 +103,8 @@ impl Waits {
             else { ("take-gone", "Your node does not hold this any more, and no answer came. Nothing of yours is locked. If a yes still comes, this finds it: swaps --watch 1") })
     }
 }
+/// A take that was gone and is held again has not ended
+fn came_back(ended: &mut Vec<Value>, held: &HashSet<String>) { ended.retain(|x| x["state"] != "take-gone" || !held.contains(x["id"].as_str().unwrap_or(""))); }
 /// A take that the maker has not answered leaves a node together with its offer, and the maker's yes changes the offer: a node that hears of the new offer
 /// before the yes has neither for a while. It asks its peers for the yes every few seconds, and the wallet looks every 15 s.
 const GONE: Duration = Duration::from_secs(60);
@@ -205,7 +207,7 @@ impl Desk<'_> {
         talk.waits.retain(|_, w| !locked(&w.take));
         // one that the node does not hold may come back, with the answer
         let held: HashSet<String> = list.iter().map(|t| t.id()).collect();
-        talk.ended.retain(|x| x["state"] != "take-gone" || !held.contains(x["id"].as_str().unwrap_or("")));
+        came_back(&mut talk.ended, &held);
         // a decline names one take and ends all that this address has said to the offer
         let ended: HashSet<String> = talk.waits.iter().filter(|(id, w)| nos.iter().any(|v| declined(v, id, w.take.maker()))).map(|(_, w)| w.take.offer.offer.id()).collect();
         for (id, mut w) in std::mem::take(&mut talk.waits) {
@@ -504,5 +506,13 @@ mod tests {
         says(&w, 60_000, false, "The offer has run out");
         w.take = take.answer(String::new(), String::new(), &maker, now);
         says(&w, 1, true, "If it comes back");
+    }
+
+    #[test]
+    fn a_take_that_comes_back_has_not_ended() {
+        let mut ended: Vec<Value> = [("a", "take-gone"), ("b", "take-gone"), ("a", "over"), ("a", "declined")].iter().map(|(id, state)| serde_json::json!({ "id": id, "state": state })).collect();
+        came_back(&mut ended, &HashSet::from(["a".to_string()]));
+        let left: Vec<_> = ended.iter().map(|x| (x["id"].as_str().unwrap(), x["state"].as_str().unwrap())).collect();
+        assert_eq!(left, [("b", "take-gone"), ("a", "over"), ("a", "declined")]);
     }
 }

@@ -24,6 +24,7 @@ static void parolaBos() { // a password field has changed: what is typed after i
   if (!dolu(kapiParola)) kapiBekci.ayrildi = false;
   if (!dolu(kP1) && !dolu(kP2)) kasaBekci.ayrildi = false;
 }
+static bool& masaAyrildi() { return masaBekci.ayrildi; }
 static bool kasaAyrildi() { return kasaBekci.ayrildi; }
 static bool bekciDoldu(Bekci& b, bool onde, ULONGLONG simdi, bool ayrildi) {
   if (onde) b.geride = 0;

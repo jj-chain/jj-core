@@ -211,7 +211,7 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
   if (!denemeKay) SetFocus(ilk);
 }
 // What must not be cut off without a question, besides a locked swap: a name that is being bought (1) and money that is on its way (2)
-static int surenIs() { return (isimSuruyor ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
+static int surenIs() { return (isimSuruyor || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
 static int kapanIs = 0;       // the one that the window asks about
 static bool kapanDevir = false, kapanGec = false; // the money is a name that is handed over; after the yes to the network kapanAg, otherwise the program closes
 static AgSecenek kapanAg;

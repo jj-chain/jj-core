@@ -548,11 +548,12 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
     return true;
   };
   if (baskaAg()) return false;
+  std::optional<ParaYolda> yolda;
   if (k.tur ==
       "ode") { // like everything that sends money: the full terms are shown, the amount is typed again. The wallet gets the approved address, amount and fee, not what the site wrote
     std::vector<std::string> kalan{"send", k.kime, dar(mk)};
     std::wstring neden;
-    bool olur = onayAl(kalan, ek, neden, kapiPencere, 0, k.yer, kapiSiteAdi(k.site));
+    bool olur = onayAl(kalan, ek, neden, kapiPencere, 0, k.yer, yolda, kapiSiteAdi(k.site));
     if (!olur && neden.rfind(D(L"Vazgeçildi"), 0) == 0) {
       kapiBirak(k, "", "reddedildi");
       gunluk("kapi: odeme onaylanmadi");
@@ -591,7 +592,6 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
   DWORD kod;
   std::string gir = cuzdanGirdi({"gateway-job", is, k.site}, parola, ek, k.yer);
   Silen girSil(gir);
-  const ParaYolda yolda(k.tur == "ode" ? 1 : 0);
   std::string c = cuzdanYap(gir, kod), sonuc, hata, sebep;
   size_t i = 0;
   while (i < c.size()) {

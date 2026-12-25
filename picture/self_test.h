@@ -378,6 +378,18 @@ static int kendiniDene(const std::wstring& yol) {
     tikla();
     bak("a click on another notice opens the window of the icon", !ozPencere && tepsiPencere);
     kapa();
+    temiz();
+    ileti(WM_APP + 12, 1, 0);
+    beklenen++;
+    tikla();
+    for (const ULONGLONG son = GetTickCount64() + 600; GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    const bool bekledi = !ozPencere && !sahne;
+    beklenen--;
+    for (const ULONGLONG son = GetTickCount64() + 15000; !ozPencere && GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    bak("a click while a job is waited for and no room is open: its room opens after that", bekledi && ozPencere && ozRenk == 1);
+    kapa();
     for (const bool once : {true, false}) { // a click while others wait, in both orders
       temiz();
       ileti(WM_APP + 12, once ? 1 : 2, 0);
@@ -471,12 +483,46 @@ static int kendiniDene(const std::wstring& yol) {
       bak("the names of the switches fit on a small screen", sigar);
     }
     {
-      const std::string once = std::exchange(izleAdres, "jj1x"); // so that its row is there too
-      std::vector<int> l;
-      for (const TepsiSatir& s : tepsiSatirlari()) l.push_back(s.is);
+      const std::string once = std::exchange(izleAdres, "jj1x"); // so that every row is there: that one, the desk, the log of the node, and the setup of a wallet or not
+      const bool masa = takasAcikMasa.exchange(true);
+      const std::wstring dugum = yol + L".node";
+      CreateDirectoryW(dugum.c_str(), nullptr);
+      if (FILE* p = _wfopen((dugum + L"\\dugum.txt").c_str(), L"wb")) fclose(p);
+      std::vector<AgSecenek> liste{AgSecenek{agKapi, Ham(dugum), "", false, false, -1}};
+      {
+        std::lock_guard<std::mutex> l(agListeKilit);
+        agListe.swap(liste);
+      }
+      std::vector<int> pencere, menu;
+      std::map<int, std::wstring> yazi;
+      bool ayni = true;
+      for (const TepsiSatir& s : tepsiSatirlari()) {
+        pencere.push_back(s.is);
+        yazi[s.is] = s.yazi.substr(0, s.yazi.find(L'\t'));
+      }
+      const HMENU m2 = menuKur();
+      for (int i = 0; i < GetMenuItemCount(m2); i++)
+        if (const int is = (int)GetMenuItemID(m2, i); is > 0) {
+          wchar_t t[200] = L"";
+          GetMenuStringW(m2, i, t, 200, MF_BYPOSITION);
+          menu.push_back(is);
+          if (is < 20 && is != 13) ayni &= !wcsncmp(t, yazi[is].c_str(), yazi[is].size()) && !yazi[is].empty(); // the rooms and the language are named in another way there
+        }
+      DestroyMenu(m2);
       izleAdres = once;
-      std::sort(l.begin(), l.end());
-      bak("no two rows of the icon do each other's work", l.size() > 12 && std::adjacent_find(l.begin(), l.end()) == l.end());
+      takasAcikMasa = masa;
+      {
+        std::lock_guard<std::mutex> l(agListeKilit);
+        agListe.swap(liste);
+      }
+      DeleteFileW((dugum + L"\\dugum.txt").c_str());
+      RemoveDirectoryW(dugum.c_str());
+      auto tek = [](std::vector<int> l, std::initializer_list<int> olmali) {
+        std::sort(l.begin(), l.end());
+        return std::adjacent_find(l.begin(), l.end()) == l.end() && std::all_of(olmali.begin(), olmali.end(), [&](int i) { return std::binary_search(l.begin(), l.end(), i); });
+      };
+      bak("no two rows of the icon do each other's work", tek(pencere, {2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24}));
+      bak("nor of the menu, and a row does the same in both", ayni && tek(menu, {2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23}));
     }
     bak("the row that switches it off", [] {
       for (const TepsiSatir& s : tepsiSatirlari())
@@ -857,9 +903,12 @@ static int kendiniDene(const std::wstring& yol) {
     parolaDolu = true;
     takasKur(TG_ILANLAR);
     SetWindowTextW(takasA[0], L"attack-pass-1");
+    masaBekci.ayrildi = true;
     ag("attack-test-1", true, true);
     bak("the network becomes known: the desk does nothing, keeps the password and does not speak of a change",
         takasYerDegisti() && takasPencere == pencere && takasYerim.belli && GetWindowTextLengthW(takasA[0]) == 13 && takasSoz == D(L"Ağ şimdi belli oldu. Hiçbir şey yapılmadı. Üstteki satıra bak, sonra düğmeye bir daha bas.") && !takasYerDegisti());
+    bak("and still knows that its user has left the computer", masaBekci.ayrildi);
+    masaBekci.ayrildi = false;
     bak("the same in a room", parolaYerDegisti() && parolaDolu && parolaYer.belli && !parolaYerDegisti());
     ag("", false, true);
     takasYerim = simdikiKasa();

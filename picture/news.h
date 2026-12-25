@@ -170,6 +170,19 @@ static void odaSec(int renk) { // a room was chosen from the icon or in the pict
   ozellikAc(renk);
 }
 static void haberAc(const Haber& h) {
+  if (beklenen > 0 && (!ozPencere || odaSonuyor)) { // no room opens while a job is waited for (menuYap): this one after it. A room that is open says it itself, below
+    static Haber sonra;
+    static UINT_PTR saat = 0;
+    sonra = h; // the last click counts
+    if (!saat)
+      saat = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR no, DWORD) {
+        if (beklenen > 0) return;
+        KillTimer(nullptr, no);
+        saat = 0;
+        haberAc(sonra);
+      });
+    return;
+  }
   const bool burasi = ozPencere && !odaSonuyor && ozRenk == h.oda, baskaHesap = burasi && (h.kutu & 3) && hesapNo(); // the boxes of the first account are the ones that are counted
   if (odaDolu() || (burasi && !baskaHesap)) { // what is written there stays
     if (!burasi) odaBaska |= 1 << h.oda;
