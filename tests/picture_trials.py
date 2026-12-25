@@ -6,9 +6,10 @@ needs something first without it; mining and its settings; the desk for swaps wi
 message that comes in while no room is open; a name bought while its room is open and after it was left, and closing meanwhile; money and a message to a name; a site from a folder;
 another program in front of a room; from one network to another and back; closing by the menu and by the icon, with a node of the picture's own and without; starting with Windows.
 After every step the program must still run and answer, and what a job should have done is read where it was done: from the node, the list in the room, the clipboard, the page as a
-browser gets it. Sentences that are drawn are read in the memory of the program: that it put them together, not that they are seen.
-Not tried here: a click on the icon itself (the message that Windows sends for it is posted, and Windows is asked whether it shows one); the notices of Windows; an offer that somebody
-takes; closing during a payment; the box for the account, "Answer", "Back to the list" and the wheel in a room; the icon's lines for size, place, log and the state of the network. The program uses
+browser gets it. The wallet's program is ended once in the middle of its work, to see that the picture logs it. Sentences that are drawn are read in the memory of the program: that it put them
+together, not that they are seen.
+Not tried here: a click on the icon itself (the message that Windows sends for it is posted; Windows is asked whether it has one, which can lie among the hidden ones); the
+notices of Windows; an offer that somebody takes; closing during a payment; the box for the account, "Answer", "Back to the list" and the wheel in a room; the icon's lines for size, place, log and the state of the network. The program uses
 the language, Windows the number format of the other one: a number that is read or written by what Windows says stands out.
 It uses the mouse, the profile, the number format and the Run entry of whoever is signed in, and puts back what it finds. So it runs only on a computer that GitHub lends
 for one job. Exit code 0: all of it went well.
@@ -46,6 +47,11 @@ home, RUN = pathlib.Path(profile.value) / 'JJ', r'Software\Microsoft\Windows\Cur
 assert os.path.samefile(profile.value, os.environ['USERPROFILE']), 'two profiles'
 if home.exists() and any(x.name != 'yasayan-resim.ini' for x in home.iterdir()):
     sys.exit(f'{home} is in use: not on this computer')
+desktop = ctypes.create_unicode_buffer(260)
+assert not ctypes.windll.shell32.SHGetFolderPathW(None, 0x8010, None, 0, desktop)  # CSIDL_DESKTOPDIRECTORY, made if it is not there
+site_folder = pathlib.Path(desktop.value) / 'jj-trial-site'
+if site_folder.exists():
+    sys.exit(f'{site_folder} is there already: this trial would remove it')
 NET, SECOND, PASSWORD, NO_WINDOW = f'room-test-{language}', f'next-test-{language}', 'trial pass 1', 0x08000000
 user, work = c.user, pathlib.Path(os.path.realpath(c.work))
 c.work = work
@@ -70,6 +76,9 @@ user.GetClipboardData.argtypes, user.GetClipboardData.restype = [w.UINT], w.HAND
 c.kernel.GlobalLock.argtypes, c.kernel.GlobalLock.restype, c.kernel.GlobalUnlock.argtypes = [w.HANDLE], ctypes.c_void_p, [w.HANDLE]
 user.GetForegroundWindow.restype = w.HWND
 c.kernel.OpenProcess.argtypes, c.kernel.OpenProcess.restype = [w.DWORD, w.BOOL, w.DWORD], w.HANDLE
+c.kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.c_void_p]
+c.kernel.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
+c.kernel.CloseHandle.argtypes = [w.HANDLE]
 c.kernel.VirtualQueryEx.argtypes, c.kernel.VirtualQueryEx.restype = [w.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t], ctypes.c_size_t
 c.kernel.ReadProcessMemory.argtypes = [w.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
 text_of = ctypes.WinDLL('user32').SendMessageW
@@ -128,7 +137,8 @@ def inside(p):
     out = []
 
     def one(h, _):
-        if user.IsWindowVisible(h) and (t := text(h).strip()) and not user.GetWindowLongPtrW(h, -16) & 0x20:  # ES_PASSWORD
+        asked = user.GetDlgCtrlID(h) - WALLET['word'] in (0, 1, 2)  # words of a new wallet
+        if user.IsWindowVisible(h) and (t := text(h).strip()) and not asked and not user.GetWindowLongPtrW(h, -16) & 0x20:  # ES_PASSWORD
             out.append(t)
         return True
     for h in c.windows(p.pid).values():
@@ -333,6 +343,12 @@ def fill(p, h, no, t, what=''):
     step(p, f'  {what or no} takes what is typed', lambda: text_of(d, 0xE, 0, None) == len(t.replace('\n', '\r\n')))
 
 
+def dialog(p):
+    """a window of Windows itself: what is typed goes to whoever is in front"""
+    window(p, DIALOG)
+    step(p, '  and in front', lambda: user.GetForegroundWindow() == c.windows(p.pid).get(DIALOG))
+
+
 def alt_tab():
     for vk, up in ((0x12, 0), (0x09, 0), (0x09, 2), (0x12, 2)):
         i = INPUT(type=1, vk=vk, flags=up)
@@ -399,10 +415,19 @@ class Node:
         m = ask(self.port, '/miner', {'anahtar': (self.folder / 'kapi-anahtari.txt').read_text().strip()}).get('miner') or {}
         return m.get('threads'), m.get('onlyIdle')
 
-    def mines(self, on):
-        """without blocks nothing that waits for one can end"""
-        ask(self.port, '/mine', {'anahtar': (self.folder / 'kapi-anahtari.txt').read_text().strip(), 'on': on})
+    def mines(self, on, reward=None):
+        """without blocks nothing that waits for one can end. reward: for whom from now on"""
+        ask(self.port, '/mine', {'anahtar': (self.folder / 'kapi-anahtari.txt').read_text().strip(), 'on': on, 'reward': reward})
         assert self.status().get('mining') is on
+
+    def found_by(self, address):
+        """how many blocks of the chain"""
+        n, at, height = 0, self.status()['tepe'], 0
+        while height != 1:
+            b = ask(self.port, '/block/' + at)
+            assert b, f'the node does not give the block below {height}'
+            n, at, height = n + (b['kazan'] == raw[address]), b['onceki'], b['yukseklik']
+        return n
 
     def offers(self):
         return [x['offer'] for x in ask(self.port, '/offers').get('offers', []) if x['offer']['jj']]
@@ -427,8 +452,13 @@ def picture(*options, line=None):
     return p
 
 
+def is_ours(process):
+    b, n = ctypes.create_unicode_buffer(1000), w.DWORD(1000)
+    return bool(c.kernel.QueryFullProcessImageNameW(process, 0, b, ctypes.byref(n))) and os.path.normcase(os.path.realpath(b.value)) == os.path.normcase(exe)
+
+
 def next_picture(old):
-    """the one that the picture starts for another network: it is found by its window"""
+    """the one that the picture starts for another network: it is found by its window, and runs the copy of the program that only this trial has"""
     pid, end = w.DWORD(), time.time() + 60
     while time.time() < end:
         h = None
@@ -438,6 +468,9 @@ def next_picture(old):
                 p = c.PROCESS()
                 p.pid, p.process = pid.value, c.kernel.OpenProcess(0x1FFFFF, False, pid.value)
                 assert p.process, ctypes.get_last_error()
+                if not is_ours(p.process):
+                    c.kernel.CloseHandle(p.process)
+                    continue
                 opened.append(p)
                 step(p, 'the picture for the other network opens', lambda: c.windows(p.pid).get(c.main))
                 time.sleep(1.5)
@@ -614,7 +647,7 @@ def a_new_wallet(p, words, keystore):
 
     def file(f):
         press(p, k, WALLET['choose'], 'choose a file')
-        window(p, DIALOG)
+        dialog(p)
         time.sleep(1.5)
         write(str(f) + '\n')
         gone(p, DIALOG)
@@ -646,8 +679,9 @@ def three_asked(p):
 
 
 def wallet_of_new_words(p, keystore, network):
-    """to its end. The words, and which three are asked for, are drawn and kept out of every photo of the screen: here they are read in the memory of the program, which is
-    ours. What a user can read, this does not show"""
+    """to its end. The 24 words are drawn and kept out of every photo of the screen: they, and which three are asked for, are read in the memory of the program, which is ours.
+    What a user can read, this does not show. The three that are typed stand in plain fields: they are not printed, but the photo of a red step can show them. The wallet is
+    thrown away, on a network that ends with this trial"""
     list_ = set((pathlib.Path(__file__).resolve().parent.parent / 'assets' / 'bip39-english.txt').read_text().split())
 
     def words():
@@ -669,7 +703,8 @@ def wallet_of_new_words(p, keystore, network):
         press(p, k, WALLET['main'], 'written down')
         control(p, k, WALLET['word'], 'the first of the three words')
         seen.append(three_asked(p))
-        same = [x for x in seen[-1] if all(x in s for s in seen) and len({s[x] for s in seen}) >= min(3, len(seen))]
+        # each of the three has changed: a number that always stands the same beside them would make a second place, one step before or after the right one
+        same = [x for x in seen[-1] if all(x in s for s in seen) and all(len({s[x][i] for s in seen}) > 1 for i in range(3))]
     if not c.said(len(same) == 1, 'it is known which words are asked for', f'{len(same)} places after {len(seen)} looks'):
         raise Red
     for i, n in enumerate(seen[-1][same[0]]):
@@ -694,11 +729,25 @@ class ICON_OF(ctypes.Structure):
     _fields_ = [('size', w.DWORD), ('window', w.HWND), ('no', w.UINT), ('guid', ctypes.c_byte * 16)]
 
 
-def beside_a_node(p, node, address):
+def beside_a_node(p, node, address, watched):
     """what the picture says about a node that it did not start is what the node says"""
     step(p, 'it hears the node', lambda: re.search(rf'(?:kapi|port) {node.port}\b', written()))
     of, at = ICON_OF(ctypes.sizeof(ICON_OF), main_window(p), 1), w.RECT()
-    step(p, 'Windows shows its icon', lambda: ctypes.windll.shell32.Shell_NotifyIconGetRect(ctypes.byref(of), ctypes.byref(at)) == 0 and at.right > at.left)
+    got = []
+
+    def has_icon():
+        got[:] = [ctypes.windll.shell32.Shell_NotifyIconGetRect(ctypes.byref(of), ctypes.byref(at))]
+        return got[0] == 0 and at.right > at.left
+    try:
+        step(p, 'Windows has its icon', has_icon)
+    except Red:
+        print(f'    Windows says {got[0] & 0xffffffff:#x}, {at.left},{at.top},{at.right},{at.bottom}', flush=True)
+        raise
+
+    # another address than the one that this node mines for: of its own blocks the picture need not say anything there. A row that only names the other computer is not enough
+    found = node.found_by(watched)
+    c.said(found > 0, 'the watched address has blocks')
+    row = {'tr': f'Öbür bilgisayar bugüne kadar {found} blok buldu', 'en': f'The other computer has found {found} blocks so far'}[language]
 
     def said_now():
         before = node.height()
@@ -708,8 +757,8 @@ def beside_a_node(p, node, address):
         gone(p, c.MENU)
         n = re.match(r'(\d+)', lines[0])
         whole = '\n'.join(lines)
-        seen[:] = f'{before}..{after}', *lines[:7]
-        good = n and before - 3 <= int(n[1]) <= after and NET in whole and address[:12] in whole and any(x in whole for x in ('Öbür bilgisayar', 'The other computer'))
+        seen[:] = f'{before}..{after}', row, *lines[:8]
+        good = n and before - 3 <= int(n[1]) <= after and NET in whole and address[:12] in whole and any(x.startswith(row) for x in lines)
         return good or time.sleep(1)
     seen = []
     try:
@@ -886,6 +935,9 @@ def letters(p, node, n, mine, count, fields):
     main_button(p, o, 'the inbox, without the password')
     read_box(p, o)
     before = node.status()[count]
+    # the picture counts every eight seconds, and what it has not counted when the box is read stays unread
+    counted = lambda: len(re.findall({1: r'(?:okunmamis|inbox:) [1-9]', 2: r'(?:okunmamis|inbox:) .*, [1-9]\d* (?:unread )?mail'}[n], written()))  # noqa: E731
+    counts = counted()
     tab(p, o, 0, 'write')
     for i, t in enumerate([mine, *fields]):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
@@ -893,7 +945,7 @@ def letters(p, node, n, mine, count, fields):
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: node.status().get(count, 0) > before, 90)
     answers(p, 'after sending')
-    time.sleep(3)
+    step(p, 'the picture has counted it', lambda: counted() > counts, 60)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
     opened_letter(p, o, fields[-1])
@@ -932,9 +984,14 @@ def buy(p, o, name):
     agree(p, o, name)
 
 
+def purchases(code):
+    """how many have ended with it"""
+    return len(re.findall(rf'(?:isim alma bitti, kod|registering a name ended, code) {code}\b', written()))
+
+
 def bought(p, node, name, count):
     step(p, f'{name} is ours', lambda: owner(node, name), 180)
-    step(p, 'and the program that bought it ended well', lambda: len(re.findall(r'(?:isim alma bitti, kod|registering a name ended, code) 0\b', written())) == count, 60)
+    step(p, 'and the program that bought it ended well', lambda: purchases(0) == count, 60)
 
 
 def told(p, name):
@@ -958,6 +1015,11 @@ def bought_meanwhile(p, node, mine):
                 gone(p, CLOSING)
                 answers(p, 'it goes on')
         c.said(not owner(node, MEANWHILE), 'the name is not bought yet')
+        height = node.height()
+        node.mines(True)
+        step(p, 'a block comes', lambda: node.height() > height, 60)
+        stands = CLOSING in c.windows(p.pid)  # first the window, then the log: the purchase needs some blocks more
+        c.said(stands and purchases(0) == 1, 'the question stands as long as the purchase goes on', f'{stands}, {purchases(0)} purchases have ended')
     finally:
         node.mines(True)
     bought(p, node, MEANWHILE, 2)
@@ -967,6 +1029,39 @@ def bought_meanwhile(p, node, mine):
     o = room(p, 3)
     told(p, MEANWHILE)
     list_has_lines(p, o, 'its list has lines')
+    leave(p, o)
+
+
+BROKEN = 42
+
+
+def breaks_down(p, node):
+    """the program of the wallet ends in the middle of its work, by us, with a code that it never gives itself: the picture has to log it, otherwise the search at the end
+    would find nothing whatever happens. The node mines nothing, so the purchase is the one program that is there to stay"""
+    o = room(p, 3)
+    node.mines(False)
+    try:
+        buy(p, o, 'trial-three')
+
+        def ours():
+            return {x['ProcessId'] for x in processes() if x['ParentProcessId'] == p.pid and x['ExecutablePath'] and os.path.normcase(os.path.realpath(x['ExecutablePath'])) == os.path.normcase(exe)}
+
+        def stays():
+            first = ours()
+            time.sleep(3)
+            return first & ours()
+        found = step(p, 'the purchase has a program', stays, 60)
+        c.said(len(found) == 1, 'and only one', f'{len(found)}')
+        for pid in found:
+            h = c.kernel.OpenProcess(0x1001, False, pid)  # PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION
+            assert h and is_ours(h) and c.kernel.TerminateProcess(h, BROKEN), ctypes.get_last_error()
+            c.kernel.CloseHandle(h)
+        step(p, 'the log says that it did not end by itself', lambda: re.search(rf'(?:kendi bitmedi, cikis kodu|did not end by itself, exit code) 0x{BROKEN:08x}\b', written()))
+        step(p, 'and that the purchase ended so', lambda: purchases(BROKEN) == 1)
+        answers(p, 'after that')
+        c.said(not owner(node, 'trial-three'), 'the name is not bought')
+    finally:
+        node.mines(True)
     leave(p, o)
 
 
@@ -997,6 +1092,7 @@ def to_a_name(p, node, mine, other):
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
     opened_letter(p, o, 'to a name')
+    c.said(count() == before + 1, 'exactly one message was sent', f'{before} {count()}')
     leave(p, o)
 
 
@@ -1031,11 +1127,6 @@ def behind(p):
 
 SITE = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="look/style.css"><title>klasör ığüşöç</title><p>out of a folder'
 STYLE = 'p { color: teal }'
-desktop = ctypes.create_unicode_buffer(260)
-assert not ctypes.windll.shell32.SHGetFolderPathW(None, 0x8010, None, 0, desktop)  # CSIDL_DESKTOPDIRECTORY, made if it is not there
-site_folder = pathlib.Path(desktop.value) / 'jj-trial-site'
-
-
 def violet(p, node, mine, other):
     o = room(p, 3)
     name = NAME
@@ -1056,7 +1147,7 @@ def violet(p, node, mine, other):
     for chosen in (False, True):
         fill(p, o, PASS, PASSWORD, 'password')
         press(p, o, MAIN, 'choose a folder')
-        window(p, DIALOG)
+        dialog(p)
         time.sleep(3)
         if chosen:  # what lies on the desktop is in the list as it opens, and typing goes to the folder of that name
             write(site_folder.name)
@@ -1112,11 +1203,15 @@ def page(node, site, path=''):
 BROWSERS = 'msedge.exe', 'chrome.exe', 'firefox.exe', 'iexplore.exe'
 
 
+def processes():
+    r = subprocess.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8;ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | "
+                        'select ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine)'], capture_output=True, timeout=60, creationflags=NO_WINDOW)
+    return json.loads(r.stdout or b'[]')
+
+
 def programs():
     """{number of the process: its name and command line}"""
-    r = subprocess.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8;ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | select ProcessId,Name,CommandLine)"],
-                       capture_output=True, timeout=60, creationflags=NO_WINDOW)
-    return {x['ProcessId']: f'{x["Name"]} {x["CommandLine"] or ""}' for x in json.loads(r.stdout or b'[]')}
+    return {x['ProcessId']: f'{x["Name"]} {x["CommandLine"] or ""}' for x in processes()}
 
 
 def opens(p, o, site):
@@ -1335,17 +1430,18 @@ def trial(what, f, *args):
         print(f'    {time.time() - t:.0f} s', flush=True)
 
 
-def rooms(node, words, keystore, mine, other, sender):
+def rooms(node, words, keystore, mine, other, sender, watched):
     """one picture for all of it, while blocks come: what an earlier window leaves behind meets the next one"""
-    p = picture('--ag', node.port, '--izle-adres', mine)
+    p = picture('--ag', node.port, '--izle-adres', watched)
     try:
-        went = trial('beside a node', beside_a_node, p, node, mine)
+        went = trial('beside a node', beside_a_node, p, node, mine, watched)
         for what, f, *more in (('a new wallet', a_new_wallet, words, keystore), ('amber', amber, node, mine, other), ('turquoise', letters, node, 1, mine, 'zarf', ['hello ğüş']),
                                ('green', letters, node, 2, mine, 'mailSayisi', ['subject', 'one\ntwo']), ('a message comes in', comes_in, node, mine, sender), ('violet', violet, node, mine, other),
-                               ('a name is bought meanwhile', bought_meanwhile, node, mine), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
+                               ('a name is bought meanwhile', bought_meanwhile, node, mine),
+                               ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
             if not went:  # what a red one left open is not in the way of the next
                 p.stop()
-                p = picture('--ag', node.port, '--izle-adres', mine)
+                p = picture('--ag', node.port, '--izle-adres', watched)
             went = trial(what, f, p, *more)
         if went:
             press(p, icon(p), ICON + 9, 'close')
@@ -1379,27 +1475,43 @@ def kept():
 def nothing_swallowed():
     """errors that nobody sees: caught by the program, said by the wallet's program and not understood, or of a node that went on"""
     odd = re.compile('beklenmeyen hata|unexpected error|cuzdan: .*taninmayan |wallet: .*unknown |program cevap vermedi|program did not answer|program kendi bitmedi|did not end by itself|cikti bitti, ama|its output has ended|dugum durmadi|node did not stop|panicked at|isim alma bitti, kod [1-9]|registering a name ended, code [1-9]')
-    lines = [f'{f.name}: {x}' for f in kept() for x in f.read_text(encoding='utf-8', errors='replace').splitlines() if odd.search(x)]
+    ended_by_us = re.compile(rf'exit code 0x{BROKEN:08x}|cikis kodu 0x{BROKEN:08x}|(?:isim alma bitti, kod|registering a name ended, code) {BROKEN}$')  # breaks_down
+    lines = [f'{f.name}: {x}' for f in kept() for x in f.read_text(encoding='utf-8', errors='replace').splitlines() if odd.search(x) and not ended_by_us.search(x)]
     c.said(not lines, 'no error was swallowed', ' / '.join(lines[:8]))
 
 
 def tidy():
     """on every way out: nothing runs on, what a red run leaves is kept, and Windows has its settings back"""
+    def leftovers():
+        """a picture that came too late to be found, the wallet's program of one that was ended: whatever runs this trial's own copy"""
+        for _ in range(3):
+            left = [x for x in processes() if x['ExecutablePath'] and os.path.normcase(os.path.realpath(x['ExecutablePath'])) == os.path.normcase(exe)]
+            for x in left:
+                subprocess.run(['taskkill', '/f', '/pid', str(x['ProcessId'])], capture_output=True, creationflags=NO_WINDOW)
+            if not left:
+                return
+            time.sleep(1)
+        print('    still runs:', [x['ProcessId'] for x in left], flush=True)
+
+    def remove(folder):
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            print('    not removed:', folder, [str(x.relative_to(folder)) for x in folder.rglob('*')][:20], flush=True)
     def keep():
         if c.bad:
             for f in kept():
                 shutil.copy(f, shots() / f'{language}-{f.parent.name}-{f.name}'.replace(' ', '-'))
 
     def back():
-        shutil.rmtree(home, ignore_errors=True)
+        remove(home)
         if ini_before is not None:
             home.mkdir(exist_ok=True)
             ini.write_bytes(ini_before)
     def culture():
         windows_says(f'Set-Culture {culture_before}')
         assert (now := windows_says('(Get-Culture).Name')) == culture_before, f'the number format is {now}, it was {culture_before}'
-    for f in (close_all, lambda: [x.kill() for x in nodes], lambda: [jjnet('stop', '--data', d, '--port', n, good=False) for d, n in own_nodes if ask(n, '/status')], keep,
-              lambda: put_entry(entry_before), culture, back, lambda: shutil.rmtree(site_folder, ignore_errors=True), lambda: shutil.rmtree(work, ignore_errors=True)):
+    for f in (close_all, lambda: [x.kill() for x in nodes], lambda: [jjnet('stop', '--data', d, '--port', n, good=False) for d, n in own_nodes if ask(n, '/status')], leftovers, keep,
+              lambda: put_entry(entry_before), culture, back, lambda: remove(site_folder), lambda: remove(work)):
         try:
             f()
         except Exception as e:
@@ -1423,14 +1535,19 @@ def all_trials():
         address = jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(aside)}}).strip()
         raw[address] = json.loads(aside.read_text())['adresler'][0]
         return words, address, aside
-    (words, mine, _), (_, other, sender) = somebody('words'), somebody('recipient')  # two wallets: in no list of the first one does the second address stand by itself
+    (words, mine, _), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # two wallets: in no list of the first one does the second address stand by itself
     folder, keystore = home / 'by-hand', home / 'cuzdanlar' / f'{NET}.json'
     folder.mkdir(parents=True)
     rules = dict(network=NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1, transferHeight=1, nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')
     (folder / 'rules.json').write_text(json.dumps(rules))
-    node = Node(folder, free_port(), '--reward', mine)
+    node = Node(folder, free_port(), '--reward', watched)
     try:
-        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender), ('another network', another_network), ('closing', closing, keystore), ('start with Windows', with_windows)):
+        end = time.time() + 90
+        while node.height() < 5:
+            assert time.time() < end, 'the node finds no blocks'
+            time.sleep(0.3)
+        node.mines(True, mine)
+        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore), ('start with Windows', with_windows)):
             trial(what, f, node, *more)
             close_all()
         c.said(node.p.poll() is None, 'the node ran all the time', f'{node.p.poll()}')
