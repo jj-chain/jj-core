@@ -30,6 +30,7 @@ fn the_shipped_catalogue_offers_no_open_network_and_no_key() {
     assert!(t.release_keys.is_empty() && t.checkpoint_keys.is_empty() && RELEASE_KEYS.is_empty() && CHECKPOINT_KEYS.is_empty());
     let [n] = &t.networks[..] else { panic!("one entry") };
     assert!(n.name == "jj-fable-test-1" && n.state == NetworkState::Planned && n.seeds.is_empty() && n.test && n.free_start);
+    assert_eq!(n.start_time, Some(1797508680935), "the time of its block 1, in ms");
     assert!(t.open("jj-fable-test-1").unwrap_err().starts_with("NETWORK NOT OPEN"));
     let e = t.open("main").unwrap_err();
     assert!(e.starts_with("UNKNOWN NETWORK") && e.contains("there is no public JJ network"), "{e}");

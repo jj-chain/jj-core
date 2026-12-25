@@ -613,10 +613,12 @@ entry may also have `startWithoutCheckpoint: true`: its first start then needs n
 of asking. A list with `startWithoutCheckpoint` on any other entry is refused, and the program with it does not start. As soon as the entry has a `checkpoint`,
 `startWithoutCheckpoint` is ignored, also if that checkpoint turns out not to be valid.
 
-`startTime` is the time of the network's first block (ms). A node does not follow a chain that claims to be higher than its own tip by more than ten times the blocks expected since that tip, and 1000. A node without
-a chain counts from `startTime`, so that what it follows has a limit that fits the age of the network. The rules allow many blocks in a short time, so this is a margin, not a proof. If the network is
-not in the list, or has no `startTime`, a node without a chain follows up to 2,000,000 blocks. A node that has the chain compares `startTime` with the time of its own block 1 at each start. If they differ, it says so in its log
-(`START TIME DIFFERS`) and does not use the listed one.
+`startTime` is the time of the network's first block (ms). A node does not follow a chain that claims to be higher than its own tip by more than ten times the blocks expected since that tip, and 1000. A node
+without a chain counts from `startTime`: the first chain it is offered cannot claim much more than the age of the network allows. From its first block on it counts from its own tip. The rules allow many blocks in a
+short time, so this is a margin, not a proof. It grows with the age: at 60 s a block it passes 2,000,000 after about 139 days. If the network is not in the list, or has no `startTime`, a node without a chain follows up to
+2,000,000 blocks; a node whose newest block has no time, up to 2,000,000 above its own height. When a peer that the node asked names a tip above the limit, the log says so (`CHAIN NOT FOLLOWED`, at most once in ten minutes).
+A node that has a chain compares `startTime` with the time of its own block 1 at each start. If they differ, the list is wrong or the node is not on the chain of this network. It cannot know which: it says so
+(`START TIME DIFFERS`) and does not use the listed time.
 
 **A checkpoint file** is the signed text, six lines ending in `\n`, and directly after it the SSH signature block of `ssh-keygen -Y sign` (SSHSIG
 version 1, `ssh-ed25519`, SHA-512 or SHA-256, namespace `jj-checkpoint`). `block` is a final block of the network, `height` its height, `date` the UTC day of

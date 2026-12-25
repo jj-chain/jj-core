@@ -148,13 +148,15 @@ installed go on accepting it, so say so loudly.
 **The entry.** One object in `networks`, in a pull request of its own:
 
 ```
-{ "name": "<name>", "label": "<shown to people>", "state": "open", "rulesHash": "<64 hex>", "seeds": ["http://host:port"], "checkpoint": "<the checkpoint file as one JSON string>" }
+{ "name": "<name>", "label": "<shown to people>", "state": "open", "rulesHash": "<64 hex>", "seeds": ["http://host:port"], "checkpoint": "<the checkpoint file as one JSON string>", "startTime": <ms> }
 ```
 
 - `name` is the network's name in its rules, if they have one. `state` is `open`, `planned` (cannot be joined yet) or `closed`.
 - `node -p 'JSON.stringify(fs.readFileSync("<name>.checkpoint","utf8"))'` prints the file as a JSON string.
 - `tests/join_rules.rs` reads the list and fails if it is malformed. That test says today that the list is empty; change it
   together with the list, `docs/JOINING.md` and the status sections.
+- `startTime` is the time of the network's block 1 in ms (`zaman` in the block), not the planned one. Without it a new node has a looser limit for the first chain it follows. To check it, start a node that has
+  the chain with the new program: it must not print `START TIME DIFFERS`.
 - When the rules change, the hash changes: new entry, new checkpoint.
 
 **With every release**, make a new checkpoint. A node warns when the one it uses is more than 30 days old, and says what to do: get a newer release or a newer checkpoint. An old one still counts: it stays

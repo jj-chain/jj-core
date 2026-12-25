@@ -774,7 +774,7 @@ struct Node {
     /// finality v2: the vote log with its quarantine (votelog.rs), the highest block in the chain file at the start, the peers'
     /// answers the quarantine waits for, when the withheld votes were last logged, the halt reason after conflicting finals, votes seen per voter (to build evidence), and whether
     /// the E/2 no-finality warning is out
-    vote_log: VoteLog, file_high: i64, sync_gate: SyncGate, catching_up: bool, withheld_logged: Option<Instant>, halted: Option<String>, seen_votes: VoteMemory, known_voters: (String, HashSet<String>), warned_no_finality: bool,
+    vote_log: VoteLog, file_high: i64, sync_gate: SyncGate, catching_up: bool, withheld_logged: Option<Instant>, height_logged: Option<Instant>, halted: Option<String>, seen_votes: VoteMemory, known_voters: (String, HashSet<String>), warned_no_finality: bool,
 }
 const RX_PUBLIC_BUDGET: u32 = 20;
 /// blocks written to the chain file in one go: a long backlog after a disk failure must not hold up the node
@@ -920,14 +920,23 @@ impl Node {
         if let Some(m) = self.appends.borrow_mut().whole(name, &done) { self.write_(&m); }
         done.is_ok()
     }
-    /// Is the start in the list the time of our own block 1? If not, the list is wrong: this says so, and it is not used
+    /// The tip of a peer that this node asked is above the ceiling: said once in ten minutes, so that a wrong start time, a wrong clock or a node that is left alone
+    /// shows itself. A block that somebody pushed is refused without a word
+    fn too_high(&mut self, height: i64, ceiling: i64, peer: &str) -> Option<String> {
+        if self.height_logged.map_or(false, |t| t.elapsed() < Duration::from_secs(600)) { return None; }
+        self.height_logged = Some(Instant::now());
+        let start = if self.height() > 0 { String::new() } else { format!("; the network's listed start is {}, the clock of this node {}", self.start_time.map_or("unknown".into(), |t| t.to_string()), self.now_()) };
+        Some(format!("CHAIN NOT FOLLOWED: {} names a tip at height {}, this node is at {} and follows none above {} now{}", peer, height, self.height(), ceiling, start))
+    }
+    /// Is the start in the list the time of our own block 1? If not, one of the two is wrong, and this node cannot know which: it may have made that block itself, or
+    /// follow another chain. This says so, and the listed time is not used
     fn check_start(&mut self) -> Option<String> {
         use crate::finality::BlockTree;
         let first = self.z.ancestor_at(&self.z.tip, 1).filter(|_| self.height() > 0)?;
         let (listed, own) = (self.start_time?, self.z.blocks.get(&first).and_then(|b| b.time_()));
         if own == Some(listed) { return None; }
         self.start_time = None;
-        Some(format!("START TIME DIFFERS: the list of this program says that the first block of this network was made at {}, and block 1 of this node says {}. The list is wrong and its time is not used; please report it", listed, own.map_or("no time".into(), |t| t.to_string())))
+        Some(format!("START TIME DIFFERS: the list of this program says that the first block of this network was made at {}, and block 1 of this node says {}. Either the list is wrong, or this node is not on the chain of this network: compare block 1 with another node. The listed time is not used", listed, own.map_or("no time".into(), |t| t.to_string())))
     }
     /// None: accepted
     /// Whether the proof of work of a block from the public port will be computed with RandomX (yes if the cheap pre-checks passed)
@@ -960,7 +969,10 @@ impl Node {
         let tip_height = self.height();
         let since = self.z.blocks.get(&self.z.tip).and_then(|x| x.time_()).or(self.start_time.filter(|_| tip_height == 0));
         let ceiling = ceiling(tip_height, since.map(|t| self.now_().saturating_sub(t)), self.z.config.block_time.unwrap_or(crate::chain::BLOCK_TIME));
-        if height_of(b).map(|y| y > ceiling).unwrap_or(false) { return Some("height".into()); }
+        if let Some(y) = height_of(b).filter(|y| *y > ceiling) {
+            if let Some(l) = sender.filter(|_| fetched).and_then(|p| self.too_high(y, ceiling, p)) { self.write_(&l); }
+            return Some("height".into());
+        }
         let result = self.chain_add(b);
         if let Some(k) = rx_from { match &result { Ok(()) => self.rx_result(k, true), Err("bad-pow") => self.rx_result(k, false), _ => {} } }
         match result {
@@ -2620,7 +2632,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock, clock_offset, mined: 0,
         envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
         sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: number("file-hold", 900) * 1000, binds: BTreeMap::new(), bridge_on: bridge.open_(), bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: (number("bind-fail-limit", BIND_FAIL_LIMIT as i64).max(1)) as u32, bind_max_age: if o.contains_key("bind-max-age") { number("bind-max-age", 0).max(0) * 86_400_000 } else { BIND_MAX_AGE_MS }, gateway_requests: Vec::new(), gateway_key: gateway_key.clone(), gateway_wait: number("gateway-wait", 120) * 1000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_: main_.clone(), busy: Arc::new(AtomicBool::new(false)), busy_public: Arc::new(AtomicBool::new(false)), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
-        vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() };
+        vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() };
     d.open_store();
 
     // node-to-node transport (p2p.rs): mode from --p2p-encryption, else the rules, else "prefer" (the legacy network only)
@@ -3216,7 +3228,7 @@ mod tests {
             envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
             sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: 900_000, binds: BTreeMap::new(), bridge_on: false, bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: 6, bind_max_age: 0,
             gateway_requests: Vec::new(), gateway_key: "k".into(), gateway_wait: 120_000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_, busy: Default::default(), busy_public: Default::default(), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
-            vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
+            vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
     }
     const SEC: fn(u64) -> Duration = Duration::from_secs;
     fn list_of(l: &str) -> Vec<String> { l.split(' ').map(String::from).collect() }
@@ -3246,6 +3258,7 @@ mod tests {
             d.start_time = Some(wrong);
             let line = d.check_start().unwrap();
             assert!(line.starts_with("START TIME DIFFERS") && line.contains(&wrong.to_string()) && line.contains(&first.map_or("no time".into(), |t| t.to_string())), "{line}");
+            assert!(line.contains("or this node is not on the chain"), "it cannot know which: {line}");
             assert_eq!((d.start_time, d.check_start()), (None, None));
         }
     }
@@ -3267,6 +3280,24 @@ mod tests {
         d.start_time = Some(d.now_());
         let b = mine(&d, "a");
         assert_eq!((d.block_arrived(&b, None, false), of(&mut d, 1003).as_str()), (None, "hash"));
+    }
+    /// A tip that is refused for its height is said once in ten minutes, and only if this node asked for it
+    #[test]
+    fn a_tip_that_is_too_high_is_said() {
+        let mut d = test_node(mpsc::channel().0);
+        d.start_time = Some(d.now_());
+        let b = json!({ "yukseklik": 5000, "hash": "x" });
+        assert_eq!((d.block_arrived_inner(&b, Some("http://a:1"), false, true, false).as_deref(), d.height_logged), (Some("height"), None), "pushed");
+        assert_eq!(d.block_arrived_inner(&b, Some("http://a:1"), false, false, true).as_deref(), Some("height"));
+        assert!(d.height_logged.is_some() && d.too_high(5000, 1000, "http://a:1").is_none(), "said, and not again");
+        d.height_logged = None;
+        let (line, start) = (d.too_high(5000, 1000, "http://a:1").unwrap(), d.start_time.unwrap().to_string());
+        assert!(["http://a:1 names", "height 5000", "is at 0", "above 1000", &start, "clock"].iter().all(|w| line.contains(w)), "{line}");
+        let own = mine(&d, "a");
+        assert_eq!(d.block_arrived(&own, None, false), None);
+        d.height_logged = Instant::now().checked_sub(Duration::from_secs(601));
+        let line = d.too_high(5000, 1001, "http://a:1").unwrap();
+        assert!(line.contains("is at 1") && !line.contains("start"), "{line}");
     }
     #[test]
     fn every_peer_is_asked_once_before_any_is_asked_again() {
