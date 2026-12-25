@@ -534,6 +534,19 @@ static int kendiniDene(const std::wstring& yol) {
       while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
     bak("a click while a job is waited for and no room is open: its room opens after that", bekledi && ozPencere && ozRenk == 1);
     kapa();
+    temiz();
+    haberVer(-1, L"question", L"x", HB_SORU);
+    beklenen++;
+    tikla();
+    for (const ULONGLONG son = GetTickCount64() + 600; GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    const bool masaYok = !takasPencere;
+    beklenen--;
+    for (const ULONGLONG son = GetTickCount64() + 5000; !takasPencere && GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    bak("the same with a notice of the swap desk", masaYok && takasPencere && !ozPencere);
+    if (takasPencere) DestroyWindow(takasPencere);
+    takasKapat();
     for (const bool once : {true, false}) { // a click while others wait, in both orders
       temiz();
       ileti(WM_APP + 12, once ? 1 : 2, 0);
@@ -1326,6 +1339,21 @@ static int kendiniDene(const std::wstring& yol) {
     }
     SetTimer(nullptr, 0, 60, evetle);
     bak("a question over a word is asked, and its yes comes back", !sorAcik() && sorSor(nullptr, kisa, L"x", ac.c_str()) == Yanit::evet && !sorPencere && sorYazi == kisa);
+    {
+      static Yanit ikinci;
+      static std::wstring y0, e0;
+      static TIMERPROC evetle0;
+      y0 = kisa, e0 = ac, evetle0 = evetle, ikinci = Yanit::hayir;
+      SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR no, DWORD) {
+        if (!sorPencere) return;
+        KillTimer(nullptr, no);
+        SendMessageW(sorPencere, WM_CLOSE, 0, 0); // a no, and before it comes back another one is asked
+        SetTimer(nullptr, 0, 60, evetle0);
+        ikinci = sorSor(nullptr, y0, L"x", e0.c_str());
+      });
+      const Yanit ilk = sorSor(nullptr, kisa, L"x", ac.c_str());
+      bak("a question that was refused does not get the yes of the next one", ilk == Yanit::hayir && ikinci == Yanit::evet);
+    }
     const HWND sahip = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 30000, 0, 9, 9, nullptr, nullptr, ornek, nullptr);
     static HWND kimin;
     static bool kapaliydi;
@@ -1717,6 +1745,21 @@ static int kendiniDene(const std::wstring& yol) {
     }
     ucretTur.clear();
     bak("the room is on again before the question about the fee goes", hepsi);
+    {
+      static bool ikinci;
+      ikinci = false;
+      ucretTur = L"-";
+      SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR no, DWORD) {
+        if (!ucretPencere) return;
+        KillTimer(nullptr, no);
+        SendMessageW(ucretPencere, WM_CLOSE, 0, 0);
+        ucretTur = L"dugme";
+        ikinci = ucretSor(ozPencere, 0, L"0.05", L"x");
+      });
+      const bool ilk = ucretSor(ozPencere, 0, L"0.05", L"x");
+      ucretTur.clear();
+      bak("a fee that was refused does not get the yes of the next question", !ilk && ikinci);
+    }
     if (kanca) UnhookWindowsHookEx(kanca);
     if (sahne) DestroyWindow(sahne);
     // enlarged and above everything: the curtain goes with the picture, and comes back with it

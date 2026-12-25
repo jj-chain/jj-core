@@ -100,6 +100,7 @@ static void ilkAcilisHaberi() { // once, at the very first start. An icon that W
   haberVer(-1, L"JJ", D(L"Ayarlar saatin yanındaki simgede."));
 }
 static void takasAc();
+static HWND takasPencere = nullptr; // the window of the swap desk
 static bool haberGeri(int kutu, int oda) { // true: there was one. It was read, or belongs to another wallet: its notice goes. oda: only a notice for this room; -1: any
   for (int n = 0; n < 2; n++)
     if (kutu & (1 << n)) kutuDendi[n] = 0;
@@ -197,7 +198,8 @@ static void odaSec(int renk) { // a room was chosen from the icon or in the pict
   ozellikAc(renk);
 }
 static void haberAc(const Haber& h) {
-  if (beklenen > 0 && (!ozPencere || odaSonuyor)) { // no room opens while a job is waited for (menuYap): this one after it. A room that is open says it itself, below
+  const bool masa = h.oda < 0; // the swap desk
+  if (beklenen > 0 && (masa ? !takasPencere : !ozPencere || odaSonuyor)) { // no room and no desk opens while a job is waited for (menuYap): this one after it. What is open says it itself, below
     static Haber sonra;
     static UINT_PTR saat = 0;
     sonra = h; // the last click counts
@@ -208,6 +210,11 @@ static void haberAc(const Haber& h) {
         saat = 0;
         haberAc(sonra);
       });
+    return;
+  }
+  if (masa) {
+    if (!denemeKay) SetForegroundWindow(ana); // while the click counts
+    takasAc();
     return;
   }
   const bool burasi = ozPencere && !odaSonuyor && ozRenk == h.oda, baskaHesap = burasi && (h.kutu & 3) && hesapNo(); // the boxes of the first account are the ones that are counted
@@ -235,11 +242,7 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
   if (ne != NIN_BALLOONUSERCLICK) return false;
   const Haber h = haberVar ? haberBu : Haber{};
   haberVar = haberVerildi = false;
-  if (h.oda >= 0) haberAc(h);
-  else if (takasMi(h)) {
-    if (!denemeKay) SetForegroundWindow(ana); // while the click counts
-    takasAc();
-  }
+  if (h.oda >= 0 || takasMi(h)) haberAc(h);
   haberIleri();
   return h.oda >= 0 || takasMi(h);
 }

@@ -178,7 +178,7 @@ static std::vector<AgSecenek> bilinenAglar() {
 enum { KS_HAYIR = 471, KS_EVET };
 static Panel sorPan;
 static HWND sorPencere = nullptr, sorEvet = nullptr, sorKapali = nullptr;
-static bool sorCevap = false, sorOkundu = false;
+static bool sorCevap = false, *sorKime = &sorCevap, sorOkundu = false; // sorKime: as ucretKime
 static const wchar_t* sorBaslik = L"";
 static const wchar_t* sorEvetYazi = nullptr;
 static float sorYuk = 0, sorTam = 0, sorKay = 0; // height of the box in units; height of the whole text and how far it was moved, in pixels
@@ -243,7 +243,7 @@ static LRESULT CALLBACK sorIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
       }
       if (!sorEvetYazi) return 0;
-      sorCevap = true;
+      *sorKime = true;
       soruBitir(h, sorKapali);
     } else if (LOWORD(w) == KS_HAYIR || LOWORD(w) == IDCANCEL) soruBitir(h, sorKapali);
     return 0;
@@ -262,6 +262,7 @@ static LRESULT CALLBACK sorIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_CLOSE: soruBitir(h, sorKapali); return 0;
   case WM_DESTROY:
     sorPencere = sorEvet = nullptr;
+    sorKime = &sorCevap;
     panelKapat(sorPan);
     return 0;
   }
@@ -274,8 +275,8 @@ static bool sorTus(const MSG& m) { // the keys that move the text
   if (n) sorKaydir(n);
   return n != 0;
 }
-static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const wchar_t* evet) {
-  sorCevap = false;
+static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const wchar_t* evet, bool* kime = &sorCevap) {
+  *(sorKime = kime) = false;
   sorOkundu = true;
   sorBaslik = baslik;
   sorEvetYazi = evet;
@@ -318,12 +319,13 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
   const bool kapat = sahip && IsWindowEnabled(sahip);
   if (kapat) EnableWindow(sahip, FALSE);
   sorKapali = kapat ? sahip : nullptr;
-  if (sorPenceresi(yazi, baslik, evet)) {
+  bool cevap = false;
+  if (sorPenceresi(yazi, baslik, evet, &cevap)) {
     MSG m;
     while (sorPencere) {
       if (GetMessageW(&m, nullptr, 0, 0) <= 0) {
         if (sorPencere) DestroyWindow(sorPencere);
-        sorCevap = false;
+        cevap = false;
         sorSonra.clear();
         PostQuitMessage(0);
         break;
@@ -335,11 +337,10 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
       }
     }
   }
-  if (kapat && IsWindow(sahip)) {
+  if (kapat && IsWindow(sahip) && !sorPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
     if (!denemeKay) SetForegroundWindow(sahip);
   }
-  const bool cevap = sorCevap;
   if (!sorSonra.empty()) {
     const std::wstring y = std::exchange(sorSonra, L"");
     sorSor(nullptr, y, D(L"Bilgi"), nullptr);
@@ -350,6 +351,7 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
 static Yanit klasorIzni(const std::wstring& y, bool* acilmaz) {
 #ifdef JJ_DENETIM
   denemeIzin++;
+  if (denemeSoruda) std::exchange(denemeSoruda, nullptr)();
 #endif
   KlasorOzet o;
   const std::wstring& ozet = o.yazi;

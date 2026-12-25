@@ -100,7 +100,7 @@ static const TakasDurum TAKAS_DURUM[] = {
     {"leaked-lost", L"JJ'lerin bu program sırrı göstermeden alındı, karşı taraf da bir şey kilitlemedi. Bu JJ'ler kayıp.", L"", L""},
 };
 static Panel takasPan;
-static HWND takasPencere = nullptr, takasA[3] = {nullptr, nullptr, nullptr};
+static HWND takasA[3] = {nullptr, nullptr, nullptr};
 static TakasGorunum takasG = TG_ILANLAR;
 static HANDLE takasYaz = nullptr;
 static int takasNesil = 0, takasNo = 0, takasBekler = 0, takasBas = 0; // the desk is open while takasYaz is · takasBekler: number of the line whose answer is awaited
@@ -1419,6 +1419,7 @@ static void takasDongu() {
 // check build: opens the window outside the screen and does the steps in order, separated by ';': ilan | masa | soru | bitti (wait) · dugme:<id> · yaz:<field>:<text> · resim:<png> · besle:<file> (sample lines) · bekle:<ms>
 // --takas-tam 1: while the whole picture runs outside the screen · kapat: as if the picture were closed · agdegis: as if another network were chosen in the menu (only with a locked swap) · uyari: waits for the warning · ag:<name>: as if another network were chosen · zaman: the timer · gun:<n>: the date of the computer jumps by so many days · yazili:<field>: how much is typed there · soz: which place and which sentence the window has · cikti: waits for the end of the picture
 // isim:<name>: buys that name in the room (--parola-dene, --onay-dene dogru) · kapan:<id>: presses a button of the window that asks before closing, 0: there must be none, <id>:<png>: an image of it first · aggec: another network, without a locked swap · mesgul:<ms>: a job is waited for · oda:<n>: opens that room, its sentence goes to the log · birak: leaves the room that is open · masadurur: the desk is open, with its swap · solarken: the name is bought while its room fades out · sonra: what follows is done when the payment of gonder is over
+// icice:<evet|hayir>,<send|name-register>,<first>,<second>: two jobs, and a word that waits inside the last check of the first · agsoruda:<folder>: a network whose node does not run, and a name is bought while the question about its folder stands there · program:<file>: another wallet program from now on
 // agkapali:<folder>: a network whose node does not run · acik:<n>: opens that room and leaves it open · odasoz: its sentence · odayaz:<text>: as if a job had left this sentence there · kilitle:<0|1>: the room as it is under a window that asks · isimsonuc:<text>: a name purchase ends with this
 // gonder:<address>: sends 1.5 there in the room, as isim:; the steps after it are done while that is waited for · mesaj:<address>: the same with a message, whose fee is not approved beforehand · reddet:<address>: the same payment, and the room is left as soon as the question is answered · okurken:<address>: the same payment, and the room is left while its terms are read · evette:<address>: the same payment, and the program closes right after the yes · evette:<name>: the same with the purchase of a name · bitince:<address>: the same, and the program closes while the room reads its list again after it · baskaoda:<send|name-transfer|name-register>,<address>: another room opens while the question stands there, and then comes the answer · enter:<id>: the last step after gonder: the key Enter on a button of the window that asks, for the loop that waits · oturum:<0|1>: what Windows hears when it wants to end
 static HWND kapanisPenceresi() {
@@ -1427,6 +1428,8 @@ static HWND kapanisPenceresi() {
   while ((p = FindWindowExW(nullptr, p, L"JJKapanis", nullptr)) != nullptr && (GetWindowThreadProcessId(p, &kim), kim != GetCurrentProcessId())) {}
   return p;
 }
+static int surenIs();
+static const std::wstring& kapanisAdi(); // the name in the question before closing (tray.h)
 static std::wstring gonderKalan;
 static int gonderSonuc = 0;
 static int takasAdimlar(const std::wstring& adimlar);
@@ -1586,6 +1589,66 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!oldu || soruldu == (ne == L"okurken")) return 15;
       don(2500);
       gunluk("takas-dene: simdi oda %d", ozPencere ? ozRenk : -1);
+    } else if (ne == L"icice") { // <evet|hayir>,<send|name-register>,<first>,<second>: the last check of the first stands, a word opens above it, the first is answered, the second is begun, and the word is closed last
+      std::vector<std::wstring> p;
+      for (size_t a0 = 0, b0; a0 <= v.size(); a0 = b0 + 1) {
+        b0 = std::min(v.find(L',', a0), v.size());
+        p.push_back(v.substr(a0, b0 - a0));
+      }
+      if (p.size() != 4) return 16;
+      static bool evet, isim;
+      static std::wstring ikinci;
+      static int adim;
+      static DWORD an;
+      evet = p[0] == L"evet", isim = p[1] != L"send", ikinci = p[3], adim = 0, an = GetTickCount();
+      static auto doldur = [](const std::wstring& ilk, const wchar_t* miktar) {
+        SetWindowTextW(ozAlan[0], ilk.c_str());
+        if (!isim) SetWindowTextW(ozAlan[1], miktar);
+        SetWindowTextW(ozParola, denemeParola.c_str());
+        PostMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+      };
+      ozellikAc(isim ? 3 : 0);
+      don(4000);
+      if (!ozPencere || !ozAna) return 8;
+      SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR no, DWORD) {
+        const DWORD gecti = GetTickCount() - an;
+        if (gecti > 30000) ExitProcess(17);
+        auto ileri = [] { adim++, an = GetTickCount(); };
+        if (adim == 0 && onayPencere) {
+          ileri();
+          onayTur = evet ? L"dogru" : L"-"; // onaySor answers with this one itself a moment after it has opened; the no is given here
+          sorSor(nullptr, L"x", L"x", nullptr);
+        } else if (adim == 1 && !evet && sorPencere && onayPencere) tusaBas(GetDlgItem(onayPencere, KO_VAZGEC));
+        else if (adim == 1 && !onayPencere) {
+          ileri();
+          gunluk("takas-dene: evetten sonra suren is: %d", surenIs());
+          onayTur = L"dogru";
+          doldur(ikinci, L"2.5");
+        } else if (adim == 2 && gecti > 6000 && !beklenen) {
+          ileri();
+          gunluk("takas-dene: ikinciden sonra: %s", dar(odaDurumYazi).c_str());
+          if (evet) PostMessageW(ana, WM_APP + 11, 0, 0);
+        } else if (adim == 3 && gecti > 1000) {
+          KillTimer(nullptr, no);
+          gunluk("takas-dene: kapanis sorusu %d, isim %s", kapanisPenceresi() != nullptr, dar(kapanisAdi()).c_str());
+          if (kapanisPenceresi()) DestroyWindow(kapanisPenceresi());
+          PostMessageW(sorPencere, WM_CLOSE, 0, 0);
+          adim = 4;
+        }
+      });
+      doldur(p[2], L"1.5");
+      while (adim != 4) don(100);
+      don(4000);
+    } else if (ne == L"program") denemeCuzdan = v;
+    else if (ne == L"agsoruda") { // the folder of a network whose node does not run: a name is bought while the question about it stands there
+      AgSecenek b{};
+      b.kapi = 1;
+      b.klasor = Ham(v);
+      denemeSoruda = [] { isimSuruyor = true; };
+      agGec(b);
+      isimSuruyor = false;
+      gunluk("takas-dene: kapanis sorusu %d", kapanisPenceresi() != nullptr);
+      if (kapanisPenceresi()) DestroyWindow(kapanisPenceresi());
     } else if (ne == L"enter") {
       const HWND d = GetDlgItem(kapanisPenceresi(), _wtoi(v.c_str()));
       if (!d) return 10;

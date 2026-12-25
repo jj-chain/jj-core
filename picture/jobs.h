@@ -412,6 +412,9 @@ static bool ucretIstegi(const std::string& c, std::string& sec) { // sec: the fe
 }
 // Money that is on its way, counted: payments [1] and names that are handed over [2]. The purchase of a name has isimSuruyor, and [3] from the yes until that
 static std::atomic<int> paraYolda[4]{};
+static std::atomic<bool> isimSuruyor{false};
+static std::mutex isimKilit;
+static std::string isimAdi; // the name that is being bought
 struct ParaYolda {
   const int ne;
   explicit ParaYolda(int n) : ne(n) {
@@ -588,7 +591,14 @@ static long long miktarOku(const std::string& y);
 static std::string miktarYaz(long long b, char ayrac);
 static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& hata);
 static bool onayGecerli(const Onay& o);
-static bool onaySor(HWND sahip, int renk, const Onay& o);
+static bool onaySor(HWND sahip, int renk, const Onay& o, std::optional<ParaYolda>* yolda = nullptr); // yolda: set with the yes itself, however long it takes until this returns
+static bool onayMesgul();
+static void onayVerildi(std::optional<ParaYolda>& yolda, const Onay& o) { // with the yes itself: another window can still wait inside, and closing asks from now on all the same
+  yolda.emplace(o.komut == "send" ? 1 : o.komut == "name-transfer" ? 2 : 3);
+  if (o.komut != "name-register" || isimSuruyor) return;
+  std::lock_guard<std::mutex> kl(isimKilit);
+  isimAdi = o.beklenen;
+}
 // reads the terms from the node, asks, and after a yes looks whether they have changed. The recipient in kalan becomes the full address, the amount an exact number: what is signed is what was shown.
 // site: its name if a site asks for the payment (shown in the confirm window); sahip: the window locked while the confirm window is open
 // yer: read by the caller when the work began; it does the work there after the yes, and reads nothing anew
@@ -610,12 +620,17 @@ static bool onayAl(std::vector<std::string>& kalan, std::string& ek, std::wstrin
     o.baslik = D(L"Bir siteye ödüyorsun");
     o.uyari = (o.ucretBirim > 1000000 ? o.uyari + L" " : L"") + D(L"Bu ödemeyi ") + site + D(L" sitesi istiyor. Gönderilen JJ geri alınamaz; miktara ve adrese iyi bak.");
   }
-  if (!onaySor(sahip, renk, o)) {
+  if (onayMesgul()) {
+    if (vazgecti) *vazgecti = true;
+    hata = D(L"Bir ödeme ya da isim işi daha onay bekliyor ya da yeni onaylandı. Önce açık pencereleri bitir. Bu istek gönderilmedi.");
+    return false;
+  }
+  if (!onaySor(sahip, renk, o, &yolda)) {
+    yolda.reset();
     if (vazgecti) *vazgecti = true;
     hata = D(L"Vazgeçildi. Hiçbir şey gönderilmedi.");
     return false;
   }
-  yolda.emplace(o.komut == "send" ? 1 : o.komut == "name-transfer" ? 2 : 3);
   arkada([&] { oldu = onayGecerli(o); });
   if (!oldu) {
     yolda.reset();
@@ -826,9 +841,7 @@ static std::string sayfaYayinla(const std::string& baslik, const std::string& ya
   DeleteFileW(yol);
   return c;
 }
-static std::atomic<bool> isimSuruyor{false};
-static std::mutex isimKilit;
-static std::string isimSonuc, isimAdi; // isimAdi: the name that is being bought
+static std::string isimSonuc;
 // A name that was bought or handed over is in the list of names only after the next block, or the one after it: until then the list is read again with every new block, five times at most.
 // This belongs to the name and not to a window: whoever leaves the room and comes back still sees it come. Only the thread of the windows touches it
 struct OdaYine {
@@ -1103,10 +1116,6 @@ static void ozCalistir(int i) {
   std::string ek;
   std::optional<ParaYolda> yolda;
   if (paraIsi(komut.c_str())) {
-    if (komut == "name-register") { // for the question at closing, which can come from the yes on
-      std::lock_guard<std::mutex> kl(isimKilit);
-      isimAdi = isimSade(kalan[1]);
-    }
     SetWindowTextW(ozParola, L"");
     std::wstring hata;
     odaDurum(D(L"Şartlar düğümden okunuyor…"));

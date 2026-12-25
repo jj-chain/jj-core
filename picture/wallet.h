@@ -619,9 +619,9 @@ static std::string hataTurkce(const std::string& en) {
   cuzdanKaydi(D("hata"), en);
   return D("İş tamamlanamadı; ayrıntısı günlükte.");
 }
-// The program ended by itself with an error and said none (a crash is written down by cikisYaz). Only the name of the job, never what it was about
+// The program ended by itself with an error and said none (a crash is written down by cikisYaz), or could not be started (999). Only the name of the job, never what it was about
 static void cokmeKaydi(const std::string& komut, const std::string& c, DWORD kod) {
-  if (kod <= 3) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
+  if (kod <= 3 || kod == 999) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
 }
 // the whole output. Lines of lists (accounts, names, messages and mail) stay as they are: odaListeKur reads them; the text of messages and mail is not touched.
 static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod) {

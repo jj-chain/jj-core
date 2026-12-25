@@ -457,6 +457,7 @@ static bool kapanKur = false; // the wish is not only to close: the setup opens 
 static void kapanBitti();     // tray.h: no question stands any more, so the wish is done or given up
 static int denemeEvet = -1; // check build: the answer to the questions about a folder (klasorIzni, kendiSor)
 #ifdef JJ_DENETIM
+static std::function<void()> denemeSoruda; // check build: what happens while the question about a folder stands there
 static int denemeIzin = 0; // check build: how often it was asked whether the node of a folder may start
 static int denemeMesgul = 0; // check build: a job of this many ms is waited for when the question at the start is due
 #endif
@@ -626,7 +627,10 @@ static void agGec(const AgSecenek& a) {
   agGeciyor = true;
   kapanKur = false;
   if (isDurdurur(&a)) return;
-  if (!a.acik && klasorIzni(yolu(a.klasor)) != Yanit::evet) return;
+  if (!a.acik) {
+    if (klasorIzni(yolu(a.klasor)) != Yanit::evet) return;
+    if (isDurdurur(&a)) return; // it began while that question stood there
+  }
   if (takasDurdurur(&a)) return;
   const std::wstring benim = baslattigim();
   std::wstring birakilan;

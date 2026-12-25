@@ -609,7 +609,10 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
     gunluk("kapi: %s yapildi", k.tur.c_str());
     return true;
   }
-  if (kod && hata.empty() && sebep.empty()) cokmeKaydi(k.tur, c, kod);
+  if (kod && hata.empty() && sebep.empty()) {
+    cokmeKaydi(k.tur, c, kod);
+    if (kod > 3) kayit("kapi: %s: cuzdan programi sonucu soylemeden kapandi, cikis kodu 0x%08lx", k.tur.c_str(), kod);
+  }
   // It was at work and nothing says how it ended: the money or the mail may be on its way. The site hears exactly that, and the window stays
   if ((k.tur == "ode" || k.tur == "mail-gonder") && (kod == 998 || hata.rfind("NOT KNOWN: ", 0) == 0 || (hata.empty() && sebep.empty()))) {
     mesaj = k.tur == "ode" ? D("Ödemenin gidip gitmediği bilinmiyor. Yeniden ödemeden önce Hareketler'e bak; siteye de “bilinmiyor” denildi.")

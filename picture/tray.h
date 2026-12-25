@@ -4,6 +4,9 @@ static Panel kapanPan;
 static HWND kapanPencere = nullptr;
 static std::wstring kapanKlasor, kapanDurum;
 static std::wstring kapanAd = L"JJ"; // the node that is asked about: its folder, its port, and what its network is called
+#ifdef JJ_DENETIM
+static const std::wstring& kapanisAdi() { return kapanAd; }
+#endif
 static int kapanKapi = 0;
 static bool pencereAcik() {
   return ozPencere || kasaPan.p || kapiPan.p || ucretPan.p || onayPan.p || durumPan.p || sorPan.p || kapanPan.p || takasPan.p;

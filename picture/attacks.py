@@ -162,8 +162,13 @@ class Hidden:
         if self.kernel.WaitForSingleObject(p, 20000):
             self.kernel.TerminateProcess(p, 1)
             check(f'a second start ends by itself {options}', False)
+        code = ctypes.c_ulong(99)
+        if not self.kernel.GetExitCodeProcess(p, ctypes.byref(code)) or code.value:
+            check(f'a second start ends without an error {options}', False, f'{code.value:x}')
         time.sleep(4)
-        return log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
+        said = log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
+        nothing_unexpected(said, 'a second start')
+        return said
 
     def __enter__(self):
         time.sleep(1.5)
@@ -679,7 +684,7 @@ def requests():
     check('an answer that was lost: the site hears that it is not known', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len(done) == 1, f'{code} {g} {done}')
     code, g, done = run(mail, wallet=wallet_that_says(code=-1073741819))
     said = (work / 'log.txt').read_text(encoding='utf-8', errors='replace')
-    check('a wallet program that crashed: the same, and the log names the job and the code', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len([x for x in said.splitlines() if ': gateway-job: ' in x and '0xc0000005' in x]) == 1, f'{code} {g} {said[-500:]}')
+    check('a wallet program that crashed: the same, and the log names the job and the code', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len([x for x in said.splitlines() if ': mail-gonder: ' in x and '0xc0000005' in x]) == 1, f'{code} {g} {said[-500:]}')
     code, g, done = run(mail, wallet=wallet_that_says(wait=60), more=('--cuzdan-suresi', 2000))
     check('a wallet program that was stopped at its work: the same', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len(done) == 1, f'{code} {g} {done}')
     code, g, done = run(mail, wallet=wallet_that_says('HATA: all is well', 'x ERROR: wrong password'))
@@ -912,6 +917,21 @@ def closing():
         how['free'] = job == 'name-register'
         code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', f'baskaoda:{job},{address}', *sending, '--cuzdan-programi', wallet_that_says('ERROR: x'))
         check(f'another room is open when the question is answered with yes: it is done ({job})', code == 0 and 'simdi oda 1' in log and done().count(job) == 1, f'{code} {done()} {log[-900:]}')
+    # another window waits inside the last check: every question keeps its own answer
+    def nested(steps, node=names.port, seconds=90):
+        for x in ('jobs.txt', 'whole.txt'):
+            (work / x).unlink(missing_ok=True)
+        code, log = picture(node, '--takas-tam', 1, '--takas-dene', steps, *sending, '--dil', 'tr', '--cuzdan-programi', wallet_that_says('ERROR: x'), seconds=seconds)
+        jobs = [json.loads(x) for x in (work / 'whole.txt').read_text().splitlines()] if (work / 'whole.txt').exists() else []
+        return code, log, [x for x in jobs if x[0] in ('send', 'name-register')]
+    how['free'] = False
+    code, log, jobs = nested(f'icice:hayir,send,{address},{address}')
+    check('a payment is refused, another one gets a yes before the first has heard of that: only the second is sent', code == 0 and len(jobs) == 1 and any(x.startswith('2.5') for x in jobs[0]), f'{code} {jobs} {log[-900:]}')
+    code, log, jobs = nested(f'icice:evet,send,{address},{address}')
+    check('a payment gets a yes while another window waits: closing asks at once, a second one is not begun, and the first is sent once', code == 0 and 'suren is: 2' in log and 'kapanis sorusu 1' in log and 'daha onay bekliyor' in log and len(jobs) == 1 and any(x.startswith('1.5') for x in jobs[0]), f'{code} {jobs} {log[-900:]}')
+    how['free'] = True
+    code, log, jobs = nested('icice:evet,name-register,abcde,xyzab')
+    check('the same with a name: closing asks about the one that got the yes', code == 0 and 'suren is: 1' in log and 'kapanis sorusu 1, isim abcde.jj' in log and len(jobs) == 1 and 'abcde' in jobs[0], f'{code} {jobs} {log[-900:]}')
     # after a no there is nothing to tell, also when its room was left before
     (work / 'jobs.txt').unlink(missing_ok=True)
     code, log = go(f'baskaoda:send,{address};odasoz', *sending[:-1], 'vazgec', '--cuzdan-programi', wallet_that_says('ERROR: x'))
@@ -990,6 +1010,13 @@ def closing():
         did = [x.split()[0] for x in runs.read_text().splitlines() if x.startswith(('stop', 'node'))] if runs.exists() else []
         check(f'the other node does not start, and the own one {old}: it was started again', code == 0 and did == ['stop', 'node', 'node'] and str(f) in runs.read_text().splitlines()[-1] and settings('ag', 'baslattigim') == str(f) and settings('ag', 'kapi') == str(stays.port)
               and any(f'{x}: {up}' in log for x in ('eski dugum yeniden acildi', 'was started again')), f'{code} {did} {settings("ag", "baslattigim")} {settings("ag", "kapi")} {log[-900:]}')
+    ours(f)
+    (new / 'dugum.txt').unlink(missing_ok=True)
+    ini.write_text(f'[ag]\nbaslattigim={f}\n', encoding='utf-16')
+    runs.unlink(missing_ok=True)
+    code, log = picture(stays.port, '--takas-tam', 1, '--takas-dene', f'bekle:6000;agsoruda:{new};bekle:500', '--evet-dene', 1, '--cuzdan-programi', program)
+    did = [x.split()[0] for x in runs.read_text().splitlines() if x.startswith(('stop', 'node'))] if runs.exists() else []
+    check('a name is bought while the question about the folder stands there: asked before the node stops', code == 0 and 'kapanis sorusu 1' in log and did == [], f'{code} {did} {log[-900:]}')
     shutil.rmtree(new, ignore_errors=True)
     ini.unlink()
     shutil.rmtree(f, ignore_errors=True)
@@ -1430,6 +1457,10 @@ else:
         fresh()
         code, log = picture(node.port, '--cuzdan-programi', program, '--takas-dene', f'ilan;{typed};yazili:{field};{press}')
         check(f'{job}: without a change it goes out, for the network on the screen', code == 0 and went() == [[job, NET, f'{NET}.json']] and (job == 'swap-room' or len([x for x in log.splitlines() if f' {job} ' in x and any(y in x for y in ('cikis kodu 1,', 'exit code 1,'))]) == 1), f'{code} {went()} {log[-600:]}')  # and a wallet that ends without a word stands in the log
+        if job != 'swap-room':
+            fresh()
+            code, log = picture(node.port, '--cuzdan-programi', program, '--takas-dene', f"ilan;{typed};program:{work / 'gone.exe'};{press}")
+            check(f'{job}: the wallet program cannot be started, and the log says so', code == 0 and went() == [] and len([x for x in log.splitlines() if f' {job} ' in x and any(y in x for y in ('cikis kodu 999,', 'exit code 999,'))]) == 1, f'{code} {went()} {log[-600:]}')
         for timer in (False, True):
             fresh()
             # resim writes the file that makes the node name the other network

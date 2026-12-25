@@ -826,6 +826,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"alma ücreti olağan en çok {1}", L"normally up to {1} fee to take them" },
   { L"Öteki ağdaki her işlem ayrıca en çok {1} tutar.", L"Each transaction on the other network costs up to {1} more." },
   { L"DİKKAT: ağ ücreti alışılandan çok yüksek ve geri gelmez. ", L"CAUTION: the network fee is far above the usual one and does not come back. " },
+  { L"Bir ödeme ya da isim işi daha onay bekliyor ya da yeni onaylandı. Önce açık pencereleri bitir. Bu istek gönderilmedi.", L"Another payment or name job waits for your yes, or was just approved. Finish the open windows first. This request was not sent." },
   { L"Kutuda mail yok.", L"No mail in the mailbox." },
   { L"Mesaj yok.", L"No messages." },
 };
@@ -1073,6 +1074,7 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "takas masasi kapandi", "swap desk closed" },
   { "takas haberi: %s", "notice: %s" },
   { "deneme yapisi bu ekranda acilmaz", "a check build does not open on this screen" },
+  { "kapi: %s: cuzdan programi sonucu soylemeden kapandi, cikis kodu 0x%08lx", "site request: %s: the wallet program closed without a result, exit code 0x%08lx" },
   { "takas masasi acildi", "swap desk open" },
   { "takas: okunamayan sart, gosterilmedi", "swap: terms that cannot be read, not shown" },
   { "takas bitti: %s", "swap over: %s" },
