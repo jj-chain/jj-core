@@ -57,7 +57,8 @@ impl Discovery {
         for u in fixed { if let Ok(address) = peer_address(&a.ctx.names, &u, HERE) { a.set.lock().unwrap().set_group(&u, group_at(&u, &address)); } }
         let mut late = HashMap::new();
         // the own address may have a second name: then the handshake shows the own identity
-        let itself = |u: &str| { let mut pins = a.ctx.pins.lock().unwrap(); let own = pins.pinned_id(u) == Some(a.ctx.local.id.as_str()); if own { pins.forget(u); pins.save(); } own };
+        let found = Mutex::new(own);
+        let itself = |u: &str| { let mut pins = a.ctx.pins.lock().unwrap(); let own = pins.pinned_id(u) == Some(a.ctx.local.id.as_str()); if own { pins.forget(u); pins.save(); found.lock().unwrap().push(u.into()); } own };
         let look = |u: &str, origins: &[Origin]| {
             let address = match peer_address(&a.ctx.names, u, NAME) { Ok(x) => x, Err(why) => return Seen::Without(why) };
             Seen::At(address, place(u, origins, &group_at(u, &address))
@@ -91,7 +92,7 @@ impl Discovery {
         // counted for those that still wait, also beyond the addresses of their host
         self.late.retain(|u, _| self.waiting.iter().any(|x| server(&x.url) == *u));
         self.late.extend(late);
-        own
+        found.into_inner().unwrap()
     }
     /// An address that shows our own identity leaves. A saved anchor given by a number becomes a peer without a question, and may be this node itself. Its pin goes
     /// too: another node can have that address later

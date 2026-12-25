@@ -623,10 +623,13 @@ A node that has a chain compares `startTime` with the time of its own block 1 at
 (`START TIME DIFFERS`) and does not use the listed time.
 
 **When mining waits.** A block made now has a new time, so a node that makes one on an old chain follows from then on only what is hardly more than 1000 blocks above it, and stays alone if the network is further ahead.
-So a node does not mine, and gives no work at the miner endpoint, while its newest block is older than 500 block times (half of that 1000), until it has caught up or a peer has named a tip that this node has in its
-chain. The first block of all does not count for this. If the network stood still, its nodes name the same tip to each other and go on. A node without a chain waits only if the network has a listed `startTime` that is
-so old; in a network that is not in the list it mines at once. A node that has never had a peer in this run, and knows no seed and no earlier peer, mines at once too. `/status` has `miningHeld` (since when, network time in ms)
-while it waits, and the log says `MINING WAITS`. `--mine-alone 1` turns the wait off, for a network whose other nodes do not come back.
+So a node that starts, or whose computer slept for more than 500 block times (half of that 1000), and whose newest block is older than 500 block times, does not mine and gives no work at the miner endpoint, until its newest
+block is younger than that, or a peer has named as its tip a block that this node has, also one of a side branch. The first block of all does not count for this. If the network stood still, its nodes name to each other what
+they have, and go on. A node without a chain waits only if the network has a listed `startTime` that is so old; in a network that is not in the list it mines at once. So does a node that knows no other node: no peer, no
+earlier peer, and no seed but itself. Once the wait is over, or if there was no reason for one, the node does not wait again until its computer sleeps that long: a node that has run all the time goes on mining, however long no block comes.
+**The wait has no end by time.** Without an answering peer it lasts until one comes, or until the operator starts the node with `--mine-alone 1`, which turns the wait off (`join.json` can keep it): for a network whose other
+nodes do not come back. Two halves of a network that both were off, and whose branches have parted deeper than a node may go back, also keep each other waiting; there somebody has to choose a branch. The log says
+`MINING WAITS`, and again every ten minutes with how many peers were asked and how many answered. `/status` and `/live` have `miningHeld` (since when, network time in ms) while a miner of this node waits.
 
 **A checkpoint file** is the signed text, six lines ending in `\n`, and directly after it the SSH signature block of `ssh-keygen -Y sign` (SSHSIG
 version 1, `ssh-ed25519`, SHA-512 or SHA-256, namespace `jj-checkpoint`). `block` is a final block of the network, `height` its height, `date` the UTC day of

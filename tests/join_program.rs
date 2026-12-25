@@ -12,11 +12,13 @@ use std::time::{Duration, Instant};
 
 fn rules() -> Value { json!({ "timedHeight": 1, "blockTime": 200, "window": 20, "initialWork": 256, "p2pEncryption": "require", "network": "join-1", "strictBlockHeight": 1, "feeHeight": 1 }) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
-/// a port whose gateway port (10 above) is free too
+/// A port whose gateway port (10 above) is free too. No number is given out twice in one run, so a test keeps its own, also while nobody listens there
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     loop {
-        let p = 23_000 + (std::process::id() % 400) as u16 * 40 + NEXT.fetch_add(1, Ordering::SeqCst) % 10;
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        assert!(n < 100, "no ports left");
+        let p = 23_000 + (std::process::id() % 40) as u16 * 200 + n / 10 * 20 + n % 10;
         if [p, p + 10].iter().all(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()) { return p; }
     }
 }
@@ -232,7 +234,11 @@ fn a_miner_that_was_off_for_long_waits_for_a_peer() { old_miner("off"); }
 fn a_miner_of_a_network_that_stood_still_goes_on() { old_miner("still"); }
 #[test]
 fn a_new_miner_waits_and_the_one_beside_it_is_told() { old_miner("new"); }
-/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are. In three parts, which run
+#[test]
+fn a_miner_that_knows_only_a_seed_waits_for_it() { old_miner("seed"); }
+#[test]
+fn a_miner_that_is_the_seed_itself_goes_on() { old_miner("itself"); }
+/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are. In parts, which run
 /// side by side
 fn old_miner(part: &str) {
     let d = Dir::new(&format!("hold-{part}"));
@@ -273,13 +279,39 @@ fn old_miner(part: &str) {
         let same = names(id(&block(100)), 100);
         let n = start("still", free_port(), 100, &r, &[("peers", &same), ("p2p-encryption", "off")]);
         until("it mines", 60, || n.height() > 100);
-        assert!(n.log().contains("MINING WAITS") && n.log().contains("MINING GOES ON"), "{}", n.log());
+        assert!(n.log().contains("MINING WAITS") == n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
         drop(n);
         // nobody to ask; and the operator who takes the risk
         for (name, options, word) in [("solo", vec![], ""), ("alone", vec![("peers", &gone[..]), ("mine-alone", "1")], "--mine-alone 1: ")] {
             let n = start(name, free_port(), 100, &r, &options);
             until("it mines", 60, || n.height() > 100);
             assert!(n.log().contains(word) && !n.log().contains("MINING WAITS") && !waits(&n), "{name}: {}", n.log());
+        }
+    }
+    if part == "seed" {
+        let n = start("seed", free_port(), 100, &r, &[("discovery", "1"), ("seeds", &gone)]);
+        quiet(&n, 100);
+        assert_eq!(n.get("/live").unwrap()["miningHeld"], n.get("/status").unwrap()["miningHeld"]);
+        drop(n);
+        // one that does not mine has nothing that waits
+        let n = start("follower", free_port(), 100, &r, &[("mine", "0"), ("peers", &gone)]);
+        std::thread::sleep(Duration::from_secs(3));
+        for p in ["/live", "/status"] { assert!(n.get(p).unwrap().get("miningHeld").is_none(), "{p}"); }
+        assert!(!n.log().contains("MINING WAITS"));
+    }
+    if part == "itself" {
+        // the seed of this network is the node: under the address that it knows, or under one that leads to it from outside, which only its identity shows
+        for known in [true, false] {
+            let port = free_port();
+            let outside = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let seed = format!("http://127.0.0.1:{}", if known { port } else { outside.local_addr().unwrap().port() });
+            std::thread::spawn(move || for c in outside.incoming().flatten() {
+                let Ok(to) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+                for (mut a, mut b) in [(c.try_clone().unwrap(), to.try_clone().unwrap()), (to, c)] { std::thread::spawn(move || { let _ = std::io::copy(&mut a, &mut b); let _ = b.shutdown(std::net::Shutdown::Write); }); }
+            });
+            let n = start(if known { "address" } else { "identity" }, port, 100, &r, &[("discovery", "1"), ("seeds", &seed)]);
+            until("it mines", 60, || n.height() > 100);
+            assert!(!known || !n.log().contains("MINING WAITS"), "{}", n.log());
         }
     }
     if part != "new" { return; }

@@ -489,6 +489,12 @@ fn a_folder_is_described_as_the_node_will_run_it() {
         Record::load(&d.0).unwrap().unwrap().fill(&mut o);
         assert_eq!(mines(&o), does, "{mine}");
     }
+    // a node made by the setup can keep the choice to mine without the others; whoever is asked about a folder is told
+    for (alone, does) in [(json!("1"), true), (json!("0"), false), (Value::Null, false)] {
+        let v = about(json!({ "node": { "mine-alone": alone } }));
+        assert_eq!(v["mineAlone"], json!(does), "{alone}");
+        assert_eq!(Record::load(&d.0).unwrap().unwrap().node.len(), alone.is_string() as usize);
+    }
     // a key that lies in the folder is known to whoever made it, also when join.json names its address
     let own = jj_core::services::write_address(&jj_core::services::Identity::from_file(&d.0.join("kimlik.json")).unwrap().address).unwrap();
     assert_eq!((&about(json!({ "node": {} }))["rewardKey"], &about(json!({ "node": {} }))["reward"]), (&json!("folder"), &json!(own)));

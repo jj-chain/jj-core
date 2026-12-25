@@ -555,8 +555,10 @@ enum Event {
     TombsPendingTake { response: mpsc::Sender<Vec<Value>> },
     /// miner endpoint: current job for this reward address, or why there is none
     MiningJob { reward: String, response: mpsc::Sender<Result<Value, String>> },
-    /// a peer has named this block as its tip
-    TipNamed(String),
+    /// a peer was asked for its tip, and named this one
+    TipNamed(String, Option<String>),
+    /// these addresses are this node itself
+    Itself(Vec<String>),
     /// miner endpoint: the result found by the miner
     MiningResult { no: u64, nonce: u32, response: mpsc::Sender<Result<(), String>> },
 }
@@ -698,10 +700,16 @@ fn serve_block(main_: &mpsc::Sender<Event>, block: Value, sender: Option<String>
 }
 
 // ---------------------------------------------------------------- node
-/// Mining that waits for a peer (`Node::hold`). `alone`: --mine-alone 1. `any_peer`: there is, or was in this run, somebody who could be asked. `since`: when it
-/// began (network time, ms). `said`: it is in the log. `known_on`: our tip when a peer named a block of ours
+/// Mining that waits for a peer (`Node::hold`). `armed`: this run may still have to wait. `alone`: --mine-alone 1. `others`: whom this node could ask: its seeds, the
+/// peers it remembers, and all that were its peers in this run. `itself`: addresses that turned out to be this node. `since`: when the wait began (network time, ms).
+/// `said`: when it was last in the log, if somebody wants to mine. `asked`: who was asked for his tip since then, and did he answer? `known_on`: our tip when a peer
+/// last named a block of ours. `looked`: the time of the last look, on the clock of this computer
 #[derive(Default)]
-struct Held { alone: bool, any_peer: bool, since: Option<i64>, said: bool, known_on: String }
+struct Held { armed: bool, alone: bool, others: Vec<String>, itself: Vec<String>, since: Option<i64>, said: Option<Instant>, asked: BTreeMap<String, bool>, known_on: String, looked: Option<i64> }
+/// Whom could a node ask that has just started? Its own address is nobody, also if it is the seed of its network
+fn others_to_ask(discovery: bool, own: &str, seeds: &[String], known: &[String]) -> Vec<String> {
+    seeds.iter().chain(known).filter(|u| discovery && !crate::peers::same(u, own)).cloned().collect()
+}
 const HELD: &str = "Mining waits: the newest block of this node is old, and no peer has named a block that this node has";
 struct SiteRecord { manifest: Value, version: i64, files: Vec<SiteFile>, height: usize }
 struct MailboxRecord { manifest: Value, version: i64, stamp: Option<Value> }
@@ -979,29 +987,52 @@ impl Node {
         Some(self.now_().saturating_sub(t))
     }
     /// Does mining wait for a peer? A node that was off for long, or is new, does not know how far the network is. A block of its own made then could leave it alone
-    /// for ever (`is_old`). So it mines only when a peer has named a tip that is in our chain: then nobody is known to be ahead, also in a network that stood still. A
-    /// false word of a peer can only end the wait. Without anybody to ask it mines at once. `asked`: somebody wants to mine, so it is said
+    /// for ever (`is_old`). So it mines only when a peer has named a block that it has, also one of a side branch: then nobody is known to be ahead, also in a network
+    /// that stood still. A false word of a peer can only end the wait. Without anybody to ask it mines at once.
+    /// This is asked once: at the start, and again when the computer slept for as long. A node that has run all the time knows what its peers say, and is not stopped,
+    /// however long no block comes: the last miner of a network must go on. `asked`: somebody wants to mine, so it is said
     fn hold(&mut self, asked: bool) -> bool {
-        if !self.held.any_peer { self.held.any_peer = !self.peers.lock().unwrap().is_empty(); }
+        let clock = local_time();
+        if self.held.looked.replace(clock).map_or(false, |t| is_old(clock.saturating_sub(t), self.block_time())) && !self.held.alone { (self.held.armed, self.held.known_on) = (true, String::new()); }
+        if !self.held.armed { return false; }
+        for p in self.peers.lock().unwrap().iter() { if !self.held.others.contains(p) && !self.held.itself.iter().any(|x| crate::peers::same(x, p)) { self.held.others.push(p.clone()); } }
         let old = self.tip_age().map_or(false, |t| is_old(t, self.block_time()));
-        let held = old && !self.held.alone && self.held.any_peer && self.held.known_on != self.z.tip;
-        if !held {
-            self.held.since = None;
-            if std::mem::take(&mut self.held.said) { self.write_("MINING GOES ON: this node knows how far the network is"); }
+        if !old || self.held.others.is_empty() || self.held.known_on == self.z.tip {
+            (self.held.armed, self.held.since) = (false, None);
+            self.held.asked.clear();
+            if self.held.said.take().is_some() { self.write_("MINING GOES ON"); }
             return false;
         }
-        if self.held.since.is_none() { self.held.since = Some(self.now_()); }
-        if asked && !self.held.said {
-            self.held.said = true;
-            self.write_(&format!("MINING WAITS: {} is old, and a block made on it now could leave this node alone on a chain of its own. It mines as soon as it has caught up, or a peer names a block that this node has. If no peer comes back: --mine-alone 1",
+        let since = *self.held.since.get_or_insert(self.now_());
+        if !asked || self.held.said.map_or(false, |t| t.elapsed() < Duration::from_secs(600)) { return true; }
+        if self.held.said.replace(Instant::now()).is_none() {
+            self.held.asked.clear();
+            self.write_(&format!("MINING WAITS: {} is old, and a block made on it now could leave this node alone on a chain of its own. It mines as soon as that block is newer, or a peer names a block that this node has. As long as no peer answers, this has no end; if the others do not come back: --mine-alone 1",
                 if self.height() > 0 { format!("the newest block of this node, {},", self.height()) } else { "this network".into() }));
-        }
+        } else { let l = self.still_waits(since); self.write_(&l); }
         true
     }
-    /// A peer names its tip. The root says nothing, because everybody has it, also who has no chain yet; it is not among the blocks
-    fn tip_named(&mut self, tip: &str) {
-        if self.held.since.is_some() && self.z.blocks.contains_key(tip) && !self.z.is_ignored(tip) { self.held.known_on = self.z.tip.clone(); }
+    /// The line after ten more minutes of waiting: what came of asking
+    fn still_waits(&mut self, since: i64) -> String {
+        let asked = std::mem::take(&mut self.held.asked);
+        let answers = asked.values().filter(|a| **a).count();
+        format!("MINING WAITS for {} minutes: {}", self.now_().saturating_sub(since) / 60_000, match (asked.len(), answers) {
+            (0, _) => "no peer has been found to ask. --mine-alone 1 mines all the same".into(),
+            (n, 0) => format!("{n} asked, none answers. --mine-alone 1 mines all the same"),
+            (n, a) => format!("{n} asked, {a} answer, none names a block of this node: their chain is another one, or has not come here yet"),
+        })
     }
+    /// A peer was asked for its tip, and names it if it answers. The root says nothing, because everybody has it, also who has no chain yet; it is not among the blocks
+    fn tip_named(&mut self, peer: String, tip: Option<&str>) {
+        if tip.map_or(false, |t| self.z.blocks.contains_key(t) && !self.z.is_ignored(t)) { self.held.known_on = self.z.tip.clone(); }
+        if self.held.since.is_some() && (self.held.asked.len() < 1000 || self.held.asked.contains_key(&peer)) { *self.held.asked.entry(peer).or_default() |= tip.is_some(); }
+    }
+    /// These addresses are this node itself: nobody to ask
+    fn is_itself(&mut self, urls: Vec<String>) {
+        for u in urls { self.held.others.retain(|o| !crate::peers::same(o, &u)); if !self.held.itself.contains(&u) && self.held.itself.len() < 1000 { self.held.itself.push(u); } }
+    }
+    /// Since when a miner of this node waits
+    fn mining_held(&self) -> Option<i64> { self.held.since.filter(|_| self.held.said.is_some()) }
     /// The tip of a peer that this node asked is above the ceiling: said once in ten minutes, so that a wrong start time, a wrong clock or a node that is left alone
     /// shows itself. A block that somebody pushed is refused without a word
     fn too_high(&mut self, height: i64, ceiling: i64, peer: &str) -> Option<String> {
@@ -1775,8 +1806,10 @@ impl Node {
         let (blocks, mined, earned) = self.totals.borrow_mut().live(&self.z, &self.reward, 11);
         let peers = self.peers.lock().unwrap().clone();
         let heights: Vec<i64> = { let mut l = self.peer_heights.lock().unwrap(); l.retain(|p, (_, t)| peers.contains(p) && t.elapsed() < Duration::from_secs(90)); l.values().map(|x| x.0).collect() };
-        json!({ "height": self.height(), "clock": self.now_(), "blocks": blocks, "peers": peers.len(), "answering": heights.len(), "best": heights.iter().max(), "fetching": self.busy.load(Ordering::SeqCst),
-            "mining": self.mining, "mined": mined, "earned": earned, "unit": UNIT, "test": self.test_network })
+        let mut v = json!({ "height": self.height(), "clock": self.now_(), "blocks": blocks, "peers": peers.len(), "answering": heights.len(), "best": heights.iter().max(), "fetching": self.busy.load(Ordering::SeqCst),
+            "mining": self.mining, "mined": mined, "earned": earned, "unit": UNIT, "test": self.test_network });
+        if let Some(t) = self.mining_held() { v["miningHeld"] = t.into(); }
+        v
     }
     fn metrics(&self) -> Value {
         let (d, height) = (self.z.state(), self.height());
@@ -1817,6 +1850,7 @@ impl Node {
         miners::set(threads, only_idle);
         if self.mining != on { self.write_(if on { "mining switched on" } else { "mining switched off" }); }
         self.mining = on;
+        if !on { self.held.said = None; }
         Ok(())
     }
     /// a pending request counts as rejected when it times out; finished requests are deleted after one minute
@@ -1950,7 +1984,7 @@ impl Node {
                 disk.extend(self.store.as_ref().and_then(|s| s.status()));
                 if !disk.is_empty() { st["diskWarnings"] = json!(disk); }          // only while a file cannot be written, or a stored block not read back
                 st["mining"] = self.mining.into();
-                if let Some(t) = self.held.since { st["miningHeld"] = t.into(); }          // only while a miner of this node has to wait, and since when
+                if let Some(t) = self.mining_held() { st["miningHeld"] = t.into(); }          // only while a miner of this node has to wait, and since when
                 st["version"] = crate::version::PROGRAM.into();
                 st["peerVersionClaims"] = crate::version::PEERS.lock().unwrap().of(&self.peers.lock().unwrap());          // what they say, not checked
                 own_only(j(200, st))
@@ -2748,8 +2782,9 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     d.test_network = entry.test;
     d.start_time = entry.start_time;
     d.mining = mine;
-    d.held.any_peer = discovery_on && (!seeds.is_empty() || known_file.as_ref().map_or(false, |f| !crate::peers::Known::load(f, local_time()).peers.is_empty()));
     d.held.alone = o.get("mine-alone").map_or(false, |k| k != "0");
+    d.held.armed = !d.held.alone;
+    d.held.others = others_to_ask(discovery_on, &self_addr, &seeds, &known_file.as_ref().map(|f| crate::peers::Known::load(f, local_time())).unwrap_or_default().peers.into_iter().map(|k| k.url).collect::<Vec<_>>());
     if d.held.alone { d.write_("--mine-alone 1: this node mines also when its newest block is old and no peer has named a block of its chain. If the network has gone on meanwhile, the node can stay alone on a chain of its own, and what it mines there is lost. Leave the option out as soon as other nodes answer"); }
     for n in &entry.notes { d.write_(n); }
     // the checkpoint (or the decision to start without one) is kept in join.json, so that later starts know it
@@ -2916,7 +2951,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 turns.arrived(|h| ask(&main1, Query::BlockKnown(h.into())), Instant::now());
                 let peer = match turns.next_(&list, &mut r, Instant::now()) { Some(e) => e, None => continue };
                 let (answer, slow) = peer_tip(&peer, turns.all_mute).map_or((None, false), |(t, slow)| (Some(t), slow));
-                let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); if slow { turns.slow(&peer, Instant::now()); } else { turns.spoke(&peer); } t } None => { turns.silent(&peer, Instant::now()); continue } };
+                let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); if slow { turns.slow(&peer, Instant::now()); } else { turns.spoke(&peer); } t } None => { turns.silent(&peer, Instant::now()); let _ = main1.send(Event::TipNamed(peer, None)); continue } };
                 // while blocks are being downloaded our own final is expected to be behind: no comparison
                 if v2_set && !busy1.load(Ordering::SeqCst) {
                     let id = crate::p2p::context().and_then(|c| c.pins.lock().unwrap().pinned_id(&peer).map(String::from));
@@ -2931,7 +2966,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     let (m, l, p, a, n) = (main1.clone(), peers1.clone(), peer.clone(), self_addr1.clone(), name1.clone());
                     std::thread::spawn(move || handover::start(m, l, p, a, &n));
                 }
-                let _ = main1.send(Event::TipNamed(tip.clone()));
+                let _ = main1.send(Event::TipNamed(peer.clone(), Some(tip.clone())));
                 if tip == root1 { continue; }
                 if busy1.load(Ordering::SeqCst) { continue; }
                 if ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
@@ -3069,6 +3104,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 let fits = |k: &Value| crate::rules::may_admit(&rules5, k, tip5.load(Ordering::Relaxed));
                 let around = discovery::Around { ctx: ctx5, set: &*set5, seeds: &seeds5, own: &self_addr5, fits: &fits, now: &local_time, pause_ms: crate::peers::KNOWN_PAUSE_ROUNDS * 1000 * interval5 as i64 };
                 let own = discovery.round(&around, theirs, announced, |n| (r.next_() % n as u64) as usize, |u| { let all = set5.lock().unwrap().all(); *peers5.lock().unwrap() = all; if let Some(u) = u { report(u); } });
+                if !own.is_empty() { let _ = main5.send(Event::Itself(own.clone())); }
                 // found peers that stopped answering leave (the --peers given by the operator stay); the anchors are saved
                 {
                     let mut set = set5.lock().unwrap();
@@ -3209,7 +3245,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 if let Some(n) = note { d.write_(&format!("name bind {} {}", name_, n)); }
             }
             Ok(Event::MiningJob { reward, response }) => { let _ = response.send(if !reward.is_empty() { d.mining_job(&reward) } else if d.mining && !miners::waiting() { let own = d.reward.clone(); d.mining_job(&own) } else { Err("Mining is off".into()) }); }
-            Ok(Event::TipNamed(tip)) => d.tip_named(&tip),
+            Ok(Event::TipNamed(peer, tip)) => d.tip_named(peer, tip.as_deref()),
+            Ok(Event::Itself(l)) => d.is_itself(l),
             Ok(Event::MiningResult { no, nonce, response }) => { let _ = response.send(d.mining_result(no, nonce)); }
             Ok(Event::Clock(y, answers)) => {
                 take_clock(&mut d.clock, (y, answers), &clock_file, &d.name);
@@ -3383,42 +3420,84 @@ mod tests {
             let mut d = test_node(mpsc::channel().0);
             (d.z.config.block_time, d.z.config.timed_height, d.start_time) = (Some(T), Some(1), start.map(|t| d.now_() - t * 60_000));
             d.peers.lock().unwrap().push("http://a:1".into());
+            d.held.armed = true;
             d
         };
+        let waits = |d: &mut Node| { let w = d.hold(true); assert_eq!((d.mining_held().is_some(), d.held.since.is_some(), d.held.said.is_some()), (w, w, w)); w };
         // without a chain: only the listed start can say that the network is old
-        for (start, waits) in [(None, false), (Some(499), false), (Some(501), true), (Some(-501), false)] { let mut d = node(start); assert_eq!((d.hold(true), d.held.since.is_some(), d.held.said), (waits, waits, waits), "{start:?}"); }
-        let mut d = node(Some(501));
-        d.held.alone = true;
-        assert!(!d.hold(true), "the operator wants it");
+        for (start, w) in [(None, false), (Some(499), false), (Some(501), true), (Some(-501), false)] { assert_eq!(waits(&mut node(start)), w, "{start:?}"); }
         let mut d = node(Some(501));
         d.peers.lock().unwrap().clear();
-        assert!(!d.hold(true), "nobody to ask");
-        d.peers.lock().unwrap().push("http://a:1".into());
-        assert!(d.hold(false) && !d.held.said, "nobody wants to mine: nothing is said");
+        assert!(!waits(&mut d), "nobody to ask");
+        let mut d = node(Some(501));
+        assert!(d.hold(false) && d.held.said.is_none() && d.mining_held().is_none(), "nobody wants to mine: nothing is said, nor shown");
         d.peers.lock().unwrap().clear();
+        assert!(waits(&mut d), "one that left the list was there");
         d.held.since = Some(5);
-        assert!(d.hold(true) && d.held.said && d.held.since == Some(5), "one that left the list was there; and it is known since when");
+        assert!(waits(&mut d) && d.live()["miningHeld"] == 5, "and it is known since when");
+        d.switch_mining(false, None, (None, None)).unwrap();
+        assert!(d.mining_held().is_none() && d.hold(false) && waits(&mut d));
         // the root and a block that we do not have say nothing
         let root = d.z.root.clone();
-        for tip in [&root[..], "unknown"] { d.tip_named(tip); assert!(d.hold(true), "{tip}"); }
+        d.tip_named("a".into(), None);
+        assert!(d.still_waits(0).contains("1 asked, none answers"));
+        for tip in [&root[..], "unknown"] { d.tip_named("a".into(), Some(tip)); d.tip_named("b".into(), None); assert!(waits(&mut d), "{tip}"); }
+        assert!(d.still_waits(0).contains("2 asked, 1 answer, none names") && d.still_waits(0).contains("no peer has been found"));
+        // ten minutes later it is said again
+        d.held.said = Instant::now().checked_sub(Duration::from_secs(601));
+        assert!(waits(&mut d) && d.held.said.unwrap().elapsed() < Duration::from_secs(60));
         // no work, and no result of work given out before
         d.z.config.randomx_height = Some(1);
         assert_eq!((d.mining_job("a").unwrap_err(), d.mining_result(1, 1).unwrap_err()), (HELD.to_string(), HELD.to_string()));
         d.z.config.randomx_height = None;
-        // with a chain: a new block ends the wait, and an old one begins it again; a lower block of ours is a word too
+        // with a chain: still old, until a peer names a block of ours, also a lower one
         let add = |d: &mut Node, ago: i64| { let t = d.now_() - ago * 60_000; let (mut b, work) = d.z.candidate("a", 200, t); find_work(&mut b, work, 1, 0, u64::MAX).unwrap(); d.z.add_block(&b, i64::MAX).unwrap(); d.z.tip.clone() };
-        let first = add(&mut d, 700);
-        assert!(d.hold(true));
+        let first = add(&mut d, 800);
+        assert!(waits(&mut d));
+        add(&mut d, 700);
+        assert!(waits(&mut d));
+        d.tip_named("a".into(), Some(&first));
+        assert!(!waits(&mut d));
+        // from then on it runs, however old the chain gets
         add(&mut d, 600);
-        assert!(d.hold(true));
-        d.tip_named(&first);
-        assert!(!d.hold(true) && d.held.since.is_none() && !d.held.said);
-        // that word was about this tip: after a sleep on a later one it needs another
-        add(&mut d, 550);
-        assert!(d.hold(true));
-        add(&mut d, 1);
-        assert!(!d.hold(true));
+        assert!(!waits(&mut d));
         assert_eq!(d.mining_job("a").unwrap_err().split(' ').next(), Some("RandomX"));
+        // the computer slept: what was said before does not count, what is said after it does. A short stop is nothing
+        d.tip_named("a".into(), Some(&first));
+        let slept = |d: &mut Node, min: i64| d.held.looked = Some(local_time() - min * 60_000);
+        slept(&mut d, 499);
+        assert!(!waits(&mut d));
+        slept(&mut d, 501);
+        assert!(waits(&mut d));
+        d.tip_named("a".into(), Some(&first));
+        assert!(!waits(&mut d));
+        slept(&mut d, 501);
+        d.held.alone = true;
+        assert!(!waits(&mut d), "the operator wants it");
+        d.held.alone = false;
+        // a new block ends the wait
+        slept(&mut d, 501);
+        assert!(waits(&mut d));
+        add(&mut d, 1);
+        assert!(!waits(&mut d));
+        // a word of before the first look counts: a peer in step is no reason to stop
+        let mut d = node(Some(900));
+        let first = add(&mut d, 800);
+        d.tip_named("a".into(), Some(&first));
+        assert!(!waits(&mut d));
+    }
+    /// A node that is the seed of its own network has nobody to ask
+    #[test]
+    fn the_own_address_is_nobody_to_ask() {
+        let l = |x: &str| x.split_whitespace().map(|u| format!("http://{u}.example:1")).collect::<Vec<_>>();
+        for (discovery, seeds, k, others) in [(true, "OWN", "own", ""), (true, "own a", "", "a"), (true, "", "b own", "b"), (true, "a", "b", "a b"), (false, "a", "b", "")] { assert_eq!(others_to_ask(discovery, "http://own.example:1", &l(seeds), &l(k)), l(others)); }
+        let mut d = test_node(mpsc::channel().0);
+        (d.held.armed, d.start_time, d.held.others) = (true, Some(d.now_() - (1 << 40)), l("seed"));
+        *d.peers.lock().unwrap() = l("SEED");
+        d.is_itself(l("other"));
+        assert!(d.hold(true));
+        d.is_itself(l("seed"));
+        assert!(!d.hold(true), "found out by its identity, also if it stands in the list of peers");
     }
     /// A tip that is refused for its height is said once in ten minutes, and only if this node asked for it
     #[test]

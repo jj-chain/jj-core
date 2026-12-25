@@ -161,7 +161,7 @@ pub struct Record {
     pub left: Option<Value>,
 }
 /// the node options join.json may carry. `network` and `block-time` are for the first start of a new network; from then on rules.json holds
-pub const KEPT: [&str; 8] = ["port", "peers", "mine", "reward", "mining-thread", "mine-only-idle", "network", "block-time"];
+pub const KEPT: [&str; 9] = ["port", "peers", "mine", "reward", "mining-thread", "mine-only-idle", "mine-alone", "network", "block-time"];
 impl Record {
     /// Ok(None): no such file
     pub fn load(dir: &Path) -> Result<Option<Record>, String> {
@@ -255,6 +255,7 @@ pub fn brings_link(dir: &Path) -> bool { BROUGHT.iter().any(|f| crate::own_folde
 /// shown to somebody who is asked for a yes, and could be any sentence; so could what stands before an address
 /// `chainBlocks`: how many blocks the folder brings along; `null`: none. A node that is started with `--check-entry 1` puts such a folder through the checks of a first start,
 /// and `checkpoint` and `fromGenesis` of the folder count for nothing there
+/// `mineAlone`: it mines also when it cannot know how far the others are (`--mine-alone`)
 /// `digest`: of all that decides this (`Decides`): a yes is given for it
 /// `more`: the names of what is in the folder besides rules, options and a chain (`more_than_brought`)
 /// `otherRules`: it carries the name of a network of the catalogue, with rules that are not that network's
@@ -274,7 +275,7 @@ pub fn describe(dir: &Path, trust: &Trust) -> Result<Value, String> {
     let (peers, no_address) = crate::node::peer_entries(o.get("peers").map_or("", |p| p));
     // a chain that is a link is not opened here; it stands in `more`
     let chain = match if crate::own_folders::link(&dir.join("zincir.jsonl")) { Ok(0) } else { crate::chain_file::blocks_in(&dir.join("zincir.jsonl")) } { Ok(n) => (n > 0).then_some(n), Err(e) if e.kind() == std::io::ErrorKind::NotFound => None, Err(e) => return Err(e.to_string()) };
-    Ok(json!({ "digest": digest, "more": more_than_brought(dir)?, "network": network, "rulesHash": hash, "otherRules": other_rules, "seeds": seeds, "seedsInvalid": no_seeds.len(), "checkpoint": record.checkpoint.as_ref().map(|(h, x)| json!({ "height": h, "hash": x })), "fromGenesis": record.from_genesis, "chainBlocks": chain, "mines": mines(&o),
+    Ok(json!({ "digest": digest, "more": more_than_brought(dir)?, "network": network, "rulesHash": hash, "otherRules": other_rules, "seeds": seeds, "seedsInvalid": no_seeds.len(), "checkpoint": record.checkpoint.as_ref().map(|(h, x)| json!({ "height": h, "hash": x })), "fromGenesis": record.from_genesis, "chainBlocks": chain, "mines": mines(&o), "mineAlone": o.get("mine-alone").map_or(false, |k| k != "0"),
         "reward": reward.and_then(|a| crate::services::write_address(&a)), "rewardKey": whose, "peers": o.get("peers").map(|_| peers.iter().map(|(_, url)| url.as_str()).collect::<Vec<_>>().join(", ")), "peersInvalid": no_address.len(), "port": o.get("port") }))
 }
 
