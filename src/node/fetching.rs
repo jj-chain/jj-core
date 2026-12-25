@@ -393,9 +393,9 @@ mod tests {
         Line { blocks: c.iter().cloned().collect(), tip: (c.last().unwrap().0, c.len() as i64), late: Duration::from_millis(late_ms), rate: rate as f64, runs: true, old: false, lost: Box::new(|_| false), asked: Cell::new(0), given: Cell::new(0) }
     }
     /// The node, its clock, and its peers by name
-    struct World { start: Instant, now: Cell<Duration>, chain: RefCell<HashSet<Hash>>, path: RefCell<Vec<Hash>>, why: RefCell<HashMap<Hash, String>>, peers: BTreeMap<String, Line>, all: Mutex<Fetching>, said: RefCell<Vec<String>>, size: usize, pin: Option<(i64, String, bool)>, most_held: Cell<usize> }
+    struct World { start: Instant, now: Cell<Duration>, chain: RefCell<HashSet<Hash>>, path: RefCell<Vec<Hash>>, why: RefCell<HashMap<Hash, String>>, peers: BTreeMap<String, Line>, all: Mutex<Fetching>, said: RefCell<Vec<String>>, size: usize, floor: i64, pin: Option<(i64, String, bool)>, most_held: Cell<usize> }
     fn world(peers: Vec<(&str, Line)>) -> World {
-        World { start: Instant::now(), now: Cell::new(S(10_000)), chain: RefCell::new(HashSet::from([ZERO])), path: Default::default(), why: Default::default(), peers: peers.into_iter().map(|(n, l)| (n.to_string(), l)).collect(), all: Default::default(), said: Default::default(), size: 1_000_000, pin: None, most_held: Cell::new(0) }
+        World { start: Instant::now(), now: Cell::new(S(10_000)), chain: RefCell::new(HashSet::from([ZERO])), path: Default::default(), why: Default::default(), peers: peers.into_iter().map(|(n, l)| (n.to_string(), l)).collect(), all: Default::default(), said: Default::default(), size: 1_000_000, floor: 0, pin: None, most_held: Cell::new(0) }
     }
     impl World {
         fn has(&self, h: &Hash) -> bool { self.chain.borrow().contains(h) }
@@ -403,7 +403,7 @@ mod tests {
         /// one turn, as `start` does it
         fn turn(&self, peer: &str) -> End {
             let (l, now) = (&self.peers[peer], Way::now(&At(self, peer)));
-            let limits = Limits { floor: 0, pin: self.pin.clone(), size: { let s = self.size; Box::new(move |_| s) } };
+            let limits = Limits { floor: self.floor, pin: self.pin.clone(), size: { let s = self.size; Box::new(move |_| s) } };
             let b = &l.blocks[&l.tip.0];
             { let mut a = self.all.lock().unwrap(); a.store.used(peer, now); a.lane.turns.insert(peer.into(), now); a.lane.waiting.remove(peer); a.store.put(l.tip.0, l.tip.1, before(b).unwrap(), b.to_string(), peer, None); }
             let end = turn(&At(self, peer), &self.all, peer, l.tip, &limits);
@@ -629,9 +629,26 @@ mod tests {
         assert_eq!(w.turn("b"), End::OtherChain);
         assert!(w.peers["b"].given.get() < 600);
     }
+    /// A chain that leaves ours further below than this node may go back is given up as soon as that is seen
+    #[test]
+    fn a_chain_that_parts_too_far_below_is_not_fetched_to_its_end() {
+        let c = chain("a", 2000, 500);
+        let w = World { floor: 1500, ..world(vec![("a", line(&c, 50, 1_000_000))]) };
+        assert_eq!(w.turn("a"), End::Floor);
+        assert!((490..=1010).contains(&w.peers["a"].given.get()) && w.chain.borrow().len() == 1, "{}", w.peers["a"].given.get());
+    }
+    /// A mark never covers the height of the entry checkpoint: only its first block can be compared
+    #[test]
+    fn the_height_of_the_checkpoint_stays_visible() {
+        let c = chain("a", 1000, 1_000);
+        let mut s = Store::with(200_000, 1000);
+        for (h, b) in c.iter().rev() { s.put(*h, height_of(b).unwrap(), before(b).unwrap(), b.to_string(), "a", Some(601)); }
+        assert!(s.marks.len() > 1 && !s.bodies.contains_key(&c[600].0) && s.marks.values().any(|m| m.height == 601), "{}", s.marks.len());
+        assert!(s.marks.values().all(|m| m.height == 601 || !(m.lowest..=m.height).contains(&601)));
+    }
     #[test]
     fn who_comes_next_and_how_long_somebody_rests() {
-        let (mut l, now) = (Lane::default(), Instant::now());
+        let (mut l, now) = (Lane::default(), Instant::now() + S(10));
         let peers = ["a", "b", "c"].map(String::from);
         for p in &peers { l.waits(p, now); }
         l.turns.insert("a".into(), now - S(5));
