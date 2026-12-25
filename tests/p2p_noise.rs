@@ -599,8 +599,8 @@ fn a_pin_holds_in_whatever_letters_the_address_is_written() {
     let named = Identity::new_().address;
     s.pin_explicit("http://NAMED.example:1", &named, now);
     assert_eq!(s.pinned_id("http://named.example:1"), Some(named.as_str()));
-    assert!(matches!(s.on_old_peer("http://PLAIN.example:1", Mode::Prefer, now), Action::Plain));
-    assert!(matches!(s.plan("http://plain.example:1", Mode::Prefer, now), Plan::Plain));
+    assert!(matches!(s.on_old_peer("http://plain.example:1", Mode::Prefer, now), Action::Plain));
+    assert!(matches!(s.plan("http://PLAIN.example:1", Mode::Prefer, now), Plan::Plain));
     // one without a pin, and its handshake under the other spelling
     assert!(matches!(s.on_old_peer("http://OLD.example:1", Mode::Require, now), Action::Refuse("plain-peer")));
     s.record("http://old.example:1", &id, &[7; 32], now);
