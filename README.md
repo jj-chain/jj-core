@@ -240,11 +240,14 @@ final, in no block yet). It needs no password. JJ that come back without a trans
 out, are in no block and are not listed, so the lines need not add up to the balance.
 
 **Names that were begun.** Buying a name takes two transactions: a commitment with a deposit, and a few blocks later the name itself. If the
-wallet stops in between, `name-register` of the same name goes on from there. `jjnet names-unfinished` lists such purchases with their account and
-the height of the commitment, and says for each what the chain shows now: it can be finished (and for how many blocks), it still waits, its deposit
-is burned, somebody else has the name (and whether the deposit comes back), or another run of the wallet is finishing it at this moment. It needs no
-password and sends nothing; `--as json` prints one line for a program. The secret that finishes a purchase stands only in `name-commits.json` next to
-the keystore, and is never printed. While a purchase runs, a second one of the same name with the same account is refused.
+wallet stops in between, `name-register <name> --finish` goes on from there; it never begins a purchase and never renews a name. `jjnet names-unfinished`
+lists such purchases with their account and the height of the commitment, and says for each what the chain shows now: it can be finished (and for how
+many blocks), it still waits, its deposit is burned, somebody else has the name (and whether the deposit comes back), or another run of the wallet is
+finishing it at this moment. If the node cannot tell, because it is behind or finds the commitment nowhere, the list says "not known", and
+`name-register` then sends nothing, begins no second purchase of that name and keeps what it has. The list needs no password and sends nothing;
+`--as json` prints one line for a program. The secret that finishes a purchase stands only in `name-commits.json` next to the keystore, and is never
+printed. An entry leaves that file when its name is some blocks deep, or when its commitment was seen in a block and is too old. While a purchase runs,
+a second one of the same name with the same account is refused.
 
 **Remote nodes.** With `--node http://<another machine>` the wallet warns on stderr: over plain HTTP the node's answers, including the
 fee, can be read and changed on the way. Prefer a node on the same computer, or an encrypted tunnel.
