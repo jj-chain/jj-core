@@ -21,6 +21,7 @@
 #include <uxtheme.h>
 #include <objidl.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -30,6 +31,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <random>
@@ -62,6 +64,7 @@ using std::max;
 #include "records.h"
 #include "passage.h"
 #include "room.h"
+#include "news.h"
 #include "panels.h"
 #include "wallet_window.h"
 #include "confirm.h"
@@ -69,12 +72,14 @@ using std::max;
 #include "trial.h"
 #include "swaps.h"
 #include "tray.h"
+#include "watch.h"
 #ifdef JJ_DENETIM
 #include "self_test.h"
 #endif
 
 #ifdef JJ_IN_JJNET
 // src/picture.rs. klasor, kapi: folder and port of the node to begin with (nullptr: none is known); yeni: the setup has just made it, otherwise the network chosen last stays
+extern "C" int jj_picture_opens() { return kosucu(); } // the setup: a browser that already runs shows it on the desktop of the user, wherever this program runs
 extern "C" int jj_picture(const wchar_t* klasor, int kapi, int yeni) {
   const HINSTANCE h = GetModuleHandleW(nullptr);
 #else
@@ -93,7 +98,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   QueryPerformanceCounter(&saatBas);
   std::wstring gezginYolu, kapiPng, ucretPng, durumPng, notYolu, kareYolu, kendiYolu, pencereYolu, kasaDeneKasa, sonucYolu, ozDenePng, ozKomut, ozA1, ozA2, ozA3,
       ozParolaDene;
-  std::wstring kapanPng, takasAdim;
+  std::wstring kapanPng, takasAdim, klasorPng;
   bool takasTam = false;
   bool acilisDene = false;
   int gecDene = 0, izleSn = 0, renkNo = 0, denemeBekle = 2800, kapiSaniye = 0;
@@ -163,9 +168,11 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     else if (k == L"--kapan-dene") kapanPng = a[i + 1];
     else if (k == L"--takas-dene") takasAdim = a[i + 1];
     else if (k == L"--takas-tam") takasTam = true;
+    else if (k == L"--dinlenmez") denemeDinlenmez = _wtoi(a[i + 1]);
     else if (k == L"--takas-ek") takasEk = a[i + 1];
     else if (k == L"--acilis-dene") acilisDene = true;
     else if (k == L"--klasor-dene") klasorDene = a[i + 1];
+    else if (k == L"--klasor-resim") klasorPng = a[i + 1]; // with --klasor-dene: the question about it as an image
     else if (k == L"--evet-dene") denemeEvet = _wtoi(a[i + 1]); // the folder is not added; 1: yes, 0: no to the question whether its node may start; 2: started without asking
     else if (k == L"--elle-dene") {
       denetim = true;
@@ -178,6 +185,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     else if (k == L"--satir-ac") denemeSatir = _wtoi(a[i + 1]);
     else if (k == L"--don-dene") denemeDon = a[i + 1];
     else if (k == L"--mesgul") denemeMesgul = _wtoi(a[i + 1]);
+    else if (k == L"--arada-yaz") denemeArada = a[i + 1];
     else if (k == L"--oda-degis") denemeOda = _wtoi(a[i + 1]);
     else if (k == L"--ara") denemeAra = _wtoi(a[i + 1]);
     else if (k == L"--odak") odaOdakZorla = _wtoi(a[i + 1]);
@@ -307,6 +315,12 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     agListeBak();
     denetim = true;
     const KlasorOzet o = baglanti(klasorDene) ? KlasorOzet{} : klasorOzeti(klasorDene, bilinenAglar(), true);
+    if (!klasorPng.empty()) {
+      denemeKay = 30000;
+      if (o.yazi.empty() || !sorPenceresi(o.yazi, D(L"Listeye eklensin mi?"), D(L"Listeye ekle"))) return 1;
+      panelGoruntu(sorPencere, klasorPng);
+      return 0;
+    }
     const std::wstring ozet = o.yazi, soz = denemeEvet < 0 ? klasorEkle(klasorDene, o.ozet, oldu) : L"";
     agListeBak();
     FILE* f = _wfopen(sonucYolu.c_str(), L"w");
@@ -317,7 +331,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
       fclose(f);
       if (!denemeCuzdan.empty()) // and started, as when it is chosen in the menu
         for (const AgSecenek& x : std::vector<AgSecenek>(agListe))
-          if (x.klasor == Ham(klasorDene) && !x.acik && (denemeEvet < 0 || denemeEvet == 2 || klasorIzni(klasorDene))) dugumBaslat(x, true);
+          if (x.klasor == Ham(klasorDene) && !x.acik && (denemeEvet < 0 || denemeEvet == 2 || klasorIzni(klasorDene) == Yanit::evet)) dugumBaslat(x, true);
     }
     return 0;
   }
@@ -364,11 +378,28 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   }
 #endif
 
+#ifdef JJ_DENETIM
+  if (!takasTam && !ekranaAcilir()) {
+    kayit("deneme yapisi bu ekranda acilmaz");
+    return 3;
+  }
+#endif
   const std::wstring tekAdi = agKlasor.empty() ? L"JJYasayanResim" : L"JJYasayanResimDeneme";
-  tekKopya = CreateMutexW(nullptr, TRUE, tekAdi.c_str());
+  // one picture at a time; in a check build one of each folder, so that trials that run side by side do not end each other
+  std::wstring tekKilit = tekAdi;
+  if (!agKlasor.empty()) { // however the folder is written
+    wchar_t tam[32768];
+    const DWORD n = GetFullPathNameW(agKlasor.c_str(), 32768, tam, nullptr);
+    std::wstring y = n && n < 32768 ? std::wstring(tam, n) : agKlasor;
+    while (y.size() > 3 && y.back() == L'\\') y.pop_back();
+    CharLowerW(y.data());
+    tekKilit += std::to_wstring(std::hash<std::wstring>{}(y));
+  }
+  const std::wstring anaBaslik = agKlasor.empty() ? L"JJ" : tekKilit; // the second start finds the window of its own folder by it
+  tekKopya = CreateMutexW(nullptr, TRUE, tekKilit.c_str());
   for (int i = 0; i < 25 && GetLastError() == ERROR_ALREADY_EXISTS; i++) {
     CloseHandle(tekKopya);
-    if (const HWND eski = i == 7 ? FindWindowW(tekAdi.c_str(), nullptr) : nullptr) {
+    if (const HWND eski = i == 7 ? FindWindowW(tekAdi.c_str(), anaBaslik.c_str()) : nullptr) {
       DWORD kim = 0;
       GetWindowThreadProcessId(eski, &kim);
       AllowSetForegroundWindow(kim);
@@ -376,7 +407,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
       return 0;
     }
     Sleep(200);
-    tekKopya = CreateMutexW(nullptr, TRUE, tekAdi.c_str());
+    tekKopya = CreateMutexW(nullptr, TRUE, tekKilit.c_str());
   }
   if (GetLastError() == ERROR_ALREADY_EXISTS)
     return 0; // does not open twice: the one that is open shows the window of its icon (while changing the network it waits for the old one to close)
@@ -412,22 +443,16 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   s.hIcon = LoadIconW(h, MAKEINTRESOURCEW(1));
   RegisterClassW(&s);
   // layered window: a transparent pixel lets the click through to what is below, a pixel with a line belongs to the window
-  ana = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, s.lpszClassName, L"JJ", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, h,
-                        nullptr);
+  ana = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, s.lpszClassName, anaBaslik.c_str(), WS_POPUP, 0, 0, 16, 16,
+                        nullptr, nullptr, h, nullptr);
   boyutKur();
   sonKare = simdiMs();
   kare();
   ShowWindow(ana, SW_SHOWNOACTIVATE);
   yerineOtur();
-  if (!takasTam) tepsiKoy();
-  if (ilkAcilis && tepsiVar && !denetim) {
-    tepsi.uFlags = NIF_INFO;
-    wcscpy(tepsi.szInfoTitle, D(L"JJ çalışıyor"));
-    wcscpy(tepsi.szInfo, D(L"Resimdeki bir renge tıklayınca o bölüm açılır. Bütün ayarlar saatin yanındaki JJ simgesinde: ona tıkla."));
-    tepsi.dwInfoFlags = NIIF_USER;
-    Shell_NotifyIconW(NIM_MODIFY, &tepsi);
-    ayarYaz();
-  }
+  bekciKur(ana);
+  tepsiKoy();
+  ilkAcilisHaberi();
   kayit("basladi: merkez %d,%d · olcek %.3f · kaynak %s", merkezX, merkezY, ol, demo ? D("taklit (--demo)") : D("dugum"));
   surekli("saat", zamanDongu);
   if (agKapi) {

@@ -1,6 +1,8 @@
 // An offer is taken and becomes a whole swap: the real program for both people, each at a node of its own, on a JJ chain that is really mined, against small
 // models of the two other chains behind HTTP. Both directions, both coins. Also: what the maker's program does when the terms change under its feet.
 // Run: cargo test --release --test take_run   (about 90 s)
+mod common;
+use common::{node_port, went_well};
 use jj_core::chain::UNIT;
 use jj_core::client::get_json;
 use jj_core::deal::{Kept, ANSWER_MS, CLOSE_MS};
@@ -12,6 +14,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 #[path = "models/ledger.rs"]
@@ -64,7 +67,12 @@ fn answer(s: TcpStream, m: &Mutex<Model>) -> Option<()> {
 // ---------------------------------------------------------------- the two people and their nodes
 struct Person { dir: PathBuf, seed: [u8; 64], address: String }
 struct Setup { dir: PathBuf, maker: Person, taker: Person, nodes: Vec<Child>, ports: [u16; 2], other: String, model: Arc<Mutex<Model>>, coin: &'static str }
-impl Drop for Setup { fn drop(&mut self) { for n in &mut self.nodes { let _ = n.kill(); let _ = n.wait(); } let _ = std::fs::remove_dir_all(&self.dir); } }
+impl Drop for Setup { fn drop(&mut self) {
+    for n in &mut self.nodes { let _ = n.kill(); let _ = n.wait(); }
+    // a test that failed: what its nodes wrote, the last of it
+    if std::thread::panicking() { for i in 0..2 { let t = std::fs::read_to_string(self.dir.join(format!("node{i}.txt"))).unwrap_or_default(); let l: Vec<&str> = t.lines().collect(); println!("node {i}:\n{}", l[l.len().saturating_sub(25)..].join("\n")); } }
+    let _ = std::fs::remove_dir_all(&self.dir);
+} }
 fn program(dir: &PathBuf) -> Command { let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet")); c.env("JJ_DATA", dir).env_remove("JJ_INPUT").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()); c }
 fn until(what: &str, seconds: u64, f: impl Fn() -> bool) { let t = Instant::now(); while !f() { assert!(t.elapsed().as_secs() < seconds, "waited {} s for: {}", seconds, what); std::thread::sleep(Duration::from_millis(300)); } }
 /// `sells`: the maker's offer. Whoever sells the JJ is the miner; whoever buys them gets coins.
@@ -74,8 +82,7 @@ fn setup(name: &str, coin: &'static str, sells: bool) -> Setup {
     let person = |n: &str| { let d = dir.join(n); std::fs::create_dir_all(&d).unwrap(); let w = new_mnemonic(); let mut k = write_keystore(&w, PASSWORD, 1).unwrap(); k["network"] = json!("take-test"); std::fs::write(d.join("cuzdan.json"), k.to_string()).unwrap(); let s = seed(&w, ""); Person { address: account(&s, 0).address, seed: s, dir: d } };
     let (maker, taker) = (person("maker"), person("taker"));
     let model = Arc::new(Mutex::new(if coin == "NIM-test" { Model::Nim(nim::Nim { height: 1000, name: "TestAlbatross", ..Default::default() }) } else { Model::Xrp(ledger::Ledger { seq: 100, network: 1, ..Default::default() }) }));
-    let free = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut s = Setup { ports: [free(), free()], other: serve(model.clone()), dir, maker, taker, nodes: Vec::new(), model, coin };
+    let mut s = Setup { ports: [node_port(), node_port()], other: serve(model.clone()), dir, maker, taker, nodes: Vec::new(), model, coin };
     let (buyer, seller) = if sells { (&s.taker, &s.maker) } else { (&s.maker, &s.taker) };
     s.model.lock().unwrap().give(&s.at(buyer), 100 * s.unit());
     if coin == "XRP-test" { s.model.lock().unwrap().give(&s.at(seller), 2 * s.unit()); }
@@ -88,9 +95,15 @@ fn setup(name: &str, coin: &'static str, sells: bool) -> Setup {
         let mut c = program(&d);
         c.args(["node", "--port", &s.ports[i].to_string(), "--name", &format!("take-{i}"), "--data"]).arg(&d).args(["--peer-interval", "2", "--discovery", "0"]);
         if i == 0 { c.args(["--mine", "1", "--reward", &seller, "--rate", "20000"]); } else { c.args(["--mine", "0", "--peers", &format!("http://127.0.0.1:{}", s.ports[0])]); }
-        s.nodes.push(c.spawn().unwrap());
+        let log = std::fs::File::create(s.dir.join(format!("node{i}.txt"))).unwrap();
+        s.nodes.push(c.stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap());
     }
-    for i in 0..2 { until("JJ of the seller", 120, || s.jj(i, &seller) > 20 * UNIT); }
+    let t = Instant::now();
+    while (0..2).any(|i| s.jj(i, &seller) <= 20 * UNIT) {
+        for (i, n) in s.nodes.iter_mut().enumerate() { if let Some(e) = n.try_wait().unwrap() { panic!("node {i} ended: {e}\n{}", std::fs::read_to_string(s.dir.join(format!("node{i}.txt"))).unwrap_or_default()); } }
+        assert!(t.elapsed().as_secs() < 120, "waited 120 s for: JJ of the seller");
+        std::thread::sleep(Duration::from_millis(300));
+    }
     s
 }
 impl Setup {
@@ -102,9 +115,11 @@ impl Setup {
     fn offers(&self, i: usize) -> Vec<Value> { get_json(&format!("{}/offers", self.url(i))).and_then(|v| v["offers"].as_array().cloned()).unwrap_or_default() }
     /// the maker is at node 0, the taker at node 1
     fn wallet(&self, maker: bool, args: &[&str]) -> Wallet {
-        let node = self.url(usize::from(!maker));
+        self.wallet_at(&self.url(usize::from(!maker)), maker, args)
+    }
+    fn wallet_at(&self, node: &str, maker: bool, args: &[&str]) -> Wallet {
         let mut c = program(if maker { &self.maker.dir } else { &self.taker.dir });
-        let mut p = c.args(args).args(["--node", &node, if self.coin == "NIM-test" { "--nimiq" } else { "--xrp" }, &self.other]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+        let mut p = c.args(args).args(["--node", node, if self.coin == "NIM-test" { "--nimiq" } else { "--xrp" }, &self.other]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
         let (text, mut out) = (Arc::new(Mutex::new(String::new())), BufReader::new(p.stdout.take().unwrap()));
         let t2 = text.clone();
         std::thread::spawn(move || loop { let mut l = String::new(); match out.read_line(&mut l) { Ok(n) if n > 0 => t2.lock().unwrap().push_str(&l), _ => return } });
@@ -119,7 +134,7 @@ impl Wallet {
     fn type_(&mut self, l: &str) { writeln!(self.input.as_ref().unwrap(), "{}", l).unwrap(); }
     fn text(&self) -> String { self.text.lock().unwrap().clone() }
     fn see(&self, what: &str, seconds: u64) { let t = Instant::now(); while !self.text().contains(what) { assert!(t.elapsed().as_secs() < seconds, "waited {} s for \"{}\" in:\n{}", seconds, what, self.text()); std::thread::sleep(Duration::from_millis(200)); } }
-    fn ended(&mut self) -> bool { let r = self.p.wait().unwrap(); std::thread::sleep(Duration::from_millis(300)); r.success() }
+    fn ended(&mut self) -> bool { let t = Instant::now(); let r = loop { if let Some(r) = self.p.try_wait().unwrap() { break r; } assert!(t.elapsed().as_secs() < 90, "it does not end:\n{}", self.text()); std::thread::sleep(Duration::from_millis(100)); }; std::thread::sleep(Duration::from_millis(300)); went_well(r) }
 }
 
 /// 3 of 5 JJ: the other coins arrive, the JJ arrive, and 2 JJ stay on the board
@@ -189,9 +204,133 @@ fn a_second_yes_arrives_as_soon_as_the_first() {
     maker.type_("yes 1");
     takers[0].see("type: yes 1", 100);
     maker.type_("yes 2");
-    until("the maker's own node has the second yes", 10, || maker.text().matches("The seller is asked to lock the JJ").count() == 2);
+    // a yes is sent with a proof of work: some seconds, and by chance several times that. Only the way after it is measured here
+    until("the maker's own node has the second yes", 90, || maker.text().matches("The seller is asked to lock the JJ").count() == 2);
     // the wallet looks every 15 s, the node every 3
     takers[0].see("type: yes 2", 30);
+}
+
+/// A node that hears of the maker's new offer before the yes holds neither the take nor the answer for a moment. The taker's program goes on waiting: the
+/// answer comes. Between the program and its node is a relay that shows this moment for as long as it is told to.
+#[test]
+fn a_take_that_is_gone_for_a_moment_is_still_waited_for() {
+    let s = setup("gone", "NIM-test", false);
+    assert!(s.wallet(true, &["offer-post", "buy", "5", "NIM-test", "70", "--least", "2"]).ended());
+    until("the offer at the other node", 30, || s.offers(1).len() == 1);
+    let address = jj_core::services::write_address(&s.maker.address).unwrap();
+    let mut maker = s.wallet(true, &["swaps", "--watch", "1"]);
+    maker.see("Waiting for somebody to take it", 30);
+    let hides = Arc::new(Hides::default());
+    let mut taker = s.wallet_at(&relay(s.ports[1], hides.clone()), false, &["offer-take", &address, "3"]);
+    taker.see("Type yes to take the offer", 30);
+    taker.type_("yes");
+    taker.see("waiting for the answer of", 60);
+    maker.see("type: yes 1", 60);
+    hides.on.store(true, SeqCst);
+    until("the program has asked for its takes and got none", 40, || hides.times.load(SeqCst) > 0);
+    maker.type_("yes 1");
+    maker.see("The seller is asked to lock the JJ", 30);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(taker.p.try_wait().unwrap().is_none(), "it ended while somebody was answering:\n{}", taker.text());
+    hides.on.store(false, SeqCst);
+    taker.see("type: yes 1", 60);
+    assert!(!taker.text().contains("No swap is open"), "{}", taker.text());
+}
+/// And when the offer is really gone, it says so and ends
+#[test]
+fn a_take_whose_offer_is_taken_back_ends_with_a_word() {
+    let s = setup("back", "NIM-test", false);
+    assert!(s.wallet(true, &["offer-post", "buy", "5", "NIM-test", "70", "--least", "2"]).ended());
+    until("the offer at the other node", 30, || s.offers(1).len() == 1);
+    let address = jj_core::services::write_address(&s.maker.address).unwrap();
+    let mut taker = s.wallet(false, &["offer-take", &address, "3"]);
+    taker.see("Type yes to take the offer", 30);
+    taker.type_("yes");
+    taker.see("waiting for the answer of", 60);
+    assert!(s.wallet(true, &["offer-cancel"]).ended());
+    let t = Instant::now();
+    taker.see("Your node does not hold this any more, and no answer came. Nothing of yours is locked.", 150);
+    assert!(t.elapsed() > Duration::from_secs(55), "given up after {:?}", t.elapsed());
+    assert!(taker.ended(), "{}", taker.text());
+}
+/// The node does not answer for longer than a take is waited for: that says nothing about the take. Then the yes comes, the question is asked, the node is
+/// silent again, and the question is still there and takes its yes.
+#[test]
+fn a_node_that_does_not_answer_ends_nothing() {
+    let s = setup("silent", "NIM-test", false);
+    assert!(s.wallet(true, &["offer-post", "buy", "5", "NIM-test", "70", "--least", "2"]).ended());
+    until("the offer at the other node", 30, || s.offers(1).len() == 1);
+    let address = jj_core::services::write_address(&s.maker.address).unwrap();
+    let mut maker = s.wallet(true, &["swaps", "--watch", "1"]);
+    maker.see("Waiting for somebody to take it", 30);
+    let hides = Arc::new(Hides { busy: AtomicBool::new(true), ..Default::default() });
+    let mut taker = s.wallet_at(&relay(s.ports[1], hides.clone()), false, &["offer-take", &address, "3"]);
+    let silent = |n: usize| { hides.times.store(0, SeqCst); hides.on.store(true, SeqCst); until("the program has asked its silent node", 60 + 15 * n as u64, || hides.times.load(SeqCst) >= n); };
+    taker.see("Type yes to take the offer", 30);
+    taker.type_("yes");
+    taker.see("waiting for the answer of", 60);
+    maker.see("type: yes 1", 60);
+    silent(6);
+    assert!(taker.p.try_wait().unwrap().is_none(), "{}", taker.text());
+    assert_eq!(taker.text().matches("Your JJ node does not answer.").count(), 1, "said once:\n{}", taker.text());
+    hides.on.store(false, SeqCst);
+    maker.type_("yes 1");
+    taker.see("type: yes 1", 60);
+    silent(2);
+    assert!(taker.p.try_wait().unwrap().is_none() && !taker.text().contains("is not open any more"), "{}", taker.text());
+    hides.on.store(false, SeqCst);
+    taker.type_("yes 1");
+    taker.see("The JJ are being locked", 60);
+}
+/// The maker declines one of two takes of the same offer by the same person: that ends both, at once and with the reason
+#[test]
+fn a_decline_ends_every_take_of_that_offer() {
+    let s = setup("no", "NIM-test", false);
+    assert!(s.wallet(true, &["offer-post", "buy", "5", "NIM-test", "70", "--least", "2"]).ended());
+    until("the offer at the other node", 30, || s.offers(1).len() == 1);
+    let address = jj_core::services::write_address(&s.maker.address).unwrap();
+    let mut maker = s.wallet(true, &["swaps", "--watch", "1"]);
+    maker.see("Waiting for somebody to take it", 30);
+    let mut takers = Vec::new();
+    for amount in ["2", "3"] {
+        let mut t = s.wallet(false, &["offer-take", &address, amount]);
+        t.see("Type yes to take the offer", 30);
+        t.type_("yes");
+        t.see("waiting for the answer of", 60);
+        takers.push(t);
+    }
+    maker.see("type: yes 2", 60);
+    // both programs have seen both takes
+    for t in &takers { until("both takes", 60, || t.text().matches("waiting for the answer of").count() == 2); }
+    maker.type_("no 1");
+    for t in &mut takers { until("the reason, for both", 40, || t.text().matches("The maker of the offer has declined. Nothing of yours is locked.").count() == 2); assert!(t.ended(), "{}", t.text()); }
+}
+#[derive(Default)]
+struct Hides { on: AtomicBool, times: AtomicUsize, busy: AtomicBool }
+/// passes every request on to the node; while `on`, the list of takes is empty, or, with `busy`, not given
+fn relay(port: u16, h: Arc<Hides>) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || for s in l.incoming().flatten() { let h = h.clone(); std::thread::spawn(move || pass(s, port, &h)); });
+    url
+}
+fn pass(mut s: TcpStream, port: u16, h: &Hides) -> Option<()> {
+    let mut r = BufReader::new(s.try_clone().ok()?);
+    let (mut head, mut length) = (String::new(), 0);
+    loop { let at = head.len(); if r.read_line(&mut head).ok()? == 0 { return None; } let l = head[at..].to_lowercase(); if l.trim().is_empty() { break; } if let Some(n) = l.strip_prefix("content-length:") { length = n.trim().parse().ok()?; } }
+    let mut b = vec![0; length];
+    r.read_exact(&mut b).ok()?;
+    if h.on.load(SeqCst) && head.starts_with("GET /takes/") {
+        let (code, v) = if h.busy.load(SeqCst) { ("503 Service Unavailable", json!({ "hata": "opening" }).to_string()) } else { ("200 OK", json!({ "time": now(), "takes": [], "declined": [] }).to_string()) };
+        h.times.fetch_add(1, SeqCst);
+        return write!(s, "HTTP/1.1 {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", code, v.len(), v).ok();
+    }
+    let mut n = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    // the node closes after its answer, whatever the program asked for: so the end of the answer is seen
+    let head: String = head.split_inclusive("\r\n").filter(|l| !l.to_lowercase().starts_with("connection:") && *l != "\r\n").collect();
+    write!(n, "{}Connection: close\r\n\r\n", head).ok()?;
+    n.write_all(&b).ok()?;
+    std::io::copy(&mut n, &mut s).ok().map(|_| ())
 }
 
 /// The maker changes the price while a take waits: its number is gone, and a yes to it locks nothing. And what `offer-take` itself refuses.
@@ -204,7 +343,7 @@ fn a_yes_to_changed_terms_does_nothing() {
     for (args, says) in [(vec!["offer-take", &address, "1"], "this offer is for 2,00 to 5,00 JJ"), (vec!["offer-take", &address, "--slot", "3"], "no such offer")] {
         let node = s.url(1);
         let o = program(&s.taker.dir).args(&args).args(["--node", &node, "--nimiq", &s.other]).stdout(Stdio::piped()).stderr(Stdio::piped()).output().unwrap();
-        assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains(says), "{:?}: {}", args, String::from_utf8_lossy(&o.stderr));
+        assert!(!went_well(o.status) && String::from_utf8_lossy(&o.stderr).contains(says), "{:?}: {}", args, String::from_utf8_lossy(&o.stderr));
     }
     let mut maker = s.wallet(true, &["swaps", "--watch", "1"]);
     let mut taker = s.wallet(false, &["offer-take", &address, "3"]);
@@ -454,4 +593,5 @@ fn a_swap_by_data() {
     maker.w.input = None;
     let t = Instant::now();
     while maker.w.p.try_wait().unwrap().is_none() { assert!(t.elapsed().as_secs() < 10, "still there"); std::thread::sleep(Duration::from_millis(200)); }
+    assert!(maker.w.ended(), "it ends in order");
 }

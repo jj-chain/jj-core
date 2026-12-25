@@ -6,7 +6,7 @@ static std::wstring kapanKlasor, kapanDurum;
 static std::wstring kapanAd = L"JJ"; // the node that is asked about: its folder, its port, and what its network is called
 static int kapanKapi = 0;
 static bool pencereAcik() {
-  return ozPencere || kasaPan.p || kapiPan.p || ucretPan.p || onayPan.p || durumPan.p || kapanPan.p || takasPan.p;
+  return ozPencere || kasaPan.p || kapiPan.p || ucretPan.p || onayPan.p || durumPan.p || sorPan.p || kapanPan.p || takasPan.p;
 } // the language does not change while it is open: half of it would stay in the old one
 // ---------------------------------------------------------------- the window of the icon in the notification area: what the right-click menu does, as a plain list. Closes on a click elsewhere or with Esc.
 static Panel tepsiPan;
@@ -44,6 +44,7 @@ static std::vector<TepsiSatir> tepsiSatirlari() {
   s.push_back({3, 4, D(L"Duvar kâğıdına oturt"), false});
   s.push_back({7, ac(dalga), D(L"Dalgalanma"), false});
   s.push_back({2, ac(ustte), D(L"Hep üstte"), false});
+  s.push_back({14, ac(haberAcik), D(L"Yeni mesaj ve maili bildir"), false});
   s.push_back({10, ac(acilisVar()), D(L"Windows açılınca başla"), false});
   s.push_back({13, 4, std::wstring(D(L"Dil")) + L"\t" + (ingilizce ? L"English" : L"Türkçe"), false});
   s.push_back({11, 4, D(L"Günlüğü aç"), true});
@@ -133,7 +134,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (is <= 0 || is >= 100) return 0;
     POINT p{merkezX, merkezY};
-    if (is == 2 || is == 3 || is == 4 || is == 5 || is == 7 || is == 10) {
+    if (is == 2 || is == 3 || is == 4 || is == 5 || is == 7 || is == 10 || is == 14) {
       menuYap(is, p);
       tepsiYenile();
       return 0;

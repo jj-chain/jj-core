@@ -111,7 +111,7 @@ From `bondHeight` on finality members put up a bond. Consensus: `uye-ol`, `uye-c
 
 Consensus: scores, single results (`deneme`), compact records (`denemeler`) and the nodes a prober has given up are in the [specification](docs/SPECIFICATION.md), section 7.
 
-There is no transition at `proberRecordHeight`: single results that wait in a queue at that point can enter no block any more. The prober notices and sends their content in a record.
+There is no transition at `proberRecordHeight`: single results that wait in a queue at that point can enter no block any more. The prober gives them up and goes on with records; it does not go back to single results in the same run.
 
 **Limits.** With the default of 5000 nodes a record has at most 12,000 bytes: 5000 numbered nodes (10,349 bytes), or about 129 new ones. A prober that starts
 with more new nodes needs several blocks for its first round. The lists hold at most `proberNodesMax` entries per allowed prober.
@@ -593,9 +593,9 @@ diverge by design: every operator must upgrade before H.** A node that has not i
 nodes drop it. A change that also adds or alters a key without a height (for example `minFee`, `futureLimit` or
 `randomxVersion`) is in force at once and drops peers at once, whatever height goes with it.
 
-**The legacy network is the weaker mode.** There is no public network. A private chain run by the author exists and its history is
-intended to continue as the main network, which is why the data formats are frozen. It has only ever run on private machines. It is
-from before named networks and has neither `network` nor `p2pEncryption` in its rules. It works as before: its nodes run in `prefer`, a new one may join with `--peers` alone and then
+**The legacy network is the weaker mode.** There is no public network. A private chain run by the author exists and has only ever
+run on private machines. Its coins and those of the test network are test coins without value. A main network, if there is one, starts
+from its own first block, announced beforehand, and nothing of the earlier chains is carried over to it. The private chain is from before named networks and has neither `network` nor `p2pEncryption` in its rules. It works as before: its nodes run in `prefer`, a new one may join with `--peers` alone and then
 takes rules of that shape from a peer over plain HTTP, unchecked. Between two legacy nodes only keys with a height of
 their own are compared, as above (a warning before the height, dropped from it on); a difference in any other key goes unnoticed, and a node without rules yet is not judged. Someone on the path can give such a joining node other legacy-shaped rules. `--rules-hash` or a rules file closes this
 there too. A node given `--network` never takes this path.
@@ -666,6 +666,9 @@ Node settings only; no consensus effect (`src/peers.rs`).
   no seed is left. Addresses that only announced themselves are never written there. This helps only nodes that can be reached: two
   nodes behind home routers know no address of each other, and one of them has to be opened, or named with `--peers`.
 - A found peer that has not answered for 10 min (`--peer-drop <s>`) is dropped.
+- **Names.** A peer given by a name is looked up once: its group comes from that address, it is asked there, and as long as it is a peer
+  it is reached there only (`--peers` entries are looked up again, at most once a minute). When it has not answered for 2 minutes its name is
+  looked up again (2 seconds at most); if the address is another one and the old one does not answer, the peer is judged anew there. Without an address a name is no outgoing peer; a name whose answer comes late is tried again in the next rounds.
 - **Warnings.** `/status` has `peerWarnings` (absent when empty), and the log has `PEER WARNING`, when no new block has arrived
   for `--stall-warn <s>` (default: 30 block times, at least 10 min), or when 2 or more outgoing peers are all in one group.
 - **Finals claimed by peers** (`src/final_claims.rs`; only with finality v2 active at the tip). `/tip` then also has `final`:
@@ -697,7 +700,7 @@ Node behaviour only; no consensus effect.
 
 ## Fetching missing blocks
 
-Node behaviour; no consensus effect. A node asks its peers for their tips every 2.5 seconds. If it does not know one, it goes back from there block by block until one follows on a block it has, and then takes them all in order. After 10 single blocks it asks for whole runs (`GET /blocks/<hash>`, at most 500 blocks and about 4 MB
+Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but twice in a row leads to the same pause, unless that peer is the only one that gave a good block within the last 3 minutes. While all peers are slow or silent, each has 15 seconds. If the node does not know a tip, it goes back from there block by block until one follows on a block it has, and then takes them all in order. After 10 single blocks it asks for whole runs (`GET /blocks/<hash>`, at most 500 blocks and about 4 MB
 in one answer), or goes on with single blocks if the peer has no runs, and repeats a request without an answer up to 4 times. The log says that it is behind and fetching. For blocks that somebody pushed to the public port it stays with single blocks and 10 minutes.
 
 A node may be off for any time in this way, as long as its last block is on the others' chain. Only if its own chain parted from theirs more than `stateDepth` (300) blocks below its tip, or below its last final, does it not follow block by block; see "Deep resync" for that.

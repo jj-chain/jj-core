@@ -33,7 +33,7 @@ static bool kapiCalisiyor = false, kapiSoylendi = false; // the wallet program i
 static bool kapiUzunAd(const std::wstring& a) { return a.size() > 28; } // does not fit in the large letters
 static void kapiCizim(Panel& P, Gdiplus::Graphics& g) {
   Gdiplus::FontFamily aile(L"Segoe UI"), hafif(L"Segoe UI Light"), sabitYazi(L"Consolas");
-  Gdiplus::SolidBrush beyaz(Gdiplus::Color(255, 255, 255, 255)), soluk(Gdiplus::Color(168, 255, 255, 255)), acik(Gdiplus::Color(236, 255, 255, 255));
+  Gdiplus::SolidBrush beyaz(Gdiplus::Color(255, 255, 255, 255)), soluk(Gdiplus::Color(212, 255, 255, 255)), acik(Gdiplus::Color(236, 255, 255, 255));
   Gdiplus::StringFormat sf, tek;
   tek.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
   tek.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
@@ -79,7 +79,7 @@ static void kapiCizim(Panel& P, Gdiplus::Graphics& g) {
   if (kY.notY >= 0) g.DrawString(kY.notu.c_str(), -1, &fNot, Gdiplus::RectF(F(56), F((float)kY.notY), F(608), F(46)), &sf, &soluk);
   if (kY.parola >= 0) {
     panelEtiket(P, g, D(L"KASA PAROLAN  \u00B7  SİTE BUNU GÖRMEZ"), (float)kY.parola);
-    panelAltCizgi(P, g, 56, 664, kY.parola + 58.f);
+    panelGirdiKutu(P, g, 56, 664, kY.parola + 22.f);
   }
   g.DrawString(P.durum.c_str(), -1, &fNot, Gdiplus::RectF(F(56), F((float)kY.durum - 4), F(608), F(64)), &sf, &acik);
 }
@@ -90,6 +90,7 @@ static LRESULT CALLBACK kapiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case DM_GETDEFID: return 0; // no default button: Enter pressed for something else must not allow anything
   case WM_COMMAND: {
     int kim = LOWORD(w);
+    if (kim == KP_PAROLA && HIWORD(w) == EN_CHANGE) parolaBos();
     if (kim == KP_RED || kim == IDCANCEL) {
       SendMessageW(h, WM_CLOSE, 0, 0);
     } else if (kim == KP_IZIN && IsWindowEnabled(kapiIzin) && !kapiCalisiyor) {
@@ -168,7 +169,7 @@ static LRESULT CALLBACK kapiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 // the wallet that answers: its network and its account
 static std::wstring kapiYerYazi(const KapiIstek& k) {
-  return agYazi(k.yer) + L"\n" + D(L"Hesap ") + std::to_wstring(k.yer.hesap) + (k.hesapAdresi.empty() ? std::wstring() : L": " + adresKisa(k.hesapAdresi));
+  return agYazi(k.yer) + L"\n" + hesapAdi(k.yer.hesap) + (k.hesapAdresi.empty() ? std::wstring() : L": " + adresKisa(k.hesapAdresi));
 }
 static void kapiPenceresiAc() {
   if (kapiPencere) return;
@@ -254,7 +255,7 @@ static void kapiPenceresiAc() {
     kY.tasiyor = (int)SendMessageW(kapiMetin, EM_GETLINECOUNT, 0, 0) * tm.tmHeight > pw(P, (float)kY.metinYuk);
   }
   if (parolali) {
-    kapiParola = panelAlan(P, L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, KP_PAROLA, P.yazi, 50, kY.parola + 22.f, 614, 32);
+    kapiParola = panelGirdi(P, WS_TABSTOP | ES_PASSWORD, KP_PAROLA, 56, 664, kY.parola + 22.f);
     SendMessageW(kapiParola, EM_SETPASSWORDCHAR, 0x25CF, 0);
     SendMessageW(kapiParola, EM_LIMITTEXT, 200, 0);
   }
@@ -273,9 +274,16 @@ static Panel ucretPan;
 static HWND ucretPencere = nullptr, ucretKabul = nullptr;
 static bool ucretCevap = false;
 static std::wstring ucretMiktar, ucretNe, ucretTur;
+// a question ends: the room it has switched off is switched on before the window goes. Otherwise Windows brings some other program to the front, and that one would lie above the room
+static HWND ucretKapali = nullptr, onayKapali = nullptr;
+static void soruBitir(HWND h, HWND& kapali) {
+  if (kapali && IsWindow(kapali)) EnableWindow(kapali, TRUE);
+  kapali = nullptr;
+  DestroyWindow(h);
+}
 static void ucretCizim(Panel& P, Gdiplus::Graphics& g) {
   Gdiplus::FontFamily aile(L"Segoe UI"), hafif(L"Segoe UI Light");
-  Gdiplus::SolidBrush beyaz(Gdiplus::Color(255, 255, 255, 255)), soluk(Gdiplus::Color(168, 255, 255, 255));
+  Gdiplus::SolidBrush beyaz(Gdiplus::Color(255, 255, 255, 255)), soluk(Gdiplus::Color(212, 255, 255, 255));
   Gdiplus::StringFormat sf, tek;
   auto F = [&](float v) { return (float)pw(P, v); };
   tek.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
@@ -305,8 +313,8 @@ static LRESULT CALLBACK ucretIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (LOWORD(w) == KU_KABUL) {
       if (!IsWindowEnabled(ucretKabul)) return 0;
       ucretCevap = true;
-      DestroyWindow(h);
-    } else if (LOWORD(w) == KU_VAZGEC || LOWORD(w) == IDCANCEL) DestroyWindow(h);
+      soruBitir(h, ucretKapali);
+    } else if (LOWORD(w) == KU_VAZGEC || LOWORD(w) == IDCANCEL) soruBitir(h, ucretKapali);
     return 0;
   case WM_TIMER:
     if (w == DUR_SAAT) {
@@ -315,7 +323,7 @@ static LRESULT CALLBACK ucretIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       InvalidateRect(ucretKabul, nullptr, FALSE);
     }
     return 0;
-  case WM_CLOSE: DestroyWindow(h); return 0;
+  case WM_CLOSE: soruBitir(h, ucretKapali); return 0;
   case WM_DESTROY:
     ucretPencere = nullptr;
     ucretKabul = nullptr;
@@ -354,6 +362,7 @@ static bool ucretSor(HWND sahip, int renk, const std::wstring& ucret, const std:
 #endif
   const bool kapat = sahip && IsWindowEnabled(sahip);
   if (kapat) EnableWindow(sahip, FALSE);
+  ucretKapali = kapat ? sahip : nullptr;
   HCURSOR imlec = SetCursor(LoadCursorW(nullptr, IDC_ARROW));
   if (!ana) denemeKay = 30000;
   if (ucretPenceresi(renk, ucret, ne)) {
@@ -478,6 +487,11 @@ static bool agKosul(int kapi, std::string& kural, long long& ucret, std::string&
   if (jsonCoz(ad).empty() && asilZincirMi(kapi) != 1) return false; // a chain without a name: is it still the real one, asked now
   return !kural.empty() && ucret >= 0;
 }
+static std::wstring odemeSozu(const Onay& o) { // what a payment takes, and from which account
+  std::wstring hesap = hesapSoz(o.yer.hesap);
+  hesap = buyukHarf(hesap.substr(0, 1)) + hesap.substr(1); // it begins the sentence
+  return D(L"Ağ ücreti ") + genis(miktarYaz(o.ucretBirim, ondalik())) + D(L" JJ. ") + hesap + D(L" cüzdanından toplam ") + genis(miktarYaz(o.birim + o.ucretBirim, ondalik())) + D(L" JJ çıkar.");
+}
 static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& hata) {
   { // a wallet program that does not know --expect-network would pass over it: here it has to refuse a network that cannot be
     DWORD kod = 0;
@@ -503,7 +517,7 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
   }
   auto sifir = [&](const char* a) { return jsonTam(jsonAlan(k, 0, a)) == 0; };
   o.komut = kalan[0];
-  const std::wstring hesap = D(L"Hesap ") + std::to_wstring(o.yer.hesap);
+  const std::wstring hesap = hesapSoz(o.yer.hesap);
   auto resimce = [&](const std::string& yazilan) -> std::string { // found by the picture itself
     const std::string a = kucukYaz(yazilan);
     if (a.rfind("jj1", 0) == 0) {
@@ -562,8 +576,7 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
     o.baslik = D(L"JJ gönderiyorsun");
     o.etiket = D(L"MİKTAR");
     o.buyuk = genis(miktarYaz(o.birim, ondalik())) + L" JJ";
-    o.ucret = D(L"Ağ ücreti ") + genis(miktarYaz(o.ucretBirim, ondalik())) + D(L" JJ. ") + hesap + D(L" cüzdanından toplam ") +
-              genis(miktarYaz(o.birim + o.ucretBirim, ondalik())) + D(L" JJ çıkar.");
+    o.ucret = odemeSozu(o);
     o.uyari = D(L"Gönderilen JJ geri alınamaz. Adresi alıcının sana verdiğiyle karşılaştır.");
     o.sor = D(L"ONAY İÇİN MİKTARI BİR DAHA YAZ");
   } else {
@@ -637,6 +650,7 @@ static ULONGLONG onayAcildi = 0;
 // the sentences about fee and danger are never cut: each box is as high as its text (measured a little narrower, the letters differ from screen to screen)
 static float onayKutu(const std::wstring& y) { return std::max(46.f, yaziBoyu(y, L"Segoe UI", 16, 585) + 4); }
 static float onayEk() { return onayKutu(onayBu.ucret) + onayKutu(onayBu.uyari) - 92; }
+static bool soruAcik() { return onayPencere || ucretPencere; }
 static bool onayTutuyor() {
   if (GetTickCount64() - onayAcildi < DUR_SURE) return false;
   const std::string y = onayAlan ? alanOku(onayAlan) : "";
@@ -671,7 +685,7 @@ static void onayCizim(Panel& P, Gdiplus::Graphics& g) {
   y += onayKutu(onayBu.uyari) - 46;
   g.DrawString(onayBu.ag.c_str(), -1, &fMetin, Gdiplus::RectF(F(54), F(y + 98), F(612), F(24)), &sf, &soluk);
   panelEtiket(P, g, onayBu.sor, y + 142);
-  panelAltCizgi(P, g, 56, 664, y + 196);
+  panelGirdiKutu(P, g, 56, 664, y + 164);
 }
 static LRESULT CALLBACK onayIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   LRESULT s;
@@ -687,9 +701,9 @@ static LRESULT CALLBACK onayIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     } else if (LOWORD(w) == KO_YAP) {
       if (onayTutuyor()) {
         onayCevap = true;
-        DestroyWindow(h);
+        soruBitir(h, onayKapali);
       }
-    } else if (LOWORD(w) == KO_VAZGEC || LOWORD(w) == IDCANCEL) DestroyWindow(h);
+    } else if (LOWORD(w) == KO_VAZGEC || LOWORD(w) == IDCANCEL) soruBitir(h, onayKapali);
     return 0;
   case WM_TIMER:
     if (w == DUR_SAAT && GetTickCount64() - onayAcildi >= DUR_SURE) {
@@ -698,7 +712,7 @@ static LRESULT CALLBACK onayIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       InvalidateRect(onayYap, nullptr, FALSE);
     }
     return 0;
-  case WM_CLOSE: DestroyWindow(h); return 0;
+  case WM_CLOSE: soruBitir(h, onayKapali); return 0;
   case WM_DESTROY:
     onayPencere = onayYap = onayAlan = nullptr;
     panelKapat(onayPan);
@@ -711,18 +725,18 @@ static bool onayPenceresi(int renk, const Onay& o) {
   onayBu = o;
   const float y = 236 + onayKay() + onayEk();
   onayAcildi = GetTickCount64();
-  if (!panelAc(onayPan, L"JJOnay", korunan<onayIslem>, D(L"JJ cüzdanı: son kontrol"), 720, y + 322, renk, onayCizim)) return false;
+  if (!panelAc(onayPan, L"JJOnay", korunan<onayIslem>, D(L"JJ cüzdanı: son kontrol"), 720, y + 330, renk, onayCizim)) return false;
   onayPencere = onayPan.p;
-  onayAlan = panelAlan(onayPan, L"", WS_TABSTOP | ES_AUTOHSCROLL, KO_ALAN, onayPan.yazi, 54, y + 161, 610, 32);
+  onayAlan = panelGirdi(onayPan, WS_TABSTOP, KO_ALAN, 56, 664, y + 164);
   SendMessageW(onayAlan, EM_LIMITTEXT, 60, 0);
   onayYap = panelDugme(onayPan,
                        o.komut == "send"            ? D(L"Gönder")
                        : o.komut == "name-transfer" ? D(L"Devret")
                                                     : D(L"İsmi al"),
-                       KO_YAP, 1, 56, y + 220, 170, 52);
+                       KO_YAP, 1, 56, y + 228, 170, 52);
   EnableWindow(onayYap, FALSE);
   SetTimer(onayPencere, DUR_SAAT, DUR_SURE + 20, nullptr);
-  panelDugme(onayPan, D(L"Vazgeç"), KO_VAZGEC, 0, 244, y + 220, 130, 52);
+  panelDugme(onayPan, D(L"Vazgeç"), KO_VAZGEC, 0, 244, y + 228, 130, 52);
   panelCiz(onayPan);
   panelGoster(onayPan);
   if (!denemeKay) SetFocus(onayAlan);
@@ -736,6 +750,7 @@ static bool onaySor(HWND sahip, int renk, const Onay& o) {
 #endif
   const bool kapat = sahip && IsWindowEnabled(sahip);
   if (kapat) EnableWindow(sahip, FALSE);
+  onayKapali = kapat ? sahip : nullptr;
   if (!ana) denemeKay = 30000;
   if (onayPenceresi(renk, o)) {
 #ifdef JJ_DENETIM

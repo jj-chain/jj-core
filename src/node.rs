@@ -33,7 +33,7 @@ use crate::randomx::{work_value, Light};
 use crate::blocks::{Changed, ChainFile};
 use crate::finality as fin;
 use crate::votelog::{AtTip, Sync, SyncGate, VoteLog, VoteMemory};
-use crate::peers::{GroupCache, Origin, PeerSet, PeerSettings};
+use crate::peers::{PeerSet, PeerSettings};
 use crate::headers::Id;
 use crate::chain::{name_end, name_taken, block_hash, block_hash_legacy, find_work, full, height_of, work_ok, name_price, rx_blob, rx_enough, sha, Config, State, Chain, BIND_BITS, UNIT, MIN_FEE, THRESHOLD, RX_NONCE_OFFSET};
 use serde_json::{json, Map, Value};
@@ -169,7 +169,25 @@ fn public_leave(ip: &std::net::IpAddr) {
 type Peers = Arc<Mutex<Vec<String>>>;
 /// can this be a peer address: http://host:port, no path
 pub(crate) fn is_peer_address(u: &str) -> bool {
-    match u.strip_prefix("http://") { Some(k) => u.len() <= 80 && k.contains(':') && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b':' || c == b'-' || c == b'[' || c == b']') && k.rsplit(':').next().map(|p| p.parse::<u16>().is_ok()).unwrap_or(false), None => false }
+    match u.strip_prefix("http://") { Some(k) => u.len() <= 80 && k.contains(':') && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b':' || c == b'-' || c == b'[' || c == b']') && k.rsplit(':').next().map(|p| p.parse::<u16>().is_ok()).unwrap_or(false) && crate::peers::host_port(u).is_some(), None => false }
+}
+
+/// An entry of `--peers`, `http://host:port` or `<identity>@http://host:port`: the identity to be pinned, and the address that is called. None: no address, nobody is called.
+/// The node starts with this, and `join::describe` tells with it whom a folder will call, so that both say the same. An underscore: names in container networks have it
+pub(crate) fn peer_entry(entry: &str) -> Option<(Option<String>, String)> {
+    let (id, url) = match entry.split_once("@http://") { Some((id, rest)) => (Some(id.to_string()), format!("http://{}", rest)), None => (None, entry.to_string()) };
+    let url = url.trim_end_matches('/');
+    let plain = url.len() <= 300 && url.strip_prefix("http://").map_or(false, |k| k.bytes().all(|c| c.is_ascii_alphanumeric() || b".:-_[]".contains(&c) || (c == b'%' && k.starts_with('['))));
+    (plain && crate::peers::host_port(url).map_or(false, |(host, _)| !host.is_empty())).then(|| (id, url.to_string()))
+}
+/// all entries of a `--peers` text: those that are called, each address once, and those that are no address. If an address stands there twice, the last identity counts
+pub(crate) fn peer_entries(text: &str) -> (Vec<(Option<String>, String)>, Vec<&str>) {
+    let (mut called, mut none): (Vec<(Option<String>, String)>, _) = (Vec::new(), Vec::new());
+    for e in text.split(',').filter(|e| !e.is_empty()) {
+        let Some((id, url)) = peer_entry(e) else { none.push(e); continue };
+        match called.iter_mut().find(|c: &&mut (Option<String>, String)| c.1 == url) { Some(c) => if id.is_some() { c.0 = id }, None => called.push((id, url)) }
+    }
+    (called, none)
 }
 
 // ---------------------------------------------------------------- network clock
@@ -264,18 +282,139 @@ impl Rng {
 }
 
 /// Whom to ask next for the tip: every peer once, in an order made by chance, then all of them again. By chance alone, a peer that lies about its tip and never
-/// serves the block (six seconds each time) could be asked many times in a row while an honest one waits.
+/// serves the block could be asked many times in a row while an honest one waits.
+///
+/// Two things are counted apart. A peer that names a block and does not give it is not asked for a block for a while; its tip is still asked for in every round,
+/// so it goes on counting as one that answers, and what the node says of it stays true. It is asked for the block all the same if no other peer has given a
+/// good one lately; so is a liar beside a node that gets its blocks unasked, and costs then what it would cost without pauses. A peer that does not even name a tip is not asked at all for a minute, unless all are like that: then our own line is the likely cause.
+/// One that takes long to name it (`peer_tip`) is left alone in the same way, or the best way to hold this thread would be to answer slowly each time. What it says
+/// counts, and it is asked all the same as long as it is the only one that gives good blocks: a quick peer beside it may be one that is behind, or lies.
+struct Turns { round: Vec<String>, about: HashMap<String, About>, longest: Duration, all_mute: bool }
+/// What is known of one peer. missed: how often in a row it did not give its block, `last_miss` the last time, `fetch_from` the end of its pause. mute: how often
+/// in a row it named no tip, slow: how often it took long over it since its last quick one, `ask_from` the end of the pause for either. useful: when it last gave a good block; a name alone is not worth anything, it costs nothing. awaited: its block, whose
+/// chain is being fetched
 #[derive(Default)]
-struct Turns(Vec<String>);
+struct About { missed: usize, last_miss: Option<Instant>, fetch_from: Option<Instant>, mute: usize, slow: usize, ask_from: Option<Instant>, useful: Option<Instant>, awaited: Option<String> }
 impl Turns {
-    fn next_(&mut self, peers: &[String], r: &mut Rng) -> Option<String> {
-        self.0.retain(|p| peers.contains(p));
-        if self.0.is_empty() {
-            self.0 = peers.to_vec();
-            for i in (1..self.0.len()).rev() { self.0.swap(i, (r.next_() % (i as u64 + 1)) as usize); }
+    /// After the first time there is no pause: one request can always go wrong
+    const PAUSES: [u64; 4] = [0, 60, 120, 120];
+    /// No longer than this for a peer without a tip: what it said last counts for 90 seconds (`Node::live`)
+    const MUTE: u64 = 60;
+    /// After this long without another miss the next one is a first one again
+    const FORGOTTEN: Duration = Duration::from_secs(600);
+    /// So long a peer counts as one of use
+    const USEFUL: Duration = Duration::from_secs(180);
+    /// a quarter of `--peer-drop` at most, so that a found peer is heard several times before it would be dropped
+    fn new(drop_after_ms: i64) -> Turns { Turns { round: Vec::new(), about: HashMap::new(), longest: Duration::from_millis(drop_after_ms.max(0) as u64 / 4), all_mute: false } }
+    fn next_(&mut self, peers: &[String], r: &mut Rng, now: Instant) -> Option<String> {
+        self.about.retain(|p, _| peers.contains(p));
+        self.round.retain(|p| peers.contains(p));
+        if self.round.is_empty() {
+            self.all_mute |= !peers.is_empty() && peers.iter().all(|p| self.about.get(p).map_or(false, |a| a.mute + a.slow > 0));
+            self.round = peers.iter().filter(|p| self.all_mute || self.about.get(*p).map_or(true, |a| !later(a.ask_from, now))).cloned().collect();
+            for i in (1..self.round.len()).rev() { self.round.swap(i, (r.next_() % (i as u64 + 1)) as usize); }
         }
-        self.0.pop()
+        self.round.pop()
     }
+    /// It named no tip
+    fn silent(&mut self, peer: &str, now: Instant) {
+        let pause = Duration::from_secs(Self::MUTE).min(self.longest);
+        let other = self.other_of_use(peer, now);
+        let a = self.about.entry(peer.into()).or_default();
+        a.mute += 1;
+        a.ask_from = (a.mute > 1 || a.slow > 0 && (other || !a.of_use(now))).then(|| now + pause);
+    }
+    /// Does another peer give good blocks, one that is in no pause of either kind?
+    fn other_of_use(&self, peer: &str, now: Instant) -> bool { self.about.iter().any(|(p, a)| p != peer && a.mute < 2 && !later(a.ask_from, now) && !later(a.fetch_from, now) && a.of_use(now)) }
+    /// It named one, and took long over it
+    fn slow(&mut self, peer: &str, now: Instant) {
+        let pause = Duration::from_secs(Self::MUTE).min(self.longest);
+        let other = self.other_of_use(peer, now);
+        let a = self.about.entry(peer.into()).or_default();
+        (a.slow, a.mute) = (a.slow + a.mute + 1, 0);
+        a.ask_from = (a.slow > 1 && (other || !a.of_use(now))).then(|| now + pause);
+    }
+    /// It named a tip. That ends no pause for blocks: anybody can name a block that we have. The first tip after a time when nobody named one: our line is back,
+    /// and what the others did not say in that time does not count
+    fn spoke(&mut self, peer: &str) {
+        let back = std::mem::take(&mut self.all_mute);
+        for (_, a) in self.about.iter_mut().filter(|(p, _)| back || *p == peer) { (a.mute, a.slow, a.ask_from) = (0, 0, None); }
+    }
+    /// The block whose chain was to be fetched from this peer
+    fn awaited(&self, peer: &str) -> Option<String> { self.about.get(peer).and_then(|a| a.awaited.clone()) }
+    /// May this one be asked for its block? Not during its pause, unless no other peer has given a good block lately, or all those are in a pause that ends later
+    fn may_fetch(&self, peers: &[String], peer: &str, now: Instant) -> bool {
+        let Some(own) = self.about.get(peer).and_then(|a| a.fetch_from).filter(|t| *t > now) else { return true };
+        let instead = |p: &String, a: &About| a.mute < 2 && a.of_use(now) && a.fetch_from.filter(|t| *t > now).map_or(true, |t| (t, p.as_str()) < (own, peer));
+        !peers.iter().filter(|p| *p != peer).any(|p| self.about.get(p).map_or(false, |a| instead(p, a)))
+    }
+    /// What came of asking for the block `tip`. None: it did not come. Some(None): taken; Some(Some(why)): what the node said to it (`serve_block`)
+    fn asked(&mut self, peer: &str, tip: &str, came: Option<Option<&str>>, now: Instant) {
+        match came {
+            Some(None) => self.served(peer, now),
+            // the blocks before it are being fetched: when it is here, it was a good one
+            Some(Some("unknown-parent")) => self.about.entry(peer.into()).or_default().awaited = Some(tip.into()),
+            // This node ends, or its clock is behind the one of the miner, or the block came from somebody else in the meantime (then only the hash in the
+            // answer was looked at, and anybody can write that): it says nothing about the peer
+            Some(Some("closed" | "time-ahead" | "exists")) => {}
+            _ => {
+                let a = self.about.entry(peer.into()).or_default();
+                if a.last_miss.map_or(true, |t| now.saturating_duration_since(t) >= Self::FORGOTTEN) { a.missed = 0; }
+                let pause = Duration::from_secs(Self::PAUSES[a.missed.min(Self::PAUSES.len() - 1)]).min(self.longest);
+                (a.missed, a.last_miss, a.fetch_from) = (a.missed + 1, Some(now), Some(now + pause));
+            }
+        }
+    }
+    /// It gave a good block
+    fn served(&mut self, peer: &str, now: Instant) {
+        let other = self.other_of_use(peer, now);
+        let a = self.about.entry(peer.into()).or_default();
+        // it was paused in this very turn, for the slow tip before the block
+        if a.mute == 0 && !other { a.ask_from = None; }
+        (a.missed, a.last_miss, a.fetch_from, a.useful, a.awaited) = (0, None, None, Some(now), None);
+    }
+}
+impl About { fn of_use(&self, now: Instant) -> bool { self.useful.map_or(false, |t| now.saturating_duration_since(t) < Turns::USEFUL) } }
+fn later(t: Option<Instant>, now: Instant) -> bool { t.map_or(false, |t| t > now) }
+/// A block by its hash from a peer; None if the peer does not give it, or gives something else
+fn block_of(peer: &str, hash_: &str) -> Option<Value> { peer_json(&format!("{}/block/{}", peer, hash_), 3000).filter(|b| b["hash"].as_str() == Some(hash_)) }
+
+/// Votes for so many blocks are in one answer of `/finality-votes`; whoever sends more is not read further
+const VOTES_LISTED: usize = 4;
+/// Signatures of so many signers are read of one block, and so many are sent: the most nodes that a prober can have scores for. A block with more members (the
+/// probers can test different nodes) may need the lists of several peers
+const SIGNATURES_LISTED: usize = crate::chain::PROBER_NODES_MOST as usize;
+/// Reads one answer of `/finality-votes`, of each block the signatures of at most `most` signers. All signatures are handed on first, so that no vote stands
+/// behind a slow fetch; the node keeps those of a missing block until it comes (`EarlySigs`). Each is checked here, outside the thread that takes the blocks; a
+/// peer passes on only what it has checked itself, so after a false one nothing more of the list is read, and no block is asked for.
+/// Then the missing blocks, the lowest first: so one can attach to the other. `fetch`: get the block from the peer that sent the list. Some(true): it is in the
+/// chain now; Some(false): it did not come, or what is below it has to be looked for first, and then no other block of this list is asked for; None: not now,
+/// which says nothing about the others. Nothing here waits for a block.
+fn read_votes(list: &[Value], most: usize, known: impl Fn(&str) -> bool, mut fetch: impl FnMut(&str, i64) -> Option<bool>, mut pass_on: impl FnMut(&str, &str, &str)) {
+    let mut blocks: Vec<(i64, &str)> = Vec::new();
+    for k in list.iter().take(VOTES_LISTED) {
+        let hash_ = match k["ozet"].as_str() { Some(o) if lower_hex(o, 64) => o, _ => continue };
+        blocks.push((height_of(k).unwrap_or(i64::MAX), hash_));
+        let mut signers = HashSet::new();
+        for i in k["imzalar"].as_array().into_iter().flatten() {
+            let (address, sig) = match (i["adres"].as_str(), i["imza"].as_str()) { (Some(a), Some(s)) if is_address(a) && lower_hex(s, 128) => (a, s), _ => return };
+            if signers.contains(address) { continue; }
+            if signers.len() >= most { break; }
+            if !crate::chain::sig_valid(address, sig, format!("kilit|{}", hash_).as_bytes()) { return; }
+            signers.insert(address);
+            pass_on(hash_, address, sig);
+        }
+    }
+    blocks.sort();
+    for (height, hash_) in blocks { if !known(hash_) && fetch(hash_, height) == Some(false) { return; } }
+}
+/// Takes over what a peer says about votes. `busy`: blocks are being fetched; `tip`: the height of ours; `block`: asks the peer for one
+fn votes_from(main_: &mpsc::Sender<Event>, peer: &str, list: &[Value], busy: &AtomicBool, tip: &AtomicI64, block: impl Fn(&str) -> Option<Value>) {
+    read_votes(list, SIGNATURES_LISTED, |h| ask(main_, Query::BlockKnown(h.to_string())), |h, height| {
+        // while blocks are being fetched, one far above ours would only be thrown away again: its chain can not be looked for now
+        if busy.load(Ordering::SeqCst) && height > tip.load(Ordering::Relaxed) + 1 { return None; }
+        Some(block(h).map_or(false, |b| matches!(serve_block(main_, b, Some(peer.to_string())).as_deref(), None | Some("exists"))))
+    }, |h, address, sig| { let _ = main_.send(Event::Sig { hash_: h.into(), address: address.into(), sig: sig.into(), sender: Some(peer.to_string()) }); });
 }
 
 // ---------------------------------------------------------------- HTTP (client)
@@ -299,11 +438,12 @@ mod offers;
 mod peer_http;
 pub use peer_http::read_rules;
 mod resync_run;
+mod discovery;
 mod service_file;
 mod totals;
 /// threads a node made by the setup mines with
 pub fn half_the_cores() -> u64 { miners::half() }
-use peer_http::{peer_binary, peer_http, peer_json, read_rules_plain, rules_to_compare};
+use peer_http::{peer_binary, peer_http, peer_json, peer_tip, read_rules_plain, rules_to_compare};
 
 // ---------------------------------------------------------------- events: the chain lives in one thread, everyone sends it events
 struct Reply { code_: u16, kind: String, body: Vec<u8>, extra: Vec<(&'static str, String)> }
@@ -419,7 +559,8 @@ fn make_request_from(main_: &mpsc::Sender<Event>, method: &str, path_: &str, bod
         if y.code_ != 599 { return Some(y); }
         if kind == 1 { break; }
         let v: Value = serde_json::from_slice(&y.body).ok()?;
-        let sender = v["kimden"].as_str().unwrap_or("");
+        // the files are fetched from there, so it has to be the address of a node and nothing else
+        let Some(sender) = v["kimden"].as_str().filter(|s| is_peer_address(s) || trusted_peers().lock().unwrap().iter().any(|e| e == s)) else { return Some(error("broken")) };
         for x in v["eksik"].as_array().cloned().unwrap_or_default() {
             let (hash_, height) = (x["ozet"].as_str().unwrap_or(""), x["boy"].as_u64().unwrap_or(0) as usize);
             match peer_binary(&format!("{}/file/{}", sender, hash_), 15000) { Some(inner) if inner.len() == height && file_hash(&inner) == hash_ => { main_.send(Event::FileEntry(inner)).ok()?; } _ => return Some(error("missing-file")) }
@@ -594,7 +735,7 @@ fn mail_trace(whom: &[u64], bucketed: bool) -> Value {
 #[derive(Default)]
 struct LoadedVotes { own: Vec<fin::Link>, recent: BTreeMap<i64, Vec<fin::Vote>> }
 struct Node {
-    z: Chain, name: String, self_addr: String, port: u16, peers: Peers, candidates: Peers, rules: Value, difficulty: i64,
+    z: Chain, name: String, self_addr: String, port: u16, peers: Peers, candidates: Arc<Mutex<Vec<crate::peers::Announced>>>, rules: Value, difficulty: i64,
     /// peer selection (outgoing / incoming, groups, anchors); `peers` is always its all()
     peer_set: Arc<Mutex<PeerSet>>, tip_seen: (String, Instant), stall_warn_ms: i64, peer_warnings: Vec<String>,
     /// peers whose rules differ from ours only above the tip (rules.rs)
@@ -715,13 +856,12 @@ impl Node {
     }
     /// an unknown node announced itself: not added immediately; the discovery thread probes it first (is it up, is it on the same network)
     fn add_candidate(&self, u: &str) {
-        if !is_peer_address(u) || u == self.self_addr || self.peers.lock().unwrap().iter().any(|e| e == u) { return; }
+        if !is_peer_address(u) || crate::peers::same(u, &self.self_addr) || self.peers.lock().unwrap().iter().any(|e| crate::peers::same(e, u)) { return; }
         if PUBLIC_MODE.load(Ordering::SeqCst) && !trusted(u) {            // public port open: an address clearly pointing to a private network does not even become a candidate (those given by name are checked when connecting)
             let server = u.trim_start_matches("http://"); let host = server.rsplit_once(':').map(|(e, _)| e).unwrap_or(server).trim_matches(|c| c == '[' || c == ']');
             if host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().map(|ip| private_address(&ip)).unwrap_or(false) { return; }
         }
-        let mut a = self.candidates.lock().unwrap();
-        if a.len() < 50 && !a.iter().any(|e| e == u) { a.push(u.to_string()); }
+        crate::peers::announce(&mut self.candidates.lock().unwrap(), crate::peers::Announced { url: u.to_string(), by: self.request_from.map_or(String::new(), |ip| crate::peers::group_of_ip(&ip, 0)) });
     }
     fn strict(&self) -> bool {
         self.rules.get("feeHeight").and_then(|v| v.as_i64()).filter(|&b| b != 0).map(|b| self.height() + 1 >= b).unwrap_or(false)
@@ -865,6 +1005,8 @@ impl Node {
                 std::thread::spawn(move || sync_chain(main_, busy, peer, b, fetched, floor_, from_public, pin));
                 Some("unknown-parent".into())
             }
+            // A clock that is a little behind refuses a good block for a while. That explains the limit once more, and no block that is dated years ahead
+            Err("time-ahead") if fetched && crate::chain::full(b.get("zaman")).map_or(true, |z| z > self.now_().saturating_add(self.z.ahead_limit(height_of(b).unwrap_or(0)).saturating_mul(2))) => Some("time-far-ahead".into()),
             Err(n) => Some(n.to_string()),
         }
     }
@@ -1782,7 +1924,7 @@ impl Node {
                 let after: i64 = query.split('&').find_map(|p| p.strip_prefix("after=")).and_then(|x| x.parse().ok()).unwrap_or(-1);
                 let mut last_: Vec<(i64, &Id)> = self.z.finality_votes.iter().filter_map(|h| Some((self.z.blocks.at(h)?.height_field, h))).filter(|x| x.0 > after).collect();
                 last_.sort_by_key(|x| -x.0);
-                j(200, Value::Array(last_.into_iter().take(4).map(|(height, h)| (height, h.text())).map(|(height, h)| json!({ "ozet": h, "yukseklik": height, "imzalar": self.sigs.get(&h).map(|l| l.iter().map(|(a, i)| json!({ "adres": a, "imza": i })).collect::<Vec<_>>()).unwrap_or_default() })).collect()))
+                j(200, Value::Array(last_.into_iter().take(VOTES_LISTED).map(|(height, h)| (height, h.text())).map(|(height, h)| json!({ "ozet": h, "yukseklik": height, "imzalar": self.sigs.get(&h).map(|l| l.iter().take(SIGNATURES_LISTED).map(|(a, i)| json!({ "adres": a, "imza": i })).collect::<Vec<_>>()).unwrap_or_default() })).collect()))
             }
             // the votes this node holds for one voter, highest target first, at most 64 (a node that lost its vote log asks for its own)
             (_, "/votes-of") => {
@@ -2133,24 +2275,54 @@ fn page_refused(method: &str, route: &str, host: Option<&str>, origin: Option<&s
     let same = |x: &str| host.map(|h| host_is_ours(h) && x.strip_prefix("http://").and_then(|r| r.split('/').next()).map(|r| r.eq_ignore_ascii_case(h)).unwrap_or(false)).unwrap_or(false);
     !(route == "/bind" && origin.map(same).unwrap_or(false) && referer.map(same).unwrap_or(true))
 }
-fn connection(mut b: TcpStream, main_: mpsc::Sender<Event>, gateway: bool, public: bool, clock_offset: i64, ready: Arc<AtomicBool>, bridge: Arc<BridgeConfig>) {
-    let _ = b.set_read_timeout(Some(Duration::from_secs(if public { 5 } else { 10 })));
-    let _ = b.set_write_timeout(Some(Duration::from_secs(if public { 10 } else { 60 })));
-    let who = if public { b.peer_addr().ok().map(|a| public_key_of(&a.ip())) } else { None };
-    if serve_http(&mut b, &main_, gateway, public, clock_offset, &ready, &bridge, who, true, !gateway) { serve_noise(b, &main_, public, clock_offset, &ready, &bridge, who); }
+/// What an answer is written to. `answer`: so many bytes are to follow; from here on they have a time of their own
+trait Caller: Read + Write { fn answer(&mut self, bytes: usize); }
+/// a request that came encrypted: its answer is collected first, and `serve_noise` gives it its time
+impl Caller for crate::p2p::Duplex { fn answer(&mut self, _: usize) {} }
+/// A plain connection. `step`: for one write; `most`: for a whole answer, however large it is
+struct Plain { s: crate::p2p::Timed, step: Duration, most: Duration }
+impl Read for Plain { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { self.s.read(b) } }
+impl Write for Plain { fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.s.write(b) } fn flush(&mut self) -> std::io::Result<()> { self.s.flush() } }
+impl Caller for Plain { fn answer(&mut self, bytes: usize) { self.s.limit(self.step, Instant::now() + time_to_answer(bytes, self.step, self.most)); } }
+/// for one write of a plain answer: on the public port, and on the ports for this computer
+const PUBLIC_STEP: u64 = 10;
+const LOCAL_STEP: u64 = 60;
+/// The longest time for a plain answer. Longer than between nodes (ANSWER_MOST): whoever fetches a page or a file over a slow line does wait, and nobody can
+/// go on in the middle of a file. So the largest file there can be, with its head, still comes over the slowest line on every port. /chain can be larger
+/// than any file; only the operator's own port gives it, and it has no more time than this either
+const PLAIN_MOST: Duration = Duration::from_secs(LOCAL_STEP + FILE_LIMIT as u64 / crate::p2p::SLOWEST_LINE + 1);
+/// the time for a plain answer of so many bytes
+fn time_to_answer(bytes: usize, step: Duration, most: Duration) -> Duration { crate::p2p::time_to_send(bytes, step).min(most) }
+fn connection(b: TcpStream, main_: mpsc::Sender<Event>, gateway: bool, public: bool, clock_offset: i64, ready: Arc<AtomicBool>, bridge: Arc<BridgeConfig>) {
+    connection_(b, main_, gateway, public, clock_offset, ready, bridge, PLAIN_MOST)
 }
+/// The request has 20 s in all on the public port (`serve_http` asks for that too, between two reads). Elsewhere only programs of this computer or of its owner call
+fn connection_(b: TcpStream, main_: mpsc::Sender<Event>, gateway: bool, public: bool, clock_offset: i64, ready: Arc<AtomicBool>, bridge: Arc<BridgeConfig>, most: Duration) {
+    let peer = b.peer_addr().ok();
+    let (read, whole) = if public { (5, 20) } else { (10, 3600) };
+    let mut b = Plain { s: crate::p2p::Timed::new(b, Duration::from_secs(read), Instant::now() + Duration::from_secs(whole)), step: Duration::from_secs(if public { PUBLIC_STEP } else { LOCAL_STEP }), most };
+    let who = if public { peer.map(|a| public_key_of(&a.ip())) } else { None };
+    if serve_http(&mut b, &main_, gateway, public, clock_offset, &ready, &bridge, who, true, !gateway) { serve_noise(b.s.into_inner(), &main_, public, clock_offset, &ready, &bridge, who); }
+}
+/// Nobody who asks waits this long for an answer (the longest wait is twice 20 s), so none is sent for longer
+const ANSWER_MOST: Duration = Duration::from_secs(120);
 /// The node-to-node side of the /p2p upgrade (p2p.rs): 101, the Noise XX handshake as responder, then one tunnelled HTTP request
 /// handled exactly like a plain one, and its response, encrypted.
-fn serve_noise(mut b: TcpStream, main_: &mpsc::Sender<Event>, public: bool, clock_offset: i64, ready: &AtomicBool, bridge: &Arc<BridgeConfig>, who: Option<std::net::IpAddr>) {
+/// Each part has one end for all of it (`p2p::Timed`): the handshake, the request, and the answer, whose time grows with its size up to ANSWER_MOST. A caller
+/// that sends a byte now and then, or takes the answer as slowly, does not keep the connection.
+fn serve_noise(b: TcpStream, main_: &mpsc::Sender<Event>, public: bool, clock_offset: i64, ready: &AtomicBool, bridge: &Arc<BridgeConfig>, who: Option<std::net::IpAddr>) {
     let Some(ctx) = crate::p2p::context() else { return };
+    let mut b = crate::p2p::Timed::new(b, crate::p2p::HANDSHAKE_TIMEOUT, Instant::now() + crate::p2p::HANDSHAKE_TIMEOUT);
     if b.write_all(crate::p2p::UPGRADE_RESPONSE.as_bytes()).is_err() { return; }
-    let _ = b.set_read_timeout(Some(crate::p2p::HANDSHAKE_TIMEOUT));
     let mut ch = match crate::p2p::respond(&mut b, &ctx.local) { Ok((ch, _)) => ch, Err(_) => { ctx.refused.fetch_add(1, Ordering::Relaxed); return; } };
     let limit = Duration::from_secs(if public { 20 } else { 60 });
-    let _ = b.set_read_timeout(Some(limit));
-    let inner = match ch.recv_message(&mut b, crate::p2p::REQUEST_LIMIT, Instant::now() + limit) { Ok(x) => x, Err(_) => return };
+    let end = Instant::now() + limit;
+    b.limit(limit, end);
+    let inner = match ch.recv_message(&mut b, crate::p2p::REQUEST_LIMIT, end) { Ok(x) => x, Err(_) => return };
     let mut d = crate::p2p::Duplex::new(inner);
     serve_http(&mut d, main_, false, public, clock_offset, ready, bridge, who, false, false);
+    let step = Duration::from_secs(if public { 10 } else { 60 });      // as for a plain answer (`connection`)
+    b.limit(step, Instant::now() + crate::p2p::time_to_send(d.output.len(), step).min(ANSWER_MOST));
     if ch.send_message(&mut b, &d.output).is_ok() { ctx.encrypted.fetch_add(1, Ordering::Relaxed); }
 }
 /// Reads one HTTP request from `b` and writes the response. Returns true, having written nothing, when the request is a
@@ -2184,7 +2356,7 @@ fn big_block(bytes: usize, limit: usize) -> Option<String> {
     static SEEN: Mutex<BigBlocks> = Mutex::new(BigBlocks { said: None, silent: 0 });
     SEEN.lock().unwrap_or_else(|e| e.into_inner()).note(bytes, limit, Instant::now())
 }
-fn serve_http<S: Read + Write>(b: &mut S, main_: &mpsc::Sender<Event>, gateway: bool, public: bool, clock_offset: i64, ready: &AtomicBool, bridge: &Arc<BridgeConfig>, who: Option<std::net::IpAddr>, plain_net: bool, allow_upgrade: bool) -> bool {
+fn serve_http<S: Caller>(b: &mut S, main_: &mpsc::Sender<Event>, gateway: bool, public: bool, clock_offset: i64, ready: &AtomicBool, bridge: &Arc<BridgeConfig>, who: Option<std::net::IpAddr>, plain_net: bool, allow_upgrade: bool) -> bool {
     let started = std::time::Instant::now(); let skip_ = |t: &std::time::Instant| public && t.elapsed() > Duration::from_secs(20);      // on the public port, a connection writing slowly is dropped after 20 seconds
     const HEADER_LIMIT: usize = 16384;      // the whole header block, its closing blank line included
     let (mut buffer, mut read_bytes) = (Vec::<u8>::new(), [0u8; 16384]);
@@ -2230,6 +2402,7 @@ fn serve_http<S: Read + Write>(b: &mut S, main_: &mpsc::Sender<Event>, gateway: 
     start.push_str("\r\n");
     INCOMING.fetch_add((start_end + 4 + height) as u64, Ordering::Relaxed);
     OUTGOING.fetch_add((start.len() + reply.body.len()) as u64, Ordering::Relaxed);
+    b.answer(start.len() + reply.body.len());
     let _ = b.write_all(start.as_bytes()).and_then(|_| b.write_all(&reply.body));
     false
 }
@@ -2284,7 +2457,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let port = number("port", 7803) as u16;
     let name = o.get("name").cloned().unwrap_or_else(|| format!("r{}", port));
     // --peers url,... ; an entry may pin the peer's identity: <identity address>@http://host:port (p2p.rs)
-    let peer_entries: Vec<(Option<String>, String)> = o.get("peers").map(|e| e.split(',').filter(|x| !x.is_empty()).map(|x| match x.split_once("@http://") { Some((id, rest)) => (Some(id.to_string()), format!("http://{}", rest.trim_end_matches('/'))), None => (None, x.trim_end_matches('/').to_string()) }).collect()).unwrap_or_default();
+    let (peer_entries, no_address) = peer_entries(o.get("peers").map_or("", |p| p));
+    for e in no_address { println!("{} --peers: '{}' is no address of a computer (http://host:port); nobody is called for it", clock_text(), e.escape_default()); }
     let peers: Vec<String> = peer_entries.iter().map(|(_, u)| u.clone()).collect();
     let self_addr = o.get("address").filter(|a| is_peer_address(a)).cloned().unwrap_or_else(|| format!("http://127.0.0.1:{}", port));
     if let Some(a) = o.get("address").filter(|a| is_peer_address(a)) { let _ = OWN_HOST.set(host_of(&a["http://".len()..]).to_ascii_lowercase()); }
@@ -2299,13 +2473,18 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         max_incoming: number("max-incoming", d.max_incoming as i64).max(0) as usize, groups: o.get("peer-groups").map(|k| k != "0").unwrap_or(true), drop_after_ms: number("peer-drop", d.drop_after_ms / 1000).max(1).saturating_mul(1000) } };
     let anchors_file = data.as_ref().map(|v| v.join("anchors.json"));
     let known_file = data.as_ref().map(|v| v.join("known-peers.json"));
-    let mut group_cache = GroupCache::default();
-    let mut peer_set = PeerSet::new(peer_settings);
-    if discovery_on { for a in anchors_file.as_ref().map(|f| crate::peers::load_anchors(f)).unwrap_or_default() {
-        if !peers.contains(&a) && a != self_addr { let g = group_cache.get(&a); peer_set.add_anchor(&a, g, local_time()); }
-    } }
-    for e in &peers { let g = group_cache.get(e); peer_set.add_fixed(e, g, local_time()); }
-    let (common_peers, candidates): (Peers, Peers) = (Arc::new(Mutex::new(peer_set.all())), Arc::new(Mutex::new(Vec::new())));
+    let names = crate::names::system();
+    names.vouch(peers.iter().cloned());
+    let mut peer_set = PeerSet::new(peer_settings, names.clone());
+    // an anchor given by its name has to be looked up first: that is for the discovery, which tries it until the name has an address
+    let saved = anchors_file.as_ref().filter(|_| discovery_on).map(|f| crate::peers::load_anchors(f)).unwrap_or_default();
+    let (anchors, anchors_named) = crate::peers::split_anchors(saved, |a| crate::peers::same(a, &self_addr) || peers.iter().any(|p| crate::peers::same(p, a)));
+    for a in &anchors { peer_set.add_anchor(a, crate::peers::group_of(a), local_time()); }
+    for e in &peers {
+        let group = names.look_up(e.trim_start_matches("http://"), crate::names::WAIT).map_or_else(|_| crate::peers::group_of(e), |a| crate::peers::group_at(e, &a));
+        peer_set.add_fixed(e, group, local_time());
+    }
+    let (common_peers, candidates): (Peers, Arc<Mutex<Vec<_>>>) = (Arc::new(Mutex::new(peer_set.all())), Default::default());
     let peer_set = Arc::new(Mutex::new(peer_set));
     if let Some(v) = &data { std::fs::create_dir_all(v.join("dosya")).expect("cannot create data directory"); }
     let new_identity = data.as_ref().map_or(false, |v| !v.join("kimlik.json").exists());
@@ -2482,7 +2661,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         for (id, url) in &peer_entries { if let Some(id) = id { if is_address(id) { pins.pin_explicit(url, id, local_time()); } else { d.write_(&format!("--peers: '{}' is not an identity address; {} is not pinned", id, url)); } } }
         let local = crate::p2p::Local::new(&d.identity, secret, &d.z.root);
         d.write_(&format!("p2p encryption: {} ({})", mode.as_str(), crate::p2p::PATTERN));
-        crate::p2p::install(crate::p2p::Context { mode, local, pins: Mutex::new(pins), name: d.name.clone(), encrypted: AtomicU64::new(0), plain: AtomicU64::new(0), refused: AtomicU64::new(0) });
+        crate::p2p::install(crate::p2p::Context { mode, local, pins: Mutex::new(pins), names, name: d.name.clone(), encrypted: AtomicU64::new(0), plain: AtomicU64::new(0), refused: AtomicU64::new(0) });
     }
     // the first clock measurement, over the transport just installed and before the chain is read with now_()
     if let Some(y) = clock_measure(&peers) { clock_ok = true; take_clock(&mut d.clock, y, &clock_file, &d.name); }
@@ -2647,13 +2826,13 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         }
         std::thread::spawn(move || {
             let mut r = Rng::new_();
-            let (mut behind, mut turns) = (handover::Behind::default(), Turns::default());
+            let (mut behind, mut turns) = (handover::Behind::default(), Turns::new(set1.lock().unwrap().settings.drop_after_ms));
             loop {
                 std::thread::sleep(Duration::from_millis(2500));
                 let list = peers1.lock().unwrap().clone();
-                let peer = match turns.next_(&list, &mut r) { Some(e) => e, None => continue };
-                let answer = peer_json(&format!("{}/tip", peer), 3000);
-                let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); t } None => continue };
+                let peer = match turns.next_(&list, &mut r, Instant::now()) { Some(e) => e, None => continue };
+                let (answer, slow) = peer_tip(&peer, turns.all_mute).map_or((None, false), |(t, slow)| (Some(t), slow));
+                let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); if slow { turns.slow(&peer, Instant::now()); } else { turns.spoke(&peer); } t } None => { turns.silent(&peer, Instant::now()); continue } };
                 // while blocks are being downloaded our own final is expected to be behind: no comparison
                 if v2_set && !busy1.load(Ordering::SeqCst) {
                     let id = crate::p2p::context().and_then(|c| c.pins.lock().unwrap().pinned_id(&peer).map(String::from));
@@ -2669,8 +2848,12 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     std::thread::spawn(move || handover::start(m, l, p, a, &n));
                 }
                 if tip == root1 { continue; }
-                if busy1.load(Ordering::SeqCst) || ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
-                if let Some(b) = peer_json(&format!("{}/block/{}", peer, tip), 3000) { serve_block(&main1, b, Some(peer)); }
+                if busy1.load(Ordering::SeqCst) { continue; }
+                if turns.awaited(&peer).map_or(false, |h| ask(&main1, Query::BlockKnown(h))) { turns.served(&peer, Instant::now()); }
+                if ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
+                if !turns.may_fetch(&list, &peer, Instant::now()) { continue; }
+                let came = block_of(&peer, &tip).map(|b| serve_block(&main1, b, Some(peer.clone())));
+                turns.asked(&peer, &tip, came.as_ref().map(|w| w.as_deref()), Instant::now());
             }
         });
         if d.finality_on && d.z.config.finality_v2_height.is_some() {
@@ -2690,25 +2873,14 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
             });
         }
         if d.finality_on {
-            let (main2, peers2, busy2, finality_height2) = (main_.clone(), common_peers.clone(), d.busy.clone(), finality_height.clone());
+            let (main2, peers2, busy2, finality_height2, tip2) = (main_.clone(), common_peers.clone(), d.busy.clone(), finality_height.clone(), tip_height.clone());
             std::thread::spawn(move || {
                 let mut r = Rng::new_();
                 loop {
                     std::thread::sleep(Duration::from_millis(2000));
                     let peer = match pick(&peers2, &mut r) { Some(e) => e, None => continue };
-                    for k in peer_json(&format!("{}/finality-votes?after={}", peer, finality_height2.load(Ordering::Relaxed)), 3000).and_then(|v| v.as_array().cloned()).unwrap_or_default() {
-                        let hash_ = match k["ozet"].as_str() { Some(o) => o.to_string(), None => continue };
-                        if !ask(&main2, Query::BlockKnown(hash_.clone())) {
-                            let b = match peer_json(&format!("{}/block/{}", peer, hash_), 3000) { Some(b) => b, None => continue };
-                            if serve_block(&main2, b, Some(peer.clone())).as_deref() == Some("unknown-parent") {
-                                let t = Instant::now();       // syncing runs in another thread; wait until it finishes
-                                while (busy2.load(Ordering::SeqCst) || !ask(&main2, Query::BlockKnown(hash_.clone()))) && t.elapsed() < Duration::from_secs(120) { std::thread::sleep(Duration::from_millis(100)); }
-                            }
-                        }
-                        for i in k["imzalar"].as_array().cloned().unwrap_or_default() {
-                            let _ = main2.send(Event::Sig { hash_: hash_.clone(), address: i["adres"].as_str().unwrap_or("").into(), sig: i["imza"].as_str().unwrap_or("").into(), sender: Some(peer.clone()) });
-                        }
-                    }
+                    let list = peer_json(&format!("{}/finality-votes?after={}", peer, finality_height2.load(Ordering::Relaxed)), 3000).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                    votes_from(&main2, &peer, &list, &busy2, &tip2, |h| block_of(&peer, h));
                 }
             });
         }
@@ -2798,8 +2970,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         std::thread::spawn(move || {
             if !discovery_on { return; }
             let mut r = Rng::new_();
-            // read here and not at the start: a name in it is looked up, which can take a while without a network
-            let mut known = known_file.as_ref().map(|f| crate::peers::Known::load(f, &mut group_cache, local_time())).unwrap_or_default();
+            let Some(ctx5) = crate::p2p::context() else { return };
+            let mut discovery = discovery::Discovery::new(known_file.as_ref().map(|f| crate::peers::Known::load(f, local_time())).unwrap_or_default(), anchors_named);
             let report = |peer: &str| { peer_http("POST", &format!("{}/peer", peer), Some(&json!({ "kimden": self_addr5 }).to_string()), 2000); };
             let beginning = peers5.lock().unwrap().clone();
             for peer in beginning { report(&peer); }
@@ -2807,22 +2979,12 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
             loop {
                 std::thread::sleep(Duration::from_secs(if first_ { 1 } else { interval5 }));
                 first_ = false;
-                // announced addresses are incoming; addresses from a peer's /peers, the known ones and the seeds (both only while
-                // outgoing peers are too few) are outgoing. Each is checked against the peer set (slots, groups) before it is probed.
-                let mut to_check: Vec<(String, Origin)> = candidates5.lock().unwrap().drain(..).map(|u| (u, Origin::Incoming)).collect();
                 let peer = pick(&peers5, &mut r);
-                if let Some(peer) = &peer { to_check.extend(peer_json(&format!("{}/peers", peer), 3000).and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|x| x.as_str().map(|u| (u.to_string(), Origin::Outgoing))).take(20)); }
-                let fallback = { let set = set5.lock().unwrap(); let mut l = known.to_try(&set, local_time(), crate::peers::KNOWN_PAUSE_ROUNDS * 1000 * interval5 as i64); l.extend(set.seed_fallback(&seeds5)); l };
-                to_check.extend(fallback.into_iter().map(|u| (u, Origin::Outgoing)));
-                for (u, origin) in to_check {
-                    if !is_peer_address(&u) || u == self_addr5 { continue; }
-                    let group = group_cache.get(&u);
-                    if set5.lock().unwrap().check(&u, origin, &group).is_err() { continue; }       // the lock is taken once and released immediately
-                    let alive = peer_json(&format!("{}/tip", u), 2000).map(|t| t["tepe"].is_string()).unwrap_or(false);
-                    if !alive || !peer_json(&format!("{}/rules", u), 2000).map(|k| crate::rules::may_admit(&rules5, &k, tip5.load(Ordering::Relaxed))).unwrap_or(false) { continue; }
-                    { let mut set = set5.lock().unwrap(); if set.admit(&u, origin, group, local_time()).is_err() { continue; } *peers5.lock().unwrap() = set.all(); }
-                    report(&u);
-                }
+                let theirs: Vec<String> = peer.as_ref().and_then(|peer| peer_json(&format!("{}/peers", peer), 3000)).and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|x| x.as_str().map(String::from)).take(20).collect();
+                let announced = std::mem::take(&mut *candidates5.lock().unwrap());
+                let fits = |k: &Value| crate::rules::may_admit(&rules5, k, tip5.load(Ordering::Relaxed));
+                let around = discovery::Around { ctx: ctx5, set: &*set5, seeds: &seeds5, own: &self_addr5, fits: &fits, now: &local_time, pause_ms: crate::peers::KNOWN_PAUSE_ROUNDS * 1000 * interval5 as i64 };
+                discovery.round(&around, theirs, announced, |n| (r.next_() % n as u64) as usize, |u| { let all = set5.lock().unwrap().all(); *peers5.lock().unwrap() = all; if let Some(u) = u { report(u); } });
                 // found peers that stopped answering leave (the --peers given by the operator stay); the anchors are saved
                 {
                     let mut set = set5.lock().unwrap();
@@ -2833,6 +2995,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     let answered: Vec<(String, String, i64)> = set.outgoing().iter().filter_map(|e| Some((e.url.clone(), e.group.clone(), e.last_ok_ms?))).collect();
                     let refused: Vec<String> = set.refused.iter().cloned().collect();
                     drop(set);
+                    let known = &mut discovery.known;
                     let mut changed = known.learn(&answered, local_time());
                     for u in &refused { changed |= known.forget(u); }
                     if changed { if let Some(f) = &known_file { known.save(f); } }
@@ -3028,6 +3191,24 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
 mod tests {
     use super::*;
     use crate::wallet::{self, Padding};
+    /// The missing files of a site are fetched from the node that sent it, so its address has to be one; a name with anything else in it is not looked up
+    #[test]
+    fn files_are_fetched_from_the_address_of_a_node_only() {
+        let ask = |from: Value| {
+            let (main_, events) = mpsc::channel();
+            std::thread::spawn(move || for e in events { if let Event::Request { response, .. } = e { let _ = response.send(Answer::Now(j(599, json!({ "eksik": [{ "ozet": "00", "boy": 1 }], "kimden": from.clone() })))); } });
+            String::from_utf8(make_request(&main_, "POST", "/site", Vec::new()).unwrap().body).unwrap()
+        };
+        for from in [json!("http://127.0.0.1:1/x"), json!("http://a.example"), json!("a.example:1"), json!("http://a.example:1/file"), json!(7), Value::Null] { assert!(ask(from.clone()).contains("broken"), "{from}"); }
+        assert!(ask(json!("http://127.0.0.1:1")).contains("missing-file"));
+        // the operator writes his own peers as he likes
+        let own = "http://a_node.localhost:1";
+        assert!(ask(json!(own)).contains("broken"));
+        trusted_peers().lock().unwrap().push(own.into());
+        assert!(ask(json!(own)).contains("missing-file"));
+        assert!(ask(json!(format!("{own}/x"))).contains("broken"));
+        trusted_peers().lock().unwrap().retain(|e| e != own);
+    }
     /// Padded envelopes (format 1) keep the four canonical fields, so the canonical-form check takes them unchanged; the
     /// default node limits take the largest padded mail and message the wallet writes by default.
     #[test]
@@ -3049,30 +3230,270 @@ mod tests {
     pub(super) fn test_node(main_: mpsc::Sender<Event>) -> Node {
         let rules = json!({});
         Node { z: Chain::new_(Config::from_rules(&rules, 1)), name: "t".into(), self_addr: "http://127.0.0.1:1".into(), port: 1, peers: Default::default(), candidates: Default::default(), rules, difficulty: 1, data: None,
-            peer_set: Arc::new(Mutex::new(PeerSet::new(PeerSettings::default()))), tip_seen: (String::new(), Instant::now()), stall_warn_ms: 600_000, peer_warnings: Vec::new(), rule_notes: Default::default(), final_claims: crate::final_claims::Claims::new(120_000), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(),
+            peer_set: Arc::new(Mutex::new(PeerSet::new(PeerSettings::default(), Default::default()))), tip_seen: (String::new(), Instant::now()), stall_warn_ms: 600_000, peer_warnings: Vec::new(), rule_notes: Default::default(), final_claims: crate::final_claims::Claims::new(120_000), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(),
             finality_on: true, finality_min: 3, identity: Identity::new_(), reward: "0".repeat(88), faucet: false, sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock: ClockGuard::new(0), clock_offset: 0, mined: 0,
             envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
             sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: 900_000, binds: BTreeMap::new(), bridge_on: false, bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: 6, bind_max_age: 0,
             gateway_requests: Vec::new(), gateway_key: "k".into(), gateway_wait: 120_000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_, busy: Default::default(), busy_public: Default::default(), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
             vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
     }
+    const SEC: fn(u64) -> Duration = Duration::from_secs;
+    fn list_of(l: &str) -> Vec<String> { l.split(' ').map(String::from).collect() }
+    /// who is asked in the next round, in order of the names
+    fn round(t: &mut Turns, l: &[String], r: &mut Rng, now: Instant) -> String {
+        t.round.clear();
+        let mut x = Vec::new();
+        while x.is_empty() || !t.round.is_empty() { x.push(t.next_(l, r, now).unwrap()); }
+        x.sort();
+        x.join(" ")
+    }
+    /// One network sends more announcements than are taken; another one is heard all the same
+    #[test]
+    fn an_announcement_counts_for_the_network_it_came_from() {
+        let mut d = test_node(mpsc::channel().0);
+        for i in 0..80 { d.request_from = Some([8, 8, i, 1].into()); d.add_candidate(&format!("http://h{i}.example:1")); }
+        d.request_from = Some([9, 9, 9, 9].into());
+        d.add_candidate("http://honest.example:1");
+        let l = d.candidates.lock().unwrap();
+        assert_eq!((l.len(), l.last().map(|a| (a.url.as_str(), a.by.as_str()))), (crate::peers::ANNOUNCED, Some(("http://honest.example:1", "v4:9.9"))));
+    }
+    #[test]
+    fn the_own_address_in_other_letters_is_no_candidate() {
+        let mut d = test_node(mpsc::channel().0);
+        d.self_addr = "http://own.example:1".into();
+        for u in ["http://OWN.example:1", "http://own.example:01", "http://other.example:1"] { d.add_candidate(u); }
+        assert_eq!(d.candidates.lock().unwrap().iter().map(|a| a.url.as_str()).collect::<Vec<_>>(), ["http://other.example:1"]);
+    }
     #[test]
     fn every_peer_is_asked_once_before_any_is_asked_again() {
-        let (mut t, mut r) = (Turns::default(), Rng(7));
-        assert_eq!(t.next_(&[], &mut r), None);
-        let l: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        let (mut t, mut r, now) = (Turns::new(600_000), Rng(7), Instant::now());
+        assert_eq!(t.next_(&[], &mut r, now), None);
+        let l = list_of("a b c");
         let mut firsts = HashSet::new();
-        for _ in 0..200 {
-            let round: Vec<String> = (0..3).map(|_| t.next_(&l, &mut r).unwrap()).collect();
+        for i in 0..200 {
+            if i == 100 { for _ in 0..3 { t.asked("a", "h", None, now); } }       // a pause is for blocks: the tip is asked for all the same
+            let round: Vec<String> = (0..3).map(|_| t.next_(&l, &mut r, now).unwrap()).collect();
             assert_eq!(round.iter().collect::<HashSet<_>>().len(), 3, "{:?}", round);
             firsts.insert(round[0].clone());
         }
         assert_eq!(firsts.len(), 3, "the order is made by chance");
         // a peer that left is not asked; a new one comes with the next round
-        t.next_(&l, &mut r);
-        assert!((0..20).all(|_| t.next_(&l[..1], &mut r).as_deref() == Some("a")));
-        let two = [l[0].clone(), "d".to_string()];
-        assert!((0..2).map(|_| t.next_(&two, &mut r).unwrap()).collect::<Vec<_>>().contains(&two[1]));
+        t.next_(&l, &mut r, now);
+        assert!((0..20).all(|_| t.next_(&l[..1], &mut r, now).as_deref() == Some("a")));
+        let two = list_of("a d");
+        assert!((0..2).map(|_| t.next_(&two, &mut r, now).unwrap()).collect::<Vec<_>>().contains(&two[1]));
+        assert!(t.about.contains_key("a"));
+        t.next_(&two[1..], &mut r, now);
+        assert!(!t.about.contains_key("a"), "a peer that left the list is forgotten");
+    }
+    #[test]
+    fn a_peer_that_does_not_serve_its_tip_is_left_out_for_a_while() {
+        let now = Instant::now();
+        let at = |s: u64| now + SEC(s);
+        let l = list_of("x good");
+        for (drop_after, pauses) in [(600, [0, 60, 120, 120, 120]), (4, [0, 1, 1, 1, 1]), (400, [0, 60, 100, 100, 100])] {
+            let mut t = Turns::new(drop_after * 1000);
+            let mut s = 0;
+            for pause in pauses {
+                t.served("good", at(s));
+                assert!(t.may_fetch(&l, "x", at(s)));
+                t.asked("x", "h", None, at(s));
+                t.spoke("x");       // naming a tip ends no pause
+                assert!(t.may_fetch(&l, "good", at(s)) && (pause == 0 || !t.may_fetch(&l, "x", at(s + pause) - Duration::from_millis(1))), "{drop_after} {pause}");
+                s += pause;
+                assert!(t.may_fetch(&l, "x", at(s)), "{drop_after} {pause}");
+            }
+            // a long time without a miss, and the next one is a first one again
+            t.asked("x", "h", None, at(s + 1000));
+            assert!(t.may_fetch(&l, "x", at(s + 1000)));
+        }
+    }
+    #[test]
+    fn what_comes_of_asking_for_a_block() {
+        let (now, l) = (Instant::now(), list_of("x good"));
+        // after one miss: is x in a pause after this?
+        let paused = |came: Option<Option<&str>>| { let mut t = Turns::new(600_000); t.served("good", now); t.asked("x", "h", None, now); t.asked("x", "h", came, now); (!t.may_fetch(&l, "x", now), t.about["x"].missed) };
+        assert_eq!(paused(None), (true, 2), "it did not come");
+        for why in ["hash", "bad-pow", "settled", "time-far-ahead"] { assert_eq!(paused(Some(Some(why))), (true, 2), "refused: {why}"); }
+        assert_eq!(paused(Some(None)), (false, 0), "a good one starts anew");
+        for why in ["time-ahead", "closed", "exists", "unknown-parent"] { assert_eq!(paused(Some(Some(why))), (false, 1), "{why} says nothing about the peer"); }
+        // the chain below it is fetched: its block is remembered, and when it is here, the peer has served it
+        let mut t = Turns::new(600_000);
+        t.asked("x", "h", None, now);
+        t.asked("x", "tip", Some(Some("unknown-parent")), now);
+        assert_eq!((t.awaited("x").as_deref(), t.awaited("good")), (Some("tip"), None));
+        t.served("x", now);
+        assert_eq!((t.awaited("x"), t.about["x"].missed), (None, 0));
+    }
+    /// Slow is not mute: the only peer that gives good blocks is asked in every round, and a quick one that lies does not lose its pause for it
+    #[test]
+    fn a_slow_peer_of_use_beside_a_quick_liar() {
+        let (l, now) = (list_of("liar slow"), Instant::now());
+        let (mut t, mut r) = (Turns::new(600_000), Rng(7));
+        t.served("slow", now);
+        for i in 0..5 {
+            t.spoke("liar");
+            t.asked("liar", "h", None, now + SEC(i));
+            t.slow("slow", now + SEC(i));
+            assert_eq!(round(&mut t, &l, &mut r, now + SEC(i)), "liar slow");
+        }
+        assert!(!t.may_fetch(&l, "liar", now + SEC(5)));
+        // it gave nothing good for three minutes: now it is left alone
+        t.slow("slow", now + SEC(180));
+        assert_eq!(round(&mut t, &l, &mut r, now + SEC(181)), "liar");
+        // another one of use, which is asked as well: the slow one can wait
+        for (quick, all) in [(true, "liar"), (false, "liar slow")] {
+            let mut t = Turns::new(600_000);
+            t.spoke("liar");
+            for p in ["liar", "slow"] { t.served(p, now); }
+            if !quick { for _ in 0..2 { t.silent("liar", now); } }
+            for _ in 0..2 { t.slow("slow", now); }
+            if !quick { t.spoke("liar"); }
+            assert_eq!(round(&mut t, &l, &mut r, now), all);
+        }
+        // one tip that does not come after slow ones is still one, two are not
+        let mut t = Turns::new(600_000);
+        t.served("slow", now);
+        for _ in 0..2 { t.slow("slow", now); }
+        for all in ["liar slow", "liar"] {
+            t.spoke("liar");
+            t.silent("slow", now);
+            assert_eq!(round(&mut t, &l, &mut r, now), all);
+        }
+        // the block comes after the tip, in the same turn. Beside another one of use it changes nothing
+        for (other, all) in [(false, "liar slow"), (true, "liar")] {
+            let mut t = Turns::new(600_000);
+            t.spoke("liar");
+            if other { t.served("liar", now); }
+            for _ in 0..2 { t.slow("slow", now); }
+            assert_eq!(round(&mut t, &l, &mut r, now), "liar");
+            t.asked("slow", "h", Some(None), now);
+            assert_eq!(round(&mut t, &l, &mut r, now), all);
+        }
+        // the other one gave a good block once, and is in its own pause for blocks since then
+        let mut t = Turns::new(600_000);
+        for p in ["liar", "slow"] { t.served(p, now); }
+        for _ in 0..2 { t.asked("liar", "h", None, now); }
+        for _ in 0..2 { t.slow("slow", now); }
+        assert_eq!(round(&mut t, &l, &mut r, now), "liar slow");
+        // nobody is of use, as in a node that gets its blocks unasked: the slow one is left alone; also if it is mute in between
+        for mute in [false, true] {
+            let mut t = Turns::new(600_000);
+            t.spoke("liar");
+            t.slow("slow", now);
+            assert_eq!(round(&mut t, &l, &mut r, now), "liar slow");
+            if mute { t.silent("slow", now); } else { t.slow("slow", now); }
+            assert_eq!(round(&mut t, &l, &mut r, now), "liar");
+        }
+        // all are slow or mute: all are asked, and with more time, until one is quick again
+        let mut t = Turns::new(600_000);
+        for _ in 0..3 { t.slow("slow", now); t.silent("liar", now); }
+        assert!(round(&mut t, &l, &mut r, now) == "liar slow" && t.all_mute);
+        t.slow("slow", now);
+        assert!(round(&mut t, &l, &mut r, now) == "liar slow" && t.all_mute);
+        t.spoke("slow");
+        assert!(!t.all_mute && t.about["liar"].ask_from.is_none());
+    }
+    #[test]
+    fn a_paused_peer_is_asked_when_no_other_is_of_use() {
+        let (mut t, now, l) = (Turns::new(600_000), Instant::now(), list_of("paused other"));
+        for _ in 0..2 { t.asked("paused", "h", None, now); }
+        assert!(t.may_fetch(&l, "paused", now), "of the other one nothing is known");
+        t.spoke("other");
+        assert!(t.may_fetch(&l, "paused", now), "it names a tip");
+        for why in ["unknown-parent", "time-ahead", "exists"] { t.asked("other", "h", Some(Some(why)), now); }
+        assert!(t.may_fetch(&l, "paused", now), "it names new blocks that nobody can take");
+        t.served("other", now);
+        assert!(!t.may_fetch(&l, "paused", now), "it gave a good one");
+        t.silent("other", now);
+        assert!(!t.may_fetch(&l, "paused", now), "one lost answer changes nothing");
+        t.silent("other", now);
+        assert!(t.may_fetch(&l, "paused", now), "it does not answer");
+        t.spoke("other");
+        assert!(!t.may_fetch(&l, "paused", now));
+        // it was of use, but not lately. The pause of the other one is a new one
+        t.asked("paused", "h", None, now + SEC(170));
+        assert!(!t.may_fetch(&l, "paused", now + SEC(179)) && t.may_fetch(&l, "paused", now + SEC(180)));
+        // both were of use and are in a pause: the one whose pause ends first
+        let (mut t, l) = (Turns::new(600_000), list_of("a b"));
+        for (p, s) in [("a", 0), ("b", 1)] { t.served(p, now); for _ in 0..2 { t.asked(p, "h", None, now + SEC(s)); } }
+        assert!(t.may_fetch(&l, "a", now + SEC(1)) && !t.may_fetch(&l, "b", now + SEC(1)));
+        t.asked("a", "h", None, now + SEC(2));
+        assert!(!t.may_fetch(&l, "a", now + SEC(2)) && t.may_fetch(&l, "b", now + SEC(2)));
+    }
+    #[test]
+    fn a_block_from_far_ahead_is_told_from_a_clock_that_is_behind() {
+        let mut d = test_node(mpsc::channel().0);
+        d.z = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1 }), 1));
+        let limit = d.z.ahead_limit(1);
+        let mut says = |ahead: i64, fetched: bool| {
+            let (mut b, work) = d.z.candidate(&"a".repeat(88), 200, local_time() + ahead);
+            find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+            d.block_arrived_inner(&b, None, false, false, fetched)
+        };
+        assert_eq!(says(limit + limit / 2, true).as_deref(), Some("time-ahead"));
+        assert_eq!(says(limit * 3, true).as_deref(), Some("time-far-ahead"));
+        assert_eq!(says(limit * 3, false).as_deref(), Some("time-ahead"), "whoever pushes a block is told the rule");
+    }
+    #[test]
+    fn only_an_ipv6_address_stands_in_brackets() {
+        // the last identity of an address is the one that is pinned, and a word without one takes none away
+        let id = |p: &str| super::peer_entries(p).0.into_iter().map(|(i, u)| (i.unwrap_or_default(), u)).collect::<Vec<_>>();
+        assert_eq!(id("http://a:1,A@http://a:1,B@http://a:1/,http://a:1,C@http://b:1"), [("B".to_string(), "http://a:1".to_string()), ("C".into(), "http://b:1".into())]);
+        for u in ["http://1.2.3.4:80", "http://node.example:80", "http://[2001:db8::1]:80"] { assert!(is_peer_address(u), "{u}"); }
+        for u in ["http://[1.2.3.4]:80", "http://[node.example]:80", "http://[2001:db8::1:80", "http://a]b:80", "http://[[2001:db8::1]]:80"] { assert!(!is_peer_address(u), "{u}"); }
+    }
+    #[test]
+    fn a_list_of_votes_is_read_without_waiting_and_not_further_than_needed() {
+        let hash = |n: usize| format!("{n:064x}");
+        let who: Vec<Identity> = (0..3).map(|_| Identity::new_()).collect();
+        let sig = |i: usize, n: usize| json!({ "adres": who[i].address, "imza": who[i].sign_(format!("kilit|{}", hash(n)).as_bytes()) });
+        let entry = |n: usize, sigs: Vec<Value>| json!({ "ozet": hash(n), "yukseklik": n, "imzalar": sigs });
+        // which blocks were asked for, and whose signatures for which block went on. `have`: is here; `gives`: the peer gives it, and it goes into the chain
+        let read = |list: &[Value], have: &[usize], gives: &[usize], not_now: &[usize]| {
+            let (mut asked, mut passed) = (Vec::new(), Vec::new());
+            read_votes(list, 2, |h| have.iter().any(|n| hash(*n) == h), |h, n| { let n = n as usize; assert_eq!(h, hash(n)); if not_now.contains(&n) { return None; } asked.push(n); Some(gives.contains(&n)) },
+                |h, a, _| passed.push((usize::from_str_radix(h, 16).unwrap(), who.iter().position(|w| w.address == a).unwrap())));
+            (asked, passed)
+        };
+        // the lowest block first. It does not come: no other one is asked for. All signatures go on, also those of the missing blocks
+        let list = [entry(9, vec![sig(0, 9)]), entry(8, vec![sig(1, 8)]), entry(7, vec![sig(2, 7)])];
+        assert_eq!(read(&list, &[8], &[], &[]), (vec![7], vec![(9, 0), (8, 1), (7, 2)]));
+        assert_eq!(read(&list, &[8], &[9, 7], &[]).0, [7, 9]);
+        // not now is no answer of the peer: the others are still asked for
+        assert_eq!(read(&list, &[], &[7], &[9, 8]).0, [7]);
+        assert_eq!(read(&list, &[], &[9], &[7, 8]).0, [9]);
+        // four entries of a list, also when some of them say nothing
+        let long: Vec<Value> = (0..3).map(|_| json!({ "ozet": "x" })).chain([entry(5, vec![]), entry(4, vec![sig(0, 4)])]).collect();
+        assert_eq!(read(&long, &[], &[5, 4], &[]), (vec![5], vec![]));
+        // one signature of each signer, and only so many signers; after a false one, or something that is none, nothing more is read or asked for
+        assert_eq!(read(&[entry(3, vec![sig(0, 3), sig(0, 3), sig(0, 3), sig(1, 3), sig(2, 3)])], &[3], &[], &[]).1, [(3, 0), (3, 1)]);
+        for bad in [json!({ "adres": who[1].address, "imza": "0".repeat(128) }), sig(1, 2), json!(0)] {
+            assert_eq!(read(&[entry(3, vec![sig(0, 3), bad, sig(2, 3)]), entry(2, vec![sig(0, 2)])], &[], &[], &[]), (vec![], vec![(3, 0)]));
+        }
+    }
+    #[test]
+    fn a_mute_peer_is_left_out_unless_all_are_mute() {
+        let (mut t, mut r, now, l) = (Turns::new(600_000), Rng(7), Instant::now(), list_of("a b c"));
+        t.silent("a", now);
+        assert_eq!(round(&mut t, &l, &mut r, now), "a b c", "one lost answer is forgiven");
+        t.spoke("a");
+        t.silent("a", now);
+        assert_eq!(round(&mut t, &l, &mut r, now), "a b c", "with an answer between them they are not two in a row");
+        for _ in 0..5 { t.silent("a", now); }
+        assert_eq!((round(&mut t, &l, &mut r, now + SEC(59)), round(&mut t, &l, &mut r, now + SEC(60))), ("b c".into(), "a b c".into()), "a minute, however often");
+        // naming no tip is no block that was not given, and the other way round
+        t.asked("b", "h", None, now);
+        assert_eq!((t.about["a"].missed, t.about["b"].mute), (0, 0));
+        // one that speaks ends no pause of another
+        t.spoke("b");
+        assert_eq!(round(&mut t, &l, &mut r, now), "b c");
+        // our own line is gone, and comes back: nobody keeps a pause, the first one that speaks neither
+        for p in ["a", "b", "c"] { for _ in 0..3 { t.silent(p, now); } }
+        assert_eq!(round(&mut t, &l, &mut r, now), "a b c", "all are mute");
+        t.spoke("b");
+        assert_eq!(round(&mut t, &l, &mut r, now), "a b c");
+        assert!(t.about.values().all(|a| a.mute == 0));
     }
     #[test]
     fn the_limit_for_pushed_blocks_follows_the_rules() {
@@ -3210,6 +3631,48 @@ mod tests {
         assert_eq!(d.z.finalized_height, 1, "three of four members signed before the block came");
         assert_eq!(signers(&d, &h).len(), 3, "the others are dropped when the block arrives");
     }
+    #[test]
+    fn what_a_peer_says_about_votes_reaches_the_node() {
+        for syncing in [false, true] {
+            let (mut d, m, b) = node_with_members(4);
+            let h = b["hash"].as_str().unwrap().to_string();
+            let far = "9".repeat(64);
+            let sigs: Vec<Value> = m[..3].iter().map(|x| { let s = sig_body(x, &h); json!({ "adres": s["adres"], "imza": s["imza"] }) }).collect();
+            // the highest first, as a node sends them; the far one is not given
+            let list = [json!({ "ozet": far, "yukseklik": 9, "imzalar": [] }), json!({ "ozet": h, "yukseklik": 1, "imzalar": sigs })];
+            let (main_, events) = mpsc::channel();
+            let (block, first) = (b.clone(), h.clone());
+            let peer = std::thread::spawn(move || {
+                let asked = Mutex::new(Vec::new());
+                votes_from(&main_, "http://192.0.2.1:7801", &list, &AtomicBool::new(syncing), &AtomicI64::new(0), |x| { asked.lock().unwrap().push(x.to_string()); (x == first).then(|| block.clone()) });
+                asked.into_inner().unwrap()
+            });
+            let mut before = 0;         // signatures that came before the block
+            for e in events { match e {
+                Event::Sig { hash_, address, sig, sender } => { if d.z.blocks.contains_key(&h) { panic!("the votes stood behind the block"); } before += 1; d.add_sig(&hash_, &address, &sig, sender.as_deref()); }
+                Event::Query { what: Query::BlockKnown(x), response } => { let _ = response.send(d.z.blocks.contains_key(&x)); }
+                Event::Block { block, response, .. } => { let r = d.block_arrived(&block, None, false); let _ = response.unwrap().send(r); }
+                _ => panic!("another event"),
+            } }
+            let asked = peer.join().unwrap();
+            assert_eq!((before, d.z.finalized_height, signers(&d, &h).len()), (3, 1, 3));
+            // while blocks are being fetched, the far one is left for later, and the one that attaches is not
+            assert_eq!(asked, if syncing { vec![h.clone()] } else { vec![h.clone(), far] });
+        }
+    }
+    #[test]
+    fn a_node_sends_no_more_signatures_than_are_read() {
+        let (mut d, m, b) = node_with_members(4);
+        let h = b["hash"].as_str().unwrap().to_string();
+        assert_eq!(d.block_arrived(&b, None, false), None);
+        for x in &m { post(&mut d, "/finality", sig_body(x, &h)); }
+        assert_eq!(d.z.finalized_height, 1);
+        let count = |d: &mut Node| { let l: Value = serde_json::from_slice(&d.request("GET", "/finality-votes", b"").body).unwrap(); l[0]["imzalar"].as_array().unwrap().len() };
+        assert_eq!(count(&mut d), 4);
+        let one = d.sigs[&h][0].clone();
+        d.sigs.insert(h.clone(), vec![one; SIGNATURES_LISTED + 1]);
+        assert_eq!(count(&mut d), SIGNATURES_LISTED);
+    }
     /// The members of the block are not the members at this node's tip (it is behind): their signatures are kept like anyone's and judged
     /// when the block arrives.
     #[test]
@@ -3238,7 +3701,7 @@ mod tests {
     fn only_checked_member_signatures_are_relayed() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let peer = format!("http://{}", listener.local_addr().unwrap());
-        crate::p2p::install(crate::p2p::Context { mode: crate::p2p::Mode::Off, local: crate::p2p::Local::new(&Identity::new_(), [7; 32], "r"), pins: Mutex::new(crate::p2p::PinStore::new(None)), name: "t".into(), encrypted: AtomicU64::new(0), plain: AtomicU64::new(0), refused: AtomicU64::new(0) });
+        crate::p2p::install(crate::p2p::Context { mode: crate::p2p::Mode::Off, local: crate::p2p::Local::new(&Identity::new_(), [7; 32], "r"), pins: Mutex::new(crate::p2p::PinStore::new(None)), names: Default::default(), name: "t".into(), encrypted: AtomicU64::new(0), plain: AtomicU64::new(0), refused: AtomicU64::new(0) });
         let (got, relayed) = mpsc::channel::<String>();
         std::thread::spawn(move || for mut c in listener.incoming().flatten() {
             let _ = c.set_read_timeout(Some(Duration::from_millis(300)));
@@ -3782,5 +4245,24 @@ mod tests {
         }
         for path_ in ["/tip", "/rules", "/pending", "/name-list"] { let (code_, head, _) = http("main", "GET", path_, &[("Host", "127.0.0.1:7801")], ""); assert!(code_ == 200 && head.contains("access-control-allow-origin: *"), "{}", path_); }
         assert!(http("gateway", "GET", "/.jj/ag", &[("Host", "127.0.0.1:7811")], "").1.contains("access-control-allow-origin: *"), "the home page reads the network status from another origin");
+    }
+    #[test]
+    fn the_time_of_a_plain_answer_grows_with_its_size() {
+        let (s, public, local) = (Duration::from_secs, Duration::from_secs(PUBLIC_STEP), Duration::from_secs(LOCAL_STEP));
+        assert_eq!(time_to_answer(0, public, PLAIN_MOST), s(10));
+        assert_eq!(time_to_answer(1 << 20, public, PLAIN_MOST), s(10 + 128));
+        assert_eq!(time_to_answer(1 << 30, public, PLAIN_MOST), PLAIN_MOST);
+        // the largest file with its head comes whole over the slowest line, on every port
+        for step in [public, local] { assert_eq!(time_to_answer(FILE_LIMIT + 1000, step, PLAIN_MOST), step + s(640)); }
+        // and an answer announces its head and its body, before the first byte of it
+        struct Call { input: std::io::Cursor<Vec<u8>>, out: usize, announced: Vec<(usize, usize)> }
+        impl Read for Call { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { self.input.read(b) } }
+        impl Write for Call { fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.out += b.len(); Ok(b.len()) } fn flush(&mut self) -> std::io::Result<()> { Ok(()) } }
+        impl Caller for Call { fn answer(&mut self, bytes: usize) { self.announced.push((self.out, bytes)); } }
+        let (main_, events) = mpsc::channel();
+        std::thread::spawn(move || for e in events { if let Event::Request { response, .. } = e { let _ = response.send(Answer::Now(Reply { code_: 200, kind: "x".into(), body: vec![b'x'; 100_000], extra: vec![] })); } });
+        let mut c = Call { input: std::io::Cursor::new(b"GET /tip HTTP/1.0\r\n\r\n".to_vec()), out: 0, announced: vec![] };
+        serve_http(&mut c, &main_, false, true, 0, &AtomicBool::new(true), &Default::default(), None, true, true);
+        assert!(c.out > 100_000 && c.announced == [(0, c.out)], "{:?}, {} written", c.announced, c.out);
     }
 }
