@@ -226,10 +226,16 @@ fn names(tip: &str, height: i64) -> String {
     url
 }
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
-/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are
 #[test]
-fn a_miner_that_was_off_for_long_waits_for_a_peer() {
-    let d = Dir::new("hold");
+fn a_miner_that_was_off_for_long_waits_for_a_peer() { old_miner("off"); }
+#[test]
+fn a_miner_of_a_network_that_stood_still_goes_on() { old_miner("still"); }
+#[test]
+fn a_new_miner_waits_and_the_one_beside_it_is_told() { old_miner("new"); }
+/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are. In three parts, which run
+/// side by side
+fn old_miner(part: &str) {
+    let d = Dir::new(&format!("hold-{part}"));
     let (mut z, miner, end) = (jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules(), 8)), jj_core::services::Identity::new_().address, now());
     let lines: Vec<String> = (0..2100).map(|i| { let b = z.decode_(&miner, 0, end - (2100 - i) * 200); z.add_block(&b, end).unwrap(); b.to_string() }).collect();
     let block = |i: usize| -> Value { serde_json::from_str(&lines[i - 1]).unwrap() };
@@ -245,28 +251,38 @@ fn a_miner_that_was_off_for_long_waits_for_a_peer() {
     let waits = |n: &Node| n.get("/status").map_or(false, |s| s["miningHeld"].as_i64().map_or(false, |t| (now() - t).abs() < 60_000));
     // a node that could not compare its clock with anybody does not mine in its first 10 s anyway
     let quiet = |n: &Node, h: i64| { until("it waits", 20, || waits(n) && n.log().contains("MINING WAITS")); std::thread::sleep(Duration::from_secs(20)); assert!(n.height() == h && waits(n), "{}", n.log()); };
-    // its peer is not there yet; when it comes, the node takes its chain and then mines on it
-    let (port, r) = (free_port(), rules());
-    let peer = format!("http://127.0.0.1:{port}");
-    let n = start("off", free_port(), 100, &r, &[("peers", &peer)]);
-    quiet(&n, 100);
-    let honest = start("honest", port, 2100, &r, &[("mine", "0")]);
-    until("it mines on the chain of the others", 90, || n.height() > 2100);
-    assert!(n.chain()[2099]["hash"] == block(2100)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
-    drop((n, honest));
-    // the network stood still: the peer has the same tip
-    let same = names(id(&block(100)), 100);
-    let n = start("still", free_port(), 100, &r, &[("peers", &same), ("p2p-encryption", "off")]);
-    until("it mines", 60, || n.height() > 100);
-    assert!(n.log().contains("MINING WAITS") && n.log().contains("MINING GOES ON"), "{}", n.log());
-    drop(n);
-    // nobody to ask; and the operator who takes the risk
-    let gone = format!("http://127.0.0.1:{}", free_port());
-    for (name, options, word) in [("solo", vec![], ""), ("alone", vec![("peers", &gone[..]), ("mine-alone", "1")], "--mine-alone 1: ")] {
-        let n = start(name, free_port(), 100, &r, &options);
-        until("it mines", 60, || n.height() > 100);
-        assert!(n.log().contains(word) && !n.log().contains("MINING WAITS") && !waits(&n), "{name}: {}", n.log());
+    let r = rules();
+    // somebody who never answers; the port stays taken, so that no other node of these tests gets it
+    let silent = || { let port = free_port(); (port, [port, port + 10].map(|p| std::net::TcpListener::bind(("127.0.0.1", p)).unwrap())) };
+    if part == "off" {
+        // its peer is not there yet; when it comes, the node takes its chain and then mines on it
+        let (port, closed) = silent();
+        let peer = format!("http://127.0.0.1:{port}");
+        let n = start("off", free_port(), 100, &r, &[("peers", &peer)]);
+        quiet(&n, 100);
+        drop(closed);
+        let honest = start("honest", port, 2100, &r, &[("mine", "0")]);
+        until("it mines on the chain of the others", 90, || n.height() > 2100);
+        assert!(n.chain()[2099]["hash"] == block(2100)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
+        drop((n, honest));
     }
+    let (port, _closed) = silent();
+    let gone = format!("http://127.0.0.1:{port}");
+    if part == "still" {
+        // the network stood still: the peer has the same tip
+        let same = names(id(&block(100)), 100);
+        let n = start("still", free_port(), 100, &r, &[("peers", &same), ("p2p-encryption", "off")]);
+        until("it mines", 60, || n.height() > 100);
+        assert!(n.log().contains("MINING WAITS") && n.log().contains("MINING GOES ON"), "{}", n.log());
+        drop(n);
+        // nobody to ask; and the operator who takes the risk
+        for (name, options, word) in [("solo", vec![], ""), ("alone", vec![("peers", &gone[..]), ("mine-alone", "1")], "--mine-alone 1: ")] {
+            let n = start(name, free_port(), 100, &r, &options);
+            until("it mines", 60, || n.height() > 100);
+            assert!(n.log().contains(word) && !n.log().contains("MINING WAITS") && !waits(&n), "{name}: {}", n.log());
+        }
+    }
+    if part != "new" { return; }
     // a new node, and a peer that names what everybody has: the root
     let (root, long_ago) = (names(&z.root, 0), (now() - 400_000).to_string());
     let n = start("new", free_port(), 0, &r, &[("peers", &root), ("p2p-encryption", "off"), ("start-time", &long_ago)]);
