@@ -267,11 +267,13 @@ pub fn describe(dir: &Path, trust: &Trust) -> Result<Value, String> {
     let hash = rules.as_ref().map(rules::hash);
     let other_rules = hash.as_ref().map_or(false, |h| trust.networks.iter().any(|n| network == n.name.as_str() && !n.rules_hash.is_empty() && n.rules_hash != *h));
     // the node asks the same of a seed before it calls it (peers::next_round)
-    let (seeds, no_seeds): (Vec<String>, Vec<String>) = rules.as_ref().map(|r| crate::peers::seed_list(r, None)).unwrap_or_default().into_iter().partition(|s| crate::node::is_peer_address(s));
+    let seeds: Vec<String> = rules.as_ref().map(|r| crate::peers::seed_list(r, None)).unwrap_or_default().into_iter().filter(|s| crate::node::is_peer_address(s)).collect();
+    // every entry that is none counts, also one that is no text or that the list leaves out
+    let no_seeds = rules.as_ref().and_then(|r| r["seeds"].as_array()).map_or(0, |l| l.iter().filter(|s| !s.as_str().map_or(false, |s| seeds.iter().any(|x| x == s))).count());
     let (peers, no_address) = crate::node::peer_entries(o.get("peers").map_or("", |p| p));
     // a chain that is a link is not opened here; it stands in `more`
     let chain = match if crate::own_folders::link(&dir.join("zincir.jsonl")) { Ok(0) } else { crate::chain_file::blocks_in(&dir.join("zincir.jsonl")) } { Ok(n) => (n > 0).then_some(n), Err(e) if e.kind() == std::io::ErrorKind::NotFound => None, Err(e) => return Err(e.to_string()) };
-    Ok(json!({ "digest": digest, "more": more_than_brought(dir)?, "network": network, "rulesHash": hash, "otherRules": other_rules, "seeds": seeds, "seedsInvalid": no_seeds.len(), "checkpoint": record.checkpoint.as_ref().map(|(h, x)| json!({ "height": h, "hash": x })), "fromGenesis": record.from_genesis, "chainBlocks": chain, "mines": mines(&o),
+    Ok(json!({ "digest": digest, "more": more_than_brought(dir)?, "network": network, "rulesHash": hash, "otherRules": other_rules, "seeds": seeds, "seedsInvalid": no_seeds, "checkpoint": record.checkpoint.as_ref().map(|(h, x)| json!({ "height": h, "hash": x })), "fromGenesis": record.from_genesis, "chainBlocks": chain, "mines": mines(&o),
         "reward": reward.and_then(|a| crate::services::write_address(&a)), "rewardKey": whose, "peers": o.get("peers").map(|_| peers.iter().map(|(_, url)| url.as_str()).collect::<Vec<_>>().join(", ")), "peersInvalid": no_address.len(), "port": o.get("port") }))
 }
 
