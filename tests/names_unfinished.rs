@@ -209,7 +209,7 @@ fn every_state_is_said_as_the_chain_has_it() {
     let l = s.list();
     let is = |n: &str| (l[n]["state"].as_str().unwrap(), l[n]["height"].as_i64(), l[n]["wait"].as_i64(), l[n]["left"].as_i64(), l[n]["depositBack"].as_bool());
     assert_eq!(is("older"), ("burned", Some(start), None, None, None));
-    assert_eq!((is("oldest"), l["oldest"]["why"].as_str()), (("unknown", None, None, None, None), Some("nowhere")), "nobody has seen its block: that it is burned is likely, and not known");
+    assert_eq!((is("oldest"), l["oldest"]["why"].as_str()), (("unknown", None, None, None, None), Some("old")), "nobody has seen its block: that it is burned is likely, and not known");
     assert_eq!(is("evita"), ("taken", Some(start + 1), Some(0), Some(1), Some(true)));
     assert_eq!(is("frank"), ("taken", Some(start + 4), Some(0), Some(4), Some(false)));
     assert_eq!(is("ownit"), ("own", Some(start + 2), Some(0), Some(2), None));
@@ -239,12 +239,12 @@ fn every_state_is_said_as_the_chain_has_it() {
     let has = |n: &str| s.kept().get(format!("{}|{n}", a.address)).is_some();
     assert!(!has("donny") && has("older") && has("oldest") && has("daveb") && has("frank"), "only what is finished for good leaves the list");
     // nobody knows: nothing is sent, nothing is forgotten, nothing is begun, with and without --finish
-    for name in ["oldest", "daveb"] { for more in [vec![], vec!["--finish"]] {
-        let o = s.run(&[vec!["name-register", name], more].concat());
+    for args in [vec!["name-register", "oldest", "--finish"], vec!["name-register", "daveb"]] { {
+        let (o, name) = (s.run(&args), args[1]);
         assert!(!o.ok && o.all.contains("not known: this node has the commitment neither") && o.all.contains("Nothing was sent. The commitment is kept") && o.all.trim().lines().count() == 2 && has(name), "{}", o.all);
     } }
     // --finish begins nothing: not for one that is burned, nor one that was never begun, nor one that is ours
-    for (name, says) in [("older", "too late: the deposit of 2,00 JJ of the earlier purchase of older.jj is burned"), ("wendy", "no unfinished purchase of wendy.jj"), ("ownit", "is yours already"), ("donny", "is yours already")] {
+    for (name, says) in [("older", "the deposit of 2,00 JJ of the earlier purchase of older.jj is burned"), ("wendy", "no unfinished purchase of wendy.jj"), ("ownit", "is yours already"), ("donny", "is yours already")] {
         let before = s.kept();
         let o = s.run(&["name-register", "--finish", name]);
         assert!(!o.ok && o.all.contains(says) && o.all.contains("Nothing was sent") && s.kept() == before, "{}", o.all);
@@ -259,12 +259,21 @@ fn every_state_is_said_as_the_chain_has_it() {
     let l = s.list();
     assert!(!l.contains_key("alice") && !l.contains_key("evita") && l["frank"]["state"] == "taken");
     // the one that is burned is bought again: that the old deposit is gone is said before the new one is locked
-    let first = s.start(&["name-register", "older"]);
-    s.until("the new commitment is sent", || s.w.lock().unwrap().waiting.len() == 1);
-    let mut first = first;
-    first.kill();
-    let o = s.end(first);
-    assert!(o.all.find("is burned").unwrap() < o.all.find("step 1/2").unwrap(), "{}", o.all);
+    s.w.lock().unwrap().mines = true;
+    let o = s.run(&["name-register", "older"]);
+    assert!(o.ok && o.all.find("is burned").unwrap() < o.all.find("step 1/2").unwrap(), "{}", o.all);
+    // one that may have been burned in an older block: who buys sends the same one, so nothing that is still on its way can lock another deposit beside it
+    s.w.lock().unwrap().mines = false;
+    let mut p = s.start(&["name-register", "oldest"]);
+    s.until("the same commitment is sent", || s.w.lock().unwrap().waiting.iter().any(|t| t["ozet"] == oldest["ozet"]));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(p.0.as_mut().unwrap().try_wait().unwrap().is_none(), "it waits for the new one: the one of long ago, still among the last blocks, is not taken for it");
+    s.w.lock().unwrap().mines = true;
+    let o = s.end(p);
+    assert!(o.ok && o.all.contains("the same one is sent again") && o.all.contains("if an older block had it, that deposit is burned") && o.all.contains("step 2/2"), "{}", o.all);
+    let mut w = s.w.lock().unwrap();
+    w.next_block();
+    assert_eq!((&w.z.state().names["older"].owner, &w.z.state().names["oldest"].owner), (&a.address, &a.address));
 }
 
 #[test]
@@ -486,7 +495,7 @@ fn a_node_that_is_behind_or_shows_a_part_of_its_queue_knows_nothing() {
     { let mut w = s.w.lock().unwrap(); for _ in 0..6 { w.mine(vec![]); } w.crowd = 500; }
     nothing("queue", "not known: more transactions wait than this node shows");
     s.w.lock().unwrap().crowd = 499;
-    nothing("nowhere", "not known: this node has the commitment neither");
+    assert_eq!(s.list()["alice"]["why"], "nowhere");
     // and with the chain of before it can be finished: nothing was lost
     { let mut w = s.w.lock().unwrap(); w.z = old; w.crowd = 0; }
     let o = s.run(&["name-register", "alice", "--finish"]);
@@ -537,4 +546,79 @@ fn a_name_that_became_ours_meanwhile_is_not_paid_again() {
     assert!(o.ok && o.all.contains("extended by one year"), "{}", o.all);
     let o = s.run(&["name-register", "alice"]);
     assert!(!o.ok && o.all.contains("is sent already") && s.w.lock().unwrap().given == 1, "{}", o.all);
+}
+#[test]
+fn a_commitment_that_was_dropped_is_sent_again_and_only_once() {
+    let s = Setup::new();
+    let tx = begun(&s, false);
+    s.w.lock().unwrap().waiting.clear();
+    let kept = s.kept();
+    let again = |says: &str, given: usize| {
+        let mut p = s.start(&["name-register", "alice", "--finish", "--fee", "0.001"]);
+        let end = Instant::now() + Duration::from_secs(4);          // it waits for a block, or has ended
+        while Instant::now() < end && p.0.as_mut().unwrap().try_wait().unwrap().is_none() { std::thread::sleep(Duration::from_millis(50)); }
+        let _ = p.0.as_mut().unwrap().kill();
+        let o = s.end(p);
+        assert!(o.all.contains(says), "{says}: {}", o.all);
+        assert_eq!(s.w.lock().unwrap().given, given, "{}", o.all);
+    };
+    again("the same one is sent again", 1);
+    { let w = s.w.lock().unwrap(); assert_eq!((w.waiting.len(), &w.waiting[0]["ozet"], &w.waiting[0]["depozito"]), (1, &tx["ozet"], &tx["depozito"])); }
+    assert_eq!(s.kept(), kept, "the entry stays as it is");
+    again("resuming the earlier commitment", 1);                   // it waits: nothing goes out
+    // the first one comes into a block after the look: the chain has it, and says so
+    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); w.later = vec![tx.clone()]; w.then = Some(("/tip", 2, |w| { let l = std::mem::take(&mut w.later); w.mine(l); })); }
+    again("is there after all", 2);
+    { let mut w = s.w.lock().unwrap(); assert!(w.waiting.is_empty()); for _ in 0..3 { w.mine(vec![]); } }
+    let o = s.run(&["name-register", "alice", "--finish"]);
+    assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
+    let mut w = s.w.lock().unwrap();
+    w.next_block();
+    assert_eq!((w.given, w.z.state().commits.len()), (3, 1));
+    drop(w);
+    assert!(own(&s, "alice"));
+}
+#[test]
+fn a_commitment_whose_place_is_taken_is_dead() {
+    let s = Setup::new();
+    let a = &s.me[0];
+    s.fund(a, 8);
+    let mut p = s.start(&["name-register", "alice"]);
+    s.until("the commitment is sent", || s.w.lock().unwrap().waiting.len() == 1);
+    p.kill();
+    s.end(p);
+    let key = format!("{}|alice", a.address);
+    assert_eq!(s.kept()[&key]["sira"], json!([0]));
+    s.w.lock().unwrap().waiting.clear();
+    // another transaction of the account has its place, but its block is a young one
+    { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(a, "other", 9, 0)]); for _ in 0..4 { w.mine(vec![]); } }
+    assert_eq!((s.list()["alice"]["state"].as_str(), s.list()["alice"]["why"].as_str()), (Some("unknown"), Some("nowhere")));
+    // sent again under the next number, and dropped again: the first place alone proves nothing now
+    let mut p = s.start(&["name-register", "alice", "--finish"]);
+    s.until("it is sent again", || s.w.lock().unwrap().waiting.len() == 1);
+    p.kill();
+    s.end(p);
+    assert_eq!(s.kept()[&key]["sira"], json!([0, 1]));
+    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); w.mine(vec![]); }
+    assert_eq!(s.list()["alice"]["state"], "unknown");
+    { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(a, "third", 10, 1)]); for _ in 0..5 { w.mine(vec![]); } }
+    assert_eq!(s.list()["alice"]["state"], "dead");
+    let given = s.w.lock().unwrap().given;
+    let o = s.run(&["name-register", "alice", "--finish"]);
+    assert!(!o.ok && o.all.contains("never can: no deposit is locked by it. Nothing was sent") && s.w.lock().unwrap().given == given, "{}", o.all);
+    let old = s.kept()[&key]["tuz"].clone();
+    s.w.lock().unwrap().mines = true;
+    let o = s.run(&["name-register", "alice"]);
+    assert!(o.ok && o.all.contains("never can: no deposit is locked by it") && o.all.contains("step 1/2") && s.kept()[&key]["tuz"] != old, "{}", o.all);
+}
+#[test]
+fn a_renewal_that_may_wait_already_is_not_sent() {
+    let s = Setup::new();
+    begun(&s, true);
+    { let mut w = s.w.lock().unwrap(); let t = reveal(&s.me[0], "alice", 1, 1); w.mine(vec![t]); w.crowd = 500; }
+    let o = s.run(&["name-register", "alice"]);
+    assert!(!o.ok && o.all.contains("not known whether a registration of alice.jj waits already") && s.w.lock().unwrap().given == 0, "{}", o.all);
+    s.w.lock().unwrap().crowd = 499;
+    let o = s.run(&["name-register", "alice"]);
+    assert!(o.ok && o.all.contains("extended by one year"), "{}", o.all);
 }

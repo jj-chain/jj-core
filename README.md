@@ -244,7 +244,8 @@ wallet stops in between, `name-register <name> --finish` goes on from there; it 
 lists such purchases with their account and the height of the commitment, and says for each what the chain shows now: it can be finished (and for how
 many blocks), it still waits, its deposit is burned, somebody else has the name (and whether the deposit comes back), or another run of the wallet is
 finishing it at this moment. If the node cannot tell, because it is behind or finds the commitment nowhere, the list says "not known", and
-`name-register` then sends nothing, begins no second purchase of that name and keeps what it has. The list needs no password and sends nothing;
+`name-register` then begins no second purchase of that name and keeps what it has. A commitment that was dropped is sent again by `--finish`, the same
+one, which the chain refuses if it has it already, so no second deposit can be locked. The list needs no password and sends nothing;
 `--as json` prints one line for a program. The secret that finishes a purchase stands only in `name-commits.json` next to the keystore, and is never
 printed. An entry leaves that file when its name is some blocks deep, or when its commitment was seen in a block and is too old. While a purchase runs,
 a second one of the same name with the same account is refused.
