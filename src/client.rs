@@ -7,10 +7,10 @@ use std::time::Duration;
 /// What became of something that was handed to a node
 #[derive(Debug, PartialEq, Eq)]
 pub enum Lost { NotSent, Unknown }
-/// POST for what must not be done twice. `NotSent`: no connection, so the node never had it. `Unknown`: it may have it, but no answer came
-pub fn hand_over(url: &str, body: &Value) -> Result<Value, Lost> {
+/// POST for what must not be done twice. `NotSent`: no connection, so the node never had it. `Unknown`: it may have it, but no answer came. An answer comes with its status
+pub fn hand_over(url: &str, body: &Value) -> Result<(u16, Value), Lost> {
     let (mut b, server, path_) = connect(url, 60000).ok_or(Lost::NotSent)?;
-    exchange(&mut b, "POST", server, path_, &body.to_string()).and_then(|(_, x)| serde_json::from_slice(&x).ok()).ok_or(Lost::Unknown)
+    exchange(&mut b, "POST", server, path_, &body.to_string()).and_then(|(code_, x)| Some((code_, serde_json::from_slice(&x).ok()?))).ok_or(Lost::Unknown)
 }
 fn connect(url: &str, duration_ms: u64) -> Option<(TcpStream, &str, &str)> {
     let remaining = url.strip_prefix("http://")?;
