@@ -804,8 +804,7 @@ def beside_a_node(p, node, address, watched):
         raise
     before = node.height()
     step(p, 'blocks go on, and so does the picture', lambda: node.height() >= before + 5, 60)
-    c.click(body(p), False, True)
-    s = window(p, c.NETWORK)
+    s = clicked(p, lambda: c.click(body(p), False, True), c.NETWORK)
     press(p, s, STATE_NET, 'choose a network')
     window(p, c.MENU)
     key(0x1B)
@@ -1289,8 +1288,7 @@ def as_setup_makes_it(name, rules):
 
 def change_network(p, name, off):
     """in the window about the network. off: its node does not run yet. The picture ends, and another one opens"""
-    c.click(body(p), False, True)
-    s, line = window(p, c.NETWORK), None
+    s, line = clicked(p, lambda: c.click(body(p), False, True), c.NETWORK), None
     for _ in range(5):
         press(p, s, STATE_NET, 'choose a network')
         m, lines = lines_of(window(p, c.MENU))
