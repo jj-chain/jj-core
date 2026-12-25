@@ -238,6 +238,15 @@ fn a_new_miner_waits_and_the_one_beside_it_is_told() { old_miner("new"); }
 fn a_miner_that_knows_only_a_seed_waits_for_it() { old_miner("seed"); }
 #[test]
 fn a_miner_that_is_the_seed_itself_goes_on() { old_miner("itself"); }
+/// Another address that leads to this port
+fn lead(outside: std::net::TcpListener, port: u16) -> String {
+    let url = format!("http://{}", outside.local_addr().unwrap());
+    std::thread::spawn(move || for c in outside.incoming().flatten() {
+        let Ok(to) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+        for (mut a, mut b) in [(c.try_clone().unwrap(), to.try_clone().unwrap()), (to, c)] { std::thread::spawn(move || { let _ = std::io::copy(&mut a, &mut b); let _ = b.shutdown(std::net::Shutdown::Write); }); }
+    });
+    url
+}
 /// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are. In parts, which run
 /// side by side
 fn old_miner(part: &str) {
@@ -305,15 +314,18 @@ fn old_miner(part: &str) {
         for known in [true, false] {
             let port = free_port();
             let outside = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let seed = format!("http://127.0.0.1:{}", if known { port } else { outside.local_addr().unwrap().port() });
-            std::thread::spawn(move || for c in outside.incoming().flatten() {
-                let Ok(to) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
-                for (mut a, mut b) in [(c.try_clone().unwrap(), to.try_clone().unwrap()), (to, c)] { std::thread::spawn(move || { let _ = std::io::copy(&mut a, &mut b); let _ = b.shutdown(std::net::Shutdown::Write); }); }
-            });
+            let other = lead(outside, port);
+            let seed = if known { format!("http://127.0.0.1:{port}") } else { other };
             let n = start(if known { "address" } else { "identity" }, port, 100, &r, &[("discovery", "1"), ("seeds", &seed)]);
             until("it mines", 60, || n.height() > 100);
             assert!(!known || !n.log().contains("MINING WAITS"), "{}", n.log());
         }
+        // its own address, as it looks from outside, stands among its peers beside one that is silent: what it says to itself is no word of a peer
+        let (port, outside) = (free_port(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let own = lead(outside, port);
+        let n = start("alone-with-itself", port, 100, &r, &[("peers", &format!("{own},{gone}"))]);
+        quiet(&n, 100);
+        assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 0 }));
     }
     if part != "new" { return; }
     // a new node, and a peer that names what everybody has: the root
