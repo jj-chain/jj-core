@@ -831,7 +831,7 @@ def closing():
     last = log.split('kapanirken soylendi: ')
     check('a payment is done after its room was left, and the program closes: a notice, and the sentence is said before the end', code == 0 and told(log) == ['0'] and len(last) == 2 and address in last[1], f'{code} {told(log)} {log[-900:]}')
     # the rules change while the user says yes, and he has left the room before that is seen: he learns that nothing was sent. After a no there is nothing to tell
-    for answer, notice in (('dogru', ['0']), ('vazgec', [])):
+    for answer, notice, language in (('dogru', ['0'], 'tr'), ('dogru', ['0'], 'en'), ('vazgec', [], 'tr')):
         (work / 'jobs.txt').unlink(missing_ok=True)
         seen = []
         def moves(h, path, body):
@@ -847,10 +847,10 @@ def closing():
         program = wallet_that_says('ERROR: x')
         py = work / 'wallet.py'
         py.write_text(py.read_text().replace("job = record['kalan']\n", f"job = record['kalan']\nif job[0] == 'resolve' and record['sec'].get('expect-network') == '?': open({str(work / 'calls.txt')!r}, 'a').write(json.dumps(job))\n"))
-        code, log = picture(Node(moves).port, '--takas-tam', 1, '--takas-dene', f'reddet:{address};oda:0', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', program, '--onay-dene', answer, seconds=60)
+        code, log = picture(Node(moves).port, '--takas-tam', 1, '--takas-dene', f'reddet:{address};oda:0', '--dil', language, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', program, '--onay-dene', answer, seconds=60)
         room = [x for x in log.splitlines() if 'oda soz: ' in x]
         sent = (work / 'jobs.txt').exists() and 'send' in (work / 'jobs.txt').read_text().split()
-        check(f'the payment was refused or not wanted ({answer}) and its room is left: {"said" if notice else "nothing is said"}', code == 0 and not sent and told(log) == notice and len(room) == 1 and any(x in room[0] for x in ('onaylarken', 'while you were')) == bool(notice), f'{code} {told(log)} {room} {log[-900:]}')
+        check(f'the payment was refused or not wanted ({answer}, {language}) and its room is left: {"said" if notice else "nothing is said"}', code == 0 and not sent and told(log) == notice and len(room) == 1 and any(x in room[0] for x in ('onaylarken', 'While you were')) == bool(notice), f'{code} {told(log)} {room} {log[-900:]}')
     # a higher fee is asked for after the room was left: no answer can count as a yes to it
     fee = 'ERROR: the node asks for a network fee of 0.05 JJ, the standard minimum is 0.001 JJ; this wallet pays at most 0.01 JJ without asking; add --fee 0.05'
     for leave, sent in (('bekle:100', 5), ('birak', 1)):
