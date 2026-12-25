@@ -1014,9 +1014,9 @@ impl Node {
     }
     /// The line after ten more minutes of waiting: what came of asking
     fn still_waits(&mut self, since: i64) -> String {
-        let asked = std::mem::take(&mut self.held.asked);
-        let answers = asked.values().filter(|a| **a).count();
-        format!("MINING WAITS for {} minutes: {}", self.now_().saturating_sub(since) / 60_000, match (asked.len(), answers) {
+        let asked = self.asked();
+        self.held.asked.clear();
+        format!("MINING WAITS for {} minutes: {}", self.now_().saturating_sub(since) / 60_000, match asked {
             (0, _) => "no peer has been found to ask. --mine-alone 1 mines all the same".into(),
             (n, 0) => format!("{n} asked, none answers. --mine-alone 1 mines all the same"),
             (n, a) => format!("{n} asked, {a} answer, none names a block of this node: their chain is another one, or has not come here yet"),
@@ -1031,6 +1031,8 @@ impl Node {
     fn is_itself(&mut self, urls: Vec<String>) {
         for u in urls { self.held.others.retain(|o| !crate::peers::same(o, &u)); if !self.held.itself.contains(&u) && self.held.itself.len() < 1000 { self.held.itself.push(u); } }
     }
+    /// How many peers were asked for their tip since the last line about the wait, and how many answered
+    fn asked(&self) -> (usize, usize) { (self.held.asked.len(), self.held.asked.values().filter(|a| **a).count()) }
     /// Since when a miner of this node waits
     fn mining_held(&self) -> Option<i64> { self.held.since.filter(|_| self.held.said.is_some()) }
     /// The tip of a peer that this node asked is above the ceiling: said once in ten minutes, so that a wrong start time, a wrong clock or a node that is left alone
@@ -1984,7 +1986,7 @@ impl Node {
                 disk.extend(self.store.as_ref().and_then(|s| s.status()));
                 if !disk.is_empty() { st["diskWarnings"] = json!(disk); }          // only while a file cannot be written, or a stored block not read back
                 st["mining"] = self.mining.into();
-                if let Some(t) = self.mining_held() { st["miningHeld"] = t.into(); }          // only while a miner of this node has to wait, and since when
+                if let Some(t) = self.mining_held() { st["miningHeld"] = t.into(); let (n, a) = self.asked(); st["miningHeldAsked"] = json!({ "asked": n, "answered": a }); }          // only while a miner of this node has to wait, and since when
                 st["version"] = crate::version::PROGRAM.into();
                 st["peerVersionClaims"] = crate::version::PEERS.lock().unwrap().of(&self.peers.lock().unwrap());          // what they say, not checked
                 own_only(j(200, st))

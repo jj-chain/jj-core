@@ -266,6 +266,7 @@ fn old_miner(part: &str) {
         let peer = format!("http://127.0.0.1:{port}");
         let n = start("off", free_port(), 100, &r, &[("peers", &peer)]);
         quiet(&n, 100);
+        assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 0 }));
         drop(closed);
         let honest = start("honest", port, 2100, &r, &[("mine", "0")]);
         until("it mines on the chain of the others", 90, || n.height() > 2100);
@@ -319,6 +320,7 @@ fn old_miner(part: &str) {
     let (root, long_ago) = (names(&z.root, 0), (now() - 400_000).to_string());
     let n = start("new", free_port(), 0, &r, &[("peers", &root), ("p2p-encryption", "off"), ("start-time", &long_ago)]);
     quiet(&n, 0);
+    assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 1 }));
     drop(n);
     // a miner beside the node is told why it gets no work
     let mut rx = rules();

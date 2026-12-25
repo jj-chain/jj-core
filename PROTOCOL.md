@@ -629,7 +629,7 @@ they have, and go on. A node without a chain waits only if the network has a lis
 earlier peer, and no seed but itself. Once the wait is over, or if there was no reason for one, the node does not wait again until its computer sleeps that long: a node that has run all the time goes on mining, however long no block comes.
 **The wait has no end by time.** Without an answering peer it lasts until one comes, or until the operator starts the node with `--mine-alone 1`, which turns the wait off (`join.json` can keep it): for a network whose other
 nodes do not come back. Two halves of a network that both were off, and whose branches have parted deeper than a node may go back, also keep each other waiting; there somebody has to choose a branch. The log says
-`MINING WAITS`, and again every ten minutes with how many peers were asked and how many answered. `/status` and `/live` have `miningHeld` (since when, network time in ms) while a miner of this node waits.
+`MINING WAITS`, and again every ten minutes with how many peers were asked and how many answered. `/status` and `/live` have `miningHeld` (since when, network time in ms) while a miner of this node waits, and `/status` also `miningHeldAsked` (`asked`, `answered`: peers since the last such line).
 
 **A checkpoint file** is the signed text, six lines ending in `\n`, and directly after it the SSH signature block of `ssh-keygen -Y sign` (SSHSIG
 version 1, `ssh-ed25519`, SHA-512 or SHA-256, namespace `jj-checkpoint`). `block` is a final block of the network, `height` its height, `date` the UTC day of
