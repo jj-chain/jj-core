@@ -62,7 +62,10 @@ fn private_file(path: &Path) -> io::Result<File> { File::create(path) }
 /// `replace` for a file that holds a secret
 pub fn replace_private(path: &Path, content: &[u8]) -> io::Result<()> { let mut f = NewFile::begin(path, true)?; f.bytes(content)?; f.commit() }
 /// Removes such a file, and what a crash may have left of a version that was being written
-pub fn remove_private(path: &Path) -> io::Result<()> { let _ = fs::remove_file(beside(path)); fs::remove_file(path) }
+pub fn remove_private(path: &Path) -> io::Result<()> { remove_unfinished(path); fs::remove_file(path) }
+/// Removes only what a run that was cut off left of a new version. Whoever calls this holds the lock of the file, so that nobody is writing one now
+pub fn remove_unfinished(path: &Path) { if unfinished(path) { let _ = fs::remove_file(beside(path)); } }
+pub fn unfinished(path: &Path) -> bool { fs::symlink_metadata(beside(path)).is_ok() }
 pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> { let mut f = NewFile::create(path)?; f.bytes(content)?; f.commit() }
 /// Makes a file that must not exist yet (keys, the keystore), whole or not at all. Never overwrites: `AlreadyExists`.
 pub fn create(path: &Path, content: &[u8]) -> io::Result<()> {
