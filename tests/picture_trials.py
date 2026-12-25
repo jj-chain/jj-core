@@ -461,6 +461,7 @@ class Node:
         """without blocks nothing that waits for one can end. reward: for whom from now on"""
         ask(self.port, '/mine', {'anahtar': (self.folder / 'kapi-anahtari.txt').read_text().strip(), 'on': on, 'reward': reward})
         assert self.status().get('mining') is on
+        assert reward is None or self.status().get('odul') == raw[reward], 'the node mines for another address from now on'
 
     def found_by(self, address):
         """how many blocks of the chain"""
@@ -780,10 +781,15 @@ def beside_a_node(p, node, address, watched):
     step(p, 'Windows has its icon', lambda: icon_is(1))
     c.said(not icon_is(2), 'and says no for one that is not there')
 
-    # another address than the one that this node mines for: of its own blocks the picture need not say anything there. A row that only names the other computer is not enough
-    found = node.found_by(watched)
-    c.said(found > 0, 'the watched address has blocks')
-    row = {'tr': f'Öbür bilgisayar bugüne kadar {found} blok buldu', 'en': f'The other computer has found {found} blocks so far'}[language]
+    # not the address that this node mines for: the picture need not say anything there about blocks that are its own. The whole sentence has to come, since other lines name the other computer too
+    found, holds = node.found_by(watched), node.has(watched)
+    c.said(found > 0 and holds > 0, 'the watched address has found blocks', f'{found} {holds}')
+    whole_part, rest = divmod(holds, 10 ** 8)
+    holds = f'{whole_part:,}.{rest // 10 ** 6:02} JJ'
+    if language == 'tr':
+        holds = holds.translate({ord(','): '.', ord('.'): ','})
+    row = {'tr': rf'Öbür bilgisayar bugüne kadar {found} blok buldu, ödülü {re.escape(holds)}\. Bugün \d+ blok\. Cüzdanında şimdi {re.escape(holds)} var\.',
+           'en': rf'The other computer has found {found} blocks so far, rewards {re.escape(holds)}\. Today: \d+ blocks\. Its wallet now holds {re.escape(holds)}\.'}[language]
 
     def said_now():
         before = node.height()
@@ -793,14 +799,15 @@ def beside_a_node(p, node, address, watched):
         gone(p, c.MENU)
         n = re.match(r'(\d+)', lines[0])
         whole = '\n'.join(lines)
-        seen[:] = f'{before}..{after}', row, *lines[:8]
-        good = n and before - 3 <= int(n[1]) <= after and NET in whole and address[:12] in whole and any(x.startswith(row) for x in lines)
+        seen[:] = f'{before}..{after}', *lines[:8]
+        good = n and before - 3 <= int(n[1]) <= after and NET in whole and address[:12] in whole and any(re.fullmatch(row, x) for x in lines)
         return good or time.sleep(1)
     seen = []
     try:
         step(p, 'height, network, reward address and the watched address stand in the menu', said_now, 60)
     except Red:
         print('    the menu:', ' | '.join(seen), flush=True)
+        print('    looked for:', row, flush=True)
         raise
     before = node.height()
     step(p, 'blocks go on, and so does the picture', lambda: node.height() >= before + 5, 60)
@@ -1570,7 +1577,7 @@ def all_trials():
         address = jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(aside)}}).strip()
         raw[address] = json.loads(aside.read_text())['adresler'][0]
         return words, address, aside
-    (words, mine, _), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # two wallets: in no list of the first one does the second address stand by itself
+    (words, mine, _), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # three wallets: in no list of the first one does another address stand by itself. The last one found the first blocks and is watched
     folder, keystore = home / 'by-hand', home / 'cuzdanlar' / f'{NET}.json'
     folder.mkdir(parents=True)
     rules = dict(network=NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1, transferHeight=1, nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')
