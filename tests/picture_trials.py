@@ -240,7 +240,7 @@ def step(p, what, good, seconds=20):
 def by_block(p, node, what, good, blocks=30, seconds=90):
     """what a block brings. Red only when so many blocks have come without it and the time is over too: a slow chain is no fault, and one that stands still is said to stand still"""
     before, begun = node.height(), time.time()
-    c.until(p, lambda: good() or (node.height() >= before + blocks and time.time() - begun > seconds), 600)
+    c.until(p, lambda: good() or (node.height() >= before + blocks and time.time() - begun > seconds), 360)  # less than what watch() takes for a standstill
     print(f'    {node.height() - before} blocks came in {time.time() - begun:.0f} s', flush=True)
     return step(p, what, good, 1)
 
