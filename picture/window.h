@@ -436,11 +436,18 @@ static std::wstring dugumGunlugu() {
 static void dilKur();
 static bool pencereAcik();
 static void menuYap(int c, POINT p);
+static int secimSuruyor = 0; // a notice or a row of the menu is being followed: the mouse at an edge of a room means nothing then
+struct Sayan { // counts as long as it is there
+  int& n;
+  explicit Sayan(int& sayi) : n(sayi) { n++; }
+  ~Sayan() { n--; }
+};
 static void takasAc();
 static void tepsiPenceresiAc(POINT f);
 static void menuAc() {
   POINT p;
   GetCursorPos(&p);
+  const Sayan secim(secimSuruyor); // while it stands open too
   HMENU m = CreatePopupMenu();
   wchar_t s[200];
   swprintf(s, 200, D(L"%d blok · %d JJ basıldı · %d işlem · %d mesaj · %d mail · %d site ve isim"), blok, basilan, islemSayisi, mesajSayisi,
@@ -518,6 +525,7 @@ static void menuAc() {
   menuYap(c, p);
 }
 static void menuYap(int c, POINT p) { // the right-click menu and the window of the icon do the same things
+  const Sayan secim(secimSuruyor);
   if (c == 2) ustte = !ustte;
   if (c == 14) {
     haberAcik = !haberAcik;

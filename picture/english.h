@@ -20,6 +20,8 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L" yeni", L" new" },
   { L"Cüzdan ve kazma", L"Wallet and mining" },
   { L"Site ve isim", L"Sites and names" },
+  { L"Yazdıkların silinecek", L"What you wrote will be deleted" },
+  { L"Yazıp göndermediklerin yalnız program açıkken durur. Beklediği yer: {1}.", L"What you wrote and did not send is kept only while the program is open. It waits here: {1}." },
   { L" not", L" notes" },
   { L"Dil", L"Language" },
   { L"Ayarlar saatin yanındaki simgede.", L"The settings are in the icon beside the clock." },

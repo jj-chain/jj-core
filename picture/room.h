@@ -40,6 +40,8 @@ static const wchar_t* odaAlanEtiketi(int i) {
   return o.alan[i] ? o.alan[i] : L"";
 }
 // image of the desktop: made smaller, three box blurs, made larger again while mixed with the tint; fine grain on top
+static std::shared_ptr<const std::vector<float>> odaBulanik; // the desktop, small and blurred: every room that is entered before the view goes out again has it as its ground
+static std::vector<uint32_t> odaBoya(int renk, const std::vector<float>& a, int penW, int penH);
 static void odaEkranAl() {
   double t0 = simdiMs();
   const int K = 8, kw = (penW + K - 1) / K, kh = (penH + K - 1) / K;
@@ -94,16 +96,22 @@ static void odaEkranAl() {
         }
       }
   }
+  odaBulanik = std::make_shared<const std::vector<float>>(std::move(a));
+  odaEkran = odaBoya(ozRenk, *odaBulanik, penW, penH);
+  gunluk("oda zemini: %dx%d, %.0f ms", penW, penH, simdiMs() - t0);
+}
+static std::vector<uint32_t> odaBoya(int renk, const std::vector<float>& a, int penW, int penH) { // also in a thread: only what it is given
+  const int K = 8, kw = (penW + K - 1) / K, kh = (penH + K - 1) / K;
   // tint: the bright form of the colour at the upper right, the dark one in the middle, near-black purple at the edges. Amber is less saturated (easier on the eyes)
-  const float* c = R4[ozRenk];
-  float doy = ozRenk == 0 ? 0.72f : 1.f, gri = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2], zemin[3] = {14, 7, 30}, parlak[3], orta[3], koyu[3];
+  const float* c = R4[renk];
+  float doy = renk == 0 ? 0.72f : 1.f, gri = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2], zemin[3] = {14, 7, 30}, parlak[3], orta[3], koyu[3];
   for (int k = 0; k < 3; k++) {
     float t = gri + (c[k] - gri) * doy;
     parlak[k] = t * 0.84f + 12;
     orta[k] = t * 0.42f + zemin[k] * 0.9f;
     koyu[k] = t * 0.06f + zemin[k] * 0.95f;
   }
-  odaEkran.resize((size_t)penW * penH);
+  std::vector<uint32_t> ekran((size_t)penW * penH);
   float mx = penW * 0.80f, my = penH * 0.28f, enUz = hypotf((float)penW, (float)penH) * 0.95f;
   uint32_t tohum = 2463534242u;
   for (int y = 0; y < penH; y++) {
@@ -128,11 +136,27 @@ static void odaEkranAl() {
         t += (koyu[k] - t) * g2;
         o |= (uint32_t)std::clamp((int)(v * 0.40f * (1 - alfa) + t * alfa + kum), 0, 255) << (16 - 8 * k);
       }
-      odaEkran[(size_t)y * penW + x] = o;
+      ekran[(size_t)y * penW + x] = o;
     }
   }
-  gunluk("oda zemini: %dx%d, %.0f ms", penW, penH, simdiMs() - t0);
+  return ekran;
 }
+// from room to room (edges.h)
+static bool akisVar();
+static bool akisYolda();
+static void akisSil();
+static void akisSaat();
+static void akisKes();
+static void akisBasla();
+static void taslakAl();
+static bool taslakKoy();
+static int taslakOdak = -1; // the field that gets the keys when the room is there
+static void kenarSifir();
+static void kenarSaat();
+static void kenarSabit(Gdiplus::Graphics& g);
+static int kenarda(POINT p);
+static bool kenarTikla(POINT p);
+static std::vector<RECT> kenarYazilari();
 // The places where texts stand, a little wider. The moving lights stay outside, and there the web is brighter
 struct YaziYeri {
   float x0, y0, x1, y1;
@@ -148,6 +172,7 @@ static std::vector<YaziYeri> odaYaziYerleri() {
                         RECT{sol, penH - ow(72), sag, penH - ow(40)},        // state of the network
                         odaIpucuYeri, odaBaskaYeri})
     if (r.right > r.left) y.push_back({(float)(r.left - bosluk), (float)(r.top - bosluk), (float)(r.right + bosluk), (float)(r.bottom + bosluk)});
+  for (const RECT& r : kenarYazilari()) y.push_back({(float)r.left, (float)r.top, (float)r.right, (float)r.bottom});
   return y;
 }
 static float odaYaziUzakligi(const std::vector<YaziYeri>& yer, float x, float y) { // how far a point is from the nearest one (below 0: inside)
@@ -1206,6 +1231,7 @@ static void odaStatikCiz() {
     Gdiplus::Font f(&aile, (float)oyazi(17), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     g.DrawString(baska.c_str(), -1, &f, Gdiplus::RectF((float)sx, (float)ow(108), (float)(sag - sx), (float)ow(178)), &alta, &beyaz);
   }
+  kenarSabit(g);
   odaIpucuYeri = RECT{0, 0, 0, 0};
   if (!odaIpucu.empty()) { // the tip under the mouse: a ring around it, what it is next to it
     Gdiplus::Font fI(&aile, (float)oyazi(15), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
@@ -2187,6 +2213,7 @@ static void odaVar() { // arrived inside: the fields appear
       HWND odak = ozAna;
       for (int k = 2; k >= 0; k--)
         if (odaAlanAcik[k]) odak = ozAlan[k];
+      if (taslakOdak >= 0 && odaAlanAcik[taslakOdak]) odak = ozAlan[taslakOdak]; // where it was when the room was left
       SetFocus(odak);
     }
   }
@@ -2196,6 +2223,16 @@ static void odaVar() { // arrived inside: the fields appear
     odaArkayaKoy(on);
     FlashWindow(ozPencere, TRUE);
   }
+}
+static void odaSondur() { // the fields go
+  odaSonuyor = true; // before the password goes: the room is not drawn again because of that
+  if (ozParola) SetWindowTextW(ozParola, L"");
+  EnableWindow(ozPencere, FALSE);
+  KillTimer(ozPencere, 2);
+  odaIsiklar.clear();
+  odaHazir = false;
+  odaSonBas = simdiMs();
+  SetTimer(sahne, ODA_SAAT, 15, nullptr);
 }
 static void odaKapat() { // leave: the fields vanish, the view draws back
   if (!sahne || odaKapaniyor || odaSonuyor) return;
@@ -2211,16 +2248,11 @@ static void odaKapat() { // leave: the fields vanish, the view draws back
     return;
   }
   if (ozPencere && odaHazir && odaYaziBitti) { // first the fields fade out softly (240 ms), then the view draws back
-    odaSonuyor = true; // before the password goes: the room is not drawn again because of that
-    if (ozParola) SetWindowTextW(ozParola, L"");
-    EnableWindow(ozPencere, FALSE);
-    KillTimer(ozPencere, 2);
-    odaIsiklar.clear();
-    odaHazir = false;
-    odaSonBas = simdiMs();
-    SetTimer(sahne, ODA_SAAT, 15, nullptr);
+    odaSondur();
     return;
   }
+  if (ozPencere && odaAciliyor) taslakAl(); // nobody has seen yet that it stands there again
+  akisKes();
   if (ozPencere) DestroyWindow(ozPencere);
   odaIsiklar.clear();
   odaAciliyor = false;
@@ -2255,6 +2287,7 @@ static void odaBosBak() { // the network or the wallet is another one: the sente
 }
 static void odaSaat() {
   double simdi = simdiMs();
+  if (akisYolda()) return akisSaat();
   if (odaAciliyor) {
     float t = (float)((simdi - odaBas) / 1500);
     bool kat;
@@ -2280,6 +2313,7 @@ static void odaSaat() {
     float a = std::clamp((float)((simdi - odaSonBas) / 240), 0.f, 1.f);
     if (ozPencere) SetLayeredWindowAttributes(ozPencere, 0, (BYTE)(255 * (1 - yumusak(a))), LWA_ALPHA);
     if (a >= 1) {
+      if (akisVar()) return akisBasla();
       odaSonuyor = false;
       if (ozPencere) DestroyWindow(ozPencere);
       odaAciliyor = false;
@@ -2316,6 +2350,8 @@ static void odaSaat() {
     return;
   }
   odaIsikCiz(0.033f);
+  kenarSaat();
+  if (!odaHazir) return; // it led on
   {
     static int sb = -1, sk = -1, sv = -1, sbk = -1, sm = -2, sn = -1;
     int m = agMaden < 0 ? -1
@@ -2344,8 +2380,17 @@ static LRESULT CALLBACK sahneIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (w == ODA_SAAT) odaSaat();
     return 0;
   case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+  case WM_KEYDOWN: // from room to room the keys are here
+    if (w == VK_ESCAPE) odaKapat();
+    return 0;
+  case WM_CLOSE: odaKapat(); return 0;
+  case WM_SYSCOMMAND:
+    if ((w & 0xFFF0) == SC_KEYMENU) return 0; // Alt is let go after Alt+arrow
+    break;
   case WM_DESTROY:
     KillTimer(h, ODA_SAAT);
+    akisSil();
+    odaBulanik.reset();
     sahne = nullptr;
     if (ozPencere) DestroyWindow(ozPencere);
     odaAciliyor = odaKapaniyor = odaHazir = odaSonuyor = false;
@@ -2449,6 +2494,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       durumPenceresiAc();
       return 0;
     }
+    if (kenarTikla(p)) return 0;
     if (odaAcikSatir >= 0) {
       if (PtInRect(&odaGeriYeri, p)) odaSatirAc(-1);
       else if (PtInRect(&odaCevapYeri, p)) odaCevapYaz();
@@ -2476,7 +2522,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       POINT p;
       GetCursorPos(&p);
       ScreenToClient(h, &p);
-      bool el = PtInRect(&odaNotYeri, p) || (odaAcikSatir >= 0 && (PtInRect(&odaGeriYeri, p) || PtInRect(&odaCevapYeri, p)));
+      bool el = PtInRect(&odaNotYeri, p) || kenarda(p) >= 0 || (odaAcikSatir >= 0 && (PtInRect(&odaGeriYeri, p) || PtInRect(&odaCevapYeri, p)));
       if (odaAcikSatir < 0)
         for (const OdaSatirYer& sy : odaSatirYeri)
           if (PtInRect(&sy.r, p) && odaSatirlar[sy.i].tur != 0 &&
@@ -2586,6 +2632,9 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     return 0;
   }
   case WM_CLOSE: odaKapat(); return 0;
+  case WM_SYSCOMMAND:
+    if ((w & 0xFFF0) == SC_KEYMENU) return 0; // Alt is let go after Alt+arrow
+    break;
   case WM_DESTROY:
     odaBaska = 0;
     odaSecilen = -1;
@@ -2651,6 +2700,31 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   return DefWindowProcW(h, m, w, l);
 }
+static void odaOrta(int renk, float& x, float& y) { // the middle of the web of a colour, in units from the JJ
+  x = y = 0;
+  float yari = 0;
+  for (int i : renkUclari[renk]) {
+    const float ux = uclar[i].x - (float)GX, uy = uclar[i].y - (float)GY;
+    x += ux;
+    y += uy;
+    yari += hypotf(ux, uy);
+  }
+  const float boy = hypotf(x, y);
+  if (boy <= 1) return;
+  yari /= (float)renkUclari[renk].size();
+  x = x / boy * yari * 0.92f;
+  y = y / boy * yari * 0.92f;
+}
+static void odaHedefKur(int renk) { // where the view stands inside this colour
+  float hx, hy;
+  odaOrta(renk, hx, hy);
+  const float K = oS1 / oS0;
+  oJ1x = penW / 2.f - hx * oS1;
+  oJ1y = penH / 2.f - hy * oS1;
+  oFx = (oJ1x - oJ0x * K) / (1 - K);
+  oFy = (oJ1y - oJ0y * K) / (1 - K);
+}
+static void odaPencereKur();
 static void ozellikAc(int renk) {
   if (ozPencere && odaGorulmedi && !odaDurumYazi.empty()) odaKalan.push_back({ozRenk, odaDurumYazi}); // whoever opens another room: a result nobody has seen is said when this one is opened again
   odaPanelBirak();
@@ -2674,7 +2748,6 @@ static void ozellikAc(int renk) {
   }
   ozRenk = renk;
   odaNo++;
-  const Ozellik& o = OZELLIK[renk];
   odaW = olc(ODA_G);
   odaH = olc(ODA_Y);
   odaRW = PW;
@@ -2713,28 +2786,37 @@ static void ozellikAc(int renk) {
     K = K < 1 ? 0.94f : 1.06f;
     oS1 = oS0 * K;
   }
-  float hx = 0, hy = 0, yari = 0;
-  for (int i : renkUclari[renk]) {
-    float ux = uclar[i].x - (float)GX, uy = uclar[i].y - (float)GY;
-    hx += ux;
-    hy += uy;
-    yari += hypotf(ux, uy);
-  }
-  {
-    float n = (float)std::max<size_t>(1, renkUclari[renk].size()), boy = hypotf(hx, hy);
-    yari /= n;
-    if (boy > 1) {
-      hx = hx / boy * yari * 0.92f;
-      hy = hy / boy * yari * 0.92f;
-    }
-  } // target: the middle of the web
-  oJ1x = penW / 2.f - hx * oS1;
-  oJ1y = penH / 2.f - hy * oS1;
-  oFx = (oJ1x - oJ0x * K) / (1 - K);
-  oFy = (oJ1y - oJ0y * K) / (1 - K);
+  odaHedefKur(renk);
   sahneBmp = odaYuzey(sahneDC, sahneW, sahneH, &sahnePx);
   sahne = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"JJSahne", L"JJ", WS_POPUP,
                           sahneX + denemeKay, sahneY, sahneW, sahneH, nullptr, nullptr, ornek, nullptr);
+  odaPencereKur();
+  int nesil;
+  {
+    std::lock_guard<std::mutex> k(odaKilit);
+    odaKatVar = false;
+    nesil = ++odaNesil;
+  }
+  isci("oda", [renk, s = sabit, w = PW, h = PH, o = oS1, nesil] { 
+    OdaCizim c = odaHazirla(renk, s, w, h, o);
+    std::lock_guard<std::mutex> k(odaKilit);
+    if (nesil == odaNesil) odaCizimAl(c);
+  });
+  odaAciliyor = true;
+  odaKapaniyor = false;
+  odaHazir = false;
+  odaKareSayisi = 0;
+  odaIsiklar.clear();
+  odaBas = simdiMs();
+  sahneKare(0);
+  sahneSun();
+  ShowWindow(sahne, SW_SHOWNOACTIVATE);
+  SetTimer(sahne, ODA_SAAT, 15, nullptr);
+}
+static void odaPencereKur() { // the window of the room ozRenk; unseen until the view is there
+  const int renk = ozRenk;
+  const Ozellik& o = OZELLIK[renk];
+  kenarSifir();
   // window of the fields: the whole screen; appears when the passage is over. Texts and lines are drawn into the window's image (odaStatikCiz), the fields stand on it.
   odaBmp = odaYuzey(odaDC, penW, penH, &odaPx);
   odaYazi = CreateFontW(-ow(23), 0, 0, 0, FW_LIGHT, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Light");
@@ -2803,29 +2885,11 @@ static void ozellikAc(int renk) {
   odaCizgiBas = odaOdakBas = -1;
   odaOdak = -1;
   odaOdakEski = RECT{0, 0, 0, 0};
-  if (renk > 0 && renk < 3 && yeniKutu[renk - 1] > 0) {
-    odaSekmeSec(1);
-    odaCizgiX0 = odaCizgiX = (float)odaSekmeYeri[1].left;
-    odaCizgiG0 = odaCizgiG = (float)(odaSekmeYeri[1].right - odaSekmeYeri[1].left - ow(6));
-    odaCizgiBas = -1;
-  } // if something is unread the received ones open
-  int nesil;
-  {
-    std::lock_guard<std::mutex> k(odaKilit);
-    odaKatVar = false;
-    nesil = ++odaNesil;
-  }
-  isci("oda", [renk, s = sabit, w = PW, h = PH, o = oS1, nesil] { odaHazirla(renk, s, w, h, o, nesil); });
-  odaAciliyor = true;
-  odaKapaniyor = false;
-  odaHazir = false;
-  odaKareSayisi = 0;
-  odaIsiklar.clear();
-  odaBas = simdiMs();
-  sahneKare(0);
-  sahneSun();
-  ShowWindow(sahne, SW_SHOWNOACTIVATE);
-  SetTimer(sahne, ODA_SAAT, 15, nullptr);
+  if (renk > 0 && renk < 3 && yeniKutu[renk - 1] > 0) odaSekmeSec(1); // if something is unread the received ones open
+  taslakKoy();
+  odaCizgiX0 = odaCizgiX = (float)odaSekmeYeri[odaSekme].left;
+  odaCizgiG0 = odaCizgiG = (float)(odaSekmeYeri[odaSekme].right - odaSekmeYeri[odaSekme].left - ow(6));
+  odaCizgiBas = -1;
 }
 static void varsayilanYer();
 static void boyutHesapla();

@@ -181,6 +181,8 @@ static void tepsiPenceresiAc(POINT f) {
 }
 // What must not be cut off without a question, besides a locked swap: a name that is being bought (1) and money that is on its way (2)
 static int surenIs() { return (isimSuruyor ? 1 : 0) | (paraYolda ? 2 : 0); }
+// Closing the program also takes what was written in a room and not sent (4); another network does not
+static int birakilan(bool agDegisir) { return surenIs() | (!agDegisir && yaziBekler() ? 4 : 0); }
 static int kapanIs = 0;       // the one that the window asks about
 static bool kapanDevir = false, kapanGec = false; // the money is a name that is handed over; after the yes to the network kapanAg, otherwise the program closes
 static AgSecenek kapanAg;
@@ -196,6 +198,11 @@ static void kapanCizim(Panel& P, Gdiplus::Graphics& g) {
     panelBaslik(P, g, D(L"İŞ SÜRÜYOR"), kapanDevir ? D(L"Bir isim devrediliyor") : D(L"Bir ödeme gönderiliyor"));
     g.DrawString(D(L"İşlem başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse işlem geri alınmış olmaz, sonucu da burada gösterilmez. Yeniden denemeden önce Hareketler'e bak."), -1,
                  &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
+    return;
+  }
+  if (kapanIs == 4) {
+    panelBaslik(P, g, D(L"JJ KAPANIYOR"), D(L"Yazdıkların silinecek"));
+    g.DrawString(yerKoy(D(L"Yazıp göndermediklerin yalnız program açıkken durur. Beklediği yer: {1}."), kapanAd).c_str(), -1, &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
     return;
   }
   if (kapanIs) {
@@ -228,7 +235,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (gec) agGec(ag);
       else kapat();
       if (!kapanPencere) kapanEvet = 0;
-    } else if ((LOWORD(w) == KP_KALSIN || LOWORD(w) == KP_DURSUN) && (surenIs() & ~kapanEvet)) { // it began while the question about the node stood here
+    } else if ((LOWORD(w) == KP_KALSIN || LOWORD(w) == KP_DURSUN) && (birakilan(false) & ~kapanEvet)) { // it began while the question about the node stood here
       DestroyWindow(h);
       kapat();
     } else if (LOWORD(w) == KP_KALSIN) {
@@ -255,7 +262,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     } else if (LOWORD(w) == KP_VAZGEC || LOWORD(w) == IDCANCEL) DestroyWindow(h);
     return 0;
   case WM_TIMER:
-    if (kapanIs && !(surenIs() & kapanIs)) DestroyWindow(h); // it is done meanwhile: the question is no longer true
+    if (kapanIs && !(birakilan(false) & kapanIs)) DestroyWindow(h); // it is done meanwhile: the question is no longer true
     return 0;
   case WM_CLOSE: DestroyWindow(h); return 0;
   case WM_DESTROY:
@@ -300,25 +307,26 @@ static const wchar_t* kapanmaz() {
 }
 // While such work runs, closing and changing the network ask first. true: not now. ag: the network to go to, nothing: the program closes
 static bool isDurdurur(const AgSecenek* ag) {
-  const int kalan = surenIs() & ~kapanEvet;
+  const int kalan = birakilan(ag != nullptr) & ~kapanEvet;
   if (!kalan) return false;
   const int evet = kapanEvet;
   if (kapanPencere) DestroyWindow(kapanPencere);
   kapanEvet = evet;
-  kapanIs = kalan & 1 ? 1 : 2;
+  kapanIs = kalan & 1 ? 1 : kalan & 2 ? 2 : 4;
   kapanDevir = paraYolda == 2;
-  {
+  if (kapanIs == 4) kapanAd = yaziYeri();
+  else {
     std::lock_guard<std::mutex> k(isimKilit);
     kapanAd = isimYaz(isimAdi);
   }
   kapanGec = ag != nullptr;
   if (ag) kapanAg = *ag;
-  if (!panelAc(kapanPan, L"JJKapanis", korunan<kapanIslem>, D(L"JJ: iş sürüyor"), 720, 392, 0, kapanCizim)) {
+  if (!panelAc(kapanPan, L"JJKapanis", korunan<kapanIslem>, kapanIs == 4 ? D(L"JJ kapanıyor") : D(L"JJ: iş sürüyor"), 720, 392, 0, kapanCizim)) {
     kapanIs = kapanEvet = 0;
     return true;
   }
   kapanPencere = kapanPan.p;
-  HWND v = panelDugme(kapanPan, D(L"Bitmesini bekle"), KP_VAZGEC, 1, 56, 290, 200, 52);
+  HWND v = panelDugme(kapanPan, kapanIs == 4 ? D(L"Vazgeç") : D(L"Bitmesini bekle"), KP_VAZGEC, 1, 56, 290, 200, 52);
   panelDugme(kapanPan, ag ? D(L"Yine de ağı değiştir") : D(L"Yine de kapat"), KP_BIRAK, 0, 272, 290, 210, 52);
   panelCiz(kapanPan);
   panelGoster(kapanPan);

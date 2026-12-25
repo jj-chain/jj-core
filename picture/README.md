@@ -2,6 +2,8 @@
 
 A native Windows program (Win32, GDI+, C++17, no further library) that shows a JJ network on the desktop and gives the wallet a window. It listens to the node
 on this computer. A click on a colour opens its room: amber wallet, mining and swaps, turquoise messages, green mail, violet names and sites.
+From a room the edges of the screen lead on to its two neighbours: hold the mouse there for half a second, click on the light, or press Alt and an arrow key. The view goes
+along the web to the next colour; the desktop is not shown in between.
 
 ## What it does and does not do
 
@@ -16,6 +18,8 @@ on this computer. A click on a colour opens its room: amber wallet, mining and s
 - A site's request is made anew from the fields that the window showed (`gateway.h`), and `jjnet` takes no others (`src/strict.rs`).
 - A chain without a name is the real JJ chain only if its first block is the known one; any other is an unknown private network, and no wallet is opened there.
 - Swaps are for test coins and networks with a name only.
+- What was typed in a room and not sent waits there while another room is open: in the memory of the program, never in a file. The password goes at every step from room to
+  room. Before the program closes it says that such a text would be lost.
 - Nothing is written on the picture itself. It does not start with Windows unless that is switched on in its menu.
 
 ## Folders from somebody else
@@ -71,6 +75,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `gateway.h` | requests of sites to the wallet, warnings of the node |
 | `records.h` | real records at the tips |
 | `passage.h`, `room.h` | going into a colour, the room, choosing a network |
+| `edges.h` | from room to room: the edges, the way over the seam, the text that waits |
 | `news.h` | notices of Windows: one way for all of them, one at a time; the title is JJ, the text one short sentence that says what has happened |
 | `panels.h` | look and parts of the small windows |
 | `wallet_window.h` | making a wallet, the 24 words |

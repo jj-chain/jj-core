@@ -32,6 +32,13 @@ static float oJ0x, oJ0y, oS0, oJ1x, oJ1y, oS1, oFx, oFy, oRx, oRy,
     odaQx = 0,
     odaQy =
         0; // J: place of the JJ on the stage · S: unit -> pixel · 0 outside, 1 inside · F: the point that stays in place while growing · R: place of the JJ in the picture · Q: upper left corner of the full drawing (units)
+struct OdaCizim { // one colour, ready to be shown
+  std::vector<OdaKat> katlar;            // sharp, at the inner scale, and its half sizes
+  std::vector<uint32_t> diger, secili;   // the picture as it is outside: the other colours · this one
+  std::vector<uint32_t> ekran;           // its ground (only from room to room)
+  float qx = 0, qy = 0, rx = 0, ry = 0;  // Q and R as below
+  int rw = 0, rh = 0;
+};
 static std::vector<OdaKat> odaKatlar;
 static std::vector<uint32_t> odaDiger, odaSecili, odaDuran;
 static std::vector<uint8_t> odaMaske;
@@ -153,9 +160,9 @@ static HBITMAP odaYuzey(HDC& dc, int w, int h, uint32_t** px) {
 }
 
 // preparation (its own thread): splits the picture into "the chosen colour" and "the others"; draws the area of the chosen colour sharp at the inner scale and makes its half sizes
-static void odaHazirla(int renk, std::vector<uint32_t> resim, int rw, int rh, float sc, int nesil) {
+static OdaCizim odaHazirla(int renk, std::vector<uint32_t> resim, int rw, int rh, float sc) { // resim: empty if the picture outside is not needed
   double t0 = simdiMs();
-  std::vector<uint32_t> diger((size_t)rw * rh), secili((size_t)rw * rh);
+  std::vector<uint32_t> diger(resim.size()), secili(resim.size());
   for (size_t i = 0; i < resim.size(); i++) {
     uint32_t p = resim[i];
     int a = p >> 24;
@@ -258,14 +265,32 @@ static void odaHazirla(int renk, std::vector<uint32_t> resim, int rw, int rh, fl
     katlar.push_back(std::move(y));
   }
   gunluk("oda hazirligi: renk %d, %dx%d, %d orgu cizgisi, %d kat, %.0f ms", renk, W, H, cizilen, (int)katlar.size(), simdiMs() - t0);
-  std::lock_guard<std::mutex> k(odaKilit);
-  if (nesil != odaNesil) return;
-  odaKatlar.swap(katlar);
-  odaDiger.swap(diger);
-  odaSecili.swap(secili);
-  odaQx = (float)(x0 - GX);
-  odaQy = (float)(y0 - GY);
+  OdaCizim c;
+  c.katlar.swap(katlar);
+  c.diger.swap(diger);
+  c.secili.swap(secili);
+  c.qx = (float)(x0 - GX);
+  c.qy = (float)(y0 - GY);
+  c.rw = rw;
+  c.rh = rh;
+  return c;
+}
+static void odaCizimAl(OdaCizim& c) { // under odaKilit: this one is shown from now on
+  odaKatlar.swap(c.katlar);
+  odaDiger.swap(c.diger);
+  odaSecili.swap(c.secili);
+  odaQx = c.qx;
+  odaQy = c.qy;
   odaKatVar = true;
+}
+// f(first row, end) in a few threads at once; the last part in this one
+template <class F> static void satirlarda(int h, F f) {
+  const int n = std::clamp((int)std::thread::hardware_concurrency() - 1, 1, 6), adim = (h + n - 1) / n;
+  std::vector<std::future<void>> is;
+  int y = 0;
+  for (; y + adim < h; y += adim) is.push_back(std::async(std::launch::async, f, y, y + adim));
+  f(y, h);
+  for (auto& i : is) i.get();
 }
 // puts an image (colour multiplied by alpha) scaled on the stage: target = (kx, ky) + source * k
 static void odaYapistir(const uint32_t* src, int sw, int sh, float kx, float ky, float k, float alfa) {
@@ -281,7 +306,8 @@ static void odaYapistir(const uint32_t* src, int sw, int sh, float kx, float ky,
     xi[(size_t)(x - x0)] = i;
     xf[(size_t)(x - x0)] = (int)((sx - i) * 256);
   }
-  for (int y = y0; y < y1; y++) {
+  satirlarda(y1 - y0, [&](int bas, int son) {
+  for (int y = y0 + bas; y < y0 + son; y++) {
     float sy = (y + 0.5f - ky) / k - 0.5f;
     int j = (int)floorf(sy), fy = (int)((sy - j) * 256);
     if (j < -1 || j >= sh) continue;
@@ -308,6 +334,7 @@ static void odaYapistir(const uint32_t* src, int sw, int sh, float kx, float ky,
       hd[x] = yeni;
     }
   }
+  });
 }
 static void sahneSun() {
   POINT sifir{0, 0}, yer{sahneX + denemeKay, sahneY};

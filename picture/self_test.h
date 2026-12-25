@@ -1,5 +1,218 @@
 // ---------------------------------------------------------------- the picture tries its own rules (check build only: --ag-klasor <a folder of its own> --kendini-dene <file>)
 // What a node, a site or the sender of a letter wrote must not become anything else here. What a hostile node can do from outside is in attacks.py.
+// from room to room (edges.h): each way by each of its three methods, what holds it back, and the text that waits
+static void akisDene(const std::function<void(const char*, bool)>& bak) {
+  denemeKay = 30000;
+  if (sabit.empty()) {
+    varsayilanYer();
+    boyutHesapla();
+    sabitCiz();
+  }
+  bool dolu = true, tutar = true; // the stage covers everything the whole time, and lets no click through
+  auto don = [&](const std::function<bool()>& oldu, int ms) {
+    MSG m;
+    for (const ULONGLONG son = GetTickCount64() + ms; !oldu() && GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+        DispatchMessageW(&m);
+        if (!akisYolda()) continue;
+        GdiFlush();
+        for (int i = 1; i < 8 && sahnePx; i++) dolu &= sahnePx[(size_t)(sahneH * i / 8) * sahneW + sahneW * i / 8] >> 24 == 255;
+        dolu &= IsWindowVisible(sahne) && !IsWindowVisible(ozPencere);
+        tutar &= !(GetWindowLongPtrW(sahne, GWL_EXSTYLE) & WS_EX_TRANSPARENT);
+      }
+    return oldu();
+  };
+  auto vardi = [] { return !akisVar() && odaHazir && odaYaziBitti; };
+  auto dur = [&](int ms) { don([] { return false; }, ms); };
+  auto orta = [] { denemeFare = POINT{penW / 2, penH / 2}; };
+  auto kenar = [](int y, int uz) {
+    denemeFare = y == SOL ? POINT{uz, penH / 2} : y == SAG ? POINT{penW - 1 - uz, penH / 2} : y == UST ? POINT{penW / 2, uz} : POINT{penW / 2, penH - 1 - uz};
+  };
+  auto tus = [](HWND h, int y) {
+    MSG m{};
+    m.hwnd = h;
+    m.message = WM_SYSKEYDOWN;
+    m.wParam = y == SOL ? VK_LEFT : y == SAG ? VK_RIGHT : y == UST ? VK_UP : VK_DOWN;
+    m.lParam = 1 << 29;
+    return odaTusu(m);
+  };
+  auto gir = [&](int r) {
+    ozellikAc(r);
+    const bool k = don(vardi, 20000);
+    orta();
+    sonTus = 0;
+    dur(60);
+    return k;
+  };
+  bool oldu = gir(0);
+  const std::vector<uint32_t> ilk = odaDuran;
+  static const char* const YOL[] = {"by the edge", "by a click on its light", "by Alt+arrow"};
+  for (int nasil = 0; nasil < 3; nasil++) {
+    denemeHiz = nasil ? 6 : 1;
+    for (int tur = 0; tur < 2; tur++) { // round the ring, and back again
+      const HWND s = sahne;
+      for (int k = 0; k < 4 && oldu; k++) {
+        const int git = (ozRenk + (tur ? 3 : 1)) % 4;
+        int y = 0;
+        while (y < 4 && KOMSU[ozRenk][y] != git) y++;
+        if (y == 4) {
+          oldu = false;
+          break;
+        }
+        if (!nasil) kenar(y, 0);
+        else if (nasil == 1) {
+          const int d = ow(30);
+          const POINT p = y == SOL ? POINT{d, penH / 2} : y == SAG ? POINT{penW - d, penH / 2} : y == UST ? POINT{penW / 2, d} : POINT{penW / 2, penH - 4};
+          SendMessageW(ozPencere, WM_LBUTTONDOWN, 0, MAKELPARAM(p.x, p.y));
+        } else oldu &= tus(ozAna, y);
+        oldu &= don([] { return akisVar(); }, 2000);
+        orta();
+        oldu &= don(vardi, 20000) && ozRenk == git && sahne == s;
+        sonTus = 0;
+        dur(60);
+      }
+    }
+    bak((std::string("from room to room, all eight ways ") + YOL[nasil]).c_str(), oldu);
+  }
+  bak("the desktop is not seen on the way", dolu);
+  bak("and gets no click, but does again behind a room", tutar && (GetWindowLongPtrW(sahne, GWL_EXSTYLE) & WS_EX_TRANSPARENT));
+  bak("back in the first room it looks as at first", ilk.size() > 0 && odaDuran == ilk);
+  odaGec(2);
+  oldu = akisVar() && akis->yol == std::vector<int>({0, 1, 2});
+  bak("to the opposite one over the one between", oldu && don(vardi, 20000) && ozRenk == 2);
+  const std::vector<uint32_t> gecen = odaDuran;
+  oldu = gir(2);
+  bak("a room is the same whichever way one comes", oldu && gecen == odaDuran);
+
+  // ---- what holds it back. In the mails: messages above, names on the right... each at an edge that leads somewhere
+  int y = 0;
+  while (KOMSU[2][y] < 0) y++;
+  auto durur = [&](int ms) { // the mouse lies there, and the room stays
+    orta();
+    dur(80);
+    kenar(y, 0);
+    dur(ms);
+    const bool k = !akisVar() && ozRenk == 2;
+    return k;
+  };
+  orta();
+  dur(80);
+  kenar(y, 0);
+  don([] { return kenarDolu > 0.3f; }, 400);
+  const float once = kenarDolu;
+  orta();
+  dur(700);
+  bak("drawn back before the time is over: it stays", once > 0.3f && once < 1 && !akisVar() && ozRenk == 2 && !kenarDolu);
+  sonTus = GetTickCount64();
+  bak("not while somebody types", durur(800) && !kenarDolu);
+  sonTus = 0;
+  denemeBasili = true;
+  bak("not with a mouse button held", durur(800) && !kenarDolu);
+  denemeBasili = false;
+  denemeArkada = true;
+  bak("not behind another program", durur(800));
+  bak("nor by Alt+arrow or a click there", (tus(ozAna, y), !akisVar()));
+  denemeArkada = false;
+  beklenen++;
+  bak("not while the wallet works", durur(800) && (tus(ozAna, y), !akisVar()) && !odaGec(3));
+  beklenen--;
+  odaIste++;
+  bak("not while a job of the room is on its way", durur(800) && !odaGec(3));
+  odaIste--;
+  secimSuruyor++;
+  bak("not while a row of the menu is followed", durur(800));
+  secimSuruyor--;
+  EnableWindow(ozPencere, FALSE);
+  bak("not while a question stands over the room", durur(800) && !odaGec(3));
+  EnableWindow(ozPencere, TRUE);
+  {
+    Onay o;
+    o.komut = "send";
+    o.birim = 100000000;
+    onayPenceresi(0, o);
+    bak("nor while the last check is open", onayPencere && durur(800) && !odaGec(3));
+    if (onayPencere) DestroyWindow(onayPencere);
+  }
+  kenarSifir(); // as when a room opens under a mouse that lies at the edge
+  kenar(y, 0);
+  dur(800);
+  bak("a mouse that lies there when the room opens leads nowhere", !akisVar() && ozRenk == 2);
+  bak("until it has been away", (orta(), dur(80), kenar(y, 0), don([] { return akisVar(); }, 1500)));
+  orta();
+  don(vardi, 20000);
+  bak("keys of another window are not ours", !tus(GetDesktopWindow(), SOL) && !akisVar());
+
+  // ---- the text waits in its room
+  bak("the messages", gir(1));
+  SetWindowTextW(ozAlan[0], L"ayse");
+  SetWindowTextW(ozAlan[1], L"bir\r\niki uc");
+  SetWindowTextW(ozParola, L"gizli");
+  SendMessageW(ozAlan[1], EM_SETSEL, 6, 8);
+  odaOdakTut = ozAlan[1];
+  SetFocus(nullptr);
+  odaGec(2);
+  bak("the password goes at once", akisVar() && !GetWindowTextLengthW(ozParola));
+  don(vardi, 20000);
+  bak("the other room is empty", ozRenk == 2 && !odaYazili() && taslakOdak < 0);
+  bak("but the text waits, and its room is known", yaziBekler() && yaziYeri() == OZELLIK[1].baslik);
+  SetWindowTextW(ozAlan[2], L"mektup");
+  { // the program is closed
+    ana = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, ornek, nullptr);
+    const HWND a = ana;
+    kapat();
+    bak("closing: asked first, with the rooms where something waits", IsWindow(a) && kapanPencere && kapanIs == 4 && kapanAd == std::wstring(OZELLIK[1].baslik) + L", " + OZELLIK[2].baslik);
+    if (kapanPencere) SendMessageW(kapanPencere, WM_COMMAND, KP_VAZGEC, 0);
+    bak("closing: given up, all is as it was", IsWindow(a) && !kapanPencere && !kapanEvet && taslakVar() && alanOku(ozAlan[2]) == "mektup");
+    AgSecenek b{};
+    bak("another network does not ask for it", !isDurdurur(&b) && !kapanPencere);
+    kapat();
+    if (kapanPencere) SendMessageW(kapanPencere, WM_COMMAND, KP_BIRAK, 0);
+    bak("closing: answered with yes", !IsWindow(a) && !kapanPencere);
+    if (IsWindow(a)) DestroyWindow(a);
+    ana = nullptr;
+  }
+  odaGec(1);
+  don(vardi, 20000);
+  {
+    DWORD b = 0, s = 0;
+    if (ozAlan[1]) SendMessageW(ozAlan[1], EM_GETSEL, (WPARAM)&b, (LPARAM)&s);
+    bak("back again: the text stands there, with the cursor where it was", ozRenk == 1 && alanOku(ozAlan[0]) == "ayse" && alanOku(ozAlan[1]) == "bir\r\niki uc" && taslakOdak == 1 && b == 6 && s == 8);
+    bak("without the password", !GetWindowTextLengthW(ozParola));
+    bak("and does not wait a second time", !odaTaslak[1].var && odaTaslak[2].var);
+  }
+  beklenen++;
+  menuYap(20 + 3, POINT{});
+  bak("where that way is closed the second choice stands as before", ozRenk == 1 && odaSecilen == 3 && alanOku(ozAlan[0]) == "ayse");
+  beklenen--;
+  odaSecimSil();
+  menuYap(20 + 3, POINT{});
+  bak("a row of the menu goes from room to room", akisVar() && akis->yol.back() == 3);
+  don(vardi, 20000);
+  // left on the way: what waited in the next room has not been seen yet, and waits on
+  odaGec(2);
+  don([] { return akisYolda(); }, 5000);
+  oldu = ozPencere && ozRenk == 2 && alanOku(ozAlan[2]) == "mektup" && !odaTaslak[2].var;
+  dur(50);
+  odaKapat();
+  bak("closed on the way: the text goes on waiting", oldu && !akisVar() && !ozPencere && odaTaslak[2].var && odaTaslak[1].var);
+  bak("and the view goes out", don([] { return !sahne; }, 5000));
+  oldu = gir(2);
+  bak("entered from the desktop it stands there too", oldu && alanOku(ozAlan[2]) == "mektup" && !odaTaslak[2].var);
+  odaGec(1);
+  {
+    std::lock_guard<std::mutex> k(odaKilit);
+    odaNesil++; // as if the next colour could not be drawn
+  }
+  bak("the next colour never comes: the view goes out, and does not wait for ever", don([] { return !sahne; }, 8000) && !akis && odaTaslak[1].var && odaTaslak[2].var);
+  bak("the mails", gir(2));
+  for (OdaTaslak& t : odaTaslak) t = OdaTaslak{};
+  SetWindowTextW(ozAlan[2], L"");
+  bak("nothing written: nothing is asked", !yaziBekler() && !isDurdurur(nullptr));
+  if (sahne) DestroyWindow(sahne);
+  bak("all of it goes with the stage", !odaBulanik && !akis);
+  denemeHiz = 1;
+  denemeFare = POINT{-1, -1};
+}
 static int kendiniDene(const std::wstring& yol) {
   if (agKlasor.empty()) return 4; // it writes and deletes settings
   FILE* f = _wfopen(yol.c_str(), L"wb");
@@ -11,6 +224,7 @@ static int kendiniDene(const std::wstring& yol) {
     fflush(f);
     kotu += !iyi;
   };
+  akisDene(bak);
   // the JSON reader takes what can be read in one way only
   for (const char* s : {"{\"a\":1,\"a\":2}", "{\"\\u0061\":1}", "{\"x\":{\"b\":1,\"c\":[],\"b\":2}}", "[1,]", "{\"a\":1}x", "[\"\\ud800\"]", "[\"\\udc00\\ud800\"]", "\"\xC0\xAF\"", "\"\xED\xA0\x80\"",
                         "\"a\nb\"", "[01]", "[+1]", "{a:1}", "{\"a\" 1}", "[1 2]", "", " ", "\"\\x\"", "nul", "{\"a\":1,}"})
@@ -695,7 +909,9 @@ static int kendiniDene(const std::wstring& yol) {
     SetWindowTextW(ozHesap, L"3");
     temiz();
     ileti(WM_APP + 12, 2, 0);
+    odaIste++; // the way from room to room is closed
     tikla();
+    odaIste--;
     bak("another room is kept, with another account: the room and the account are said", ozPencere == oda && odaBaskaYazi() == yerKoy(D(L"Yeni bir şey var: {1} odası."), OZELLIK[2].baslik) + L"\n" + D(L"Yeni gelen, ana hesabının kutusunda (hesap 0)."));
     SetWindowTextW(ozHesap, L"0");
     odaBaska = 0;
@@ -707,7 +923,25 @@ static int kendiniDene(const std::wstring& yol) {
       odaBaska = 0;
       return k;
     };
-    bak("another room with a text in it: it stays, and says where the news is", kalir() && alanOku(ozAlan[1]) == "taslak");
+    denemeHiz = 6;
+    auto varsin = [&] { // on the way to another room
+      for (const ULONGLONG son = GetTickCount64() + 20000; (akisVar() || !odaHazir || !odaYaziBitti) && GetTickCount64() < son; Sleep(2))
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+      return ozPencere && odaHazir && odaYaziBitti;
+    };
+    { // the notice of another room: the view goes there, and the text waits
+      temiz();
+      SetWindowTextW(ozHesap, L"4");
+      ileti(WM_APP + 12, 2, 0);
+      tikla();
+      const bool yolda = akisVar();
+      bak("another room with a text in it: its notice leads there, to the first account, and the text waits", yolda && varsin() && ozRenk == 2 && alanOku(ozHesap) == "0" && odaTaslak[1].var && odaBaskaYazi().empty());
+      odaGec(1);
+      bak("and stands there again", varsin() && ozRenk == 1 && alanOku(ozAlan[1]) == "taslak" && !odaTaslak[1].var);
+      oda = ozPencere;
+    }
+    odaIste++; // from here on that way is closed
+    bak("the way is closed, and a text is there: it stays, and says where the news is", kalir() && alanOku(ozAlan[1]) == "taslak");
     odaBaska = 1;
     haberAc(Haber{3, HB_SONUC});
     bak("two notices: both rooms are named", odaBaska == 9 && odaBaskaYazi().find(OZELLIK[0].baslik) != std::wstring::npos && odaBaskaYazi().find(OZELLIK[3].baslik) != std::wstring::npos);
@@ -725,9 +959,11 @@ static int kendiniDene(const std::wstring& yol) {
     satir(3);
     bak("written on meanwhile: asked again", ozPencere == oda && odaSecilen == 3);
     satir(3);
-    bak("chosen twice: it opens", ozPencere && ozRenk == 3 && odaSecilen < 0);
+    bak("chosen twice: it opens", ozPencere && ozRenk == 3 && odaSecilen < 0 && !taslakVar());
+    odaIste--;
+    varsin();
     satir(0);
-    bak("nothing written: it opens at once", ozPencere && ozRenk == 0);
+    bak("nothing written: it opens at once", varsin() && ozRenk == 0);
     const HWND ayni = ozPencere;
     satir(0);
     bak("its own row again, with nothing written: the same window stays", ozPencere == ayni && !odaSonuyor && !odaKapaniyor);
@@ -744,7 +980,9 @@ static int kendiniDene(const std::wstring& yol) {
     }
     SetWindowTextW(ozAlan[1], L"");
     SetWindowTextW(ozParola, L"abc");
+    odaIste++;
     bak("or a password", kalir());
+    odaIste--;
     SetWindowTextW(ozParola, L"");
     beklenen++;
     bak("or a job", kalir());
@@ -763,7 +1001,8 @@ static int kendiniDene(const std::wstring& yol) {
     temiz();
     ileti(WM_APP + 12, 2, 0);
     tikla();
-    bak("is replaced", ozPencere && ozRenk == 2);
+    bak("is replaced", varsin() && ozRenk == 2);
+    denemeHiz = 1;
     say(0, 1);
     temiz();
     ileti(WM_APP + 12, 1, 0);
