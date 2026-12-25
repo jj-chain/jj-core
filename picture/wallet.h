@@ -444,7 +444,6 @@ static const Ceviri HATA_CUMLE[] = {
      "Dosyadaki 24 kelime birbirini tutmuyor: biri yanlış ya da sıra başka. Sütunlardan yazdıysan sıra yukarıdan aşağı da olabilir, soldan sağa da. Tahmin etme; yazdığın kâğıda bak."},
     {"the file is not plain text in UTF-8*",
      "Dosya düz metin (UTF-8) değil. Word gibi bir programın belgesi okunmaz; kelimeleri düz metin olarak kaydet."},
-    {"no valid 24 words found in the file*", "Dosyada geçerli 24 kelime bulunamadı (kelimeler eksiksiz ve sırayla olmalı)."},
     {"wrong number of words", "Kelime sayısı yanlış; 24 kelime olmalı."},
     {"the words do not match (bad checksum)", "Kelimeler birbirini tutmuyor; biri yanlış ya da sırası karışmış."},
     {"a word is not in the list", "Kelimelerden biri listede yok."},

@@ -919,7 +919,6 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "Dosyadaki 24 kelime birbirini tutmuyor: biri yanlış ya da sıra başka. Sütunlardan yazdıysan sıra yukarıdan aşağı da olabilir, soldan sağa da. Tahmin etme; yazdığın kâğıda bak.", "The 24 words in the file do not belong together: one is wrong, or the order is another one. In columns it may run down or along the rows. Do not guess: look at the sheet you wrote." },
   { "Dosya düz metin (UTF-8) değil. Word gibi bir programın belgesi okunmaz; kelimeleri düz metin olarak kaydet.", "The file is not plain text (UTF-8). A document of a program like Word cannot be read; save the words as plain text." },
   { "Adresini biliyorsan bununla karşılaştır: başka kelimeler ya da başka bir sıra, başka bir cüzdan kurar.", "If you know your address, compare it with this one: other words, or another order, make another wallet." },
-  { "Dosyada geçerli 24 kelime bulunamadı (kelimeler eksiksiz ve sırayla olmalı).", "The file does not hold 24 valid words (all of them, in the right order)." },
   { "Kelime sayısı yanlış; 24 kelime olmalı.", "Wrong number of words; there must be 24." },
   { "Kelimeler birbirini tutmuyor; biri yanlış ya da sırası karışmış.", "The words do not fit together; one is wrong or the order is mixed up." },
   { "Kelimelerden biri listede yok.", "One of the words is not in the list." },
