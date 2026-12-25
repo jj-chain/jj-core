@@ -200,8 +200,8 @@ static void odaSec(int renk) { // a room was chosen from the icon or in the pict
 static void haberAc(const Haber& h) {
   const bool burasi = ozPencere && !odaSonuyor && ozRenk == h.oda, baskaHesap = burasi && (h.kutu & 3) && hesapNo(); // the boxes of the first account are the ones that are counted
   if (ozPencere && !burasi && gecOlur(false) && !(odaGorulmedi && !odaDurumYazi.empty())) { // what is written here waits
-    odaKutuIste = (h.kutu & 3) != 0;
-    if (odaGec(h.oda, odaKutuIste)) odaGecOne();
+    odaKutuIste = h.kutu & 3 ? h.oda : -1;
+    if (odaGec(h.oda, h.kutu & 3)) odaGecOne();
     return;
   }
   if (odaDolu() || (burasi && !baskaHesap)) { // what is written there stays
@@ -214,7 +214,7 @@ static void haberAc(const Haber& h) {
   if (h.kutu & 3) {
     if (ozHesap) SetWindowTextW(ozHesap, L"0");
     seciliHesap = 0;
-    odaKutuIste = true;
+    odaKutuIste = h.oda;
   }
   if (!denemeKay) SetForegroundWindow(ana); // now, while the click counts: after the passage Windows may refuse it
   ozellikAc(h.oda);

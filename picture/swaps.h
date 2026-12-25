@@ -1453,6 +1453,11 @@ static int takasAdimlar(const std::wstring& adimlar) {
       for (int k = 0; k < 200 && (akisVar() || !odaHazir || !odaYaziBitti); k++) don(50);
       don(700);
       gunluk("takas-dene: oda %d, alanlar [%s|%s], soz [%s]", ozPencere ? ozRenk : -1, alanOku(ozAlan[0]).c_str(), alanOku(ozAlan[1]).c_str(), dar(odaDurumYazi).c_str());
+    } else if (ne == L"cik") odaKapat();
+    else if (ne == L"solarken") { // the purchase of a name ends while the fields of the room fade out: the message about it is there, and is read after that
+      for (int k = 0; k < 1000 && !isimVar(); k++) Sleep(20);
+      odaKapat();
+      if (!isimVar() || !odaSonuyor) return 13;
     } else if (ne == L"oturum") {
       if (SendMessageW(ana, WM_QUERYENDSESSION, 0, 0) != _wtoi(v.c_str())) return 11;
     } else if (ne == L"kapan") {

@@ -561,6 +561,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Bir isim alınıyor. Yarıda kalırsa depozito yanabilir.", L"A name is being registered. If it stops halfway, the deposit can be burned." },
   { L"Bir ödeme ya da isim devri gönderiliyor. Sonucu daha gelmedi.", L"A payment or the handover of a name is being sent. Its result is not known yet." },
   { L"JJ KAPANIYOR", L"JJ IS CLOSING" },
+  { L"Bu yazı {1} ile yazılmıştı.", L"This text was written with {1}." },
   { L"AĞ DEĞİŞİYOR", L"ANOTHER NETWORK" },
   { L"JJ: ağ değişiyor", L"JJ: another network" },
   { L"Ağ değişince yazıp göndermediklerin silinir. Beklediği yer: {1}.", L"With another network, what you wrote and did not send is gone. It waits here: {1}." },

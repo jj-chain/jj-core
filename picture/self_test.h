@@ -157,6 +157,10 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   denemeBasili = false;
   denemeArkada = true;
   bak("not behind another program", durur(800));
+  denemeArkada = false;
+  dur(800);
+  bak("nor when that one is gone, as long as the mouse only lies there", !akisVar() && ozRenk == 2 && !kenarDolu);
+  denemeArkada = true;
   bak("nor by Alt+arrow or a click there", (tus(ozAna, y), !akisVar()) && (isigi(y), !akisVar()));
   denemeArkada = false;
   sonTus = 0; // of the key just now: it would hold what follows
@@ -174,7 +178,10 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   secimSuruyor--;
   EnableWindow(ozPencere, FALSE);
   bak("not while a question stands over the room", durur(800) && (isigi(y), !akisVar()) && !odaGec(3));
+  sonTus = 0;
   EnableWindow(ozPencere, TRUE);
+  dur(800);
+  bak("nor when it was answered, as long as the mouse only lies there", !akisVar() && ozRenk == 2 && !kenarDolu);
   for (const wchar_t* ad : {L"JJOnay", L"JJUcret", L"JJSoru", L"JJKasa", L"JJKapanis", L"JJKapi", L"#32770"}) { // windows of that name, but not those of the program: they belong to another module
     WNDCLASSW c{};
     c.hInstance = GetModuleHandleW(L"kernel32.dll");
@@ -246,7 +253,20 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
       oldu &= !odaTusu(m) && !akisVar();
     }
     bak("Alt and the digits of the number pad write a letter", oldu);
+    // a key that is held down while the view is on its way
+    odaGec(1);
+    don(vardi, 20000);
+    m.hwnd = ozAlan[0];
+    m.message = WM_KEYDOWN;
+    m.wParam = VK_RETURN;
+    m.lParam = 1 | 1 << 30;
+    oldu = odaTusu(m) && odaTusu(m);
+    m.lParam = 1;
+    oldu &= !odaTusu(m);
+    m.lParam = 1 | 1 << 30;
+    bak("a key held since before the room was there does nothing in it, until it is pressed again", oldu && !odaTusu(m));
     sonTus = 0;
+    gir(2);
   }
 
   // ---- the text waits in its room
@@ -293,7 +313,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   yeniKutu[0]--;
   bak("in the tab it was written in, and its field gets the keys", odaSekme == 0 && denemeOdak == ozAlan[1]);
   bak("under the account it was written for", alanOku(ozHesap) == "3" && hesapNo() == 3);
-  SetWindowTextW(ozHesap, L"0");
+  bak("and it says so", don([] { return odaDurumYazi.find(yerKoy(D(L"Bu yazı {1} ile yazılmıştı."), hesapSoz(3))) != std::wstring::npos; }, 5000));
   {
     DWORD b = 0, s = 0;
     if (ozAlan[1]) SendMessageW(ozAlan[1], EM_GETSEL, (WPARAM)&b, (LPARAM)&s);
@@ -301,6 +321,20 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     bak("without the password", !GetWindowTextLengthW(ozParola));
     bak("and does not wait a second time", !odaTaslak[1].var && odaTaslak[2].var);
   }
+  odaGec(0); // a room without a text
+  don(vardi, 20000);
+  bak("the other rooms keep the account that was chosen there", alanOku(ozHesap) == "0" && !hesapNo() && odaTaslak[1].hesap == 3);
+  odaGec(1);
+  don(vardi, 20000);
+  oldu = hesapNo() == 3;
+  SetWindowTextW(ozHesap, L"2"); // the user chooses another one there
+  odaGec(0);
+  don(vardi, 20000);
+  bak("unless another one is chosen there: that stays", oldu && hesapNo() == 2);
+  SetWindowTextW(ozHesap, L"0");
+  odaGec(1);
+  don(vardi, 20000);
+  SetWindowTextW(ozHesap, L"0");
   beklenen++;
   menuYap(20 + 3, POINT{});
   bak("where that way is closed the second choice stands as before", ozRenk == 1 && odaSecilen == 3 && alanOku(ozAlan[0]) == "ayse");
@@ -324,6 +358,11 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   bak("from room to room too", don(vardi, 20000) && ozRenk == 1 && odaSekme == 1 && alanOku(ozAlan[0]) == "ayse" && odaTaslak[2].var);
   odaSekmeSec(0);
   odaGec(0); // both wait
+  don(vardi, 20000);
+  haberAc(Haber{1, HB_MESAJ}); // and before the fields are gone another room is chosen
+  odaSec(3);
+  bak("a notice, and at once another room: that one opens as always", don(vardi, 20000) && ozRenk == 3 && odaSekme == 0 && odaKutuIste < 0);
+  odaGec(0);
   don(vardi, 20000);
   for (int k = 0; k < 2; k++) { // left while its fields are still appearing: by Escape, by another room from the icon
     ozellikAc(2);
@@ -354,13 +393,60 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     bak("the mails again", gir(2));
   }
   { // what became of it stands beside the text
+    SetWindowTextW(ozAlan[0], L"ayse");
+    isVer(2, "mail-send", 0, {alanHam(ozAlan[0]), alanHam(ozAlan[1]), alanHam(ozAlan[2])});
     odaBitti(odaNo, "mail-send", "HATA: belki gitti", 1, simdikiKasa());
     oldu = odaDurumYazi == L"HATA: belki gitti";
+    odaSekmeSec(1); // a look into another tab
+    oldu &= odaDurumYazi.empty();
+    odaSekmeSec(0);
+    bak("the sentence stands in its tab again", oldu && odaDurumYazi == L"HATA: belki gitti");
+    odaDurum(L"baska soz");
     odaGec(1);
     oldu &= don(vardi, 20000) && odaTaslak[2].var;
     odaGec(2);
     oldu &= don(vardi, 20000) && don([] { return !odaDurumYazi.empty(); }, 3000);
     bak("a mail that was not sent, or perhaps was: the sentence comes back with the text", oldu && odaDurumYazi == L"HATA: belki gitti" && alanOku(ozAlan[2]) == "mektup-7f3" && !haberVar);
+    odaListeKur("mail-read", "", simdikiKasa());
+    odaDurumYazi = L"uyari"; // as the list of names warns of one that expires
+    odaSonucSoz.clear();
+    odaKalanGoster();
+    bak("what the list warns of stays below it", odaDurumYazi == L"HATA: belki gitti\nuyari");
+    SetWindowTextW(ozAlan[0], L"baskasi");
+    odaSekmeSec(1);
+    odaSekmeSec(0);
+    bak("another recipient: it is a new text, and nothing is said about it", odaDurumYazi.empty() && yaziBekler());
+    // a payment that ends while this room is open: its sentence is not one about this text
+    odaKalanVer(0, L"HATA: odeme");
+    oldu = odaDurumYazi.rfind(L"HATA: odeme", 0) == 0;
+    odaGec(1);
+    don(vardi, 20000);
+    odaGec(2);
+    don(vardi, 20000);
+    dur(500);
+    bak("the result of another room does not come back with the text of this one", oldu && alanOku(ozAlan[2]) == "mektup-7f3" && odaDurumYazi.find(L"odeme") == std::wstring::npos);
+    // news from another room below a result that nobody has seen
+    odaDurumYazi = odaSonucSoz = L"bitti";
+    odaKalanSatiri(3);
+    odaGorulmedi = true;
+    oldu = odaDurumYazi != L"bitti";
+    odaGorulmeyen();
+    bak("the line about another room is no part of a result that is kept", oldu && odaKalan.size() == 1 && odaKalan[0].yazi == L"bitti");
+    odaGorulmedi = false;
+    odaKalan.clear();
+    KimeBag b;
+    b.yazilan = "ayse";
+    b.yer = simdikiKasa();
+    b.soz = L"adres\nkarsilastir";
+    kimeBag = b;
+    odaDurum(b.soz);
+    oldu = kimeBagTutar("ayse", b.yer);
+    odaKalanSatiri(3);
+    oldu &= kimeBagTutar("ayse", b.yer);
+    odaDurum(b.soz + L"x");
+    bak("an address that was agreed to stays agreed to when news comes below it", oldu && !kimeBagTutar("ayse", b.yer));
+    kimeBag = KimeBag{};
+    SetWindowTextW(ozAlan[0], L"");
   }
   for (OdaTaslak& t : odaTaslak) t = OdaTaslak{};
   SetWindowTextW(ozAlan[2], L"");
@@ -371,17 +457,29 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   bak("nothing written: nothing is asked", !yaziBekler() && !isDurdurur(nullptr));
   SetWindowTextW(ozAlan[0], L"ayse");
   oldu = yaziBekler();
-  odaVerilen[2][0] = L"ayse";
+  auto verildi = [](int r, const char* k, std::array<std::wstring, 3> a, bool biten) { // given to a job, that has ended well
+    isVer(r, k, 0, a);
+    if (biten) isBit(r, k, 0, L"");
+  };
+  verildi(2, "mail-send", {L"ayse"}, true);
   bak("what was sent does not wait", oldu && !yaziBekler());
   SetWindowTextW(ozAlan[0], L"aysen");
   SetWindowTextW(ozAlan[0], L"ayse");
-  bak("changed after that, it does, also when it is the same again", yaziBekler() && yaziYeri() == OZELLIK[2].baslik && odaVerilen[2][0].empty());
-  odaVerilen[2][0] = L"ayse";
+  bak("changed after that, it does, also when it is the same again", yaziBekler() && yaziYeri() == OZELLIK[2].baslik && odaIsler[2].empty());
+  verildi(2, "mail-send", {L"ayse"}, true);
+  SetWindowTextW(ozAlan[2], L"ikinci"); // a second mail to the same one
+  oldu = yaziBekler();
+  odaGec(1);
+  oldu &= don(vardi, 20000) && yaziBekler();
+  odaGec(2);
+  bak("a second text to the same recipient waits as a whole", oldu && don(vardi, 20000) && alanOku(ozAlan[0]) == "ayse" && alanOku(ozAlan[2]) == "ikinci");
+  SetWindowTextW(ozAlan[2], L"");
+  verildi(2, "mail-send", {L"ayse"}, true);
   odaGec(1);
   oldu = don(vardi, 20000) && !odaTaslak[2].var && !yaziBekler();
   odaGec(2);
   bak("what was sent does not come back into its field", oldu && don(vardi, 20000) && alanOku(ozAlan[0]).empty());
-  odaVerilen[2][0] = L"ayse"; // sent from a room that was closed after that
+  verildi(2, "mail-send", {L"ayse"}, true); // sent from a room that was closed after that
   if (sahne) DestroyWindow(sahne);
   oldu = gir(2);
   SetWindowTextW(ozAlan[0], L"ayse");
@@ -398,10 +496,13 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     for (int k = 0; k < 2; k++) { // bought; not bought
       gir(3);
       SetWindowTextW(ozAlan[0], L"abcde");
-      odaVerilen[3][0] = L"abcde";
+      verildi(3, "name-register", {L"abcde"}, false);
+      SetWindowTextW(ozAlan[1], L"baslik"); // a page is published meanwhile
+      SetWindowTextW(ozAlan[2], L"yazi");
+      verildi(3, "#sayfa", {L"", L"baslik", L"yazi"}, true);
       isimSuruyor = true;
       odaGec(2);
-      oldu = don(vardi, 20000) && odaTaslak[3].var && !yaziBekler();
+      oldu = don(vardi, 20000) && odaTaslak[3].var && odaTaslak[3].alan == std::array<std::wstring, 3>{L"abcde"} && !yaziBekler();
       odaDurum(L"baska soz");
       bitti(k ? "HATA: olmadi" : "alindi", k);
       isimSuruyor = false;
@@ -410,7 +511,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
       odaGec(3);
       don(vardi, 20000);
       don([] { return !odaDurumYazi.empty(); }, 5000);
-      bak("and it stands in the room of the names", odaDurumYazi.rfind(k ? L"HATA: olmadi" : L"alindi", 0) == 0 && alanOku(ozAlan[0]) == (k ? "abcde" : ""));
+      bak("and it stands in the room of the names", odaDurumYazi.rfind(k ? L"HATA: olmadi" : L"alindi", 0) == 0 && alanOku(ozAlan[0]) == (k ? "abcde" : "") && alanOku(ozAlan[1]).empty());
     }
     // it ends while the room is being entered, and with no room open
     odaGec(2);
@@ -423,7 +524,8 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     odaKalan.clear();
     if (sahne) DestroyWindow(sahne);
     odaTaslak[3].var = true;
-    odaTaslak[3].alan[0] = odaVerilen[3][0] = L"abcde";
+    odaTaslak[3].alan[0] = L"abcde";
+    verildi(3, "name-register", {L"abcde"}, false);
     oldu = !yaziBekler();
     haberVar = haberVerildi = false;
     haberSira.clear();

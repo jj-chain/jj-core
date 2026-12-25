@@ -11,24 +11,21 @@ static const int KOMSU[4][4] = {{1, -1, 3, -1}, {-1, 0, 2, -1}, {-1, 3, -1, 1}, 
 // ---- a text that waits in its room
 struct OdaTaslak {
   bool var = false;
-  std::wstring alan[3];
-  std::wstring soz; // what became of it, if it was given to a job and was not done, or if that is not known
+  std::array<std::wstring, 3> alan;
   int sekme = 0, odak = -1, hesap = 0;
   DWORD bas = 0, son = 0;
 };
 static OdaTaslak odaTaslak[4];
-static bool odaKutuIste = false; // a notice leads to the received ones
+static int odaKutuIste = -1; // a notice leads to the received ones of this room
 static void taslakVerilen(int renk) { // what was given to a job, and is done, does not wait
   OdaTaslak& t = odaTaslak[renk];
+  if (!isVerildi(renk, t.alan)) return;
   t.var = false;
   for (int i = 0; i < 3; i++) {
-    std::wstring& v = odaVerilen[renk][i];
-    if (!v.empty() && t.alan[i] == v) {
-      t.alan[i].clear();
-      v.clear();
-    }
-    t.var |= !t.alan[i].empty();
+    if (!t.alan[i].empty() && isAlani(renk, i, t.alan[i], true)) t.alan[i].clear();
+    t.var |= !t.alan[i].empty(); // of one that still runs: it may come back
   }
+  if (!t.var) t = OdaTaslak{};
 }
 static void taslakAl() { // the room is left for another one
   OdaTaslak t;
@@ -43,25 +40,22 @@ static void taslakAl() { // the room is left for another one
     t.odak = i;
     SendMessageW(ozAlan[i], EM_GETSEL, (WPARAM)&t.bas, (LPARAM)&t.son);
   }
-  if (!taslakSoz.empty()) t.soz = std::exchange(taslakSoz, std::wstring());
-  else if (odaSonucKotu && odaSonucDurur() && !odaGorulmedi) t.soz = odaSonucSoz; // one that nobody has seen waits by itself (odaKalan)
   odaTaslak[ozRenk] = std::move(t);
-  if (ozRenk != 3 || !(isimSuruyor || isimVar())) taslakVerilen(ozRenk); // a name that is being bought may come back
-  if (!odaTaslak[ozRenk].var) odaTaslak[ozRenk] = OdaTaslak{};
+  taslakVerilen(ozRenk);
 }
 static bool taslakKoy() { // a room is made: what waited there stands in it again
   taslakOdak = -1;
-  taslakSoz.clear();
   const OdaTaslak t = std::exchange(odaTaslak[ozRenk], OdaTaslak{});
-  const bool kutu = std::exchange(odaKutuIste, false);
+  const bool kutu = std::exchange(odaKutuIste, -1) == ozRenk;
   for (int i = 0; i < 3; i++)
-    if (t.alan[i].empty()) odaVerilen[ozRenk][i].clear(); // the field is empty: what is written now is a new text, also when it is the same one
+    isAlan(ozRenk, i, t.alan[i]); // where the field is empty by now, what is written there is a new text, also when it is the same one
   if (kutu && odaSekme != 1) odaSekmeSec(1); // also when they were counted as read meanwhile
   if (!t.var) return false;
-  taslakSoz = t.soz;
-  if (t.hesap != hesapNo()) { // the text was written for this account
+  if (const int once = hesapNo(); t.hesap != once) { // the text was written for this account. It is that of this room only
     SetWindowTextW(ozHesap, std::to_wstring(t.hesap).c_str());
     seciliHesap = t.hesap;
+    hesapOnce = once;
+    odaHesapSoz = yerKoy(D(L"Bu yazı {1} ile yazılmıştı."), hesapSoz(t.hesap));
     if (kutu) odaAnaKutu = true; // and the received ones that the notice meant are in the box of the first one: that is said
   }
   for (int i = 0; i < 3; i++)
@@ -75,11 +69,10 @@ static bool taslakKoy() { // a room is made: what waited there stands in it agai
 }
 
 static bool odadaBekler(int r) { // something was written in this room and not sent
-  for (int i = 0; i < 3; i++) {
-    const std::wstring a = ozPencere && ozRenk == r ? alanHam(ozAlan[i]) : L"", &t = odaTaslak[r].alan[i];
-    if ((!a.empty() && a != odaVerilen[r][i]) || (!t.empty() && t != odaVerilen[r][i])) return true;
-  }
-  return false;
+  std::array<std::wstring, 3> a;
+  if (ozPencere && ozRenk == r)
+    for (int i = 0; i < 3; i++) a[i] = alanHam(ozAlan[i]);
+  return !isVerildi(r, a) || !isVerildi(r, odaTaslak[r].alan);
 }
 static bool yaziBekler() { // and would be gone with the program
   for (int r = 0; r < 4; r++)
@@ -376,7 +369,7 @@ static bool baskaEkran() { // the room was made for a screen that is not there a
 static bool odaGec(int renk, bool anaHesap = false) { // anaHesap: to the boxes of the first account; the text that waits keeps its own
   if (renk < 0 || renk > 3 || renk == ozRenk || !gecOlur(false)) return false;
   const bool yeni = baskaEkran();
-  if (!yeni && odaGorulmedi && !odaDurumYazi.empty()) odaKalan.push_back({ozRenk, odaDurumYazi, false, odaSonucKotu}); // as in ozellikAc
+  if (!yeni) odaGorulmeyen(); // as in ozellikAc
   taslakAl();
   if (anaHesap) {
     if (ozHesap) SetWindowTextW(ozHesap, L"0");
@@ -548,7 +541,7 @@ static void kenarSifir() { // a room is made
 }
 static void kenarSaat() { // with each frame of the open room
   POINT f = denemeFare;
-  bool basili = denemeBasili, bizde = true;
+  bool basili = denemeBasili, bizde = !denemeArkada && IsWindowEnabled(ozPencere); // check build: as Windows says it, which names neither a covered window nor a disabled one
   if (!denemeKay) {
     GetCursorPos(&f);
     const HWND h = WindowFromPoint(f);
@@ -570,9 +563,9 @@ static void kenarSaat() { // with each frame of the open room
     const int boyunca = yanda ? f.y : f.x, tam = yanda ? penH : penW;
     if (bizde && uz[y] < dar && boyunca >= kose && boyunca < tam - kose) tut = y;
   }
-  if (bizde && uz[0] >= dar && uz[1] >= dar && uz[2] >= dar && uz[3] >= dar) kenarUzak = true;
   const double simdi = simdiMs();
-  if (tut >= 0 && (basili || (sonTus && GetTickCount64() - sonTus < KENAR_TUS) || !gecOlur(true))) kenarUzak = false; // held back: when that is over, a mouse that only lies there leads nowhere
+  if (!bizde || basili || (sonTus && GetTickCount64() - sonTus < KENAR_TUS) || !gecOlur(true)) kenarUzak = false; // held back, wherever the mouse is: when that is over, one that only lies there leads nowhere
+  else if (uz[0] >= dar && uz[1] >= dar && uz[2] >= dar && uz[3] >= dar) kenarUzak = true;
   if (!kenarUzak) tut = -1;
   if (tut != kenarTut) kenarBas = simdi;
   kenarTut = tut;
@@ -605,7 +598,11 @@ static bool kenarTikla(POINT p) {
 }
 static bool odaTusu(const MSG& m) { // Alt+arrow in a room. True: it is not for the field
   if (!ozPencere || (m.hwnd != ozPencere && !IsChild(ozPencere, m.hwnd))) return false;
-  if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) sonTus = GetTickCount64();
+  if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) {
+    sonTus = GetTickCount64();
+    if (!(m.lParam & (1 << 30))) odaTusBekle = false;
+  }
+  if (odaTusBekle && (m.lParam & (1 << 30)) && (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN || m.message == WM_CHAR || m.message == WM_SYSCHAR)) return true; // held since before the room was there
   if (m.message != WM_SYSKEYDOWN || !(m.lParam & (1 << 29)) || !(m.lParam & (1 << 24))) return false; // Alt and the digits of the number pad write a letter: only the arrow keys themselves have bit 24
   const int y = m.wParam == VK_LEFT ? SOL : m.wParam == VK_RIGHT ? SAG : m.wParam == VK_UP ? UST : m.wParam == VK_DOWN ? ALT : -1;
   if (y < 0) return false;

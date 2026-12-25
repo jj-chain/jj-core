@@ -363,6 +363,10 @@ def closing():
     code, log = go('isim:abcde;oda:1;bekle:9000;oda:1;oda:3;kapat;bekle:700;kapan:474;cikti', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: z', wait=7), '--onay-dene', 'dogru', '--dil', 'tr')
     said = [x for x in log.splitlines() if 'takas-dene: oda ' in x]
     check('a name that was not bought, while another room is open: that room says so, and it stands in its own', code == 0 and len(said) == 3 and 'haber var' not in said[0] and 'haber var' in said[1] and '[abcde|' in said[2] and 'soz [HATA: ' in said[2], f'{code} {said} {log[-500:]}')
+    # and with no room open, or while the fields of its room fade out: one notice, and what waits is asked for once
+    for steps, times, what in [('isim:abcde;oda:1;cik;bekle:9000;kapat;bekle:700;kapan:474;cikti', 1, 'with no room open'), ('isim:abcde;solarken;bekle:3000;kapat;cikti', 0, 'while its room fades out')]:
+        code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: z', wait=6), '--onay-dene', 'dogru', '--dil', 'tr')
+        check(f'a name that was not bought, {what}: one notice, from the room of the names', code == 0 and log.count('is haberi: 3') == log.count('is haberi: ') == 1 and log.count(asked) == times, f'{code} {log.count("is haberi: ")} {log.count(asked)} {log[-900:]}')
     # a name is in the list of its owner only some blocks after the wallet has said that it is done
     began, program = time.time(), wallet_that_says('done', wait=1)
     blocks = Node(lambda h, path, body: {'bos': True, 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': rules, '/status': status(rulesHash='aa', kural=rules, yukseklik=41 + int(time.time() - began) // 3)}.get(path, {}))
