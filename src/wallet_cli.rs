@@ -1032,8 +1032,9 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                     }
                 }
                 if !ask || gone.is_some() {
-                    // the height at which it was sent is what a node stated; the block in which it is seen is better, and a height that was too high does not stay
-                    let mined_in = |b: &names::Begun, y: i64| if b.made.map_or(true, |m| m > y) { let _ = names::mark(&path, &b.key, |b| b.made = Some(b.made.map_or(y, |m| m.min(y)))); };
+                    // the height at which it was sent is what a node stated; the block in which it is seen is better, and a height that was too high does not stay. Written once, not at every look
+                    let noted = std::cell::Cell::new(i64::MAX);
+                    let mined_in = |b: &names::Begun, y: i64| if y < noted.get().min(b.made.unwrap_or(i64::MAX)) { noted.set(y); let _ = names::mark(&path, &b.key, |b| b.made = Some(b.made.map_or(y, |m| m.min(y)))); };
                     let kept = match begun {
                         // it is in a block or on its way to one
                         Some((b, l)) if matches!(l.state, State::Ready | State::Waiting | State::Taken { .. }) => {

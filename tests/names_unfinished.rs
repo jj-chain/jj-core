@@ -113,8 +113,8 @@ struct Setup { dir: PathBuf, node: String, w: Arc<Mutex<World>>, me: Vec<Account
 impl Drop for Setup { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
 struct Out { ok: bool, all: String }
 /// a started wallet: whatever ends the test ends it too
-struct Run(Option<Child>);
-impl Run { fn kill(&mut self) { self.0.as_mut().unwrap().kill().unwrap(); } }
+struct Run(Option<Child>, bool);
+impl Run { fn kill(&mut self) { self.0.as_mut().unwrap().kill().unwrap(); self.1 = true; } }
 impl Drop for Run { fn drop(&mut self) { if let Some(p) = &mut self.0 { let _ = p.kill(); let _ = p.wait(); } } }
 fn salt(n: u8) -> String { hex::encode([n; 16]) }
 fn commit(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_commit_tx(a, name, &salt(n), 2 * UNIT, MIN_FEE, seq, Some(NET)) }
@@ -159,7 +159,7 @@ impl Setup {
         c.env("JJ_DATA", self.dir.join("elsewhere")).env_remove("JJ_INPUT").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut p = c.args(args).spawn().unwrap();
         let _ = p.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes());         // a command that asks for nothing may be done before it is written
-        Run(Some(p))
+        Run(Some(p), false)
     }
     /// as the desktop program calls it: one record through the pipe
     fn record(&self, words: &[&str], more: Value) -> Out {
@@ -167,14 +167,14 @@ impl Setup {
         for (k, v) in more.as_object().unwrap() { sec[k] = v.clone(); }
         let mut p = Command::new(env!("CARGO_BIN_EXE_jjnet")).env("JJ_DATA", self.dir.join("elsewhere")).env("JJ_INPUT", "json").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         p.stdin.take().unwrap().write_all(format!("{}\n", json!({ "kalan": words, "sec": sec, "parola": PASSWORD })).as_bytes()).unwrap();
-        self.end(Run(Some(p)))
+        self.end(Run(Some(p), false))
     }
     fn end(&self, mut p: Run) -> Out {
         let end = Instant::now() + Duration::from_secs(60);
         while p.0.as_mut().unwrap().try_wait().unwrap().is_none() { assert!(Instant::now() < end, "the wallet does not come to an end"); std::thread::sleep(Duration::from_millis(10)); }       // what it prints fits into the pipe
         let o = p.0.take().unwrap().wait_with_output().unwrap();
         let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        self.no_salt(&all);
+        self.no_salt(&all, p.1);
         // whatever the node said and however the run ended: the file has every salt that it had before, in its place
         for (key, salt) in self.kept.lock().unwrap().iter() { assert!(std::fs::read(self.file()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map_or(false, |v| v[key]["tuz"] == *salt), "a salt is gone: {all}"); }
         Out { ok: o.status.success(), all }
@@ -188,12 +188,13 @@ impl Setup {
     }
     fn run(&self, args: &[&str]) -> Out { self.end(self.start(args)) }
     /// no salt that this test made or the program kept stands in this text, nor in any file but the one it belongs to
-    fn no_salt(&self, text: &str) {
+    /// killed: this run was cut off just now, so the new version that it was writing may lie beside the file until the next run
+    fn no_salt(&self, text: &str, killed: bool) {
         let mut l = self.salts.lock().unwrap();
         if let Some(o) = std::fs::read(self.file()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()) { l.extend(o.values().filter_map(|e| e["tuz"].as_str().map(String::from))); }
         l.extend(self.w.lock().unwrap().waiting.iter().filter_map(|t| t["tuz"].as_str().map(String::from)));
         for s in l.iter() { assert!(!text.contains(s.as_str()), "a salt stands in what the wallet says: {text}"); }
-        for f in std::fs::read_dir(&self.dir).unwrap().flatten().filter(|f| f.path() != self.file()) {
+        for f in std::fs::read_dir(&self.dir).unwrap().flatten().filter(|f| f.path() != self.file() && !(killed && f.file_name() == "name-commits.json.new")) {
             let Ok(b) = std::fs::read(f.path()) else { continue };
             for s in l.iter() { assert!(!String::from_utf8_lossy(&b).contains(s.as_str()), "a salt stands in {}", f.path().display()); }
         }
@@ -841,6 +842,11 @@ fn a_height_far_too_high_does_not_stay() {
         { let mut w = s.w.lock().unwrap(); w.waiting.clear(); assert_eq!(w.mine(vec![tx]), 9); }
         let mut p = p.take().unwrap_or_else(|| s.start(&["name-register", "alice"]));
         s.until("the block is noted", || height() == Some(9));
+        // once: not again at every look while it waits
+        let written = || std::fs::metadata(s.file()).unwrap().modified().unwrap();
+        let (first, from) = (written(), s.w.lock().unwrap().rounds);
+        s.until("it goes on waiting", || s.w.lock().unwrap().rounds >= from + 3);
+        assert_eq!(written(), first);
         p.kill();
         { let mut w = s.w.lock().unwrap(); while w.height() < high + 1 { w.mine(vec![]); } }
         stops(&s);
@@ -854,6 +860,36 @@ fn a_height_far_too_high_does_not_stay() {
     s.w.lock().unwrap().odd = "";
     { let mut w = s.w.lock().unwrap(); while w.height() < high + 1 { w.mine(vec![]); } }
     stops(&s);
+}
+/// A run that is cut off while it writes leaves the new version beside the file. The next one removes it and does not read it
+#[test]
+fn what_a_run_that_was_cut_off_left_is_removed_and_not_read() {
+    for command in [&["names-unfinished"][..], &["name-register", "alice", "--finish"], &["name-register", "bobby", "--finish"]] {
+        let s = Setup::new();
+        begun(&s, true);
+        let (real, left) = (std::fs::read(s.file()).unwrap(), s.dir.join("name-commits.json.new"));
+        let mut other: Value = serde_json::from_slice(&real).unwrap();
+        other[format!("{}|bobby", s.me[0].address)] = entry("bobby", 2, &commit(&s.me[0], "bobby", 2, 1));
+        for text in [real[..real.len() / 2].to_vec(), other.to_string().into_bytes()] {
+            std::fs::write(s.file(), &real).unwrap();
+            std::fs::write(&left, text).unwrap();
+            s.w.lock().unwrap().waiting.clear();          // a registration that waits ends the run before it opens the file
+            let o = s.run(command);          // also looks through the folder for salts
+            assert!(!left.exists() && s.kept().as_object().unwrap().len() == 1 && !o.all.contains("bobby.jj  (account"), "{}", o.all);
+        }
+    }
+    // not while another run is writing it
+    let s = Setup::new();
+    begun(&s, true);
+    let left = s.dir.join("name-commits.json.new");
+    let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(s.dir.join("name-commits.lock")).unwrap();
+    lock.lock().unwrap();
+    std::fs::write(&left, "{").unwrap();
+    let p = s.start(&["names-unfinished"]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(left.exists());
+    drop(lock);
+    assert!(s.end(p).ok && !left.exists());
 }
 /// The block of the first commitment is seen and too old; the same one was sent again, and waits where the node does not show it
 #[test]

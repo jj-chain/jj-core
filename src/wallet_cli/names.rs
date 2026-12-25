@@ -77,6 +77,11 @@ const NO_LOCKS: &str = "If this folder cannot lock files (some network folders c
 fn lock_file(p: &Path) -> Outcome<File> {
     OpenOptions::new().read(true).write(true).create(true).truncate(false).open(p).map_err(|e| format!("cannot write {}: {}. Nothing was sent.", p.display(), e))
 }
+/// A run that was cut off while it wrote can leave the new version beside the file, with the salts in it. It is never read: the file itself is whole. Every run that
+/// opens the file removes it first, under the lock, so that it is not taken away from one that is writing
+fn sweep(p: &Path) {
+    if crate::chain_file::unfinished(p) { if let Ok(lock) = lock_file(&p.with_extension("lock")) { if lock.lock().is_ok() { crate::chain_file::remove_unfinished(p); } } }
+}
 /// No file: nothing was begun
 fn load(p: &Path) -> Outcome<Vec<Begun>> {
     let broken = || format!("{} cannot be read, so nothing in it is used and nothing was sent. Do not delete it: it holds what finishes the purchase of a name whose deposit is paid. Without it, moved to another folder, names can be bought again.", p.display());
@@ -114,6 +119,7 @@ pub(super) fn keep(p: &Path, address: &str, name: &str, network: Option<&str>, s
 fn here(b: &Begun, network: Option<&str>) -> bool { b.network.as_deref().map_or(true, |n| n == network.unwrap_or("")) }
 /// All of this account here; one that names this network goes first
 pub(super) fn of(p: &Path, address: &str, network: Option<&str>) -> Outcome<Vec<Begun>> {
+    sweep(p);
     let mut l: Vec<Begun> = load(p)?.into_iter().filter(|b| b.address == address && here(b, network)).collect();
     l.sort_by_key(|b| b.network.is_none());
     Ok(l)
@@ -313,6 +319,7 @@ pub(super) fn already_sent(node_: &str, address: &str, name: &str) -> Outcome<Op
 /// Asks for no password and changes nothing
 pub(super) fn list(keystore: &Path, k: &Value, node_: &str, rules: &Value, network: Option<&str>, data: bool, command: &dyn Fn(&str, usize, bool) -> String) -> Outcome<()> {
     let (p, accounts) = (path(keystore), accounts_of(k));
+    sweep(&p);
     let l: Vec<Begun> = load(&p)?.into_iter().filter(|b| here(b, network) && accounts.contains(&b.address.as_str())).collect();
     let (tip, looks) = if l.is_empty() { (tip_height(node_)?, Vec::new()) } else { look(node_, rules, &l)? };
     let mut out = Vec::new();
