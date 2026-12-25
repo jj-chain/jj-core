@@ -91,7 +91,7 @@ pub fn may_admit(ours: &Value, theirs: &Value, tip: i64) -> bool {
 /// The future-only differences of the current peers: the lines for /status, and what was logged already (once per peer, again only
 /// when its lines change).
 #[derive(Default)]
-pub struct Notes { now: BTreeMap<String, Vec<String>>, logged: BTreeMap<String, Vec<String>> }
+pub struct Notes { now: BTreeMap<String, Vec<String>>, logged: BTreeMap<String, Vec<String>>, kept: BTreeMap<String, i64> }
 impl Notes {
     /// one comparison of `peer`; the lines to log now
     pub fn set(&mut self, peer: &str, v: &Verdict) -> Vec<String> {
@@ -103,8 +103,16 @@ impl Notes {
         self.logged.insert(peer.to_string(), l.clone());
         l
     }
+    /// after `set`: `peer` showed other rules, but stays (`PeerSet::only_warned`). `why` as in `Drop`; the line to log, once in ten minutes for each
+    pub fn stays(&mut self, peer: &str, why: &str, now_ms: i64) -> Option<String> {
+        let l = format!("{peer} shows other rules ({why}. It said so in plain, where anybody on the way can answer, so an entry of --peers stays; nothing is taken from it");
+        self.now.insert(peer.to_string(), vec![l.clone()]);
+        if self.kept.get(peer).map_or(false, |t| (0..600_000).contains(&(now_ms - t))) { return None; }
+        self.kept.insert(peer.to_string(), now_ms);
+        Some(l)
+    }
     /// forgets peers that left the list
-    pub fn keep(&mut self, peers: &[String]) { self.now.retain(|p, _| peers.contains(p)); }
+    pub fn keep(&mut self, peers: &[String]) { self.now.retain(|p, _| peers.contains(p)); self.kept.retain(|p, _| peers.contains(p)); }
     pub fn lines(&self) -> Vec<String> { self.now.values().flatten().cloned().collect() }
 }
 

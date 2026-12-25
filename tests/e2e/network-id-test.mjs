@@ -1,6 +1,6 @@
 // Network identity test (Rust nodes, on this machine, ports 7921-7925, temporary folder; does not touch the live network):
 // do a named network (--network) and the unnamed network, or two different named networks, mix? They must not: separate
-// root, the foreign peer is removed from the peer list, a pushed block is not added, and a node never starts with the rules
+// root, a foreign peer given with --peers is named in the log on both sides, a pushed block is not added, and a node never starts with the rules
 // of the wrong network. The unnamed network's behaviour must not change (root "0").
 // Usage: node tests/e2e/network-id-test.mjs   (needs target/release/node; build with cargo build --release)
 import { spawn } from 'node:child_process';
@@ -88,14 +88,16 @@ try {
   const r6 = await post(u(A) + '/tx', { tx: pay(w, await seq(A, w)) });
   check('the unnamed network\'s tx did not pass on the named network (cannot be replayed)', r6?.sonuc === 'network', JSON.stringify(r6));
 
-  // both stop and restart knowing each other through --peers (a misconfiguration): the foreign peer is removed from the list
+  // both stop and restart knowing each other through --peers (a misconfiguration). A node of another network cannot answer encrypted, so this is only heard in plain:
+  // the entry of the operator stays, the log and /status say what it is, and nothing is taken from it
   await stop(A); await stop(B);
   start(A, ['--network', 'test-1', '--block-time', '1', '--peers', u(B), '--reward', w2.address]);
   start(B, ['--block-time', '1', '--peers', u(A)]);
   await ready(A); await ready(B);
-  const cs = await until(async () => (await get(u(A) + '/peers'))?.length === 0 && (await get(u(B) + '/peers'))?.length === 0, 30000);
-  check(`a node of another network given with --peers was removed from the peer list, on both sides (${(cs / 1000).toFixed(1)} s)`, cs >= 0, JSON.stringify([await get(u(A) + '/peers'), await get(u(B) + '/peers')]));
-  check('the removal was logged', /PEER REMOVED \(other network\)/.test(outputs.get(A)) && /PEER REMOVED \(other network\)/.test(outputs.get(B)));
+  const says = async (p, other, own) => { const l = `shows other rules (other network): network '${other}', ours '${own}'`; return outputs.get(p).includes(l) && ((await get(u(p) + '/status'))?.peerWarnings || []).some((w) => w.includes(l)); };
+  const cs = await until(async () => await says(A, '', 'test-1') && await says(B, 'test-1', ''), 30000);
+  check(`a node of another network given with --peers is named in the log and in /status, on both sides (${(cs / 1000).toFixed(1)} s)`, cs >= 0, JSON.stringify([await get(u(A) + '/peers'), await get(u(B) + '/peers')]));
+  check('the entry of the operator stays', !/PEER REMOVED/.test(outputs.get(A) + outputs.get(B)) && (await get(u(A) + '/peers'))?.length === 1 && (await get(u(B) + '/peers'))?.length === 1);
 
   // pushed block: A's tip is given to B and B's tip to A. It must not be added.
   const [tA, tB] = [await tip(A), await tip(B)];

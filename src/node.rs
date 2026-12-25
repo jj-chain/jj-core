@@ -2841,11 +2841,15 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     for e in list {
                         // compared, never adopted. Over the encrypted transport; a plain answer counts only for a peer that never completed a
                         // handshake: a node of another network cannot (the network is in the prologue), nor can an old peer
-                        let k = match rules_to_compare(&e, 2000) { Some(k) => k, None => continue };
+                        let (k, sure) = match rules_to_compare(&e, 2000) { Some(k) => k, None => continue };
                         // as they apply at the tip now: a difference that starts above it is only shown, until the tip gets there
                         let verdict = crate::rules::compare(&my_rules, &k, tip0.load(Ordering::Relaxed));
                         for line_ in notes0.lock().unwrap().set(&e, &verdict) { println!("{} {} PEER WARNING: {}", clock_text(), name0, line_); }
                         if let crate::rules::Verdict::Drop(why) = verdict {
+                            if set0.lock().unwrap().only_warned(&e, sure) {
+                                if let Some(l) = notes0.lock().unwrap().stays(&e, &why, local_time()) { println!("{} {} PEER WARNING: {}", clock_text(), name0, l); }
+                                continue;
+                            }
                             { let mut set = set0.lock().unwrap(); set.remove(&e); *peers0.lock().unwrap() = set.all(); }
                             trusted_peers().lock().unwrap().retain(|x| *x != e);
                             println!("{} {} PEER REMOVED ({} [{}]", clock_text(), name0, why, e);
@@ -3014,7 +3018,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 let announced = std::mem::take(&mut *candidates5.lock().unwrap());
                 let fits = |k: &Value| crate::rules::may_admit(&rules5, k, tip5.load(Ordering::Relaxed));
                 let around = discovery::Around { ctx: ctx5, set: &*set5, seeds: &seeds5, own: &self_addr5, fits: &fits, now: &local_time, pause_ms: crate::peers::KNOWN_PAUSE_ROUNDS * 1000 * interval5 as i64 };
-                discovery.round(&around, theirs, announced, |n| (r.next_() % n as u64) as usize, |u| { let all = set5.lock().unwrap().all(); *peers5.lock().unwrap() = all; if let Some(u) = u { report(u); } });
+                let own = discovery.round(&around, theirs, announced, |n| (r.next_() % n as u64) as usize, |u| { let all = set5.lock().unwrap().all(); *peers5.lock().unwrap() = all; if let Some(u) = u { report(u); } });
                 // found peers that stopped answering leave (the --peers given by the operator stay); the anchors are saved
                 {
                     let mut set = set5.lock().unwrap();
@@ -3029,7 +3033,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     let mut changed = known.learn(&answered, local_time());
                     for u in &refused { changed |= known.forget(u); }
                     if changed { if let Some(f) = &known_file { known.save(f); } }
-                    if !anchors.is_empty() { if let Some(f) = &anchors_file5 { if crate::peers::load_anchors(f) != anchors { crate::peers::save_anchors(f, &anchors); } } }
+                    if let Some(f) = &anchors_file5 { crate::peers::keep_anchors(f, &anchors, &own); }
                 }
                 if let Some(peer) = peer {
                     let ours: HashSet<String> = make_request(&main5, "GET", "/pending", Vec::new()).and_then(|y| serde_json::from_slice::<Value>(&y.body).ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().map(|t| t["imza"].to_string()).collect();

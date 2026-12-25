@@ -230,13 +230,16 @@ impl PeerSet {
     }
     pub fn set_group(&mut self, url: &str, group: String) { if let Some(e) = self.entries.iter_mut().find(|e| e.url == url) { e.group = group; } }
     pub fn remove(&mut self, url: &str) { self.entries.retain(|e| !same(&e.url, url)); self.fixed.retain(|u| !same(u, url)); self.names.unpin(url); }
-    /// Those of `plain` (they answered like old nodes, and encryption is required) leave, and are given back. The operator's own stay: nothing is sent to them in
-    /// plain either, and one wrong answer, of a proxy for instance, must not cost the node its only peer
+    /// Those of `plain` (they answered like old nodes, and encryption is required) leave, and are given back. The operator's own stay: nothing but
+    /// the public rules check goes to them in plain, and one wrong answer, of a proxy for instance, must not cost the node its only peer
     pub fn drop_plain(&mut self, plain: Vec<String>) -> Vec<String> {
         let out: Vec<String> = plain.into_iter().filter(|u| self.contains(u) && !self.fixed.iter().any(|f| same(f, u))).collect();
         for u in &out { self.remove(u); }
         out
     }
+    /// The rules that `url` showed are not ours. Is that only said, and the peer stays? `sure`: it came over the encrypted transport, or there is none by the
+    /// operator's choice. In plain anybody on the way can have said it, a broken proxy too: not a reason to give up a peer that the operator named
+    pub fn only_warned(&self, url: &str, sure: bool) -> bool { !sure && self.fixed.iter().any(|f| same(f, url)) }
     /// `urls` in the order in which this node trusts them to say something true: the operator's --peers, then peers it chose itself, then peers
     /// that announced themselves; those not in the set are left out
     pub fn by_trust(&self, urls: &[String]) -> Vec<String> {
@@ -293,6 +296,13 @@ pub fn seed_list(rules: &serde_json::Value, option: Option<&str>) -> Vec<String>
 /// anchors.json: a JSON array of peer URLs (at most 2 used)
 pub fn load_anchors(path: &Path) -> Vec<String> {
     std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).unwrap_or_default().into_iter().filter(|u| host_port(u).is_some()).take(2).collect()
+}
+/// Writes the anchors down if they have changed. Without any the file stays, because its peers may answer again; only the addresses in `own`, which were the node
+/// itself, leave it
+pub fn keep_anchors(path: &Path, anchors: &[String], own: &[String]) {
+    let old = load_anchors(path);
+    let new: Vec<String> = if anchors.is_empty() { old.iter().filter(|a| !own.iter().any(|o| same(a, o))).cloned().collect() } else { anchors.to_vec() };
+    if new != old { save_anchors(path, &new); }
 }
 pub fn save_anchors(path: &Path, anchors: &[String]) -> bool {
     std::fs::write(path, serde_json::to_string(anchors).unwrap_or_else(|_| "[]".into())).is_ok()

@@ -1,7 +1,7 @@
 // Peer selection against eclipse attacks (DESIGN-GAPS 3e): network groups, the outgoing / incoming split, anchors, the seed
 // fallback and the warnings. Tests the selection logic in src/peers.rs; the node uses exactly these calls (discovery thread,
 // tip polling, /status). Run: cargo test --release --test peer_selection
-use jj_core::peers::{group_at, group_before, group_of, group_of_ip, load_anchors, same, save_anchors, seed_list, split_anchors, Known, Origin, PeerSet, PeerSettings, KNOWN_FOR_MS, KNOWN_PEERS, KNOWN_PER_GROUP, KNOWN_PER_ROUND, REFUSED_PEERS};
+use jj_core::peers::{group_at, group_before, group_of, group_of_ip, keep_anchors, load_anchors, same, save_anchors, seed_list, split_anchors, Known, Origin, PeerSet, PeerSettings, KNOWN_FOR_MS, KNOWN_PEERS, KNOWN_PER_GROUP, KNOWN_PER_ROUND, REFUSED_PEERS};
 use serde_json::json;
 use std::net::IpAddr;
 
@@ -92,6 +92,21 @@ fn a_plain_answer_does_not_cost_the_operators_own_peer() {
     s.admit("http://8.8.1.1:1", Origin::Outgoing, "v4:8.8".into(), 0).unwrap();
     assert_eq!(s.drop_plain(vec!["http://OWN.example:1".into(), "http://8.8.1.1:1".into(), "http://9.9.1.1:1".into()]), ["http://8.8.1.1:1"]);
     assert_eq!((s.all(), s.fixed.len()), (vec!["http://own.example:1".to_string()], 1));
+    s.admit("http://8.8.1.1:1", Origin::Outgoing, "v4:8.8".into(), 0).unwrap();
+    // other rules, said in plain: the same
+    assert_eq!([("http://OWN.example:1", false), ("http://own.example:1", true), ("http://8.8.1.1:1", false)].map(|(u, sure)| s.only_warned(u, sure)), [true, false, false]);
+}
+/// Its own address leaves the file of the anchors, also if no other one is known; otherwise an empty list changes nothing
+#[test]
+fn the_anchors_in_the_file_stay_until_there_are_others() {
+    let f = std::env::temp_dir().join(format!("jj-anchors-{}.json", std::process::id()));
+    let l = |a: &str| a.split_whitespace().map(|x| format!("http://{x}.example:1")).collect::<Vec<_>>();
+    for (old, anchors, own, new) in [("a b", "", "", "a b"), ("a b", "", "A", "b"), ("a", "", "a", ""), ("a b", "c", "a", "c"), ("a", "a", "", "a")] {
+        save_anchors(&f, &l(old));
+        keep_anchors(&f, &l(anchors), &l(own));
+        assert_eq!(load_anchors(&f), l(new), "{old}, {anchors}, {own}");
+    }
+    std::fs::remove_file(&f).unwrap();
 }
 /// A name without an address was no try, and it does not stand before the others for that
 #[test]

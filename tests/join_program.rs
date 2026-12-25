@@ -234,6 +234,27 @@ fn a_node_says_that_a_chain_is_too_high_for_it() {
     until("the line", 40, || n.log().contains("CHAIN NOT FOLLOWED"));
     assert!(n.log().contains(&format!("{url} names a tip at height 5000, this node is at 0")) && n.log().contains(&start), "{}", n.log());
 }
+/// A proxy before the operator's own peer answers everything itself: that is said, and the peer stays
+#[test]
+fn a_wrong_answer_in_plain_does_not_cost_the_operators_peer() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", proxy.local_addr().unwrap());
+    std::thread::spawn(move || for mut s in proxy.incoming().flatten() {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
+        let (code, v) = if line.contains(" /p2p ") { (404, "{}") } else { (200, r#"{"error":"down"}"#) };
+        let _ = write!(s, "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}", v.len());
+    });
+    let d = Dir::new("proxy");
+    let dir = d.0.join("n");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+    let n = Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &[("mine", "0"), ("discovery", "0"), ("peers", &url), (jj_core::join::FROM_GENESIS, "1")]);
+    until("the line", 40, || n.log().contains(&format!("PEER WARNING: {url} shows other rules (other network)")));
+    // the next look comes after 15 s
+    std::thread::sleep(Duration::from_secs(17));
+    assert!(n.get("/peers") == Some(json!([url])) && !n.log().contains("PEER REMOVED") && n.log().matches("shows other rules").count() == 1, "{}", n.log());
+}
 /// A node with a chain compares the listed start with its own first block, at its start
 #[test]
 fn a_wrong_start_in_the_list_shows_itself_at_the_next_start() {
