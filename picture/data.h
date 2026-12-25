@@ -23,6 +23,13 @@ static bool korumali(const char* yer, const std::function<void()>& f) {
   } catch (...) { istisna(yer, "?"); }
   return false;
 }
+// check build: a press on this button, as its window hears of it. Not BM_CLICK: after the press Windows goes on with the button, and here the press often ends the window with it (freed memory in user32)
+static void tusaBas(HWND d, bool sonra = false) {
+  if (!d || !IsWindowEnabled(d)) return;
+  const WPARAM w = MAKEWPARAM(GetDlgCtrlID(d), BN_CLICKED);
+  if (sonra) PostMessageW(GetParent(d), WM_COMMAND, w, (LPARAM)d);
+  else SendMessageW(GetParent(d), WM_COMMAND, w, (LPARAM)d);
+}
 static void isci(const char* yer, std::function<void()> f) { // one piece of work in a thread
   std::thread([yer, f] { korumali(yer, f); }).detach();
 }

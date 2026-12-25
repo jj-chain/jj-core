@@ -364,7 +364,15 @@ static int kendiniDene(const std::wstring& yol) {
     takasBekler = -1;
     esc();
     bak("Esc while an offer is posted: the window stays", takasPencere != nullptr);
+    SendMessageW(takasPencere, WM_CLOSE, 0, 0);
+    bak("nor does it go when it is closed from the taskbar", takasPencere != nullptr);
+    bak("nor when the program is to close, which can still be answered with no", !takasDurdurur() && takasPencere != nullptr);
     takasBekler = 0;
+    durumPencere = takasPencere;
+    agGeciyor = true;
+    bak("Esc in the window of the network while it is changed: the window stays", !esc() && takasPencere != nullptr);
+    agGeciyor = false;
+    durumPencere = nullptr;
     // a node that is silent for a while, and one whose network is known only later
     const HWND pencere = takasPencere;
     auto ag = [](const char* ad, bool var, bool cevap) {
@@ -390,12 +398,47 @@ static int kendiniDene(const std::wstring& yol) {
     bak("the network becomes known: the desk does nothing, keeps the password and does not speak of a change",
         takasYerDegisti() && takasPencere == pencere && takasYerim.belli && GetWindowTextLengthW(takasA[0]) == 13 && takasSoz == D(L"Ağ şimdi belli oldu. Hiçbir şey yapılmadı. Üstteki satıra bak, sonra düğmeye bir daha bas.") && !takasYerDegisti());
     bak("the same in a room", parolaYerDegisti() && parolaDolu && parolaYer.belli && !parolaYerDegisti());
+    ag("", false, true);
+    takasYerim = simdikiKasa();
+    takasKur(TG_TAKASLAR);
+    SetWindowTextW(takasA[0], L"attack-pass-1");
+    ag("attack-test-1", true, true);
+    bak("the same in the view with the swaps, which stays", takasYerDegisti() && takasG == TG_TAKASLAR && takasYerim.belli && GetWindowTextLengthW(takasA[0]) == 13);
+    ag("", false, true);
+    takasYerim = parolaYer = simdikiKasa();
+    takasYerim.hesap++;
+    parolaYer.hesap++;
+    takasKur(TG_ILANLAR);
+    takasSoz.clear();
+    odaDurumYazi.clear();
+    SetWindowTextW(takasA[0], L"attack-pass-1");
+    bak("only the account is another one, and the network still not known: the press stops, and the sentence is about the account",
+        takasYerDegisti() && GetWindowTextLengthW(takasA[0]) == 13 && takasSoz == D(L"Bu sırada ağ ya da hesap değişti. Üstteki yeni haline bak, sonra yeniden dene.") && parolaYerDegisti() && odaDurumYazi == D(L"HATA: Bu sırada ağ ya da hesap değişti. Hiçbir şey yapılmadı. Parolanın altındaki yeni haline bak, sonra yeniden dene."));
     parolaDolu = false;
     ag("", false, false);
+    {
+      const std::wstring susuyor = odaSusYazi();
+      agAciliyor = true;
+      const std::wstring aciliyor = odaSusYazi();
+      agAciliyor = false;
+      agAcilamadi = true;
+      const std::wstring acilamadi = odaSusYazi();
+      agAcilamadi = false;
+      bak("a node that opens its chain, or could not start, is not called silent", susuyor != aciliyor && susuyor != acilamadi && aciliyor != acilamadi && susuyor == odaSusYazi());
+    }
+    {
+      const std::string kim = "jj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqlnm62e";
+      izleAdres = kim;
+      const bool baskasi = !izlenen().empty();
+      agOdul = jj1Hex(kim);
+      bak("a watched address that is this node's own is not another computer", baskasi && izlenen().empty());
+      agOdul.clear();
+      izleAdres.clear();
+    }
     // work whose room was left: no sentence goes under, and its fee is not asked about in another room
     odaKalan.clear();
-    isKaldi(L"a");
-    isKaldi(L"b");
+    isKaldi(L"a", 0);
+    isKaldi(L"b", 1);
     bak("two results of rooms that were left are both kept", odaKalan == L"a\nb");
     odaKalan.clear();
     odaNo++;

@@ -270,7 +270,9 @@ static LRESULT CALLBACK durumIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     } else if (LOWORD(w) == KD_DEVAM) durumAc(durumKalan > 0 ? durumBas + (int)durumYer.size() : 0);
     else if (LOWORD(w) == KD_TAMAM || LOWORD(w) == IDCANCEL) DestroyWindow(h);
     return 0;
-  case WM_CLOSE: DestroyWindow(h); return 0;
+  case WM_CLOSE:
+    if (!agGeciyor) DestroyWindow(h); // from the taskbar too: the network is being changed
+    return 0;
   case WM_DESTROY:
     durumPencere = nullptr;
     panelKapat(durumPan);

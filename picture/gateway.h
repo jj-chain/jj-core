@@ -580,6 +580,13 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
       return false;
     }
   }
+  if (!zincirAyni(k.yer)) {
+    mesaj = std::string(ZINCIR_BASKA()).substr(6);
+    while (!mesaj.empty() && isspace((unsigned char)mesaj.back())) mesaj.pop_back();
+    kapiBirak(k, "", mesaj);
+    gunluk("kapi: ilk blok sorulamadi");
+    return false;
+  }
   // From the yes on nothing is read from what the picture knows by now: the job goes to the wallet that was shown
   DWORD kod;
   std::string gir = cuzdanGirdi({"gateway-job", is, k.site}, parola, ek, k.yer);
@@ -602,6 +609,7 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
     gunluk("kapi: %s yapildi", k.tur.c_str());
     return true;
   }
+  if (kod && hata.empty() && sebep.empty()) cokmeKaydi(k.tur, c, kod);
   // It was at work and nothing says how it ended: the money or the mail may be on its way. The site hears exactly that, and the window stays
   if ((k.tur == "ode" || k.tur == "mail-gonder") && (kod == 998 || hata.rfind("NOT KNOWN: ", 0) == 0 || (hata.empty() && sebep.empty()))) {
     mesaj = k.tur == "ode" ? D("Ödemenin gidip gitmediği bilinmiyor. Yeniden ödemeden önce Hareketler'e bak; siteye de “bilinmiyor” denildi.")

@@ -403,8 +403,11 @@ static void kendiDugumum() { // it was closed (computer switched off, or stopped
   if (klasorKimin(yolu(b.klasor)).empty()) PostMessageW(ana, WM_APP + 6, 0, 0); // from before there was a list, or changed since: the question, in the thread of the windows
   else if (!dugumBaslat(b, !baskaKazan().empty())) kayit("kendi dugumu acilamadi");
 }
-static void agAyarYaz(const wchar_t* ad, const std::wstring& v);
+static bool agAyarYaz(const wchar_t* ad, const std::wstring& v);
 static void kurulumAc();
+static void kapatSur();
+static bool kapanKur = false; // the wish is not only to close: the setup opens then
+static void kapanBitti();     // tray.h: no question stands any more, so the wish is done or given up
 static int denemeEvet = -1; // check build: the answer to the questions about a folder (klasorIzni, kendiSor)
 #ifdef JJ_DENETIM
 static int denemeMesgul = 0; // check build: a job of this many ms is waited for when the question at the start is due
@@ -456,8 +459,9 @@ static void kendiSor() {
     soruluyor = false;
     if (!kur) return;
   }
-  if (isDurdurur(nullptr) || takasDurdurur()) return; // the setup closes the picture: what runs is asked about as at any other closing
-  kurulumAc();
+  kapanKur = true; // the setup closes the picture: what runs is asked about as at any other closing, and after the yes it is still the setup that opens
+  kapatSur();
+  kapanBitti();
 #endif
 }
 static void agListeDongu() {
@@ -507,19 +511,33 @@ static std::wstring agAyar(const wchar_t* ad) {
   if (!y.empty()) GetPrivateProfileStringW(L"ag", ad, L"", t, 600, y.c_str());
   return t;
 }
-static void agAyarYaz(const wchar_t* ad, const std::wstring& v) {
+static bool agAyarYaz(const wchar_t* ad, const std::wstring& v) {
   const std::wstring y = ayarYolu();
-  if (!y.empty()) WritePrivateProfileStringW(L"ag", ad, v.c_str(), y.c_str());
+  return !y.empty() && WritePrivateProfileStringW(L"ag", ad, v.c_str(), y.c_str());
 }
-static std::wstring izleAyar(int kapi) { // the address that is watched on the network of this port
+// ---- the watched address (--izle-adres jj1...) in the settings, [izle]: kept by network, since a port can be another network's tomorrow. The key is the name of the network; "*" for the real chain, which has
+// none; "#" and the hash of its rules for another chain without a name. An address that was given for a port stands under "kapi <port>" until the node there has said which network it is.
+// There "-" means that nothing is watched any more, and "?" before the address that one which is there already goes before it
+static std::mutex izleKilit; // izleAgi, izleAdres, and what was counted for it
+static std::string izleAgi;  // the key of the network that is listened to; empty: not known yet
+static std::atomic<bool> izleBak{true}, agKaydet{false}; // izleBak: the settings have something new · agKaydet: the network was given with --ag: once it answers it is the one chosen last
+static std::wstring izleBekler(int kapi) { return L"kapi " + std::to_wstring(kapi); }
+static std::wstring izleOku(const std::wstring& ad) {
   wchar_t t[100] = L"";
   const std::wstring y = ayarYolu();
-  if (!y.empty()) GetPrivateProfileStringW(L"izle", std::to_wstring(kapi).c_str(), L"", t, 100, y.c_str());
+  if (!y.empty()) GetPrivateProfileStringW(L"izle", ad.c_str(), L"", t, 100, y.c_str());
   return t;
 }
-static void izleAyarYaz(int kapi, const std::wstring& adres) {
+static bool izleYaz(const std::wstring& ad, const std::wstring& v) {
   const std::wstring y = ayarYolu();
-  if (!y.empty()) WritePrivateProfileStringW(L"izle", std::to_wstring(kapi).c_str(), adres.empty() ? nullptr : adres.c_str(), y.c_str());
+  return !y.empty() && WritePrivateProfileStringW(L"izle", ad.c_str(), v.empty() ? nullptr : v.c_str(), y.c_str());
+}
+static std::string izleSade(const std::wstring& a) { return kucukYaz(dar(a)); } // as it is checked, written down and used: a QR code gives it in capitals
+static void izleVer(int kapi, const std::wstring& yazilan) { // given on the command line; empty: watch nothing any more
+  const std::string a = izleSade(yazilan);
+  if (!a.empty() && !jj1Dogru(a)) bilgi(D(L"--izle-adres ile verilen yazı bir JJ adresi değil. İzlenen adres değişmedi."));
+  else if (!izleYaz(izleBekler(kapi), a.empty() ? L"-" : genis(a))) bilgi(D(L"İzlenen adres kaydedilemedi; değişiklik olmadı."));
+  izleBak = true;
 }
 // The picture was opened with a folder and its user said no: the setup, as if the folder were not there. jjnet asks in the browser and opens the picture again with the new node
 static void kurulumAc() {
@@ -548,16 +566,33 @@ static void agGec(const AgSecenek& a) {
     ~Bit() { agGeciyor = once; }
   } bit;
   agGeciyor = true;
+  kapanKur = false;
   if (isDurdurur(&a)) return;
   if (!a.acik && !klasorIzni(yolu(a.klasor))) return;
   if (takasDurdurur(&a)) return;
   const std::wstring benim = baslattigim();
   std::wstring birakilan;
+  AgSecenek eski{};
   {
     std::lock_guard<std::mutex> k(agListeKilit);
     for (const AgSecenek& x : agListe)
-      if (x.kapi == agKapi && x.acik) birakilan = yolu(x.klasor);
+      if (x.kapi == agKapi && x.acik) {
+        birakilan = yolu(x.klasor);
+        eski = x;
+      }
   }
+  bool durdu = false;
+  auto olmadi = [&](std::wstring neden) { // the network stays: its node, which was stopped for the change, runs again. A locked swap needs it
+    if (durdu) {
+      const bool kazan = !baskaKazan().empty();
+      bool acildi = false;
+      arkada([&] { acildi = dugumBaslat(eski, kazan); });
+      if (!acildi) neden += D(L"\n\nDİKKAT: Şimdiki ağın düğümü durdu ve yeniden açılamadı. Süren bir takasın varsa o düğüm olmadan ilerlemez: resmi kapatıp yeniden aç.");
+      agAyarYaz(L"baslattigim", birakilan); // if it does not run, the next start of the picture tries it again
+      kayit("ag secimi: eski dugum yeniden acildi: %d", (int)acildi);
+    }
+    bilgi(neden);
+  };
   if (!birakilan.empty() && birakilan == benim) { // this picture had started the node it leaves: that one stops first
     std::string c;
     DWORD kod = 0;
@@ -570,18 +605,17 @@ static void agGec(const AgSecenek& a) {
       return;
     }
     agAyarYaz(L"baslattigim", L"");
+    durdu = true;
   }
   if (!a.acik) {
     const bool kazan = !baskaKazan().empty();
     bool oldu = false;
     arkada([&] { oldu = dugumBaslat(a, kazan); });
     if (!oldu) {
-      bilgi(D(L"Bu ağın düğümü açılamadı, ağ değişmedi. Nedeni düğümün kaydında yazıyor:\n") + genis(a.klasor, 260) + L"\\dugum.txt");
+      olmadi(D(L"Bu ağın düğümü açılamadı, ağ değişmedi. Nedeni düğümün kaydında yazıyor:\n") + genis(a.klasor, 260) + L"\\dugum.txt");
       return;
     }
-    agAyarYaz(L"baslattigim", yolu(a.klasor));
   }
-  agAyarYaz(L"kapi", std::to_wstring(a.kapi));
   std::vector<std::wstring> l = resimKomutu();
   int n = 0;
   LPWSTR* v = argumanlar(n);
@@ -613,16 +647,20 @@ static void agGec(const AgSecenek& a) {
   if (CreateProcessW(nullptr, &k[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    if (!a.acik) agAyarYaz(L"baslattigim", yolu(a.klasor));
+    agAyarYaz(L"kapi", std::to_wstring(a.kapi));
     takasKapat(); // only now: until here the change could still fail, and the desk with its swap is there
     if (ana) DestroyWindow(ana);
+    return;
   }
+  tekKopya = CreateMutexW(nullptr, TRUE, agKlasor.empty() ? L"JJYasayanResim" : L"JJYasayanResimDeneme");
+  olmadi(D(L"Resim o ağ için yeniden açılamadı, ağ değişmedi."));
 }
 // ---- watched address (--izle-adres jj1...): the wallet another computer mines for. Blocks are counted back once, after that only new ones are read. Reads only; asks for no key.
 struct IzleBlok {
   std::string ozet, kazan;
   long long zaman;
 };
-static std::mutex izleKilit;
 static std::map<int, IzleBlok> izleZincir;
 static int izleSayi = -1, izleBugun = 0;
 static long long izleBakiye = 0;
@@ -644,14 +682,79 @@ static std::string jj1Hex(const std::string& a) {
   }
   return o;
 }
-static void izleDongu() {
-  const std::string kim = jj1Hex(kucukYaz(izleAdres));
-  if (kim.empty()) {
-    gunluk("izlenen adres gecersiz");
-    return;
+static void izleSifirla(const std::string& adres) { // izleKilit is held
+  izleAdres = adres;
+  izleZincir.clear();
+  izleSayi = -1;
+  izleBugun = 0;
+  izleBakiye = 0;
+  agNesil++;
+}
+static void agBaglandi(const std::string& ag, int asil, const std::string& kural) { // the node has said which network it is (agDongu)
+  if (agKaydet.exchange(false) && !agAyarYaz(L"kapi", std::to_wstring(agKapi))) kayit("ag secimi yazilamadi");
+  const std::string yer = !ag.empty() ? (agAdiGecerli(ag) ? ag : "") : asil == 1 ? "*" : asil == 0 && kural.size() == 64 && kural.find_first_not_of("0123456789abcdef") == std::string::npos ? "#" + kural : "";
+  std::lock_guard<std::mutex> k(izleKilit);
+  if (yer.empty() || yer == izleAgi) return;
+  izleAgi = yer;
+  izleSifirla("");
+  izleBak = true;
+}
+static void izleTazele() { // the address for this network, from the settings
+  std::lock_guard<std::mutex> k(izleKilit);
+  if (izleAgi.empty() || !izleBak.exchange(false)) return;
+  const std::wstring yer = genis(izleAgi), bekler = izleBekler(agKapi);
+  std::wstring yeni = izleOku(bekler), var = izleOku(yer);
+  if (!yeni.empty()) {
+    if (yeni[0] == L'?') yeni = var.empty() ? yeni.substr(1) : var;
+    if (yeni == L"-") yeni.clear();
+    if (yeni == var || izleYaz(yer, yeni)) izleYaz(bekler, L"");
+    var = yeni;
+    gunluk("izlenen adres: %s", var.empty() ? "yok" : "var");
   }
+  std::string a = dar(var);
+  if (!jj1Dogru(a)) a.clear();
+  if (a != izleAdres) izleSifirla(a);
+}
+static void izleYeniden() { // another start of the program has written an address into the settings
+  izleBak = true;
+  izleTazele();
+}
+static bool izleniyor() {
+  std::lock_guard<std::mutex> k(izleKilit);
+  return !izleAdres.empty();
+}
+static void izleBirak() { // the row in the menu
+  bool oldu;
+  {
+    std::lock_guard<std::mutex> k(izleKilit);
+    if (izleAdres.empty()) return;
+    oldu = izleYaz(genis(izleAgi), L"");
+    if (oldu) izleSifirla("");
+  }
+  if (!oldu) return bilgi(D(L"İzlenen adres kaydedilemedi; değişiklik olmadı."));
+  kayit("oteki bilgisayar artik izlenmiyor");
+}
+static std::string izlenen() { // whose blocks they are; empty: nobody's, or this node's own, which its own list shows
+  std::string ben, kim;
+  {
+    std::lock_guard<std::mutex> k(agKilit);
+    ben = agOdul;
+  }
+  {
+    std::lock_guard<std::mutex> k(izleKilit);
+    kim = jj1Hex(izleAdres);
+  }
+  return kim == ben ? "" : kim;
+}
+static void izleDongu() {
   for (; calisiyor; Sleep(3000)) {
-    if (!agVar) continue;
+    izleTazele();
+    std::string kim;
+    {
+      std::lock_guard<std::mutex> k(izleKilit);
+      kim = jj1Hex(izleAdres);
+    }
+    if (kim.empty() || !agVar) continue;
     const std::string d = agIstek(L"GET", L"/status", "");
     if (d.empty() || d[0] != '{') continue;
     std::string oz = jsonCoz(jsonAlan(d, 0, "tepe"));
@@ -699,6 +802,7 @@ static void izleDongu() {
     LocalFileTimeToFileTime(&ye, &ut);
     const long long gun = ((((long long)ut.dwHighDateTime << 32) | ut.dwLowDateTime) - 116444736000000000LL) / 10000;
     std::lock_guard<std::mutex> k(izleKilit);
+    if (kim != jj1Hex(izleAdres)) continue; // another one, or none, since the blocks were asked for
     for (auto& x : yeni) izleZincir[x.first] = x.second;
     if (en >= 0) izleZincir.erase(izleZincir.upper_bound(en), izleZincir.end());
     int n = 0, g = 0;
@@ -717,6 +821,7 @@ static void izleDongu() {
   }
 }
 static std::wstring izleOzet() {
+  if (izlenen().empty()) return L"";
   const long long arz = agArz;
   const int boy = agBoy;
   const long long odul =
@@ -761,13 +866,12 @@ static std::wstring saatDakika(long long ms) {
 }
 // the last blocks, newest on top; those for this wallet are bright. Asks nothing of the node itself: this runs in the thread of the windows
 static bool kazmaBak() {
-  if (!izleAdres.empty() && agVar) { // a computer is being watched: whose block it is stands there
+  if (const std::string kim = izlenen(); !kim.empty() && agVar) { // a computer is being watched: whose block it is stands there
     std::string ben;
     {
       std::lock_guard<std::mutex> k(agKilit);
       ben = agOdul;
     }
-    const std::string kim = jj1Hex(kucukYaz(izleAdres));
     const std::wstring oz = izleOzet();
     std::lock_guard<std::mutex> k(izleKilit);
     if (izleSayi >= 0) {
@@ -1473,18 +1577,20 @@ static void odaKalanGoster() {
   odaKalanSon.swap(odaKalan);
   odaKalan.clear();
 }
-static void isKaldi(const std::wstring& y) { // never in place of an older one that nobody has seen yet
+static void isKaldi(const std::wstring& y, DWORD kod) { // never in place of an older one that nobody has seen yet
   if (y.empty()) return;
   odaKalan += (odaKalan.empty() ? L"" : L"\n") + y;
   odaKalanGoster();
-  if (!odaKalan.empty()) tepsiHaber(D(L"Bıraktığın iş bitti"), D(L"Nasıl bittiğini görmek için bir oda aç."));
+  if (!odaKalan.empty()) tepsiHaber(kod ? D(L"Bıraktığın iş olmadı ya da sonucu bilinmiyor") : D(L"Bıraktığın iş yapıldı"), D(L"Ayrıntısını görmek için bir oda aç."));
 }
 static void isimHaber() {
+  DWORD kod;
   {
     std::lock_guard<std::mutex> k(isimKilit);
     if (isimSonuc.empty()) return;
+    kod = isimKod;
   }
-  tepsiHaber(D(L"İsim alımı bitti"), D(L"Sonucu görmek için Site ve isim odasını aç."));
+  tepsiHaber(kod ? D(L"İsim alımı olmadı ya da sonucu bilinmiyor") : D(L"İsim alımı tamamlandı"), D(L"Sonucu görmek için Site ve isim odasını aç."));
 }
 static void isimBitti() { // the room of the names shows the result; if it is not open, or on its way out, the icon says where it is
   if (ozPencere && ozRenk == 3 && !odaSonuyor && !odaKapaniyor) PostMessageW(ozPencere, WM_APP + 5, 0, 0);
@@ -1494,6 +1600,18 @@ static std::wstring odaSozu(const std::string& c, DWORD kod) {
   std::wstring y = genisMetin(c); // our own sentence, but a name or a path in it can come from elsewhere
   while (!y.empty() && (y.back() == L'\n' || y.back() == L'\r' || y.back() == L' ')) y.pop_back();
   return y.empty() ? (kod ? D(L"Olmadı.") : D(L"Tamam.")) : y;
+}
+static void kalanSoyle() { // the picture closes, or goes to another network, and nobody has seen how work ended: said now, or it would be said nowhere
+  std::wstring y;
+  y.swap(odaKalan);
+  {
+    std::lock_guard<std::mutex> k(isimKilit);
+    if (!isimSonuc.empty()) y += (y.empty() ? L"" : L"\n") + odaSozu(isimSonuc, isimKod);
+    isimSonuc.clear();
+  }
+  if (y.empty()) return;
+  gunluk("kapanirken soylendi: %s", dar(y).c_str());
+  if (!denetim && agKlasor.empty()) MessageBoxW(nullptr, gorunen(D(L"Bıraktığın işin sonucu:\n\n") + y).c_str(), L"JJ", MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
 }
 // result of a job: list commands to the left, others below the button; if it was done the list on the left is renewed
 static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer) {
@@ -1510,7 +1628,7 @@ static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, 
       const std::string l = cuzdanKomutu({OZELLIK[ozRenk].acilis}, "", k2, "", simdi);
       if (no == odaNo) odaListeKur(OZELLIK[ozRenk].acilis, l, simdi);
       if (no != odaNo) {
-        isKaldi(sakla);
+        isKaldi(sakla, 0);
         return;
       }
       odaDurumYazi = sakla;
@@ -1522,7 +1640,7 @@ static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, 
 static void odaBitti(int no, const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer) { // no: the room in which the work began
   if (no == odaNo) odaSonuc(komut, c, kod, yer);
   else if (!odaListeIsi(komut)) {
-    isKaldi(odaSozu(c, kod));
+    isKaldi(odaSozu(c, kod), kod);
   }
 }
 static void panoyaKoy(HWND h, const std::wstring& y);
@@ -2074,9 +2192,9 @@ static void odaSaat() {
     return;
   }
   odaIsikCiz(0.033f);
-  if (odaSustu && !agSessiz()) { // the node answers again: the sentence is no longer true
+  if (odaSustu && (!agSessiz() || odaSusSon != odaSusYazi())) { // the node answers again, or something else is the matter now: the sentence is no longer true
     odaSustu = false;
-    if (odaDurumYazi == odaSusYazi()) odaDurum(L"");
+    if (odaDurumYazi == odaSusSon) odaDurum(L"");
   }
   {
     static int sb = -1, sk = -1, sv = -1, sbk = -1, sm = -2, sn = -1;
@@ -2162,6 +2280,7 @@ static bool odakGeri(HWND h, UINT m, WPARAM w, HWND& tut) { // tut: where it was
   SetFocus(git);
   return true;
 }
+static bool isimErteli = false; // the result of a name waits for timer 5
 static bool odaOkuyor = false; // the room reads the list it opens with: what is typed meanwhile is for the next press
 static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == WM_ACTIVATE && LOWORD(w) != WA_INACTIVE) odaGorulmedi = false;
@@ -2256,7 +2375,8 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       isimHaber();
       return 0;
     }
-    if (beklenen > 0) { // its sentence would go under with that of the job that is waited for
+    if (beklenen > 0 || !IsWindowEnabled(h)) { // its sentence would go under with that of the job that is waited for, or that stands before a question
+      isimErteli = true;
       SetTimer(h, 5, 500, nullptr);
       return 0;
     }
@@ -2268,7 +2388,8 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       k = isimKod;
     }
     if (c.empty()) return 0;
-    const std::wstring once = !odaDurumYazi.empty() && odaDurumYazi == odaKalanSon ? odaKalanSon : L""; // the result of work that was left was shown a moment ago: both stay
+    const bool bekledi = std::exchange(isimErteli, false) && odaDurumYazi != isimSurerYazi();
+    const std::wstring once = bekledi || odaDurumYazi == odaKalanSon ? odaDurumYazi : L""; // the result of work that was left, or of the job it waited for, was shown a moment ago: both stay
     const int no = odaNo;
     odaSonuc("name-register", c, k, simdikiKasa());
     if (!once.empty() && no == odaNo) odaDurum(once + L"\n" + odaDurumYazi);
@@ -2324,6 +2445,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   case WM_CLOSE: odaKapat(); return 0;
   case WM_DESTROY:
+    if (std::exchange(isimErteli, false)) isimHaber(); // its timer goes with the window
     if (ozParola) SetWindowTextW(ozParola, L"");
     hesapNo();
     ozHesap = ozParola = ozCikti = ozCik = ozAna = nullptr;
@@ -2568,7 +2690,7 @@ static int ozellikDene(int renk, const std::wstring& png,
   }
   std::thread ag;
   if (agKapi) {
-    if (!izleAdres.empty()) surekli("izleme", izleDongu);
+    surekli("izleme", izleDongu);
     ag = std::thread(agDongu);
     for (int k = 0; k < 40 && !agSoruldu; k++) Sleep(50);
   } // so that the room sees the real node
@@ -2600,7 +2722,7 @@ static int ozellikDene(int renk, const std::wstring& png,
     }
   }
   for (int n = 0; n < denemeTikla && ozPencere; n++) {
-    SendMessageW(ozAna, BM_CLICK, 0, 0);
+    tusaBas(ozAna);
     bit = GetTickCount() + (DWORD)denemeAra;
     while (GetTickCount() < bit) {
       while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
@@ -2632,7 +2754,7 @@ static int ozellikDene(int renk, const std::wstring& png,
         gunluk("don-dene: %s -> %s", once.ag.c_str(), simdikiKasa().ag.c_str());
       }
       gunluk("parolanin altinda: %s", dar(parolaYeriYazi()).c_str());
-      SendMessageW(ozAna, BM_CLICK, 0, 0);
+      tusaBas(ozAna);
       bit = GetTickCount() + 90000;
       int bos = 0;
       while (GetTickCount() < bit && bos < 100) {

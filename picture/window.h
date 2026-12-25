@@ -305,6 +305,9 @@ static bool tepsiVar = false;
 static std::string dar(const std::wstring& w);
 static void tepsiHaber(const wchar_t* ust, const std::wstring& y) { // a notice from the icon
   kayit("haber: %s", dar(ust).c_str()); // its title only: no amounts in the log
+#ifdef JJ_DENETIM
+  gunluk("haber metni: %s", dar(y).c_str());
+#endif
   if (!tepsiVar || denetim) return;
   NOTIFYICONDATAW t = tepsi;
   t.uFlags = NIF_INFO;
@@ -418,6 +421,10 @@ static std::wstring dugumGunlugu() {
 static void dilKur();
 static bool pencereAcik();
 static void isimBitti();
+static void kalanSoyle();
+static bool izleniyor();
+static void izleBirak();
+static void izleYeniden();
 static void menuYap(int c, POINT p);
 static void takasAc();
 static void tepsiPenceresiAc(POINT f, bool dugme);
@@ -474,6 +481,7 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
     menuEkle(m, MF_STRING | MF_GRAYED, 0, s);
   }
   if (const std::wstring iz = izleOzet(); canli && !iz.empty()) menuEkle(m, MF_STRING | MF_GRAYED, 0, iz.c_str());
+  if (izleniyor()) menuEkle(m, MF_STRING, 14, D(L"Öbür bilgisayarı izlemeyi bırak"));
   if (canli && agKilitBoy > 0) {
     swprintf(s, 200, D(L"Kesinleşen blok: %d / %d (geri alınamaz)"), agKilitBoy.load(), blok);
     menuEkle(m, MF_STRING | MF_GRAYED, 0, s);
@@ -493,7 +501,7 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
   menuEkle(m, MF_STRING, 3, D(L"Duvar kâğıdına oturt"));
   menuEkle(m, MF_STRING | (dalga ? MF_CHECKED : 0), 7, D(L"Dalgalanma"));
   menuEkle(m, MF_STRING | (ustte ? MF_CHECKED : 0), 2, D(L"Hep üstte"));
-  menuEkle(m, MF_STRING | (acilisVar() ? MF_CHECKED : 0), 10, D(L"Windows açılınca başla"));
+  menuEkle(m, MF_STRING | (acilisVar() ? MF_CHECKED : 0) | (mesgul ? MF_GRAYED : 0), 10, D(L"Windows açılınca başla"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   if (kasaYok()) menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 6, D(L"Cüzdan kur…"));
   else menuEkle(m, MF_STRING | MF_GRAYED, 0, cuzdanKasasi().empty() ? agAsil == 0 ? D(L"Cüzdan: bu ağ tanınmıyor") : D(L"Cüzdan: düğüm cevap vermiyor") : D(L"Bu ağdaki cüzdanın kurulu"));
@@ -508,7 +516,7 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
   if (simge) p = POINT{merkezX, merkezY}; // the mouse is beside the clock: the picture grows where it stands and does not wander towards that corner
   menuYap(c, p);
 }
-static bool isBaslatir(int c) { return c == 6 || c == 8 || c >= 20; } // the rows that open a window with work of its own (8 asks jjnet for its version): not while a job is waited for
+static bool isBaslatir(int c) { return c == 6 || c == 8 || c == 10 || c >= 20; } // the rows that open a window with work of its own (8 asks jjnet for its version; 10 a box if Windows refuses, and with a box every window takes presses): not while a job is waited for
 static void menuYap(int c, POINT p) { // the right-click menu and the window of the icon do the same things
   if (beklenen > 0 && isBaslatir(c)) return; // a job began while the menu was open
   if (c == 2) ustte = !ustte;
@@ -536,6 +544,7 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
     dilAyari = ingilizce ? 1 : 2;
     dilKur();
   }
+  if (c == 14) izleBirak();
   if (c == 9) {
     kapat();
     return;
@@ -593,7 +602,9 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
       tepsiPenceresiAc(f, LOWORD(l) == WM_LBUTTONUP);
     }
     return 0; // the icon in the notification area was clicked      // a site wants something from the wallet (said by kapiDongu)
-  case WM_APP + 9: {
+  case WM_APP + 9: { // w: 2: which port is listened to · 1: with an address to watch, which is written down already (izleVer)
+    if (w == 2) return agKapi;
+    if (w == 1) izleYeniden();
     RECT r{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &r, 0);
     tepsiPenceresiAc(POINT{r.right, r.bottom}, false);
@@ -693,6 +704,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     }
     return 0;
   case WM_DESTROY:
+    kalanSoyle();
     if (tepsiVar) {
       Shell_NotifyIconW(NIM_DELETE, &tepsi);
       tepsiVar = false;

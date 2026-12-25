@@ -124,15 +124,21 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
       n--;
       break;
     } // the only option without a value
-  bool izleVerildi = false;
+  bool izleVerildi = false, agVerildi = false;
+  std::wstring izleYazilan;
+  if (n > 1 && !wcscmp(a[n - 1], L"--izle-adres")) { // an empty value at the end: Windows PowerShell leaves "" out
+    izleVerildi = true;
+    n--;
+  }
   for (int i = 1; i + 1 < n; i += 2) {
     std::wstring k = a[i];
     if (k == L"--ag") {
       agKapi = _wtoi(a[i + 1]);
+      agVerildi = true;
       continue;
     }
     if (k == L"--izle-adres") {
-      izleAdres = dar(a[i + 1]);
+      izleYazilan = a[i + 1];
       izleVerildi = true;
       continue;
     }
@@ -276,7 +282,10 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   }
   if (!notYolu.empty() || !durumPng.empty()) { // check build: notes of the node (as text, or an image of the window "Ağın durumu")
     surekli("ag", agDongu);
-    if (!izleAdres.empty()) surekli("izleme", izleDongu);
+    if (izleVerildi) {
+      izleVer(agKapi, izleYazilan);
+      surekli("izleme", izleDongu);
+    }
     Sleep((DWORD)std::max(1200, std::min(denemeBekle, 10000)));
     if (!notYolu.empty())
       if (FILE* f = _wfopen(notYolu.c_str(), L"wb")) {
@@ -329,6 +338,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     return 0;
   }
   if (!ozDenePng.empty() && agKapi) {
+    if (izleVerildi) izleVer(agKapi, izleYazilan);
     WSADATA w;
     WSAStartup(MAKEWORD(2, 2), &w);
     agListeBak();
@@ -390,21 +400,31 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
       DWORD kim = 0;
       GetWindowThreadProcessId(eski, &kim);
       AllowSetForegroundWindow(kim);
-      PostMessageW(eski, WM_APP + 9, 0, 0);
+      bool yaz = false;
+      if (izleVerildi) { // the picture that is open takes it over
+        DWORD_PTR o = 0;
+        const int oKapi = SendMessageTimeoutW(eski, WM_APP + 9, 2, 0, SMTO_ABORTIFHUNG, 5000, &o) ? (int)o : 0;
+        if (oKapi) {
+          yaz = true;
+          izleVer(agVerildi ? agKapi : oKapi, izleYazilan);
+          if (agVerildi && agKapi != oKapi) bilgi(D(L"Açık olan resim başka bir ağı gösteriyor. İzlenen adres, --ag ile yazdığın ağı seçince geçerli olur."));
+        } else bilgi(D(L"Açık olan resim izlenecek adresi alamadı; değişiklik olmadı. Önce onu kapat, sonra yeniden dene."));
+      }
+      PostMessageW(eski, WM_APP + 9, yaz, 0);
       return 0;
     }
     Sleep(200);
     tekKopya = CreateMutexW(nullptr, TRUE, tekKilit.c_str());
   }
-  if (GetLastError() == ERROR_ALREADY_EXISTS)
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (izleVerildi) bilgi(D(L"Açık olan resim izlenecek adresi alamadı; değişiklik olmadı. Önce onu kapat, sonra yeniden dene."));
     return 0; // does not open twice: the one that is open shows the window of its icon (while changing the network it waits for the old one to close)
+  }
   gorusKirp = true;
   ekranOku();
   ayarOku();
-  if (agKapi) { // the watched address belongs to the network it was given for, and is remembered with it: a start without options shows it too. --izle-adres "" forgets it
-    if (!izleVerildi) izleAdres = dar(izleAyar(agKapi));
-    else if (izleAdres.empty() || jj1Dogru(izleAdres)) izleAyarYaz(agKapi, genis(izleAdres));
-  }
+  if (agKapi && izleVerildi) izleVer(agKapi, izleYazilan); // remembered with its network: a start without options shows it too. --izle-adres "", or the row in the window of the icon, forgets it
+  agKaydet = agVerildi && agKapi;
   acilisDuzelt();
 #ifdef JJ_IN_JJNET
   if (ilkDugum) { // this picture starts it if it does not run (kendiDugumum), and asks about it when it closes
@@ -460,7 +480,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     surekli("kutu", kutuDongu);
     surekli("takas", takasDongu);
     surekli("ag listesi", agListeDongu);
-    if (!izleAdres.empty()) surekli("izleme", izleDongu);
+    surekli("izleme", izleDongu);
   }
 #ifdef JJ_DENETIM
   if (gecDene)

@@ -120,7 +120,7 @@ static std::string isimSade(const std::string& t);
 static bool yerelKlasor(const std::wstring& y);
 static std::string dugumOzeti(int kapi);
 static std::wstring agAyar(const wchar_t* ad);
-static void agAyarYaz(const wchar_t* ad, const std::wstring& v);
+static bool agAyarYaz(const wchar_t* ad, const std::wstring& v);
 static void panelGoruntu(HWND p, const std::wstring& png);
 static std::atomic<int> agEs{-1};
 static std::atomic<long long> agSonBlok{0}, agSaat{0};
@@ -139,25 +139,28 @@ static void minerOku(const std::string& c, size_t kok) {
   const std::string hz = jsonAlan(m, 0, "speed"); // a measure, with one decimal place
   agHiz = jsonAdet(hz.substr(0, hz.find('.')));
 }
-// 1 / 0: this chain without a name does or does not begin with the first block of the real one · -1: no answer
+// 1 / 0: this chain without a name does or does not begin with the first block of the real one · -1: no answer. "No" only from a node that was asked for the block and answered without it
 static int asilZincirMi(int kapi) {
+  bool cevap = false;
   for (const wchar_t* yol : {L"/block/", L"/blocks/"}) { // /blocks: an older node gives a list that begins with the block asked for
     std::string b = kapiIstek(kapi, L"GET", yol + std::wstring(ILK_BLOK, ILK_BLOK + sizeof ILK_BLOK - 1), "");
+    if (!b.empty() && !(b[0] == '{' && jsonCoz(jsonAlan(b, 0, "hata")) == "opening")) cevap = true;
     if (!b.empty() && b[0] == '[') {
       const std::vector<std::string> l = jsonDizi(b);
       b = l.empty() ? "" : l[0];
     }
     if (!b.empty() && b[0] == '{' && jsonCoz(jsonAlan(b, 0, "hash")) == ILK_BLOK && jsonTam(jsonAlan(b, 0, "yukseklik")) == 1) return 1;
   }
-  return kapiIstek(kapi, L"GET", L"/rules", "").empty() ? -1 : 0;
+  return cevap ? 0 : -1;
 }
-static std::string izleAdres;
+static std::string izleAdres; // izleKilit (room.h)
+static void agBaglandi(const std::string& ag, int asil, const std::string& kural);
 static std::atomic<bool> agCevapli{false}; // the node has answered, whatever its network is; false: it has said nothing for ten seconds, or is not open yet
 static void izleDongu();
 static std::wstring izleOzet();
 static void agDongu() {
   std::string asilTepe;
-  ULONGLONG sonCevap = 0, sonAsil = 0; // when the node last said which network it is, and when the chain without a name was last known by its first block
+  ULONGLONG sonCevap = 0, asilSus = 0; // when the node last said which network it is, and since when it has been asked for the first block of a chain without a name and does not say (0: it says)
   while (calisiyor) {
     const std::string govde = kapiIstek(agKapi, L"GET", L"/status", "", 4000); // while it works on a block the node can answer late
     std::map<std::string, std::string> d = jsonAlanlar(govde);
@@ -189,11 +192,15 @@ static void agDongu() {
       const std::string& kr = d["kural"];
       const std::string ag = !kr.empty() && kr[0] == '{' ? jsonCoz(jsonAlan(kr, 0, "network")) : "";
       const bool kuralVar = !kr.empty() && kr[0] == '{';
-      if (!kuralVar || !ag.empty()) agAsil = -1;
+      if (!kuralVar || !ag.empty()) {
+        agAsil = -1;
+        asilSus = 0;
+      }
       else if (agAsil != 1 || d["tepe"] != asilTepe) { // asked again at every new last block: another chain, or another node, may answer now
         const int a = asilZincirMi(agKapi);
-        if (a >= 0) sonAsil = GetTickCount64();
-        if (a >= 0 || agAsil != 1 || GetTickCount64() - sonAsil > 9000) agAsil = a; // one late answer changes nothing here either
+        if (a >= 0) asilSus = 0;
+        else if (!asilSus) asilSus = GetTickCount64();
+        if (a >= 0 || agAsil != 1 || GetTickCount64() - asilSus > 9000) agAsil = a; // one late answer changes nothing here either: it is asked again at once
         asilTepe = a < 0 ? "" : d["tepe"];
       }
       {
@@ -205,7 +212,8 @@ static void agDongu() {
         agDenemeIsaret = !d["testNetwork"].empty();
         agAgiVar = kuralVar; // a node that does not say its rules: which network it is is not known
       }
-      agCevapli = true;
+      agCevapli = !kuralVar || !ag.empty() || agAsil >= 0; // without a name, and the first block is not said: silent like a node that says nothing, so the forms wait
+      if (agCevapli) agBaglandi(ag, kuralVar ? agAsil.load() : -1, jsonCoz(d["rulesHash"]));
       sonCevap = GetTickCount64(); // the questions between took their time too
       agMaden = d["mining"] == "true" ? 1 : d["mining"] == "false" ? 0 : -1;
       {

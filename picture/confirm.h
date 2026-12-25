@@ -372,7 +372,7 @@ static bool ucretSor(HWND sahip, int renk, const std::wstring& ucret, const std:
     else if (ucretTur == L"dugme")
       SetTimer(nullptr, 0, DUR_SURE + 300, [](HWND, UINT, UINT_PTR no, DWORD) {
         KillTimer(nullptr, no);
-        if (ucretKabul) PostMessageW(ucretKabul, BM_CLICK, 0, 0);
+        tusaBas(ucretKabul, true);
       });
 #endif
     MSG m;
@@ -760,7 +760,7 @@ static bool onaySor(HWND sahip, int renk, const Onay& o) {
           return;
         }
         if (onayTur == L"zorla") PostMessageW(onayPencere, WM_COMMAND, KO_YAP, 0);
-        else PostMessageW(onayYap, BM_CLICK, 0, 0);
+        else tusaBas(onayYap, true);
         if (onayTur != L"dogru") PostMessageW(onayPencere, WM_CLOSE, 0, 0);
       });
     }

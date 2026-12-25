@@ -583,6 +583,8 @@ static std::string hataTurkce(const std::string& en) {
   cuzdanKaydi(D("hata"), en);
   return D("İş tamamlanamadı; ayrıntısı günlükte.");
 }
+// The program ended with an error and said none: a crash. Only the name of the job, never what it was about
+static void cokmeKaydi(const std::string& komut, const std::string& c, DWORD kod) { kayit("cuzdan: %s olmadi: cikis kodu %lu (%08lx), %d karakter cikti", komut.c_str(), kod, kod, (int)c.size()); }
 // the whole output. Lines of lists (accounts, names, messages and mail) stay as they are: odaListeKur reads them; the text of messages and mail is not touched.
 static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod) {
   const bool kayit = !kod && (komut == "msg-read" || komut == "mail-read" || komut == "history");
@@ -608,8 +610,10 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
     } else ::kayit("cuzdan: %s: taninmayan satir, %d karakter", komut.c_str(), (int)l.size()); // its content is not written: nobody knows what it is
   }
   if (s.empty() && kod) {
-    ::kayit("cuzdan: %s olmadi: cikis kodu %lu (%08lx), %d karakter cikti", komut.c_str(), kod, kod, (int)c.size()); // a crash says nothing itself. Only the name of the job, never what it was about
-    s = D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
+    cokmeKaydi(komut, c, kod);
+    s = komut == "send" || komut == "name-transfer" || komut == "name-register" // it can have ended after the node took it
+            ? D("HATA: Cüzdan programı sonucu söylemeden kapandı. Bir şeyin gönderilip gönderilmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak.\r\n")
+            : D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
   }
   return s;
 }
