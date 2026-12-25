@@ -144,8 +144,8 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   // ---- the text waits in its room
   bak("the messages", gir(1));
   SetWindowTextW(ozAlan[0], L"ayse");
-  SetWindowTextW(ozAlan[1], L"bir\r\niki uc");
-  SetWindowTextW(ozParola, L"gizli");
+  SetWindowTextW(ozAlan[1], L"bir\r\niki uc taslak-7f3");
+  SetWindowTextW(ozParola, L"parola-7f3");
   SendMessageW(ozAlan[1], EM_SETSEL, 6, 8);
   odaOdakTut = ozAlan[1];
   SetFocus(nullptr);
@@ -154,14 +154,14 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   don(vardi, 20000);
   bak("the other room is empty", ozRenk == 2 && !odaYazili() && taslakOdak < 0);
   bak("but the text waits, and its room is known", yaziBekler() && yaziYeri() == OZELLIK[1].baslik);
-  SetWindowTextW(ozAlan[2], L"mektup");
+  SetWindowTextW(ozAlan[2], L"mektup-7f3");
   { // the program is closed
     ana = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, ornek, nullptr);
     const HWND a = ana;
     kapat();
     bak("closing: asked first, with the rooms where something waits", IsWindow(a) && kapanPencere && kapanIs == 4 && kapanAd == std::wstring(OZELLIK[1].baslik) + L", " + OZELLIK[2].baslik);
     if (kapanPencere) SendMessageW(kapanPencere, WM_COMMAND, KP_VAZGEC, 0);
-    bak("closing: given up, all is as it was", IsWindow(a) && !kapanPencere && !kapanEvet && taslakVar() && alanOku(ozAlan[2]) == "mektup");
+    bak("closing: given up, all is as it was", IsWindow(a) && !kapanPencere && !kapanEvet && taslakVar() && alanOku(ozAlan[2]) == "mektup-7f3");
     AgSecenek b{};
     bak("another network does not ask for it", !isDurdurur(&b) && !kapanPencere);
     kapat();
@@ -175,7 +175,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   {
     DWORD b = 0, s = 0;
     if (ozAlan[1]) SendMessageW(ozAlan[1], EM_GETSEL, (WPARAM)&b, (LPARAM)&s);
-    bak("back again: the text stands there, with the cursor where it was", ozRenk == 1 && alanOku(ozAlan[0]) == "ayse" && alanOku(ozAlan[1]) == "bir\r\niki uc" && taslakOdak == 1 && b == 6 && s == 8);
+    bak("back again: the text stands there, with the cursor where it was", ozRenk == 1 && alanOku(ozAlan[0]) == "ayse" && alanOku(ozAlan[1]) == "bir\r\niki uc taslak-7f3" && taslakOdak == 1 && b == 6 && s == 8);
     bak("without the password", !GetWindowTextLengthW(ozParola));
     bak("and does not wait a second time", !odaTaslak[1].var && odaTaslak[2].var);
   }
@@ -190,13 +190,13 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   // left on the way: what waited in the next room has not been seen yet, and waits on
   odaGec(2);
   don([] { return akisYolda(); }, 5000);
-  oldu = ozPencere && ozRenk == 2 && alanOku(ozAlan[2]) == "mektup" && !odaTaslak[2].var;
+  oldu = ozPencere && ozRenk == 2 && alanOku(ozAlan[2]) == "mektup-7f3" && !odaTaslak[2].var;
   dur(50);
   odaKapat();
   bak("closed on the way: the text goes on waiting", oldu && !akisVar() && !ozPencere && odaTaslak[2].var && odaTaslak[1].var);
   bak("and the view goes out", don([] { return !sahne; }, 5000));
   oldu = gir(2);
-  bak("entered from the desktop it stands there too", oldu && alanOku(ozAlan[2]) == "mektup" && !odaTaslak[2].var);
+  bak("entered from the desktop it stands there too", oldu && alanOku(ozAlan[2]) == "mektup-7f3" && !odaTaslak[2].var);
   odaGec(1);
   akisSabir = 500;
   {
