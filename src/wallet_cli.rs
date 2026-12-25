@@ -562,6 +562,7 @@ fn html_escape(m: &str) -> String {
 pub fn run(a: Vec<String>) -> Outcome<()> {
     // options: --name value; the rest in order. With JJ_INPUT=json everything (password included) is piped in as one record (the desktop app calls it this way)
     let (mut pick, mut remaining): (HashMap<String, String>, Vec<String>) = (HashMap::new(), Vec::new());
+    let mut bare: Option<String> = None;            // an option without its value: it has taken the next option for it
     let mut words: Option<zeroize::Zeroizing<String>> = None;          // the 24 words of `create`, from the piped record only: never an option on the command line
     let mut input = Input { lines_: None, terminal: std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), quiet: false, room: None };
     if std::env::var("JJ_INPUT").as_deref() == Ok("json") {
@@ -575,9 +576,21 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
         input = Input { lines_: Some(vec![password.clone(), password]), terminal: false, quiet: room.is_some(), room };
     } else {
         let mut i = 0;
-        while i < a.len() { if let Some(flag) = ["finish", "new-deposit"].into_iter().find(|f| a[i].strip_prefix("--") == Some(f)) { pick.insert(flag.into(), "1".into()); if a.get(i + 1).map_or(false, |x| x == "1") { i += 1; } } else if let Some(name) = a[i].strip_prefix("--") { pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
+        while i < a.len() { if let Some(flag) = ["finish", "new-deposit"].into_iter().find(|f| a[i].strip_prefix("--") == Some(f)) { pick.insert(flag.into(), "1".into()); } else if let Some(name) = a[i].strip_prefix("--") { if a.get(i + 1).map_or(true, |x| x.starts_with("--")) { bare = Some(name.to_string()); } pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
     }
     let command = remaining.first().cloned().unwrap_or_default();
+    // A purchase pays, so nothing is guessed: a lost value could have taken `--finish` with it, and only a true value is a yes
+    if command == "name-register" {
+        // an option that is not known could have been meant to keep this command from paying
+        if let Some(x) = pick.keys().find(|k| !["keystore", "node", "port", "expect-network", "account", "deposit", "fee", "fee-exact", "finish", "new-deposit"].contains(&k.as_str())) { return Err(format!("name-register has no option --{}. Nothing was sent.", x)); }
+        if let Some(x) = bare { return Err(format!("--{} needs a value. Nothing was sent.", x)); }
+        if pick.get("account").map_or(false, |x| x.parse::<u32>().is_err()) { return Err("--account must be a number. Nothing was sent.".into()); }
+        for k in ["finish", "new-deposit"] { match pick.get(k).map(|x| x.as_str()) {
+            None | Some("1" | "true") => {}
+            Some("0" | "false") => { pick.remove(k); }
+            Some(_) => return Err(format!("--{} is said or not said, and has no other value. Nothing was sent.", k)),
+        } }
+    }
     let data = std::env::var("JJ_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into())).join("JJ"));
     let keystore_path = pick.get("keystore").map(PathBuf::from).unwrap_or_else(|| data.join("cuzdan.json"));
     let node_ = pick.get("node").cloned().unwrap_or_else(|| format!("http://127.0.0.1:{}", pick.get("port").cloned().unwrap_or_else(|| "7801".into())));
@@ -917,8 +930,6 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
         "name-register" => {
             let raw_ = remaining.get(1).map(|x| x.trim().to_lowercase()).unwrap_or_default();
             let name_ = raw_.strip_suffix(".jj").unwrap_or(&raw_).to_string();
-            // an option that is not known could have been meant to keep this command from paying
-            if let Some(x) = pick.keys().find(|k| !["keystore", "node", "port", "expect-network", "account", "deposit", "fee", "fee-exact", "finish", "new-deposit"].contains(&k.as_str())) { return Err(format!("name-register has no option --{}. Nothing was sent.", x)); }
             // `--new-deposit 5` is no amount
             if remaining.len() > 2 { return Err("name-register takes one name; an amount stands behind --deposit. Nothing was sent.".into()); }
             if pick.contains_key("finish") && ["new-deposit", "deposit"].iter().any(|k| pick.contains_key(*k)) { return Err("--finish locks no deposit. Nothing was sent.".into()); }
@@ -949,11 +960,14 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             if waits == Some(true) { return Err(sent_already()); }
             // what was begun, and what this node says about it. Nothing leaves the file: what is finished is marked
             use names::{State, Why};
-            let begun = if renewal { None } else {
+            let mut known = if renewal { Vec::new() } else {
                 let all = names::of(&path, &h.address, network)?;
                 let looks = if all.is_empty() { Vec::new() } else { names::look(&node_, rules_r, &all)?.1 };
                 names::choose(&name_, all.into_iter().zip(looks).collect())
             };
+            // the chain is asked about each of which this look cannot tell; if it takes none of them, the first one is what is gone on with
+            let others: Vec<names::Begun> = known.iter().skip(1).filter(|x| x.1.ask).map(|x| x.0.clone()).collect();
+            let begun = (!known.is_empty()).then(|| known.swap_remove(0));
             let state = begun.as_ref().map(|x| x.1.state);
             if state == Some(State::Sent { block: None }) { return Err(sent_already()); }
             if finish && begun.is_none() { return Err(format!("no unfinished purchase of {}.jj by account {} is kept here. Nothing was sent.", name_, no)); }
@@ -1002,7 +1016,9 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 let mut gone = None;                        // the chain takes no second step for what is kept
                 if let Some((b, l)) = begun.as_ref().filter(|_| ask) {
                     say!("asking the chain for the earlier commitment for {}.jj", name_);
-                    if !hand(b)? {
+                    let mut opened = hand(b)?;
+                    for b in &others { if opened { break; } opened = hand(b)?; }
+                    if !opened {
                         let what = match l.state {
                             State::Burned => format!("the deposit of {} JJ of the earlier purchase of {}.jj is burned: its commitment in block {} is too old", jj(l.deposit), name_, l.height.unwrap_or(0)),
                             State::Past => format!("the second step of the earlier purchase of {}.jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit of {} JJ is burned", name_, jj(l.deposit)),
@@ -1010,7 +1026,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                         };
                         if let Some(NameAction::Taken { owner, expiry, free_from }) = &taken { say!("{}", what); return Err(belongs(owner, *expiry, *free_from)); }
                         if finish { return Err(format!("{}. No new deposit was locked. A new purchase: {}", what, again(false))); }
-                        gone = Some((what, l.old));
+                        gone = Some(what);           // `ask` stands only where the first deposit may be burned
                     }
                 }
                 if !ask || gone.is_some() {
@@ -1022,7 +1038,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                         }
                         // a commitment locks a deposit: `--finish` sends none
                         Some((_, l)) if finish => return Err(match l.state {
-                            State::Refused => format!("a node did not take the commitment of the earlier purchase of {}.jj, so no deposit is locked. Nothing was sent. A new purchase: {}", name_, again(false)),
+                            State::Refused => format!("a node said that it did not take the commitment of the earlier purchase of {}.jj, and this one has it neither waiting nor in a block. Nothing was sent. A new purchase: {}", name_, again(false)),
                             State::Unknown(Why::Nowhere) => format!("what became of the earlier purchase of {}.jj is {}. Nothing was sent. To send the same commitment again, with its deposit: {}", name_, Why::Nowhere, again(false)),
                             State::Unknown(why) => format!("what became of the earlier purchase of {}.jj is {}. Nothing was sent. Try again later, or with another node", name_, why),
                             _ => format!("the earlier purchase of {}.jj cannot be finished. Nothing was sent.", name_),
@@ -1040,7 +1056,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                             if deposit < least { return Err(format!("the deposit must be at least {} JJ for the {} JJ price", jj(least), jj(price))); }
                             if full(Some(&json!(deposit))).is_none() { return Err(format!("a deposit of {} JJ is more than an amount on this chain can be. Nothing was sent.", jj(deposit))); }
                             // The first deposit may be burned, and this one is new: only whoever runs this says yes to that
-                            if let Some((what, true)) = &gone {
+                            if let Some(what) = &gone {
                                 if !pick.contains_key("new-deposit") {
                                     if !input.terminal { return Err(format!("{}. No new deposit was locked. To lock a new one and buy the name: {} --new-deposit", what, again(false))); }
                                     if input.ask(&format!("{}. Lock a new deposit of {} JJ? (yes/no) ", what, jj(deposit)), false).trim().to_lowercase() != "yes" { return Err("No new deposit was locked.".into()); }
@@ -1078,7 +1094,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                     };
                     let (kept, deep) = kept;
                     if !deep { wait_for_commit(&node_, &|t| names::is_commitment(t, &kept), &Config::from_rules(rules_r, 0), std::time::Duration::from_secs(3)).map_err(|e| format!("{} {}", e, kept_in()))?; }
-                    // Somebody registered it meanwhile: the reveal is still sent, it costs nothing and is what brings the deposit back if that came after our commitment
+                    // Somebody registered it meanwhile: the reveal is still sent: it has no fee, and it is what brings the deposit back if that came after our commitment
                     now = names::look(&node_, rules_r, std::slice::from_ref(&kept)).ok().and_then(|x| x.1.into_iter().next()).map(|l| l.state);
                     taken = state_of().ok().map(|x| name_register_action(&x, &h.address));
                     if !hand(&kept)? { return Err(format!("{} {}", rejected("name-commit"), kept_in())); }
