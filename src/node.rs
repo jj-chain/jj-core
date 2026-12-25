@@ -3544,6 +3544,9 @@ mod tests {
         let (mut d, tip) = node(&["OWN", "a"]);
         says(&mut d, "own", &tip);
         assert!(d.hold(true) && d.asked() == (0, 0));
+        says(&mut d, "a", &tip);
+        assert!(!d.hold(true) && !d.held.armed, "all others were asked");
+        let (mut d, tip) = node(&["OWN", "a"]);
         assert!(!node(&["own"]).0.hold(true));
         d.is_itself(vec!["http://a:1".into()]);
         says(&mut d, "a", &tip);
@@ -3585,6 +3588,7 @@ mod tests {
         assert!(!sleep(&mut d, 300), "a new block in between");
         for _ in 0..600 { d.held.looked = Some(local_time() - 60_000); assert!(!d.hold(true), "a minute is work"); }
         // who has left was there, also if nobody waited then
+        d.held.others.clear();
         assert!(!sleep(&mut d, 100));
         d.peers.lock().unwrap().clear();
         assert!(sleep(&mut d, 101));
