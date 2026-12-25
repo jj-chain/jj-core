@@ -239,6 +239,13 @@ say about the keystore's accounts: payments, names, bonds, swaps, and the block 
 final, in no block yet). It needs no password. JJ that come back without a transaction, such as a bond after its waiting time or a swap that ran
 out, are in no block and are not listed, so the lines need not add up to the balance.
 
+**Names that were begun.** Buying a name takes two transactions: a commitment with a deposit, and a few blocks later the name itself. If the
+wallet stops in between, `name-register` of the same name goes on from there. `jjnet names-unfinished` lists such purchases with their account and
+the height of the commitment, and says for each what the chain shows now: it can be finished (and for how many blocks), it still waits, its deposit
+is burned, somebody else has the name (and whether the deposit comes back), or another run of the wallet is finishing it at this moment. It needs no
+password and sends nothing; `--as json` prints one line for a program. The secret that finishes a purchase stands only in `name-commits.json` next to
+the keystore, and is never printed. While a purchase runs, a second one of the same name with the same account is refused.
+
 **Remote nodes.** With `--node http://<another machine>` the wallet warns on stderr: over plain HTTP the node's answers, including the
 fee, can be read and changed on the way. Prefer a node on the same computer, or an encrypted tunnel.
 

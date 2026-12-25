@@ -1,0 +1,299 @@
+//! Purchases of names that were begun and not finished. Between the two steps of `name-register` the salt of the commitment is kept in `name-commits.json`
+//! next to the keystore. `names-unfinished` says what became of each of them, from the node's blocks, and `name-register` decides by the same look how to go on.
+//! The salt goes into the reveal and nowhere else: no line, no error and no JSON of this file has it.
+use super::{accounts_of, get_json, is_name, jj, short, tip_height, Outcome};
+use crate::chain::{full, height_of, min_name_deposit, name_commit_hash, name_price, sha, signed_by_sender, Config, NAME_YEAR};
+use crate::services::{is_address, write_address};
+use serde_json::{json, Map, Value};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The most blocks that are looked through: the rules of a node are not believed without an end
+const MOST_BLOCKS: i64 = 20_000;
+const MOST_BYTES: u64 = 4 << 20;
+
+// ---------------------------------------------------------------- the file
+pub(super) fn path(keystore: &Path) -> PathBuf {
+    keystore.parent().map(|p| p.join("name-commits.json")).unwrap_or_else(|| PathBuf::from("name-commits.json"))
+}
+/// One entry. `network`: None in a file of an earlier version, which did not write it; Some(""): the chain without a name
+#[derive(Clone)]
+pub(super) struct Begun { pub key: String, pub address: String, pub name: String, pub salt: zeroize::Zeroizing<String>, pub sig: String, network: Option<String>, deposit: i64, made: Option<i64>, block: Option<i64> }
+fn entry(key: &str, v: &Value) -> Option<Begun> {
+    let o = v.as_object()?;
+    if o.keys().any(|k| !["isim", "tuz", "depozito", "imza", "ag", "yapildi", "blok"].contains(&k.as_str())) { return None; }
+    let hex = |k: &str, n: usize| o.get(k)?.as_str().filter(|s| s.len() == n && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).map(String::from);
+    let height = |k: &str| match o.get(k) { None => Some(None), Some(x) => full(Some(x)).filter(|h| *h >= 0).map(Some) };
+    let network = match o.get("ag") { None => None, Some(x) => Some(x.as_str().filter(|n| n.is_empty() || crate::join::name_ok(n))?.to_string()) };
+    let mut parts = key.split('|');
+    let (address, name, ending) = (parts.next()?, parts.next()?, parts.next());
+    if parts.next().is_some() || !is_address(address) || !is_name(name) || o.get("isim")?.as_str() != Some(name) || ending.is_some() && ending != network.as_deref() { return None; }
+    Some(Begun { key: key.into(), address: address.into(), name: name.into(), salt: hex("tuz", 32)?.into(), sig: hex("imza", 128)?, network, deposit: full(o.get("depozito")).filter(|d| *d >= 0)?, made: height("yapildi")?, block: height("blok")? })
+}
+/// All of it or nothing: what is written back later must not have lost an entry, and an entry that is wrong says nothing about the others
+fn parse(text: &[u8]) -> Option<Vec<Begun>> {
+    crate::strict::json(text)?.as_object()?.iter().map(|(k, v)| entry(k, v)).collect()
+}
+fn text(l: &[Begun]) -> String {
+    Value::Object(l.iter().map(|b| {
+        let mut v = json!({ "isim": b.name, "tuz": b.salt.as_str(), "depozito": b.deposit, "imza": b.sig });
+        if let Some(n) = &b.network { v["ag"] = json!(n); }
+        if let Some(h) = b.made { v["yapildi"] = json!(h); }
+        if let Some(h) = b.block { v["blok"] = json!(h); }
+        (b.key.clone(), v)
+    }).collect::<Map<_, _>>()).to_string()
+}
+fn lock_file(p: &Path) -> Outcome<File> {
+    OpenOptions::new().read(true).write(true).create(true).truncate(false).open(p).map_err(|e| format!("cannot write {}: {}. Nothing was sent.", p.display(), e))
+}
+/// No file: nothing was begun
+fn load(p: &Path) -> Outcome<Vec<Begun>> {
+    let broken = || format!("{} cannot be read, so nothing in it is used and nothing was sent. Do not delete it: it holds what finishes the purchase of a name whose deposit is paid. Without it, moved to another folder, names can be bought again.", p.display());
+    match std::fs::metadata(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(m) if m.is_file() && m.len() <= MOST_BYTES => {}
+        _ => return Err(broken()),
+    }
+    parse(&zeroize::Zeroizing::new(std::fs::read(p).map_err(|_| broken())?)).ok_or_else(broken)
+}
+/// Reads the file, changes it and writes it in one step, while no other run of this wallet does the same: two names bought at once keep both their salts
+pub(super) fn change(p: &Path, f: impl FnOnce(&mut Vec<Begun>)) -> Outcome<()> {
+    let lock = lock_file(&p.with_extension("lock"))?;
+    lock.lock().map_err(|e| format!("cannot lock {}: {}. Nothing was sent.", p.display(), e))?;
+    let mut l = load(p)?;
+    f(&mut l);
+    crate::chain_file::replace_private(p, zeroize::Zeroizing::new(text(&l)).as_bytes()).map_err(|e| format!("cannot write {}: {}", p.display(), e))
+}
+pub(super) fn forget(p: &Path, key: &str) -> Outcome<()> { change(p, |l| l.retain(|b| b.key != key)) }
+pub(super) fn mined(p: &Path, key: &str, height: i64) -> Outcome<()> { change(p, |l| for b in l.iter_mut().filter(|b| b.key == key) { b.block = Some(height); }) }
+/// Before the commitment is sent: the salt is never lost
+pub(super) fn keep(p: &Path, address: &str, name: &str, network: Option<&str>, salt: &str, sig: &str, deposit: i64, tip: i64) -> Outcome<Begun> {
+    let mut b = Begun { key: format!("{}|{}", address, name), address: address.into(), name: name.into(), salt: salt.to_string().into(), sig: sig.into(), network: Some(network.unwrap_or("").into()), deposit, made: Some(tip), block: None };
+    change(p, |l| {
+        // the same words on another network have a purchase of the same name there: it keeps its place
+        if l.iter().any(|x| x.key == b.key && !here(x, network)) { b.key = format!("{}|{}", b.key, network.unwrap_or("")); }
+        l.retain(|x| x.key != b.key);
+        l.push(b.clone());
+    })?;
+    Ok(b)
+}
+/// An entry that names no network is of the keystore's: a keystore works with its own network only (`Net::keystore`)
+fn here(b: &Begun, network: Option<&str>) -> bool { b.network.as_deref().map_or(true, |n| n == network.unwrap_or("")) }
+pub(super) fn find(p: &Path, address: &str, name: &str, network: Option<&str>) -> Outcome<Option<Begun>> {
+    let mut l: Vec<Begun> = load(p)?.into_iter().filter(|b| b.address == address && b.name == name && here(b, network)).collect();
+    l.sort_by_key(|b| b.network.is_none());          // one that names this network goes first
+    Ok(l.into_iter().next())
+}
+
+// ---------------------------------------------------------------- one run at a time
+/// Held while `name-register` works on this name for this account. The system lets go of it when the program ends, however it ends; the empty file stays
+pub(super) struct Held(#[allow(dead_code)] File);
+fn held_path(p: &Path, address: &str, name: &str, network: Option<&str>) -> PathBuf {
+    p.with_file_name(format!("name-{}.lock", &sha(&format!("{}|{}|{}", address, name, network.unwrap_or("")))[..16]))
+}
+pub(super) fn hold(p: &Path, address: &str, name: &str, network: Option<&str>) -> Outcome<Held> {
+    let f = lock_file(&held_path(p, address, name, network))?;
+    let end = Instant::now() + Duration::from_secs(2);              // `names-unfinished` takes it for a moment to see whether it is free
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Held(f)),
+            Err(TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+            Err(TryLockError::WouldBlock) => return Err(format!("BUSY: another run of this wallet is buying {}.jj at this moment. Nothing was sent.", name)),
+            Err(TryLockError::Error(e)) => return Err(format!("cannot lock the purchase of {}.jj: {}. Nothing was sent.", name, e)),
+        }
+    }
+}
+fn is_held(p: &Path, b: &Begun, network: Option<&str>) -> bool {
+    File::open(held_path(p, &b.address, &b.name, network)).map_or(false, |f| matches!(f.try_lock_shared(), Err(TryLockError::WouldBlock)))
+}
+
+// ---------------------------------------------------------------- what the chain says
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum State {
+    /// the reveal can go out: name-register goes on from here
+    Ready,
+    /// in the queue, or in a block and not deep enough yet
+    Waiting,
+    /// the reveal is in the queue
+    Sent,
+    /// too old to be used; the deposit is gone
+    Burned,
+    /// too old to be used, and no block known here had it: gone with its deposit if one did
+    Expired,
+    /// neither in a block nor in the queue since it was made: nothing is locked
+    Lost,
+    /// somebody else has the name. back: a reveal still brings the deposit back
+    Taken { back: bool },
+    /// the name is this account's already
+    Own,
+    /// the node does not have the blocks that would tell
+    Unknown,
+    /// the reveal is in a block: nothing is left to do
+    Done,
+}
+/// `wait`: blocks until the reveal may go out; `left`: blocks in which it still may
+pub(super) struct Look { pub state: State, height: Option<i64>, pub wait: Option<i64>, left: Option<i64>, deposit: i64, owner: Option<String> }
+
+fn array(node_: &str, path_: &str) -> Outcome<Vec<Value>> {
+    get_json(&format!("{}{}", node_, path_)).and_then(|v| match v { Value::Array(l) => Some(l), _ => None }).ok_or_else(|| format!("cannot reach node: {}", node_))
+}
+fn is_commitment(t: &Value, b: &Begun) -> bool {
+    t["imza"] == b.sig.as_str() && t["tur"] == "isim-niyet" && t["gon"] == b.address.as_str() && t["ozet"] == name_commit_hash(&b.name, &b.salt, &b.address).as_str() && signed_by_sender(t)
+}
+fn is_reveal(t: &Value, b: &Begun) -> bool {
+    t["tur"] == "isim" && t["gon"] == b.address.as_str() && t["isim"] == b.name.as_str() && t["tuz"] == b.salt.as_str() && signed_by_sender(t)
+}
+/// Each entry, from the last blocks back to where a commitment can still be used. -> (height of the chain, one look per entry)
+pub(super) fn look(node_: &str, rules: &Value, l: &[Begun]) -> Outcome<(i64, Vec<Look>)> {
+    let config = Config::from_rules(rules, 0);
+    let top = get_json(&format!("{}/tip", node_)).ok_or_else(|| format!("cannot reach node: {}", node_))?;
+    let tip = height_of(&top).filter(|h| (0..i64::MAX / 4).contains(h)).ok_or("the node gives no height of its chain. Nothing was sent.")?;
+    let (min, max) = (config.param("nameCommitMinAge", tip + 1), config.param("nameCommitMaxAge", tip + 1));
+    if !(1..=10_000).contains(&min) || !(1..=1_000_000).contains(&max) { return Err("the node's rules for names cannot be. Nothing was sent.".into()); }
+    let floor = (tip + 1 - max).max(1);              // the lowest block whose commitment the next block still takes
+    let waiting = array(node_, "/pending")?;         // read before the blocks: what leaves the queue meanwhile is in none of the two only if it is lost
+    let mut found: Vec<Option<(i64, i64)>> = vec![None; l.len()];            // the block of the commitment, and its deposit
+    let mut seen: Vec<(i64, Value)> = Vec::new();                            // the registrations of these names, with their blocks
+    let (mut at, mut next) = (top["tepe"].as_str().unwrap_or("").to_string(), tip);
+    'blocks: while next >= floor && tip - next < MOST_BLOCKS && found.iter().any(|f| f.is_none()) && at.len() == 64 && at.bytes().all(|c| c.is_ascii_hexdigit()) {
+        let run = match array(node_, &format!("/blocks/{}", at)) {
+            Ok(run) if !run.is_empty() => run,
+            _ if next == tip => return Err(format!("cannot reach node: {}", node_)),          // the newest ones it has: without them a commitment that only waits would look like one of long ago
+            _ => break,                                                                       // a node that began at a checkpoint has no older ones
+        };
+        for b in &run {
+            if next < floor { break 'blocks; }
+            if height_of(b) != Some(next) { return Err("the node's blocks do not follow each other. Nothing was sent.".into()); }
+            for t in b["txler"].as_array().into_iter().flatten() {
+                if t["tur"] == "isim" && l.iter().any(|b| t["isim"] == b.name.as_str()) { seen.push((next, t.clone())); }
+                if t["tur"] == "isim-niyet" { for (f, b) in found.iter_mut().zip(l) { if is_commitment(t, b) { *f = Some((next, full(t.get("depozito")).unwrap_or(0))); } } }
+            }
+            next -= 1;
+        }
+        at = run[run.len() - 1]["onceki"].as_str().unwrap_or("").to_string();
+    }
+    let whole = next < floor;
+    let mut looks = Vec::new();
+    for (b, f) in l.iter().zip(found) {
+        let record = get_json(&format!("{}/name/{}", node_, b.name)).filter(|r| r.is_object()).ok_or_else(|| format!("cannot reach node: {}", node_))?;
+        let owner = record["sahip"].as_str().filter(|a| is_address(a)).map(String::from);
+        let (own, other) = (owner.as_deref() == Some(b.address.as_str()), owner.as_deref().map_or(false, |o| o != b.address));
+        let mut k = Look { state: State::Unknown, height: f.map(|x| x.0).or(b.block), wait: None, left: None, deposit: f.map_or(b.deposit, |x| x.1), owner: owner.filter(|_| other) };
+        k.state = if seen.iter().any(|(_, t)| is_reveal(t, b)) { State::Done }
+            else if waiting.iter().any(|t| is_reveal(t, b)) { State::Sent }
+            else if let Some((height, deposit)) = f {
+                (k.wait, k.left) = (Some((min - (tip + 1 - height)).max(0)), Some(height + max - tip));
+                if other {
+                    // It comes back for a race that was lost honestly (chain.rs, `name_reveal`): the name was free when this purchase began, or it would not have begun,
+                    // so what counts is that the present ownership started in a later block. It ends whole years after its start
+                    let end = record["bitis"].as_i64().unwrap_or(0);
+                    let later = seen.iter().any(|(r, t)| *r > height && *r < end && (end - r) % NAME_YEAR == 0 && t["gon"] != b.address.as_str() && t["tuz"].is_string() && signed_by_sender(t));
+                    State::Taken { back: later && deposit >= min_name_deposit(name_price(&b.name), config.param("nameDepositBps", tip + 1)) }
+                } else if own { State::Own } else if k.wait > Some(0) { State::Waiting } else { State::Ready }
+            }
+            else if waiting.iter().any(|t| is_commitment(t, b)) { if other { State::Taken { back: false } } else if own { State::Own } else { State::Waiting } }
+            else if own { State::Done }              // too long ago to be seen, and the name is here
+            else if b.block.map_or(false, |x| x < floor) { State::Burned }
+            else if !whole { State::Unknown }
+            else if b.made.map_or(false, |m| m + 1 >= floor) { State::Lost }
+            else { State::Expired };
+        if k.state == State::Lost || k.state == State::Expired { k.height = None; }
+        looks.push(k);
+    }
+    Ok((tip, looks))
+}
+/// Is a registration of this name by this account in the queue already
+pub(super) fn already_sent(node_: &str, address: &str, name: &str) -> Outcome<bool> {
+    Ok(array(node_, "/pending")?.iter().any(|t| t["tur"] == "isim" && t["gon"] == address && t["isim"] == name))
+}
+
+// ---------------------------------------------------------------- names-unfinished
+/// Asks for no password and changes nothing
+pub(super) fn list(keystore: &Path, k: &Value, node_: &str, rules: &Value, network: Option<&str>, data: bool) -> Outcome<()> {
+    let (p, accounts) = (path(keystore), accounts_of(k));
+    let l: Vec<Begun> = load(&p)?.into_iter().filter(|b| here(b, network) && accounts.contains(&b.address.as_str())).collect();
+    let (tip, looks) = if l.is_empty() { (tip_height(node_)?, Vec::new()) } else { look(node_, rules, &l)? };
+    let mut out = Vec::new();
+    for (b, k) in l.iter().zip(&looks).filter(|(_, k)| k.state != State::Done) {
+        let account = accounts.iter().position(|a| *a == b.address).unwrap_or(0);
+        let busy = is_held(&p, b, network);
+        let back = match k.state { State::Taken { back } => Some(back), _ => None };
+        if data {
+            let state = if busy { "busy" } else { match k.state { State::Ready => "ready", State::Waiting => "waiting", State::Sent => "sent", State::Burned => "burned", State::Expired => "expired", State::Lost => "lost", State::Taken { .. } => "taken", State::Own => "own", State::Unknown | State::Done => "unknown" } };
+            out.push(json!({ "name": b.name, "account": account, "address": write_address(&b.address), "network": network, "state": state, "height": k.height, "wait": k.wait, "left": k.left, "deposit": { "coin": "JJ", "units": k.deposit, "places": 8 }, "depositBack": back, "owner": k.owner.as_deref().and_then(write_address) }));
+            continue;
+        }
+        let (again, deposit) = (format!("name-register {} --account {}", b.name, account), jj(k.deposit));
+        let left = k.left.map(|n| format!(" ({} blocks left)", n)).unwrap_or_default();
+        let owner = k.owner.as_deref().map(short).unwrap_or_default();
+        let says = if busy { "another run of this wallet is finishing it at this moment".into() } else { match k.state {
+            State::Ready => format!("can be finished: {}{}", again, left),
+            State::Waiting => match k.wait { Some(n) => format!("waiting for {} more blocks, then: {}{}", n, again, left), None => format!("the commitment waits for a block; then: {}", again) },
+            State::Sent => "the second step is sent and waits for the next block".into(),
+            State::Burned => format!("too late: the deposit of {} JJ is burned. Buying the name again costs a new deposit", deposit),
+            State::Expired => format!("too late: if its commitment got into a block, the deposit of {} JJ is burned. Buying the name again costs a new deposit", deposit),
+            State::Lost => format!("the commitment is in no block and no longer waits: no deposit is locked. Start again: {}", again),
+            State::Taken { back: true } => format!("{} was faster. The deposit of {} JJ comes back with: {}{}", owner, deposit, again, left),
+            State::Taken { back: false } => format!("the name belongs to {}. The deposit of {} JJ does not come back", owner, deposit),
+            State::Own => format!("the name is yours already; the deposit of {} JJ is not used for it and burns{}", deposit, left),
+            State::Unknown | State::Done => "this node does not have the blocks that would tell what became of it".into(),
+        } };
+        println!("{}.jj  (account {})  {}{}", b.name, account, k.height.map(|h| format!("commitment in block {}  ", h)).unwrap_or_default(), says);
+    }
+    if data { println!("{}", json!({ "type": "names-unfinished", "network": network, "height": tip, "names": out })); }
+    else if looks.iter().all(|k| k.state == State::Done) { println!("no unfinished purchase of a name"); }
+    else { println!("network {} · chain height {}", network.unwrap_or("without a name"), tip); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn good() -> (String, Value) {
+        let a = crate::wallet::account(&[7; 64], 0).address;
+        (format!("{}|alice", a), json!({ "isim": "alice", "tuz": "ab".repeat(16), "depozito": 5, "imza": "cd".repeat(64) }))
+    }
+    #[test]
+    fn a_file_is_read_whole_or_not_at_all() {
+        let (key, v) = good();
+        let file = |k: &str, v: &Value| { let mut o = Map::new(); o.insert(key.clone(), good().1); o.insert(k.into(), v.clone()); Value::Object(o).to_string() };
+        assert_eq!(parse(file(&key, &v).as_bytes()).map(|l| l.len()), Some(1));
+        let other = key.replace("alice", "bob");
+        let with = |k: &str, x: Value| { let mut v = v.clone(); v["isim"] = json!("bob"); v[k] = x; v };
+        assert_eq!(parse(file(&other, &with("ag", json!("a-net"))).as_bytes()).map(|l| l.len()), Some(2));
+        assert_eq!(parse(file(&format!("{other}|a-net"), &with("ag", json!("a-net"))).as_bytes()).map(|l| l.len()), Some(2));
+        for (k, x) in [("isim", json!("alice")), ("isim", json!(5)), ("tuz", json!("AB".repeat(16))), ("tuz", json!("ab")), ("tuz", Value::Null), ("depozito", json!(-1)), ("depozito", json!(1.5)), ("depozito", json!("5")),
+                       ("imza", json!("cd")), ("ag", json!("../x")), ("ag", Value::Null), ("yapildi", json!(-1)), ("blok", json!("7")), ("more", json!(1))] {
+            assert!(parse(file(&other, &with(k, x.clone())).as_bytes()).is_none(), "{k}: {x}");
+        }
+        for k in ["", "|", "bob", "x|bob", &format!("{other}|"), &format!("{other}|b-net"), &format!("{other}|a-net|x"), &key.replace("alice", "../x")] { assert!(parse(file(k, &with("ag", json!("a-net"))).as_bytes()).is_none(), "{k}"); }
+        let one = format!("\"{}\":{}", key, v);
+        for t in ["", "[]", "null", "{", "{}x", &format!("{{{one},{one}}}")] { assert!(parse(t.as_bytes()).is_none(), "{t}"); }
+        assert_eq!(parse(b"{}").map(|l| l.len()), Some(0));
+    }
+    #[test]
+    fn the_file_is_replaced_in_one_step_and_no_entry_of_another_run_goes() {          // it holds the salts: without them a paid commitment cannot be revealed
+        let dir = std::env::temp_dir().join(format!("jj-commits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, a) = (path(&dir.join("cuzdan.json")), crate::wallet::account(&[7; 64], 0).address);
+        let add = |name: &str, network: Option<&str>| keep(&p, &a, name, network, &"ab".repeat(16), &"cd".repeat(64), 5, 9).unwrap();
+        let first = add("one", None);
+        std::fs::hard_link(&p, dir.join("old")).unwrap();
+        std::thread::scope(|s| for n in 0..8 { let add = &add; s.spawn(move || add(&format!("n{n}"), None)); });
+        assert_eq!((load(&p).unwrap().len(), load(&dir.join("old")).unwrap().len()), (9, 1), "the old version was not written over");
+        // the same words on another network: each network finds its own purchase, and to forget one leaves the other
+        let there = add("one", Some("a-net"));
+        assert_ne!(first.key, there.key);
+        let found = |n: Option<&str>| find(&p, &a, "one", n).unwrap().map(|b| b.key);
+        assert_eq!((found(None), found(Some("a-net")), found(Some("b-net"))), (Some(first.key.clone()), Some(there.key.clone()), None));
+        forget(&p, &first.key).unwrap();
+        assert_eq!((found(None), found(Some("a-net"))), (None, Some(there.key)));
+        // a file that is no list is not written over
+        std::fs::write(&p, "{").unwrap();
+        assert!(forget(&p, "x").is_err() && find(&p, &a, "one", None).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"{");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
