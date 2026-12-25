@@ -126,7 +126,9 @@ impl Setup {
         let _ = p.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes());         // a command that asks for nothing may be done before it is written
         p
     }
-    fn end(&self, p: Child) -> Out {
+    fn end(&self, mut p: Child) -> Out {
+        let end = Instant::now() + Duration::from_secs(60);
+        while p.try_wait().unwrap().is_none() { if Instant::now() > end { let _ = p.kill(); } std::thread::sleep(Duration::from_millis(10)); }       // what it prints fits into the pipe
         let o = p.wait_with_output().unwrap();
         let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         self.no_salt(&all);
