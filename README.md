@@ -18,6 +18,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
   [`tests/vectors/spec`](tests/vectors/spec). [`PROTOCOL.md`](PROTOCOL.md) is the entry point and the list of names.
 - [`THREAT_MODEL.md`](THREAT_MODEL.md): what JJ protects, against whom, what it does not protect, and the accepted risks.
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability privately.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): build, test, and project habits for contributors.
 
 ## What is in here
 
@@ -239,6 +240,25 @@ know that question; then the wallet reads the lists in `/status` and `/confirmed
 say about the keystore's accounts: payments, names, bonds, swaps, and the block rewards of each day in one line, each with its state (final, not
 final, in no block yet). It needs no password. JJ that come back without a transaction, such as a bond after its waiting time or a swap that ran
 out, are in no block and are not listed, so the lines need not add up to the balance.
+
+**Names that were begun.** Buying a name takes two transactions: a commitment with a deposit, and a few blocks later the name itself. If the
+wallet stops in between, `name-register <name> --finish` goes on from there. It never sends a commitment, so it locks no deposit, and never renews a
+name. `jjnet names-unfinished` lists such purchases with their account and the height of the commitment, and says for each what the chain shows now:
+it can be finished (and for how many blocks), it still waits, its deposit is burned, somebody else has the name (and whether the deposit comes back),
+or another run of the wallet is finishing it at this moment. If the node cannot tell, the list says "not known" and why. The list needs no password
+and sends nothing; `--as json` prints one line for a program. A purchase leaves the list when its second step is some blocks deep or the name is yours.
+The secret that finishes a purchase stands only in `name-commits.json` next to the keystore, and is never printed. No entry ever leaves that file.
+
+If `name-register` finds a purchase that it cannot place, it first asks the chain with the second step, which has no fee and locks
+nothing; if the chain takes it, the name is bought, and what the deposit does not cover of the price is paid. If the chain does not take it, the first deposit may be burned, and buying the name costs a new one: at a terminal the wallet asks, elsewhere it stops, and goes on only with
+`--new-deposit`. It then sends the same commitment again, and the chain refuses that while it has the first one, so two deposits are not locked at once.
+The wallet goes on without that question only if it knows itself that the commitment never left this computer, or if it saw every block since the commitment was sent.
+Two things a lying node can still do. It can state a height that is far too high (by more than `nameCommitMaxAge` blocks) when the commitment is sent; if that run ends before it
+sees the commitment in a block, a later run can take a burned commitment for one that was never mined, and lock a second deposit without asking. And a node that was given the second step can show it in a block that does not exist. The wallet then takes the purchase for finished,
+and buying the name again locks a second deposit under a new secret. The first one stays in the file and is listed by any honest node, but only one of the two
+can be finished, and the deposit of the other burns. The second step also makes its secret public; a commitment that is sent again after it uses the
+same one, so whoever kept it learns early which name is bought. While a purchase runs, a second one of the same name with the same account is refused, and so is an option that
+`name-register` does not know.
 
 **Remote nodes.** With `--node http://<another machine>` the wallet warns on stderr: over plain HTTP the node's answers, including the
 fee, can be read and changed on the way. Prefer a node on the same computer, or an encrypted tunnel.
