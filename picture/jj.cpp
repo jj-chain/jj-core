@@ -383,7 +383,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
 
   const std::wstring tekAdi = agKlasor.empty() ? L"JJYasayanResim" : L"JJYasayanResimDeneme";
   // one picture at a time; in a check build one of each folder, so that trials that run side by side do not end each other
-  std::wstring tekKilit = tekAdi;
+  tekKilit = tekAdi;
   if (!agKlasor.empty()) { // however the folder is written
     wchar_t tam[32768];
     const DWORD n = GetFullPathNameW(agKlasor.c_str(), 32768, tam, nullptr);

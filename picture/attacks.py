@@ -65,8 +65,8 @@ def status(**more):
     return {'yukseklik': 41, 'tepe': 'aa', 'ad': 'x', 'version': '0.2.0', 'kural': {'network': NET}, 'arz': 5, 'mining': False, 'esSayisi': 1, 'sonZaman': 1, 'agSaati': 2, **more}
 
 
-def picture(port, *options, seconds=60):
-    """(exit code or 'hangs', what it wrote down)"""
+def picture(port, *options, seconds=60, goes=False):
+    """(exit code or 'hangs', what it wrote down). goes: another one is open already, and this one is meant to go"""
     log = work / 'log.txt'
     log.unlink(missing_ok=True)
     p = subprocess.Popen([str(exe), 'picture', '--ag', str(port), '--ag-klasor', str(work), '--gunluk', str(log), *map(str, options)], creationflags=IDLE)
@@ -78,7 +78,7 @@ def picture(port, *options, seconds=60):
     said, what = log.read_text(encoding='utf-8', errors='replace') if log.exists() else '', ' '.join(map(str, options))[:80]
     if code == 'hangs' or code == 101 or not 0 <= code < 256:  # what a trial looks for can stand in the log before the picture broke down
         check(f'the picture ends by itself ({what})', False, str(code))
-    if '--takas-tam' in options and not said:  # another check build is open: this one ended at once, and did nothing that a trial could object to
+    if '--takas-tam' in options and not said and not goes:  # another check build is open: this one ended at once, and did nothing that a trial could object to
         check(f'the picture opened at all ({what})', False, str(code))
     nothing_unexpected(said, what)
     return code, said
@@ -1413,7 +1413,7 @@ def side_by_side():
         # the same folder, written in another way: this one goes, and the picture of that folder shows the window of its icon. Once for each folder:
         # whichever window Windows lists first, it is the wrong one for one of them
         for i, name in enumerate(('first', 'second')):
-            code, log = picture(9, '--ag-klasor', str(folders[i]).upper() + '\\', '--takas-tam', 1, '--takas-dene', 'bekle:300')
+            code, log = picture(9, '--ag-klasor', str(folders[i]).upper() + '\\', '--takas-tam', 1, '--takas-dene', 'bekle:300', goes=True)
             end = time.time() + 40  # a picture that is still drawing its room looks at messages after that
             while not shows_its_icon_window(long[i].pid) and time.time() < end:
                 time.sleep(0.3)

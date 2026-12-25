@@ -208,6 +208,7 @@ static Gdiplus::Color odaAcikTon(float a) {
 // ---- choosing the network. The list: nodes running on this computer (known ports) and node folders under %USERPROFILE%\\JJ (those with a port in join.json). Renewed in the background.
 // Choosing one opens the picture again with that port. A closed node is started; the node left behind is stopped only if this picture started it. If mining is on in another network the new node opens without mining.
 static HANDLE tekKopya = nullptr;
+static std::wstring tekKilit; // its name (wWinMain)
 static bool kapiDinliyor(int kapi) { // does anybody listen? Asked before connecting (on Windows connecting to a closed port takes two seconds)
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) return false;
@@ -653,7 +654,7 @@ static void agGec(const AgSecenek& a) {
     if (ana) DestroyWindow(ana);
     return;
   }
-  tekKopya = CreateMutexW(nullptr, TRUE, agKlasor.empty() ? L"JJYasayanResim" : L"JJYasayanResimDeneme");
+  tekKopya = CreateMutexW(nullptr, TRUE, tekKilit.c_str());
   olmadi(D(L"Resim o ağ için yeniden açılamadı, ağ değişmedi."));
 }
 // ---- watched address (--izle-adres jj1...): the wallet another computer mines for. Blocks are counted back once, after that only new ones are read. Reads only; asks for no key.
