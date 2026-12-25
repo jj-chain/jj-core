@@ -359,8 +359,8 @@ class LINE(ctypes.Structure):  # TVITEMW
 def chosen_folder(p, tree):
     """what is selected in Windows' list of folders. It is another program's list: question and answer lie in the memory of that one"""
     at, n = c.kernel.VirtualAllocEx(p.process, None, 4096, 0x3000, 4), ctypes.c_size_t()  # small, and gone with the program
-    q, b = LINE(mask=1, item=user.SendMessageW(tree, 0x110A, 9, 0), text=at + 1024, longest=260), ctypes.create_unicode_buffer(261)  # TVM_GETNEXTITEM, TVGN_CARET
-    if not at or not q.item or not c.kernel.WriteProcessMemory(p.process, at, ctypes.byref(q), ctypes.sizeof(q), ctypes.byref(n)) or not user.SendMessageW(tree, 0x113E, 0, at):  # TVM_GETITEMW
+    q, b = LINE(mask=1, item=text_of(tree, 0x110A, 9, 0), text=at + 1024, longest=260), ctypes.create_unicode_buffer(261)  # TVM_GETNEXTITEM, TVGN_CARET
+    if not at or not q.item or not c.kernel.WriteProcessMemory(p.process, at, ctypes.byref(q), ctypes.sizeof(q), ctypes.byref(n)) or not text_of(tree, 0x113E, 0, at):  # TVM_GETITEMW
         return None
     c.kernel.ReadProcessMemory(p.process, at, ctypes.byref(q), ctypes.sizeof(q), ctypes.byref(n))
     c.kernel.ReadProcessMemory(p.process, q.text, b, 520, ctypes.byref(n))
