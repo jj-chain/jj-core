@@ -243,12 +243,13 @@ out, are in no block and are not listed, so the lines need not add up to the bal
 wallet stops in between, `name-register <name> --finish` goes on from there; it never begins a purchase and never renews a name. `jjnet names-unfinished`
 lists such purchases with their account and the height of the commitment, and says for each what the chain shows now: it can be finished (and for how
 many blocks), it still waits, its deposit is burned, somebody else has the name (and whether the deposit comes back), or another run of the wallet is
-finishing it at this moment. If the node cannot tell, because it is behind or finds the commitment nowhere, the list says "not known", and
-`name-register` then begins no second purchase of that name and keeps what it has. A commitment that was dropped is sent again by `--finish`, the same
-one, which the chain refuses if it has it already, so no second deposit can be locked. The list needs no password and sends nothing;
-`--as json` prints one line for a program. The secret that finishes a purchase stands only in `name-commits.json` next to the keystore, and is never
-printed. An entry leaves that file when its name is some blocks deep, or when its commitment was seen in a block and is too old. While a purchase runs,
-a second one of the same name with the same account is refused.
+finishing it at this moment. If the node cannot tell, because it is behind or finds the commitment nowhere, the list says "not known". The list needs
+no password and sends nothing; `--as json` prints one line for a program. The secret that finishes a purchase stands only in `name-commits.json` next to
+the keystore, and is never printed. No entry ever leaves that file: a finished one is only marked. So whatever a node says, `name-register` can send the
+same commitment again, and the chain refuses it while it has the first one: two deposits are not locked at once. A commitment that is too old has lost its
+deposit; buying the name again then costs a new one, which `name-register` says first and `--finish` does not do. A new secret is taken only when the old
+one was sent and its time is over. While a purchase runs, a second one of the same name with the same account is refused, and so is an option that
+`name-register` does not know.
 
 **Remote nodes.** With `--node http://<another machine>` the wallet warns on stderr: over plain HTTP the node's answers, including the
 fee, can be read and changed on the way. Prefer a node on the same computer, or an encrypted tunnel.
