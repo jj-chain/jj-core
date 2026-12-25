@@ -4,7 +4,7 @@
 // What was written waits in its room, in the memory of this program and nowhere else; every password goes.
 static const double KENAR_BEKLE = 450;                              // ms: so long the mouse waits at an edge until it leads on
 static const ULONGLONG KENAR_TUS = 2000;                            // ms after a key: whoever writes does not mean the edge
-static const double AKIS_BIR = 1200, AKIS_IKI = 1900, AKIS_SABIR = 10000; // ms: to a neighbour · to the opposite colour · so long the view waits for a colour that is not drawn yet
+static const double AKIS_BIR = 1200, AKIS_IKI = 1900; // ms: to a neighbour · to the opposite colour
 enum { SOL, SAG, UST, ALT };
 static const int KOMSU[4][4] = {{1, -1, 3, -1}, {-1, 0, 2, -1}, {-1, 3, -1, 1}, {2, -1, -1, 0}}; // of each colour: left, right, above, below; as the colours lie in the picture
 
@@ -85,6 +85,7 @@ struct OdaAkis {
   bool basladi = false;
 };
 static std::shared_ptr<OdaAkis> akis;
+static double akisSabir = 10000; // ms: so long the view waits for a colour that is not drawn yet
 static int denemeHiz = 1; // check build: so many times faster
 static bool akisVar() { return akis != nullptr; }
 static bool akisYolda() { return akis && akis->basladi; }
@@ -282,7 +283,7 @@ static void akisSaat() {
     std::lock_guard<std::mutex> k(odaKilit);
     var = A->hazir[i + 1] != 0;
   }
-  if (A->bekledi > AKIS_SABIR / denemeHiz) {
+  if (A->bekledi > akisSabir) {
     gunluk("oda akisi: renk %d cizilemedi", A->yol[i + 1]);
     return odaKapat();
   }
@@ -413,8 +414,8 @@ static RECT kenarYaziYeri(int yon) {
   const RECT r = kenarYeri(yon);
   const int satir = (int)ceilf(oyazi(17) * 1.33f);
   switch (yon) {
-  case SOL: return RECT{ow(16), penH / 2 - 2 * satir, ow(134), penH / 2 + 2 * satir};
-  case SAG: return RECT{penW - ow(134), penH / 2 - 2 * satir, penW - ow(16), penH / 2 + 2 * satir};
+  case SOL: return RECT{ow(12), penH / 2 - 2 * satir, ow(148), penH / 2 + 2 * satir};
+  case SAG: return RECT{penW - ow(148), penH / 2 - 2 * satir, penW - ow(12), penH / 2 + 2 * satir};
   case UST: return RECT{r.left, ow(12), r.right, ow(12) + satir + 1};
   default: return RECT{r.left, penH - ow(8) - satir - 1, r.right, penH - ow(8)};
   }

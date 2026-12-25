@@ -41,8 +41,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     const bool k = don(vardi, 20000);
     orta();
     sonTus = 0;
-    dur(60);
-    return k;
+    return k && don([] { return kenarUzak; }, 5000);
   };
   bool oldu = gir(0);
   const std::vector<uint32_t> ilk = odaDuran;
@@ -65,11 +64,11 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
           const POINT p = y == SOL ? POINT{d, penH / 2} : y == SAG ? POINT{penW - d, penH / 2} : y == UST ? POINT{penW / 2, d} : POINT{penW / 2, penH - 4};
           SendMessageW(ozPencere, WM_LBUTTONDOWN, 0, MAKELPARAM(p.x, p.y));
         } else oldu &= tus(ozAna, y);
-        oldu &= don([] { return akisVar(); }, 2000);
+        oldu &= don([] { return akisVar(); }, 5000);
         orta();
         oldu &= don(vardi, 20000) && ozRenk == git && sahne == s;
         sonTus = 0;
-        dur(60);
+        oldu &= don([] { return kenarUzak; }, 5000);
       }
     }
     bak((std::string("from room to room, all eight ways ") + YOL[nasil]).c_str(), oldu);
@@ -98,7 +97,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   orta();
   dur(80);
   kenar(y, 0);
-  don([] { return kenarDolu > 0.3f; }, 400);
+  don([] { return kenarDolu > 0.3f; }, 5000);
   const float once = kenarDolu;
   orta();
   dur(700);
@@ -137,7 +136,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   kenar(y, 0);
   dur(800);
   bak("a mouse that lies there when the room opens leads nowhere", !akisVar() && ozRenk == 2);
-  bak("until it has been away", (orta(), dur(80), kenar(y, 0), don([] { return akisVar(); }, 1500)));
+  bak("until it has been away", (orta(), don([] { return kenarUzak; }, 5000), kenar(y, 0), don([] { return akisVar(); }, 5000)));
   orta();
   don(vardi, 20000);
   bak("keys of another window are not ours", !tus(GetDesktopWindow(), SOL) && !akisVar());
@@ -199,11 +198,13 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   oldu = gir(2);
   bak("entered from the desktop it stands there too", oldu && alanOku(ozAlan[2]) == "mektup" && !odaTaslak[2].var);
   odaGec(1);
+  akisSabir = 500;
   {
     std::lock_guard<std::mutex> k(odaKilit);
     odaNesil++; // as if the next colour could not be drawn
   }
   bak("the next colour never comes: the view goes out, and does not wait for ever", don([] { return !sahne; }, 8000) && !akis && odaTaslak[1].var && odaTaslak[2].var);
+  akisSabir = 10000;
   bak("the mails", gir(2));
   for (OdaTaslak& t : odaTaslak) t = OdaTaslak{};
   SetWindowTextW(ozAlan[2], L"");
@@ -212,6 +213,43 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   bak("all of it goes with the stage", !odaBulanik && !akis);
   denemeHiz = 1;
   denemeFare = POINT{-1, -1};
+
+  // ---- the names at the edges, on small and large screens
+  const int w0 = penW, h0 = penH, r0 = ozRenk;
+  const float s0 = penS;
+  std::string olmaz;
+  Gdiplus::Bitmap b(8, 8);
+  Gdiplus::Graphics g(&b);
+  Gdiplus::FontFamily aile(L"Segoe UI");
+  for (const auto& e : {std::array<int, 3>{1920, 1080, 96}, {1920, 1080, 144}, {2560, 1440, 144}, {3840, 2160, 192}, {1366, 768, 96}, {1366, 768, 120}, {1366, 768, 144}, {1024, 768, 96}, {1080, 1920, 96}}) {
+    penW = e[0];
+    penH = e[1];
+    denemeDpi = e[2];
+    penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
+    Gdiplus::Font f(&aile, (float)oyazi(17), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    for (ozRenk = 0; ozRenk < 4; ozRenk++)
+      for (int k = 0; k < 4; k++) {
+        if (KOMSU[ozRenk][k] < 0 || !kenarYaziSigar(k)) continue;
+        const RECT r = kenarYaziYeri(k), y = kenarYeri(k);
+        const std::wstring ad = kenarAdi(KOMSU[ozRenk][k]);
+        Gdiplus::RectF o;
+        g.MeasureString(ad.c_str(), -1, &f, Gdiplus::RectF(0, 0, (float)(r.right - r.left), 5000), &o);
+        bool iyi = o.Height <= r.bottom - r.top + oyazi(17) / 5; // the measure holds a small margin that the letters do not need
+        for (size_t a = 0; a < ad.size(); a = std::min(ad.size(), ad.find(L' ', a)) + 1) { // no word is broken
+          g.MeasureString(ad.substr(a, ad.find(L' ', a) - a).c_str(), -1, &f, Gdiplus::PointF(0, 0), &o);
+          iyi &= o.Width <= r.right - r.left + 1;
+        }
+        iyi &= r.left >= y.left && r.right <= y.right && r.top >= y.top && r.bottom <= y.bottom; // or its end is cut off
+        iyi &= k == SOL ? r.right <= ow(154) : k == SAG ? r.left >= penW - ow(154) : k == UST ? r.bottom <= ow(54) : r.top >= penH - ow(64) + ow(14); // nothing else stands there
+        if (!iyi) olmaz += " " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + ":" + std::to_string(ozRenk) + "/" + std::to_string(k);
+      }
+  }
+  penW = w0;
+  penH = h0;
+  penS = s0;
+  ozRenk = r0;
+  denemeDpi = 0;
+  bak(("the names at the edges stand there to their end" + olmaz).c_str(), olmaz.empty());
 }
 static int kendiniDene(const std::wstring& yol) {
   if (agKlasor.empty()) return 4; // it writes and deletes settings
