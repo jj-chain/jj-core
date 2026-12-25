@@ -50,8 +50,9 @@ static std::vector<TepsiSatir> tepsiSatirlari() {
   s.push_back({3, 4, D(L"Duvar kâğıdına oturt"), false});
   s.push_back({7, ac(dalga), D(L"Dalgalanma"), false});
   s.push_back({2, ac(ustte), D(L"Hep üstte"), false});
+  s.push_back({14, ac(haberAcik), D(L"Yeni mesaj ve maili bildir"), false});
   s.push_back({10, ac(acilisVar()), D(L"Windows açılınca başla"), false});
-  if (izleniyor()) s.push_back({14, 4, D(L"Öbür bilgisayarı izlemeyi bırak"), false});
+  if (izleniyor()) s.push_back({15, 4, D(L"Öbür bilgisayarı izlemeyi bırak"), false});
   s.push_back({13, 4, std::wstring(D(L"Dil")) + L"\t" + (ingilizce ? L"English" : L"Türkçe"), false});
   s.push_back({11, 4, D(L"Günlüğü aç"), true});
   if (GetFileAttributesW(dugumGunlugu().c_str()) != INVALID_FILE_ATTRIBUTES) s.push_back({12, 4, D(L"Düğümün günlüğünü aç"), false});
@@ -159,14 +160,14 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (is <= 0 || is >= 100) return 0;
     POINT p{merkezX, merkezY};
-    if (is == 2 || is == 3 || is == 4 || is == 5 || is == 7 || is == 10) {
+    if (is == 2 || is == 3 || is == 4 || is == 5 || is == 7 || is == 10 || is == 14) {
       menuYap(is, p);
       tepsiYenile();
       return 0;
     } // a setting: the window stays open
     DestroyWindow(h);
     menuYap(is, p);
-    if (is == 13 || is == 14) tepsiPenceresiAc(tepsiKose, false);
+    if (is == 13 || is == 15) tepsiPenceresiAc(tepsiKose, false);
     return 0;
   }
   case WM_CLOSE: DestroyWindow(h); return 0;

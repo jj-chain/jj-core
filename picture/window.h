@@ -77,6 +77,7 @@ static void varsayilanYer() {
   merkezY = GetSystemMetrics(SM_CYSCREEN) / 2;
   ol = hedefOl = GetSystemMetrics(SM_CYSCREEN) / (float)GH;
 } // exactly on top of the shape in the wallpaper
+static bool haberAcik = true; // a new message or mail is said by a notice (a row in the window of the icon)
 static void ayarOku() {
   varsayilanYer();
   std::wstring y = ayarYolu();
@@ -96,6 +97,7 @@ static void ayarOku() {
   if (o >= 180 && o <= (int)(OL_EN_COK * 1000)) ol = hedefOl = o / 1000.f;
   ustte = GetPrivateProfileIntW(L"pencere", L"ustte", 0, y.c_str()) != 0;
   dalga = GetPrivateProfileIntW(L"pencere", L"dalga", 1, y.c_str()) != 0;
+  haberAcik = GetPrivateProfileIntW(L"pencere", L"haber", 1, y.c_str()) != 0;
 }
 static void ayarYaz() {
   if (denetim) return;
@@ -107,6 +109,7 @@ static void ayarYaz() {
   yaz(L"olcek", (int)lroundf(ol * 1000));
   yaz(L"ustte", ustte);
   yaz(L"dalga", dalga);
+  yaz(L"haber", haberAcik);
   yaz(L"dil", dilAyari);
 }
 static void sun(const RECT* k) {
@@ -303,19 +306,6 @@ static NOTIFYICONDATAW tepsi{};
 static UINT tepsiYeniden = 0;
 static bool tepsiVar = false;
 static std::string dar(const std::wstring& w);
-static void tepsiHaber(const wchar_t* ust, const std::wstring& y) { // a notice from the icon
-  kayit("haber: %s", dar(ust).c_str()); // its title only: no amounts in the log
-#ifdef JJ_DENETIM
-  gunluk("haber metni: %s", dar(y).c_str());
-#endif
-  if (!tepsiVar || denetim) return;
-  NOTIFYICONDATAW t = tepsi;
-  t.uFlags = NIF_INFO;
-  wcsncpy_s(t.szInfoTitle, ust, _TRUNCATE);
-  wcsncpy_s(t.szInfo, y.c_str(), _TRUNCATE);
-  t.dwInfoFlags = NIIF_USER;
-  Shell_NotifyIconW(NIM_MODIFY, &t);
-}
 static std::wstring yeniYazi() { // unread messages and mail in words: "2 yeni mesaj · 1 yeni mail"
   std::wstring y;
   const int m = yeniKutu[0], l = yeniKutu[1];
@@ -350,6 +340,7 @@ static void tepsiYaz() {
     Shell_NotifyIconW(NIM_MODIFY, &tepsi);
   }
 }
+static void haberYeniden();
 static void tepsiKoy() {
   tepsi = NOTIFYICONDATAW{};
   tepsi.cbSize = sizeof tepsi;
@@ -362,6 +353,7 @@ static void tepsiKoy() {
   tepsiVar = Shell_NotifyIconW(NIM_ADD, &tepsi) != 0;
   if (!tepsiYeniden) tepsiYeniden = RegisterWindowMessageW(L"TaskbarCreated");
   kayit(tepsiVar ? D("bildirim alani simgesi kondu") : D("bildirim alani simgesi KONAMADI (hata %lu)"), GetLastError());
+  haberYeniden();
 }
 static void kare() {
   double simdi = simdiMs();
@@ -392,6 +384,19 @@ static void ozellikAc(int renk);
 static void odaKapat();
 static void kendiSor();
 static void kapiPenceresiAc();
+static void kutuHaber(int ne);
+enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk
+static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
+static void haberGeri(int kutu, int oda = -1);
+static void haberGeldi();
+static void odaSec(int renk);
+static bool haberTiklandi(UINT ne);
+enum { PAROLA_SAAT = 3 }; // timer of the main window: watch.h
+static void parolaBekci(ULONGLONG simdi, bool ayrildi);
+static void parolaBos();
+static bool kasaAyrildi();
+static void oturumDinle(HWND h);
+static void ayrilisBak(UINT m, WPARAM w);
 struct AgSecenek {
   int kapi;
   Ham klasor;
@@ -481,7 +486,7 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
     menuEkle(m, MF_STRING | MF_GRAYED, 0, s);
   }
   if (const std::wstring iz = izleOzet(); canli && !iz.empty()) menuEkle(m, MF_STRING | MF_GRAYED, 0, iz.c_str());
-  if (izleniyor()) menuEkle(m, MF_STRING, 14, D(L"Öbür bilgisayarı izlemeyi bırak"));
+  if (izleniyor()) menuEkle(m, MF_STRING, 15, D(L"Öbür bilgisayarı izlemeyi bırak"));
   if (canli && agKilitBoy > 0) {
     swprintf(s, 200, D(L"Kesinleşen blok: %d / %d (geri alınamaz)"), agKilitBoy.load(), blok);
     menuEkle(m, MF_STRING | MF_GRAYED, 0, s);
@@ -501,6 +506,7 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
   menuEkle(m, MF_STRING, 3, D(L"Duvar kâğıdına oturt"));
   menuEkle(m, MF_STRING | (dalga ? MF_CHECKED : 0), 7, D(L"Dalgalanma"));
   menuEkle(m, MF_STRING | (ustte ? MF_CHECKED : 0), 2, D(L"Hep üstte"));
+  menuEkle(m, MF_STRING | (haberAcik ? MF_CHECKED : 0), 14, D(L"Yeni mesaj ve maili bildir"));
   menuEkle(m, MF_STRING | (acilisVar() ? MF_CHECKED : 0) | (mesgul ? MF_GRAYED : 0), 10, D(L"Windows açılınca başla"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   if (kasaYok()) menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 6, D(L"Cüzdan kur…"));
@@ -520,6 +526,10 @@ static bool isBaslatir(int c) { return c == 6 || c == 8 || c == 10 || c >= 20; }
 static void menuYap(int c, POINT p) { // the right-click menu and the window of the icon do the same things
   if (beklenen > 0 && isBaslatir(c)) return; // a job began while the menu was open
   if (c == 2) ustte = !ustte;
+  if (c == 14) {
+    haberAcik = !haberAcik;
+    if (!haberAcik) haberGeri(HB_MESAJ | HB_MAIL);
+  }
   if (c == 7) {
     dalga = !dalga;
     if (dalga && dalgaPx.empty() && !onizleme && ol <= 1.0f) dalgaKur();
@@ -536,7 +546,7 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
   } // towards the point where the menu was opened; gorusGuncelle moves smoothly
   if (c == 6) kasaPenceresiAc();
   if (c == 8) durumPenceresiAc();
-  if (c >= 20 && c <= 23) ozellikAc(c - 20);
+  if (c >= 20 && c <= 23) odaSec(c - 20);
   if (c == 24) takasAc();
   if (c == 11 || c == 12)
     ShellExecuteW(nullptr, L"open", (sistemKlasoru() + L"\\notepad.exe").c_str(), Komut({c == 11 ? kayitYolu() : dugumGunlugu()}).satir().c_str(), nullptr, SW_SHOWNORMAL);
@@ -544,7 +554,7 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
     dilAyari = ingilizce ? 1 : 2;
     dilKur();
   }
-  if (c == 14) izleBirak();
+  if (c == 15) izleBirak();
   if (c == 9) {
     kapat();
     return;
@@ -591,10 +601,24 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     return 0;
   }
 #endif
+  case WM_TIMER:
+    if (w == PAROLA_SAAT) {
+      oturumDinle(h);
+      parolaBekci(GetTickCount64(), false);
+    }
+    return 0;
+  case WM_WTSSESSION_CHANGE: ayrilisBak(m, w); return 0;
+  case WM_POWERBROADCAST: ayrilisBak(m, w); return TRUE;
   case WM_APP + 4: kapiPenceresiAc(); return 0;
   case WM_APP + 8: isimBitti(); return 0; // the name bought in the background is done
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
+  case WM_APP + 12: // a message or mail has come (w), or was read, or another wallet is looked at (l): said by kutuDongu and kutuOkundu
+    if (l & 3) haberGeri((int)l & 3);
+    kutuHaber((int)w);
+    return 0;
+  case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
   case WM_APP + 7:
+    if (haberTiklandi(LOWORD(l))) return 0;
     if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);
     else if (LOWORD(l) == WM_LBUTTONUP || LOWORD(l) == NIN_BALLOONUSERCLICK) {
       POINT f;
@@ -655,7 +679,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
         } else if (hypotf(ux, uy) > 70) {
           float a = atan2f(uy, ux);
           if (a < 0) a += 2 * PI;
-          ozellikAc(std::min(3, (int)(a / (PI / 2))));
+          odaSec(std::min(3, (int)(a / (PI / 2))));
         } else durumPenceresiAc(); // the JJ in the middle: the window of the network (which one, its state, choosing one)
 
       } else {
