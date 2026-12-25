@@ -2557,6 +2557,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       k = isimKod;
       std::swap(biten, isimBiten);
     }
+    if (!c.empty() && k) odaVerilen[3] = {}; // not bought: the name waits in its field again
     if (!c.empty() && !k && !biten.ad.empty()) odaYineEkle(biten);
     if (!c.empty() && ozRenk == 3) odaSonuc("name-register", c, k, simdikiKasa(), true, dendi);
     return 0;

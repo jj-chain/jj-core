@@ -179,7 +179,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     kapat();
     bak("closing: asked first, with the rooms where something waits", IsWindow(a) && kapanPencere && kapanIs == 4 && kapanAd == std::wstring(OZELLIK[1].baslik) + L", " + OZELLIK[2].baslik);
     if (kapanPencere) SendMessageW(kapanPencere, WM_COMMAND, KP_VAZGEC, 0);
-    bak("closing: given up, all is as it was", IsWindow(a) && !kapanPencere && !kapanEvet && taslakVar() && alanOku(ozAlan[2]) == "mektup-7f3");
+    bak("closing: given up, all is as it was", IsWindow(a) && !kapanPencere && !kapanEvet && odaTaslak[1].var && alanOku(ozAlan[2]) == "mektup-7f3");
     AgSecenek b{};
     bak("another network does not ask for it", !isDurdurur(&b) && !kapanPencere);
     kapat();
@@ -227,6 +227,14 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   for (OdaTaslak& t : odaTaslak) t = OdaTaslak{};
   SetWindowTextW(ozAlan[2], L"");
   bak("nothing written: nothing is asked", !yaziBekler() && !isDurdurur(nullptr));
+  SetWindowTextW(ozAlan[0], L"ayse");
+  oldu = yaziBekler();
+  odaVerilen[2][0] = L"ayse";
+  bak("what was sent does not wait, here or in another room", oldu && !yaziBekler() && (odaGec(1), don(vardi, 20000)) && odaTaslak[2].var && !yaziBekler());
+  odaTaslak[2].alan[0] = L"aysen";
+  bak("changed after that, it does", yaziBekler() && yaziYeri() == OZELLIK[2].baslik);
+  odaVerilen[2] = {};
+  odaTaslak[2] = OdaTaslak{};
   if (sahne) DestroyWindow(sahne);
   bak("all of it goes with the stage", !odaBulanik && !akis);
   denemeHiz = 1;
@@ -1039,7 +1047,7 @@ static int kendiniDene(const std::wstring& yol) {
     satir(3);
     bak("written on meanwhile: asked again", ozPencere == oda && odaSecilen == 3);
     satir(3);
-    bak("chosen twice: it opens", ozPencere && ozRenk == 3 && odaSecilen < 0 && !taslakVar());
+    bak("chosen twice: it opens", ozPencere && ozRenk == 3 && odaSecilen < 0 && !yaziBekler());
     odaIste--;
     varsin();
     satir(0);

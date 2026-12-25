@@ -17,19 +17,14 @@ struct OdaTaslak {
 };
 static OdaTaslak odaTaslak[4];
 static bool odaKutuIste = false; // a notice leads to the received ones
-static bool taslakVar() {
-  return std::any_of(std::begin(odaTaslak), std::end(odaTaslak), [](const OdaTaslak& t) { return t.var; });
-}
 static void taslakAl() { // the room is left for another one
   OdaTaslak t;
   t.sekme = odaSekme;
   const HWND odak = GetFocus();
   for (int i = 0; i < 3; i++) {
     if (!ozAlan[i]) continue;
-    const int n = GetWindowTextLengthW(ozAlan[i]);
-    t.alan[i].resize((size_t)n + 1);
-    t.alan[i].resize((size_t)GetWindowTextW(ozAlan[i], &t.alan[i][0], n + 1));
-    t.var |= n > 0;
+    t.alan[i] = alanHam(ozAlan[i]);
+    t.var |= !t.alan[i].empty();
     if (ozAlan[i] != (odak ? odak : odaOdakTut)) continue;
     t.odak = i;
     SendMessageW(ozAlan[i], EM_GETSEL, (WPARAM)&t.bas, (LPARAM)&t.son);
@@ -51,15 +46,22 @@ static bool taslakKoy() { // a room is made: what waited there stands in it agai
   return true;
 }
 
-static bool yaziBekler() { // something written in a room would be gone with the program
-  if (taslakVar()) return true;
-  return ozPencere && std::any_of(std::begin(ozAlan), std::end(ozAlan), [](HWND a) { return a && GetWindowTextLengthW(a); });
+static bool odadaBekler(int r) { // something was written in this room and not sent
+  for (int i = 0; i < 3; i++) {
+    const std::wstring a = ozPencere && ozRenk == r ? alanHam(ozAlan[i]) : L"", &t = odaTaslak[r].alan[i];
+    if ((!a.empty() && a != odaVerilen[r][i]) || (!t.empty() && t != odaVerilen[r][i])) return true;
+  }
+  return false;
+}
+static bool yaziBekler() { // and would be gone with the program
+  for (int r = 0; r < 4; r++)
+    if (odadaBekler(r)) return true;
+  return false;
 }
 static std::wstring yaziYeri() { // the rooms where it is
   std::wstring y;
   for (int r = 0; r < 4; r++)
-    if (odaTaslak[r].var || (ozPencere && ozRenk == r && std::any_of(std::begin(ozAlan), std::end(ozAlan), [](HWND a) { return a && GetWindowTextLengthW(a); })))
-      y += (y.empty() ? L"" : L", ") + std::wstring(OZELLIK[r].baslik);
+    if (odadaBekler(r)) y += (y.empty() ? L"" : L", ") + std::wstring(OZELLIK[r].baslik);
   return y;
 }
 

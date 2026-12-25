@@ -153,6 +153,7 @@ ALLOW = {
     'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet': 'the name that is being bought, the money on its way, and the question before that is cut off',
     'sorPan sorPencere sorEvet sorCevap sorOkundu sorBaslik sorEvetYazi sorYuk sorTam sorKay sorTeker sorYazi sorSonra': 'the window of the question about a folder: its text is given to it',
     'odaTaslak': 'whether something written waits in a room: asked about before the program closes',
+    'odaVerilen': 'and whether it was sent already',
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
     'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi': 'the program: its main window, its language, and the switches of the check build',
 }

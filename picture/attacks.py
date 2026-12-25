@@ -132,7 +132,7 @@ def its_own_rules():
         print(next((x for x in text.splitlines() if x.startswith('ok: it took')), 'how long it took is not known'))
         check(f'its own rules ({language})', code == 0 and text.endswith('all ok\n'), f'{code} ' + '\n'.join(x for x in text.splitlines() if not x.startswith('ok')))
         # what waited in a room there (akisDene), and the password that was typed beside it
-        files = [f for f in work.rglob('*') if f.is_file()]
+        files = [f for f in work.rglob('*') if f.is_file() and f.suffix != '.exe']  # the program itself holds these marks
         held = [f'{f.name}: {x}' for f in files for x in ('mektup-7f3', 'taslak-7f3', 'parola-7f3') if any(x.encode(c) in f.read_bytes() for c in ('utf-8', 'utf-16-le'))]
         check('and what was typed in a room is in no file', len(files) > 1 and not held, held)
 
@@ -338,7 +338,7 @@ def closing():
     for wait, steps, times, what in [
             (90, 'isim:abcde;oturum:0;kapat;bekle:700;kapan:473;bekle:700;kapat;bekle:700;kapan:474;cikti', 2, 'closed while a name is bought: asked, stays after a no, closes after a yes'),
             (90, 'isim:abcde;aggec;bekle:700;kapan:473;bekle:700;kapan:0', 1, 'another network while a name is bought: asked, stays after a no'),
-            (6, 'isim:abcde;kapat;bekle:9000;kapan:0;kapat;cikti', 1, 'the name is bought while the question stands there: the question goes')]:
+            (6, 'isim:abcde;kapat;bekle:9000;kapan:0;kapat;bekle:700;kapan:474;cikti', 2, 'the name is not bought, while the question stands there: the question goes, and what was typed waits again')]:
         code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: x', wait=wait), '--onay-dene', 'dogru', '--dil', 'tr')
         check(what, code == 0 and (log.count(asked) or log.count('asked first')) == times, f'{code} {log[-600:]}')
         check('and no password is missing meanwhile', 'takas-dene: isim, eksik: Bir isim zaten' in log and 'eksik: Kasa' not in log, log[-600:])

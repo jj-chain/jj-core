@@ -915,6 +915,13 @@ static void gidenSil(const std::vector<std::string>& giden) { // command, recipi
   for (size_t k = 1; k + 1 < giden.size() && k < 3; k++)
     if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) SetWindowTextW(ozAlan[k], L"");
 }
+// What was given to a job from the fields of a room (its colour) does not wait there any more, as long as nobody changes it; if the job fails, it does. For the question before the program closes
+static std::array<std::wstring, 3> odaVerilen[4];
+static std::wstring alanHam(HWND a) { // the text of a field as it stands there
+  std::wstring s((size_t)(a ? GetWindowTextLengthW(a) : 0) + 1, 0);
+  s.resize(a ? (size_t)GetWindowTextW(a, &s[0], (int)s.size()) : 0);
+  return s;
+}
 static int odaIste = 0, odaIsteNo = 0; // a job has the password it needs, and in which room (odaNo) it began: the field there is empty because of that, and nothing is asked for
 static int isteBasla() { // gives back what isteBitti puts there again
   odaIste++;
@@ -961,7 +968,7 @@ static void ozCalistir(int i) {
   }
   std::string komut = o.komut[i];
   DWORD kod = 0;
-  const int no = odaNo;
+  const int no = odaNo, renk = ozRenk;
   if (komut == "#ac") { // open the site in the browser: every site has its own address (by name if one was typed, otherwise by the wallet's address)
     std::string ad = alanOku(ozAlan[0]);
     if (ad.empty()) {
@@ -1023,7 +1030,9 @@ static void ozCalistir(int i) {
     return;
   }
   std::vector<std::string> kalan{komut};
+  std::array<std::wstring, 3> verilen;
   for (const char* a = o.alanlar[i]; *a; a++) {
+    verilen[*a - '0'] = alanHam(ozAlan[*a - '0']);
     std::string v = alanOku(ozAlan[*a - '0']);
     if (v.empty()) {
       odaDurum(std::wstring(odaAlanEtiketi(*a - '0')) + D(L": boş bırakılamaz."));
@@ -1065,6 +1074,7 @@ static void ozCalistir(int i) {
       std::lock_guard<std::mutex> kl(isimKilit);
       isimAdi = kalan[1];
     }
+    odaVerilen[renk] = verilen;
     if (no == odaNo) odaDurum(D(L"İsim alınıyor. Ağın kuralına göre birkaç saniye ya da birkaç dakika sürer; pencereyi kapatsan da iş arkada tamamlanır."));
     const auto g = std::make_shared<std::string>(cuzdanGirdi(kalan, parola, ek, yer)); // one copy, whoever holds the work
     if (no == odaNo) SetWindowTextW(ozParola, L"");
@@ -1088,10 +1098,12 @@ static void ozCalistir(int i) {
     });
     return;
   }
+  odaVerilen[renk] = verilen;
   if (no == odaNo) odaDurum(D(L"Çalışıyor, birkaç saniye sürer…"));
   HCURSOR imlec = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
   std::string c = komut == "#sayfa" ? sayfaYayinla(kalan[1], kalan[2], parola, kod, yer) : cuzdanKomutu(kalan, parola, kod, ek, yer);
   SetCursor(imlec);
+  if (kod) odaVerilen[renk] = {};
   if (!parola.empty() && no == odaNo) SetWindowTextW(ozParola, L""); // after every piece of work the password is asked again
   if (!kod && (komut == "msg-send" || komut == "mail-send")) {
     c = dar(saatDakika(_time64(nullptr) * 1000)) + "   \u00B7   " + c;
