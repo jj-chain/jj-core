@@ -320,6 +320,15 @@ bad += [f'on the list of what is kept, but not there: {x}' for x in sorted(set(K
 bad += [f'{x} is passed over, but is no function' for x in sorted(set(PASS) | set(CAPTURE)) if x not in bodies]
 bad += [f'table not found: {x}' for x in TABLES if x not in found]
 bad += [f'not used any more: {tr}' for wide, tr in entries if (wide, tr) not in used]
+# ---- why a file with the 24 words is refused: the sentences that self_test.h gives to the picture are those of the wallet program, letter for letter
+wallet = (here.parent / 'src' / 'wallet_cli.rs').read_text(encoding='utf-8')
+trial = (here / 'self_test.h').read_text(encoding='utf-8')
+reasons = re.findall(r'(?m)^ +"((?:[^"\\]|\\.)*)",$', re.search(r'(?s)neden\[\] = \{(.*?)\n +\};', trial)[1])
+if len(reasons) != 10:
+    bad.append(f'self_test.h: {len(reasons)} reasons for a refused file, not 10')
+for x in reasons + ['Compare it with your address if you know it: other words, or another order, make another wallet.']:
+    if x not in trial or f'"{re.sub(r"(?<=[ ])7(?=[ .])", "{}", x)}"' not in wallet:
+        bad.append(f'wallet_cli.rs does not say: {x}')
 print(f'{len(entries)} texts:', 'all fine' if not bad else '')
 print('\n'.join(bad))
 sys.exit(bool(bad))

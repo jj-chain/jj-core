@@ -425,7 +425,7 @@ static const Ceviri HATA_CUMLE[] = {
     {"file not found: *", "Dosya okunamadı: {1}"},
     // a file with the 24 words that is refused. wallet_cli.rs, mnemonic_from_file; nothing of the file is in these
     {"line * of the file holds something that is neither a word of the list nor a number from 1 to 24*",
-     "Dosyanın {1}. satırında listedeki kelimelerden ya da 1-24 arası sayılardan olmayan bir şey var: başlık, not, görünmeyen bir işaret ya da yanlış yazılmış bir kelime. O satırı yeniden yaz."},
+     "Dosyanın {1}. satırında listedeki kelimelerden ya da 1-24 arası sayılardan olmayan bir şey var: başlık, not, görünmeyen bir işaret ya da yanlış yazılmış bir kelime. Başlığı ya da notu sil; kelimeyse o satırı yeniden yaz."},
     {"the file holds fewer than 24 words*",
      "Dosyada 24 kelimeden az var. Cüzdanın 24 kelimesinin hepsi dosyada olmalı."},
     {"the file holds more than 24 words*",

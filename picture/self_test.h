@@ -394,6 +394,9 @@ static int kendiniDene(const std::wstring& yol) {
           "the 24 words in the file do not belong together: one word is wrong, two are swapped, or the order is another one. If they were copied from columns, the wallet's order may run down the columns or along the rows. Do not guess: look at the sheet the wallet showed",
           "the file is not plain text in UTF-8. A document of a word processor is not a text file: save the words as plain text",
       };
+      Panel kucuk;
+      kucuk.s = 0.98f; // 1280x800 at 150 %: the text is 18 high, its line 24
+      bak("the name of a field stands above it on a small screen with a large scale too", etiketUst(kucuk, 300, 24) + 24 <= pw(kucuk, 322) && etiketUst(kucuk, 300, 16) == pw(kucuk, 300));
       std::set<std::string> ayri{hataTurkce("a sentence that is not known here")};
       std::string olmaz;
       HDC dc = GetDC(nullptr);
@@ -401,14 +404,23 @@ static int kendiniDene(const std::wstring& yol) {
         Gdiplus::Graphics g(dc);
         g.SetPageUnit(Gdiplus::UnitPixel);
         Gdiplus::FontFamily aile(L"Segoe UI");
-        Gdiplus::Font f(&aile, 16, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel); // 15, but never below 12 points
         int n = 0;
         for (const char* s : neden) {
           n++;
           const std::string o = turkceCikti("restore", std::string("ERROR: ") + s + "\r\n", 1);
-          Gdiplus::RectF y;
-          g.MeasureString((D(L"Cüzdan kurulamadı. ") + gorunen(genis(o))).c_str(), -1, &f, Gdiplus::RectF(0, 0, 608, 5000), &y);
-          if (!ayri.insert(hataTurkce(s)).second || (strstr(s, " 7 ") || strstr(s, " 7.")) != (o.find('7') != std::string::npos) || o.find('{') != std::string::npos || y.Height > 66) olmaz += " " + std::to_string(n) + ":" + std::to_string((int)y.Height);
+          for (const auto& e : {std::array<int, 3>{1920, 1080, 96}, {1920, 1080, 144}, {1920, 1080, 192}, {2560, 1440, 144}, {1366, 768, 96}, {1366, 768, 120}, {1366, 768, 144}, {1280, 800, 144}, {1280, 720, 96}}) {
+            MONITORINFO mi{};
+            mi.rcMonitor = RECT{0, 0, e[0], e[1]};
+            mi.rcWork = RECT{0, 0, e[0], e[1] - 48 * e[2] / 96}; // without the taskbar
+            denemeDpi = e[2];
+            const float k = panelOlcek(mi, 720, 688);
+            denemeDpi = 0;
+            Gdiplus::Font f(&aile, (float)std::max((int)lroundf(15 * k), 12 * e[2] / 96), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel); // pyazi
+            Gdiplus::RectF y;
+            g.MeasureString((D(L"Cüzdan kurulamadı. ") + gorunen(genis(o))).c_str(), -1, &f, Gdiplus::RectF(0, 0, 608 * k, 5000), &y);
+            if (y.Height > KASA_SOZ * k) olmaz += " " + std::to_string(n) + ":" + std::to_string(e[0]) + "x" + std::to_string(e[1]) + "@" + std::to_string(e[2]) + "=" + std::to_string((int)(y.Height / k));
+          }
+          if (!ayri.insert(hataTurkce(s)).second || (strstr(s, " 7 ") || strstr(s, " 7.")) != (o.find('7') != std::string::npos) || o.find('{') != std::string::npos) olmaz += " " + std::to_string(n);
         }
       }
       ReleaseDC(nullptr, dc);
@@ -655,17 +667,29 @@ static int kendiniDene(const std::wstring& yol) {
         std::vector<TakasAcik> l{acik(false, 0), acik(true, simdi + 9 * saat), acik(true, 0)};
         l[0].id = "a", l[1].id = "b", l[2].id = "c";
         std::string s;
-        for (int dk = 0; dk <= 20 * 60; dk += 5)
+        for (int dk = 0; dk <= 72 * 60; dk += 5)
           if (const int i = takasUyar(l, simdi + dk * 60000LL, dk * 60000LL, d); i >= 0) s += (s.empty() ? "" : " ") + l[i].id + std::to_string(dk);
         bak(("each swap is said on its own, the most urgent first, and again while money can be lost now: " + s).c_str(),
-            s == "c0 b5 a10 c30 c60 c90 c120 c150 b365 b540 b570 b600 b630 b660 b690"); // c: until its lock has surely ended; b: in its last three hours, then from its hour on for three more
+            s == "c0 b5 a10 c30 c60 c90 c120 c150 b365 b540 b570 b600 b630 b660 b690 c2130 c3570"); // c: every half hour for three hours; b: in its last three hours, then from its hour on for three more; then both once a day
         d.clear();
         l.assign(1, acik(true, simdi + 9 * saat));
         s.clear();
-        for (int dk : {0, 5, 10, 365, 540}) { // at 5 the date is a day ahead
+        for (int dk : {0, 5, 10, 365, 540}) { // at 5 the date is past the hour
           if (const int i = takasUyar(l, simdi + dk * 60000LL + (dk == 5 ? 9 * saat + 1 : 0), dk * 60000LL, d); i >= 0) s += " " + std::to_string(dk);
         }
-        bak(("a date that lay ahead for a while silences no later warning:" + s).c_str(), s == " 0 5 365 540");
+        bak(("a date that lay ahead for a while silences no later warning:" + s).c_str(), s == " 0 5 10 365 540");
+        d.clear();
+        std::wstring ilk, sonra; // the date is days ahead at the first look
+        if (takasUyar(l, simdi + 100 * saat, 0, d) == 0) ilk = takasAcikHaberi(l[0], simdi + 100 * saat);
+        if (takasUyar(l, simdi, 300000, d) == 0) sonra = takasAcikHaberi(l[0], simdi);
+        bak("a date that is days ahead at the first look: money is named, and then the hour", ilk == hemen && sonra == saatli);
+        l[0] = acik(false, 0);
+        l[0].id = "a";
+        d.clear();
+        takasUyar(l, simdi, 0, d);
+        l[0].kayip = true;
+        l[0].donus = simdi + 9 * saat;
+        bak("money comes to be at stake later: said then", takasUyar(l, simdi, 300000, d) == 0 && takasUyar(l, simdi, 600000, d) < 0);
         l.assign(1, acik(false, 0));
         l[0].id = "a";
         d.clear();
@@ -2204,7 +2228,17 @@ static int kendiniDene(const std::wstring& yol) {
       SetWindowTextW(ozAlan[0], genis(kendi).c_str());
       SetWindowTextW(ozAlan[1], L"taslak");
       kasaPenceresiAc();
-      kasaAdim(3);
+      bool ayni = kasaPencere != nullptr;
+      for (int n : {4, 0, 3}) { // the buttons at the bottom stand in one line, below the sentence
+        kasaAdim(n);
+        RECT a, b;
+        GetWindowRect(kKur, &a);
+        GetWindowRect(kVazgec, &b);
+        POINT ust{0, a.top};
+        ScreenToClient(kasaPencere, &ust);
+        ayni = ayni && a.top == b.top && a.bottom == b.bottom && ust.y >= pw(kasaPan, 497 + KASA_SOZ);
+      }
+      bak("the making of a wallet: its buttons stand in one line, below the sentence", ayni);
       SetWindowTextW(kP1, L"12345678");
       SetWindowTextW(kP2, L"12345678");
       kasaNokta(false);
