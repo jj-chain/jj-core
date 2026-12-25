@@ -2797,7 +2797,7 @@ static void ozellikAc(int renk) {
     odaKatVar = false;
     nesil = ++odaNesil;
   }
-  isci("oda", [renk, s = sabit, w = PW, h = PH, o = oS1, nesil] { 
+  isci("oda", [renk, s = sabit, w = PW, h = PH, o = oS1, nesil] {
     OdaCizim c = odaHazirla(renk, s, w, h, o);
     std::lock_guard<std::mutex> k(odaKilit);
     if (nesil == odaNesil) odaCizimAl(c);
