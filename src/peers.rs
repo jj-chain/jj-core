@@ -237,8 +237,9 @@ impl PeerSet {
         for u in &out { self.remove(u); }
         out
     }
-    /// The rules that `url` showed are not ours. Is that only said, and the peer stays? `sure`: it came over the encrypted transport, or there is none by the
-    /// operator's choice. In plain anybody on the way can have said it, a broken proxy too: not a reason to give up a peer that the operator named
+    /// The rules that `url` showed are not ours. Is that only said, and the peer stays? `sure`: it came over the encrypted transport, or this
+    /// node does not require it. Where it does, an answer in plain is the one thing about such a peer that anybody on the way can make up, and a broken proxy too: not a
+    /// reason to give up a peer that the operator named
     pub fn only_warned(&self, url: &str, sure: bool) -> bool { !sure && self.fixed.iter().any(|f| same(f, url)) }
     /// `urls` in the order in which this node trusts them to say something true: the operator's --peers, then peers it chose itself, then peers
     /// that announced themselves; those not in the set are left out

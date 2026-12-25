@@ -581,8 +581,9 @@ does not change it; key order does. The node prints it at start (`rules hash: ..
 
 - **In force:** every key without a height, every key ending in `Height` whose value is at or below the tip, and every entry of
   `params` and `proberSchedule` (any key ending in `Schedule`) whose `height` is at or below the tip. A difference here drops the
-  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`). A `--peers` entry without a pin that showed it only in plain stays, because anybody on the way can have answered; the log
-  (at most once in ten minutes) and `peerWarnings` say it. With `--p2p-encryption off` it is dropped like any other.
+  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`). Exception, only under `require`: a `--peers` entry without a pin that showed it in plain
+  stays, and the log (at most once in ten minutes) and `peerWarnings` say it. There a plain answer is the one thing about such an entry that anybody on the way can make up, and that must not take the operator's
+  own peer away until the next start; an entry that really is of another network costs a request now and then. Under `prefer` and `off` it is dropped like any other.
 - **Announced:** heights and entries above the tip. A difference only here keeps the peer. It is logged once per peer and shown in
   `/status` `peerWarnings`: `peer announces rules from height H that this node does not have`, or the reverse, `this node has
   rules from height H that the peer does not announce`.
