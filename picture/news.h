@@ -101,6 +101,7 @@ static void ilkAcilisHaberi() { // once, at the very first start. An icon that W
 }
 static void takasAc();
 static HWND takasPencere = nullptr; // the window of the swap desk
+static bool takasOnde();
 static bool haberGeri(int kutu, int oda) { // true: there was one. It was read, or belongs to another wallet: its notice goes. oda: only a notice for this room; -1: any
   for (int n = 0; n < 2; n++)
     if (kutu & (1 << n)) kutuDendi[n] = 0;
@@ -199,16 +200,19 @@ static void odaSec(int renk) { // a room was chosen from the icon or in the pict
 }
 static void haberAc(const Haber& h) {
   const bool masa = h.oda < 0; // the swap desk
-  if (beklenen > 0 && (masa ? !takasPencere : !ozPencere || odaSonuyor)) { // no room and no desk opens while a job is waited for (menuYap): this one after it. What is open says it itself, below
-    static Haber sonra;
+  if (beklenen > 0 && (masa ? !takasOnde() : !ozPencere || odaSonuyor)) { // no room and no desk opens while a job is waited for (menuYap): this one after it. What is open says it itself, below
+    static std::vector<Haber> sonra; // the last click on a room counts, and the desk beside it
     static UINT_PTR saat = 0;
-    sonra = h; // the last click counts
+    sonra.erase(std::remove_if(sonra.begin(), sonra.end(), [&](const Haber& s) { return (s.oda < 0) == masa; }), sonra.end());
+    sonra.push_back(h);
     if (!saat)
       saat = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR no, DWORD) {
         if (beklenen > 0) return;
         KillTimer(nullptr, no);
         saat = 0;
-        haberAc(sonra);
+        std::vector<Haber> l;
+        l.swap(sonra);
+        for (const Haber& s : l) haberAc(s);
       });
     return;
   }

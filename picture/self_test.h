@@ -535,16 +535,51 @@ static int kendiniDene(const std::wstring& yol) {
     bak("a click while a job is waited for and no room is open: its room opens after that", bekledi && ozPencere && ozRenk == 1);
     kapa();
     temiz();
-    haberVer(-1, L"question", L"x", HB_SORU);
+    auto don = [&](int ms, const std::function<bool()>& yeter) {
+      for (const ULONGLONG son = GetTickCount64() + ms; !yeter() && GetTickCount64() < son; Sleep(2))
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    };
+    haberVer(-1, L"desk", L"x", HB_TAKAS);
     beklenen++;
     tikla();
-    for (const ULONGLONG son = GetTickCount64() + 600; GetTickCount64() < son; Sleep(2))
-      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    don(600, [] { return false; });
     const bool masaYok = !takasPencere;
     beklenen--;
     for (const ULONGLONG son = GetTickCount64() + 5000; !takasPencere && GetTickCount64() < son; Sleep(2))
       while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
     bak("the same with a notice of the swap desk", masaYok && takasPencere && !ozPencere);
+    ShowWindow(takasPencere, SW_HIDE); // "Gizle, masa açık kalsın": a question comes only to a desk that is hidden
+    temiz();
+    haberVer(-1, L"question", L"x", HB_SORU);
+    beklenen++;
+    tikla();
+    don(600, [] { return false; });
+    const bool gizli = takasPencere && !IsWindowVisible(takasPencere);
+    beklenen--;
+    don(5000, [] { return IsWindowVisible(takasPencere) != 0; });
+    bak("the same with a desk that is hidden", gizli && IsWindowVisible(takasPencere));
+    temiz();
+    haberVer(-1, L"question", L"x", HB_SORU);
+    takasG = TG_ILANLAR;
+    takasSoru.push_back(TakasSart{});
+    beklenen++;
+    tikla();
+    bak("a desk that can be seen shows its question at once", takasG == TG_TAKASLAR);
+    beklenen--;
+    takasSoru.clear();
+    if (takasPencere) DestroyWindow(takasPencere);
+    takasKapat();
+    temiz();
+    haberVer(-1, L"desk", L"x", HB_TAKAS);
+    ileti(WM_APP + 12, 1, 0);
+    beklenen++;
+    tikla();
+    tikla();
+    const bool ikisi = !takasPencere && !ozPencere;
+    beklenen--;
+    don(15000, [] { return takasPencere && ozPencere; });
+    bak("two clicks while a job is waited for: the desk and the room both open after it", ikisi && takasPencere && ozPencere && ozRenk == 1);
+    kapa();
     if (takasPencere) DestroyWindow(takasPencere);
     takasKapat();
     for (const bool once : {true, false}) { // a click while others wait, in both orders

@@ -593,6 +593,7 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
 static bool onayGecerli(const Onay& o);
 static bool onaySor(HWND sahip, int renk, const Onay& o, std::optional<ParaYolda>* yolda = nullptr); // yolda: set with the yes itself, however long it takes until this returns
 static bool onayMesgul();
+static int onaySira = 0; // counts the questions: one that returns after a later one was asked says nothing about what was sent
 static void onayVerildi(std::optional<ParaYolda>& yolda, const Onay& o) { // with the yes itself: another window can still wait inside, and closing asks from now on all the same
   yolda.emplace(o.komut == "send" ? 1 : o.komut == "name-transfer" ? 2 : 3);
   if (o.komut != "name-register" || isimSuruyor) return;
@@ -625,10 +626,11 @@ static bool onayAl(std::vector<std::string>& kalan, std::string& ek, std::wstrin
     hata = D(L"Bir ödeme ya da isim işi daha onay bekliyor ya da yeni onaylandı. Önce açık pencereleri bitir. Bu istek gönderilmedi.");
     return false;
   }
+  const int sira = ++onaySira;
   if (!onaySor(sahip, renk, o, &yolda)) {
     yolda.reset();
     if (vazgecti) *vazgecti = true;
-    hata = D(L"Vazgeçildi. Hiçbir şey gönderilmedi.");
+    hata = sira == onaySira ? D(L"Vazgeçildi. Hiçbir şey gönderilmedi.") : L"";
     return false;
   }
   arkada([&] { oldu = onayGecerli(o); });
@@ -1118,12 +1120,14 @@ static void ozCalistir(int i) {
   if (paraIsi(komut.c_str())) {
     SetWindowTextW(ozParola, L"");
     std::wstring hata;
-    odaDurum(D(L"Şartlar düğümden okunuyor…"));
+    const std::wstring okunuyor = D(L"Şartlar düğümden okunuyor…");
+    odaDurum(okunuyor);
     bool vazgecti = false;
     if (!onayAl(kalan, ek, hata, ozPencere, ozRenk, yer, yolda, L"", &vazgecti)) {
       if (!vazgecti) odaBitti(no, komut, dar(hata), 1, yer); // refused after the yes: said like any other result, wherever the user is by now
       else if (no == odaNo) {
-        odaSonucYaz(hata); // a name whose purchase ended meanwhile is said above it, and does not take its place
+        if (!hata.empty()) odaSonucYaz(hata); // a name whose purchase ended meanwhile is said above it, and does not take its place
+        else if (odaDurumBu() == okunuyor) odaDurum(D(L"Vazgeçildi.")); // another question was answered meanwhile, and what it did is said elsewhere
         odaYenile();
       }
       return;

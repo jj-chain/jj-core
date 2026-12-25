@@ -553,11 +553,14 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
       "ode") { // like everything that sends money: the full terms are shown, the amount is typed again. The wallet gets the approved address, amount and fee, not what the site wrote
     std::vector<std::string> kalan{"send", k.kime, dar(mk)};
     std::wstring neden;
-    bool olur = onayAl(kalan, ek, neden, kapiPencere, 0, k.yer, yolda, kapiSiteAdi(k.site));
-    if (!olur && neden.rfind(D(L"Vazgeçildi"), 0) == 0) {
+    bool hayir = false;
+    bool olur = onayAl(kalan, ek, neden, kapiPencere, 0, k.yer, yolda, kapiSiteAdi(k.site), &hayir);
+    if (hayir || (!olur && neden.rfind(D(L"Vazgeçildi"), 0) == 0)) { // the site hears only that: that something else waits for a yes is for the window
       kapiBirak(k, "", "reddedildi");
       gunluk("kapi: odeme onaylanmadi");
-      return true;
+      if (neden.empty() || neden.rfind(D(L"Vazgeçildi"), 0) == 0) return true;
+      mesaj = dar(neden);
+      return false;
     }
     if (!olur) {
       mesaj = dar(neden);

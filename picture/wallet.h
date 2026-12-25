@@ -254,14 +254,20 @@ static std::string calistir(const Komut& komut, const std::string& girdi, DWORD&
 static std::string calistirIs(const Komut& komut, const std::string& girdi, DWORD& kod) { // girdi: the record of JSON, or empty for a command line
   HANDLE gOku = nullptr, gYaz = nullptr, cOku = nullptr, cYaz = nullptr;
   kod = 999;
-  if (!CreatePipe(&gOku, &gYaz, nullptr, (DWORD)girdi.size() + 4096)) return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
+  auto baslamadi = [&] { kayit("cuzdan: %s: program baslatilamadi (hata %lu)", isAdi(komut, girdi).c_str(), GetLastError()); };
+  if (!CreatePipe(&gOku, &gYaz, nullptr, (DWORD)girdi.size() + 4096)) {
+    baslamadi();
+    return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
+  }
   if (!CreatePipe(&cOku, &cYaz, nullptr, 65536)) {
+    baslamadi();
     CloseHandle(gOku);
     CloseHandle(gYaz);
     return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
   }
   PROCESS_INFORMATION pi{};
   const bool oldu = surecAc(komut, !girdi.empty(), gOku, cYaz, cYaz, 0, pi);
+  if (!oldu) baslamadi();
   CloseHandle(gOku);
   CloseHandle(cYaz);
   if (!oldu) {
@@ -619,9 +625,9 @@ static std::string hataTurkce(const std::string& en) {
   cuzdanKaydi(D("hata"), en);
   return D("İş tamamlanamadı; ayrıntısı günlükte.");
 }
-// The program ended by itself with an error and said none (a crash is written down by cikisYaz), or could not be started (999). Only the name of the job, never what it was about
+// The program ended by itself with an error and said none (a crash is written down by cikisYaz, and one that could not be started by calistirIs). Only the name of the job, never what it was about
 static void cokmeKaydi(const std::string& komut, const std::string& c, DWORD kod) {
-  if (kod <= 3 || kod == 999) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
+  if (kod <= 3) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
 }
 // the whole output. Lines of lists (accounts, names, messages and mail) stay as they are: odaListeKur reads them; the text of messages and mail is not touched.
 static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod) {

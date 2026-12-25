@@ -351,7 +351,8 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
 static Yanit klasorIzni(const std::wstring& y, bool* acilmaz) {
 #ifdef JJ_DENETIM
   denemeIzin++;
-  if (denemeSoruda) std::exchange(denemeSoruda, nullptr)();
+  const bool gercek = denemeSoruda != nullptr; // the window itself, and somebody who answers it
+  if (gercek) std::exchange(denemeSoruda, nullptr)();
 #endif
   KlasorOzet o;
   const std::wstring& ozet = o.yazi;
@@ -372,7 +373,10 @@ static Yanit klasorIzni(const std::wstring& y, bool* acilmaz) {
     return Yanit::hayir;
   }
   if (denetim) gunluk("klasor soruldu: %s", dar(ozet).c_str());
-  const Yanit evet = denetim ? (denemeEvet == 1 ? Yanit::evet : Yanit::hayir) : sorSor(ana, ozet, D(L"Bu düğüm açılsın mı?"), D(L"Düğümü aç"));
+#ifndef JJ_DENETIM
+  const bool gercek = true;
+#endif
+  const Yanit evet = !gercek ? (denemeEvet == 1 ? Yanit::evet : Yanit::hayir) : sorSor(ana, ozet, D(L"Bu düğüm açılsın mı?"), D(L"Düğümü aç"));
   if (evet != Yanit::evet) return evet;
   bool yazildi = false;
   arkada([&] { yazildi = klasorSoruldu(y, o.ozet, o.butun); });

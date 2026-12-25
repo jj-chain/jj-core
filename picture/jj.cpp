@@ -382,7 +382,10 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     return (int)kod;
   }
   if (!kapiPng.empty()) return kapiPencereDene(kapiPng);
-  if (kapiSaniye > 0) return kapiDene(kapiSaniye, dar(ozParolaDene));
+  if (kapiSaniye > 0) {
+    onayEvetli = onayTur == L"mesgul"; // a yes to something else is on its way
+    return kapiDene(kapiSaniye, dar(ozParolaDene));
+  }
   if (!kasaDeneKasa.empty()) { // check build: runs the setup used by the window with a throwaway wallet
     DWORD kod;
     KasaYeri yer;

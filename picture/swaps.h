@@ -1639,16 +1639,32 @@ static int takasAdimlar(const std::wstring& adimlar) {
       doldur(p[2], L"1.5");
       while (adim != 4) don(100);
       don(4000);
+      gunluk("takas-dene: oda sonda: %s", dar(odaDurumYazi).c_str()); // the first question has returned by now
     } else if (ne == L"program") denemeCuzdan = v;
     else if (ne == L"agsoruda") { // the folder of a network whose node does not run: a name is bought while the question about it stands there
       AgSecenek b{};
       b.kapi = 1;
       b.klasor = Ham(v);
-      denemeSoruda = [] { isimSuruyor = true; };
+      ozellikAc(3);
+      don(4000);
+      if (!ozPencere || !ozAna) return 8;
+      static bool basildi;
+      basildi = false;
+      denemeSoruda = [] {
+        SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR no, DWORD) {
+          if (!sorPencere) return;
+          if (!std::exchange(basildi, true)) {
+            SetWindowTextW(ozAlan[0], L"abcde");
+            SetWindowTextW(ozParola, denemeParola.c_str());
+            PostMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+          } else if (isimSuruyor) {
+            if (IsWindowEnabled(sorEvet)) PostMessageW(sorPencere, WM_COMMAND, KS_EVET, 0); // more than once, if there is more to read
+            if (sorOkundu && IsWindowEnabled(sorEvet)) KillTimer(nullptr, no);
+          }
+        });
+      };
       agGec(b);
-      isimSuruyor = false;
-      gunluk("takas-dene: kapanis sorusu %d", kapanisPenceresi() != nullptr);
-      if (kapanisPenceresi()) DestroyWindow(kapanisPenceresi());
+      gunluk("takas-dene: isim suruyor %d, kapanis sorusu %d", (int)isimSuruyor, kapanisPenceresi() != nullptr);
     } else if (ne == L"enter") {
       const HWND d = GetDlgItem(kapanisPenceresi(), _wtoi(v.c_str()));
       if (!d) return 10;
