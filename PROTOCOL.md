@@ -581,7 +581,8 @@ does not change it; key order does. The node prints it at start (`rules hash: ..
 
 - **In force:** every key without a height, every key ending in `Height` whose value is at or below the tip, and every entry of
   `params` and `proberSchedule` (any key ending in `Schedule`) whose `height` is at or below the tip. A difference here drops the
-  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`).
+  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`). A `--peers` entry without a pin that showed it only in plain stays, because anybody on the way can have answered; the log
+  (at most once in ten minutes) and `peerWarnings` say it. With `--p2p-encryption off` it is dropped like any other.
 - **Announced:** heights and entries above the tip. A difference only here keeps the peer. It is logged once per peer and shown in
   `/status` `peerWarnings`: `peer announces rules from height H that this node does not have`, or the reverse, `this node has
   rules from height H that the peer does not announce`.
@@ -713,7 +714,7 @@ Node behaviour only; no consensus effect.
 
 ## Fetching missing blocks
 
-Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but a slow one followed by another slow or missing one leads to the same pause, unless this peer gave a good block within the last 3 minutes and no other peer that is in no pause itself did. While all peers are slow or silent, each has 15 seconds. If the node does not know a tip, it goes back from there block by block until one follows on a block it has, and then takes them all in order. After 10 single blocks it asks for whole runs (`GET /blocks/<hash>`, at most 500 blocks and about 4 MB
+Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but two in a row, of which one was slow and the other slow or missing, in either order, lead to the same pause, unless this peer gave a good block within the last 3 minutes and no other peer that is in no pause itself did. While all peers are slow or silent, each has 15 seconds. If the node does not know a tip, it goes back from there block by block until one follows on a block it has, and then takes them all in order. After 10 single blocks it asks for whole runs (`GET /blocks/<hash>`, at most 500 blocks and about 4 MB
 in one answer), or goes on with single blocks if the peer has no runs, and repeats a request without an answer up to 4 times. The log says that it is behind and fetching. For blocks that somebody pushed to the public port it stays with single blocks and 10 minutes.
 
 A node may be off for any time in this way, as long as its last block is on the others' chain. Only if its own chain parted from theirs more than `stateDepth` (300) blocks below its tip, or below its last final, does it not follow block by block; see "Deep resync" for that.
@@ -993,7 +994,7 @@ Transport only; no consensus effect (`src/p2p.rs`).
     **Known weakness:** under `prefer`, an active attacker who answers 404 in place of a peer this node has never completed a
     handshake with gets plain HTTP to it. Once a handshake has succeeded, the peer is pinned and a 404 from it is refused
     (`downgrade`).
-  - `require`: an old peer is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request). A pinned peer that answers like an old one is refused
+  - `require`: an old peer is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request; only the network check goes to it in plain). A pinned peer that answers like an old one is refused
     (`downgrade`) but stays in the list. A plain request is served as a client (reads, wallet
     POSTs), but its `kimden` never makes it a peer.
   - In every mode, a handshake that starts but fails never falls back to plain.

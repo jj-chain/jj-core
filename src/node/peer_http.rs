@@ -143,16 +143,16 @@ pub(super) fn read_rules_plain(peer: &str, duration_ms: u64) -> Option<Value> {
 pub fn read_rules(peer: &str) -> Option<Value> { read_rules_plain(peer, 3000) }
 /// A peer's /rules for the running check (rules.rs compare), over Noise. A plain answer counts only for a peer that never
 /// completed a handshake (and is not pinned by the operator): otherwise someone on the path could block Noise, fake a plain
-/// answer and get a good peer dropped. None: nothing to compare now.
-pub(super) fn rules_to_compare(peer: &str, duration_ms: u64) -> Option<Value> { compare_rules(p2p::context()?, peer, duration_ms) }
-fn compare_rules(ctx: &Context, peer: &str, duration_ms: u64) -> Option<Value> {
+/// answer and get a good peer dropped. None: nothing to compare now. The flag: it came encrypted, or this node wants everything in plain (`PeerSet::only_warned`)
+pub(super) fn rules_to_compare(peer: &str, duration_ms: u64) -> Option<(Value, bool)> { compare_rules(p2p::context()?, peer, duration_ms) }
+fn compare_rules(ctx: &Context, peer: &str, duration_ms: u64) -> Option<(Value, bool)> {
     let url = format!("{}/rules", peer);
     let base = format!("http://{}", parts(&url)?.0);
     let pinned = || ctx.pins.lock().unwrap().pinned(&base, super::local_time());
     if ctx.mode == p2p::Mode::Off && pinned() { return None; }          // "off" has no Noise answer to offer
-    if let Some(k) = json_of(send(Some(ctx), "GET", &url, None, duration_ms)) { return Some(k); }
+    if let Some(k) = json_of(send(Some(ctx), "GET", &url, None, duration_ms)) { return Some((k, ctx.mode == p2p::Mode::Off || pinned())); }
     // asked again after the attempt: it may just have completed the first handshake
-    if pinned() { None } else { read_rules_plain(peer, duration_ms) }
+    if pinned() { None } else { read_rules_plain(peer, duration_ms).map(|k| (k, ctx.mode == p2p::Mode::Off)) }
 }
 
 /// GET from a peer by its name, with the names of `ctx`
@@ -267,11 +267,11 @@ mod tests {
             // Noise blocked, no handshake so far: the plain answer counts (this is how a node of another network is recognised)
             noise.store(false, Ordering::SeqCst);
             let c = ctx(mode);
-            assert_eq!(compare_rules(&c, &url, 3000), Some(fake.clone()));
+            assert_eq!(compare_rules(&c, &url, 3000), Some((fake.clone(), false)));
             assert_eq!(plain.lock().unwrap().len(), 1);
             // a handshake completes: the Noise answer counts and the peer is pinned
             noise.store(true, Ordering::SeqCst);
-            assert_eq!(compare_rules(&c, &url, 3000), Some(real.clone()));
+            assert_eq!(compare_rules(&c, &url, 3000), Some((real.clone(), true)));
             // Noise blocked again: the faked plain answer is not even asked for, so the peer cannot be dropped with it
             noise.store(false, Ordering::SeqCst);
             assert_eq!(compare_rules(&c, &url, 3000), None);
@@ -280,7 +280,7 @@ mod tests {
         // "off" never has a Noise answer: a peer pinned in an earlier run is not compared, any other one is, in plain
         let (url, _, plain) = peer_on_a_hostile_path("{}", r#"{"network":"evil"}"#);
         let c = ctx(Mode::Off);
-        assert_eq!(compare_rules(&c, &url, 3000), Some(fake));
+        assert_eq!(compare_rules(&c, &url, 3000), Some((fake, true)));
         c.pins.lock().unwrap().record(&url, &Identity::new_().address, &[3; 32], super::super::local_time());
         assert_eq!(compare_rules(&c, &url, 3000), None);
         assert_eq!(plain.lock().unwrap().len(), 1);

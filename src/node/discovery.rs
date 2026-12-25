@@ -30,12 +30,12 @@ pub(super) struct Around<'a> { pub ctx: &'a Context, pub set: &'a Mutex<PeerSet>
 
 impl Discovery {
     pub fn new(known: Known, anchors: Vec<String>) -> Discovery { Discovery { known, anchors: anchors.into_iter().map(|u| (u, None)).collect(), ..Default::default() } }
-    /// `theirs`: from the /peers of a peer; `announced`: by the nodes themselves, with their networks; `chance(n)`: a number below n. `changed` is called at once when the set has changed, with the new peer if there is one
-    pub fn round(&mut self, a: &Around, theirs: Vec<String>, mut announced: Vec<Announced>, chance: impl FnMut(usize) -> usize, mut changed: impl FnMut(Option<&str>)) {
+    /// `theirs`: from the /peers of a peer; `announced`: by the nodes themselves, with their networks; `chance(n)`: a number below n. `changed` is called at once when the set has changed, with the new peer if there is one. Given back: addresses that were this node itself
+    pub fn round(&mut self, a: &Around, theirs: Vec<String>, mut announced: Vec<Announced>, chance: impl FnMut(usize) -> usize, mut changed: impl FnMut(Option<&str>)) -> Vec<String> {
         let now_ms = (a.now)();
-        let left = self.leave_itself(a);
+        let own = self.leave_itself(a);
         let moved = self.moved(a, now_ms, &mut announced);
-        if left || !moved.is_empty() { changed(None); }
+        if !own.is_empty() || !moved.is_empty() { changed(None); }
         let place = |u: &str, origins: &[Origin], group: &str| a.set.lock().unwrap().place(u, origins, group).is_some();
         // a late name waits in the turns of all who announced it
         let mut by: HashMap<String, Vec<Announced>> = HashMap::new();
@@ -91,13 +91,21 @@ impl Discovery {
         // counted for those that still wait, also beyond the addresses of their host
         self.late.retain(|u, _| self.waiting.iter().any(|x| server(&x.url) == *u));
         self.late.extend(late);
+        own
     }
-    /// An address that shows our own identity leaves. A saved anchor given by a number becomes a peer without a question, and may be this node itself
-    fn leave_itself(&self, a: &Around) -> bool {
+    /// An address that shows our own identity leaves. A saved anchor given by a number becomes a peer without a question, and may be this node itself. Its pin goes
+    /// too: another node can have that address later
+    fn leave_itself(&self, a: &Around) -> Vec<String> {
         let l: Vec<String> = { let set = a.set.lock().unwrap(); set.all().into_iter().filter(|u| !set.fixed.contains(u)).collect() };
-        let own: Vec<String> = { let pins = a.ctx.pins.lock().unwrap(); l.into_iter().filter(|u| pins.pinned_id(u) == Some(a.ctx.local.id.as_str())).collect() };
+        let own: Vec<String> = {
+            let mut pins = a.ctx.pins.lock().unwrap();
+            let own: Vec<String> = l.into_iter().filter(|u| pins.pinned_id(u) == Some(a.ctx.local.id.as_str())).collect();
+            for u in &own { pins.forget(u); }
+            if !own.is_empty() { pins.save(); }
+            own
+        };
         for u in &own { a.set.lock().unwrap().remove(u); }
-        !own.is_empty()
+        own
     }
     /// Peers that fell silent and whose names have another address by now leave, and are judged at the new one in this round. One that still
     /// answers at the address it is held to stays: it was only not asked in the meantime, or its name has several addresses. Those that were outgoing are given
@@ -318,10 +326,13 @@ mod tests {
         set(&a).add_fixed(l[2], crate::peers::group_of(l[2]), 0);
         { let mut pins = a.0.pins.lock().unwrap(); pins.record(l[0], &own, &[1; 32], 0); pins.record(l[1], &Identity::new_().address, &[2; 32], 0); pins.record(l[2], &own, &[1; 32], 0); }
         let mut told = false;
-        Discovery::default().round(&Around { ctx: &a.0, set: &a.1, seeds: &[], own: "", fits: &|_| true, now: &|| 1, pause_ms: 1 }, vec![], vec![], |_| 0, |u| told |= u.is_none());
+        let gone = Discovery::default().round(&Around { ctx: &a.0, set: &a.1, seeds: &[], own: "", fits: &|_| true, now: &|| 1, pause_ms: 1 }, vec![], vec![], |_| 0, |u| told |= u.is_none());
         let mut left = set(&a).all();
         left.sort();
         assert_eq!((left, set(&a).anchors(2), told), (vec![l[2].to_string(), l[1].to_string()], vec![l[1].to_string()], true));
+        assert_eq!(gone, [l[0]]);
+        let pins = a.0.pins.lock().unwrap();
+        assert_eq!((pins.pinned_id(l[0]), pins.pinned_id(l[1]).is_some(), pins.pinned_id(l[2])), (None, true, Some(own.as_str())));
     }
     /// Its name has moved, and nobody answers at the old address; but the tip poll heard from it while that was found out
     #[test]
