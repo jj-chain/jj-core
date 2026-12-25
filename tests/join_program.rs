@@ -213,18 +213,81 @@ fn the_start_of_the_network_limits_what_a_new_node_follows() {
         assert!(answer.contains(&format!("{{\"sonuc\":\"{why}\"}}")), "{name}: {answer}\n{}", n.log());
     }
 }
-/// A peer names a tip that is higher than the network can be by its listed start: the log of the node says why it does not follow
-#[test]
-fn a_node_says_that_a_chain_is_too_high_for_it() {
-    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+/// A peer that names this tip, and gives this for its block
+fn names(tip: &str, height: i64) -> String {
+    let (hash, peer) = (tip.to_string(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
     let url = format!("http://{}", peer.local_addr().unwrap());
     std::thread::spawn(move || for mut s in peer.incoming().flatten() {
         let mut line = String::new();
         let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
-        let hash = "ab".repeat(32);
-        let v = if line.contains(" /tip ") { json!({ "tepe": hash, "yukseklik": 5000 }) } else if line.contains(" /block/") { json!({ "hash": hash, "yukseklik": 5000 }) } else { continue }.to_string();
+        let v = if line.contains(" /tip ") { json!({ "tepe": hash, "yukseklik": height }) } else if line.contains(" /block/") { json!({ "hash": hash, "yukseklik": height }) } else { continue }.to_string();
         let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
     });
+    url
+}
+fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
+/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are
+#[test]
+fn a_miner_that_was_off_for_long_waits_for_a_peer() {
+    let d = Dir::new("hold");
+    let (mut z, miner, end) = (jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules(), 8)), jj_core::services::Identity::new_().address, now());
+    let lines: Vec<String> = (0..2100).map(|i| { let b = z.decode_(&miner, 0, end - (2100 - i) * 200); z.add_block(&b, end).unwrap(); b.to_string() }).collect();
+    let block = |i: usize| -> Value { serde_json::from_str(&lines[i - 1]).unwrap() };
+    let start = |name: &str, port: u16, blocks: usize, rules: &Value, options: &[(&str, &str)]| {
+        let dir = d.0.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("rules.json"), rules.to_string()).unwrap();
+        if blocks > 0 { std::fs::write(dir.join("zincir.jsonl"), lines[..blocks].iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap(); }
+        let n = Node::known(&d, port, &dir, &Key::throwaway(), &[], None, &[&[("discovery", "0"), (jj_core::join::FROM_GENESIS, "1")][..], options].concat());
+        until("it answers", 60, || n.height() >= blocks as i64);
+        n
+    };
+    let waits = |n: &Node| n.get("/status").map_or(false, |s| s["miningHeld"].as_i64().map_or(false, |t| (now() - t).abs() < 60_000));
+    let quiet = |n: &Node, h: i64| { until("it waits", 10, || waits(n) && n.log().contains("MINING WAITS")); std::thread::sleep(Duration::from_secs(8)); assert!(n.height() == h && waits(n), "{}", n.log()); };
+    // its peer is not there yet; when it comes, the node takes its chain and then mines on it
+    let (port, r) = (free_port(), rules());
+    let peer = format!("http://127.0.0.1:{port}");
+    let n = start("off", free_port(), 100, &r, &[("peers", &peer)]);
+    quiet(&n, 100);
+    let honest = start("honest", port, 2100, &r, &[("mine", "0")]);
+    until("it mines on the chain of the others", 90, || n.height() > 2100);
+    assert!(n.chain()[2099]["hash"] == block(2100)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
+    drop((n, honest));
+    // the network stood still: the peer has the same tip
+    let same = names(id(&block(100)), 100);
+    let n = start("still", free_port(), 100, &r, &[("peers", &same), ("p2p-encryption", "off")]);
+    until("it mines", 60, || n.height() > 100);
+    assert!(n.log().contains("MINING WAITS") && n.log().contains("MINING GOES ON"), "{}", n.log());
+    drop(n);
+    // nobody to ask; and the operator who takes the risk
+    let gone = format!("http://127.0.0.1:{}", free_port());
+    for (name, options, word) in [("solo", vec![], ""), ("alone", vec![("peers", &gone[..]), ("mine-alone", "1")], "--mine-alone 1: ")] {
+        let n = start(name, free_port(), 100, &r, &options);
+        until("it mines", 60, || n.height() > 100);
+        assert!(n.log().contains(word) && !n.log().contains("MINING WAITS") && !waits(&n), "{name}: {}", n.log());
+    }
+    // a new node, and a peer that names what everybody has: the root
+    let (root, long_ago) = (names(&z.root, 0), (now() - 400_000).to_string());
+    let n = start("new", free_port(), 0, &r, &[("peers", &root), ("p2p-encryption", "off"), ("start-time", &long_ago)]);
+    quiet(&n, 0);
+    drop(n);
+    // a miner beside the node is told why it gets no work
+    let mut rx = rules();
+    rx["randomxHeight"] = json!(1); rx["randomxInitialWork"] = json!(16);
+    let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let n = start("beside", free_port(), 0, &rx, &[("peers", &gone), ("start-time", &long_ago), ("stratum", &own.to_string())]);
+    until("it waits", 10, || waits(&n));
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", own)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    writeln!(c, "{}", json!({ "id": 1, "method": "login", "params": { "login": miner } })).unwrap();
+    let mut answer = String::new();
+    let _ = c.read_to_string(&mut answer);
+    assert!(answer.contains("Mining waits: the newest block of this node is old"), "{answer}\n{}", n.log());
+}
+/// A peer names a tip that is higher than the network can be by its listed start: the log of the node says why it does not follow
+#[test]
+fn a_node_says_that_a_chain_is_too_high_for_it() {
+    let url = names(&"ab".repeat(32), 5000);
     let d = Dir::new("too-high");
     let dir = d.0.join("n");
     std::fs::create_dir_all(&dir).unwrap();

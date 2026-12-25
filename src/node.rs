@@ -17,6 +17,7 @@
 //!        [--mail-envelope-max bytes] [--message-envelope-max bytes] (largest encrypted mail / message body taken; node settings)
 //!        [--rules-hash <sha256>] (joining: take exactly the rules file with this hash from a peer, rules.rs; else rules.json must
 //!        be in the data directory; --block-time makes the rules of a NEW chain from the options)
+//!        [--mine-alone 1] (mines also on an old chain of which no peer has said that it knows it: `Node::hold`; off by default)
 //!        [--join <name>] (join.rs: a network in the list built into the program: its rules hash and seeds; the first start needs a signed
 //!        checkpoint) [--checkpoint-file <file>] (a newer signed checkpoint) [--trust-peers-from-genesis] (start there without one)
 //!        [--check-entry 1] (a folder that somebody else made: the checks of a first start count although it brings a chain, and what its files decide about where it begins does not: checkpoint and fromGenesis in join.json, the decision in finality-halt.json; it starts only if the folder is as its user was shown it, `jjnet folder-yes`)
@@ -383,8 +384,13 @@ fn later(t: Option<Instant>, now: Instant) -> bool { t.map_or(false, |t| t > now
 /// there is none yet (`join::Network::start_time`), in ms. Ten times the blocks expected in it, and 1000 more. The rules allow any number of blocks in a short
 /// time, so this is a margin and no proof. Also with a clock that is far behind, or a start that is still to come, the 1000 stay. None: nothing is known of the time
 fn ceiling(tip_height: i64, passed: Option<i64>, block_time: f64) -> i64 {
-    tip_height.saturating_add(match passed { Some(p) => ((p.max(0) as f64 / block_time.max(1.0) * 10.0) as i64).saturating_add(1000), None => 2_000_000 })
+    tip_height.saturating_add(match passed { Some(p) => ((p.max(0) as f64 / block_time.max(1.0) * 10.0) as i64).saturating_add(MARGIN), None => 2_000_000 })
 }
+/// The blocks that a chain may always be ahead of ours
+const MARGIN: i64 = 1000;
+/// Is our newest block so old that the node had better not mine on it yet (`Node::hold`)? A block made now is new, and the ceiling is then hardly more than `MARGIN`
+/// above it: if the network is further ahead than that, this node never follows it again. Half of `MARGIN`, because a network can be quicker than planned
+fn is_old(passed: i64, block_time: f64) -> bool { passed as f64 > (MARGIN / 2) as f64 * block_time.max(1.0) }
 /// A block by its hash from a peer; None if the peer does not give it, or gives something else
 fn block_of(peer: &str, hash_: &str) -> Option<Value> { peer_json(&format!("{}/block/{}", peer, hash_), 3000).filter(|b| b["hash"].as_str() == Some(hash_)) }
 
@@ -547,8 +553,10 @@ enum Event {
     TombPending { log: Value },
     /// name bridge: the re-check thread takes the pending tombstones to retry them
     TombsPendingTake { response: mpsc::Sender<Vec<Value>> },
-    /// miner endpoint: current job for this reward address (None if the RandomX rule is not active)
-    MiningJob { reward: String, response: mpsc::Sender<Option<Value>> },
+    /// miner endpoint: current job for this reward address, or why there is none
+    MiningJob { reward: String, response: mpsc::Sender<Result<Value, String>> },
+    /// a peer has named this block as its tip
+    TipNamed(String),
     /// miner endpoint: the result found by the miner
     MiningResult { no: u64, nonce: u32, response: mpsc::Sender<Result<(), String>> },
 }
@@ -690,6 +698,11 @@ fn serve_block(main_: &mpsc::Sender<Event>, block: Value, sender: Option<String>
 }
 
 // ---------------------------------------------------------------- node
+/// Mining that waits for a peer (`Node::hold`). `alone`: --mine-alone 1. `any_peer`: there is, or was in this run, somebody who could be asked. `since`: when it
+/// began (network time, ms). `said`: it is in the log. `known_on`: our tip when a peer named a block of ours
+#[derive(Default)]
+struct Held { alone: bool, any_peer: bool, since: Option<i64>, said: bool, known_on: String }
+const HELD: &str = "Mining waits: the newest block of this node is old, and no peer has named a block that this node has";
 struct SiteRecord { manifest: Value, version: i64, files: Vec<SiteFile>, height: usize }
 struct MailboxRecord { manifest: Value, version: i64, stamp: Option<Value> }
 /// a name on another network bound to a JJ address (name bridge). checked: time of the last successful verification (None: reloaded from disk and not
@@ -814,7 +827,7 @@ struct Node {
     /// finality v2: the vote log with its quarantine (votelog.rs), the highest block in the chain file at the start, the peers'
     /// answers the quarantine waits for, when the withheld votes were last logged, the halt reason after conflicting finals, votes seen per voter (to build evidence), and whether
     /// the E/2 no-finality warning is out
-    vote_log: VoteLog, file_high: i64, sync_gate: SyncGate, catching_up: bool, withheld_logged: Option<Instant>, height_logged: Option<Instant>, halted: Option<String>, seen_votes: VoteMemory, known_voters: (String, HashSet<String>), warned_no_finality: bool,
+    vote_log: VoteLog, file_high: i64, sync_gate: SyncGate, catching_up: bool, withheld_logged: Option<Instant>, height_logged: Option<Instant>, held: Held, halted: Option<String>, seen_votes: VoteMemory, known_voters: (String, HashSet<String>), warned_no_finality: bool,
 }
 const RX_PUBLIC_BUDGET: u32 = 20;
 /// blocks written to the chain file in one go: a long backlog after a disk failure must not hold up the node
@@ -959,6 +972,36 @@ impl Node {
         if let Some(m) = self.appends.borrow_mut().whole(name, &done) { self.write_(&m); }
         done.is_ok()
     }
+    fn block_time(&self) -> f64 { self.z.config.block_time.unwrap_or(crate::chain::BLOCK_TIME) }
+    /// The time since our newest block, or without a chain since the listed start of the network, in ms. None: nothing is known of it
+    fn tip_age(&self) -> Option<i64> {
+        let t = self.z.blocks.get(&self.z.tip).and_then(|x| x.time_()).or(self.start_time.filter(|_| self.height() == 0))?;
+        Some(self.now_().saturating_sub(t))
+    }
+    /// Does mining wait for a peer? A node that was off for long, or is new, does not know how far the network is. A block of its own made then could leave it alone
+    /// for ever (`is_old`). So it mines only when a peer has named a tip that is in our chain: then nobody is known to be ahead, also in a network that stood still. A
+    /// false word of a peer can only end the wait. Without anybody to ask it mines at once. `asked`: somebody wants to mine, so it is said
+    fn hold(&mut self, asked: bool) -> bool {
+        if !self.held.any_peer { self.held.any_peer = !self.peers.lock().unwrap().is_empty(); }
+        let old = self.tip_age().map_or(false, |t| is_old(t, self.block_time()));
+        let held = old && !self.held.alone && self.held.any_peer && self.held.known_on != self.z.tip;
+        if !held {
+            self.held.since = None;
+            if std::mem::take(&mut self.held.said) { self.write_("MINING GOES ON: this node knows how far the network is"); }
+            return false;
+        }
+        if self.held.since.is_none() { self.held.since = Some(self.now_()); }
+        if asked && !self.held.said {
+            self.held.said = true;
+            self.write_(&format!("MINING WAITS: {} is old, and a block made on it now could leave this node alone on a chain of its own. It mines as soon as it has caught up, or a peer names a block that this node has. If no peer comes back: --mine-alone 1",
+                if self.height() > 0 { format!("the newest block of this node, {},", self.height()) } else { "this network".into() }));
+        }
+        true
+    }
+    /// A peer names its tip. The root says nothing: everybody has it, also who has no chain yet
+    fn tip_named(&mut self, tip: &str) {
+        if self.held.since.is_some() && tip != self.z.root && self.z.blocks.contains_key(tip) && !self.z.is_ignored(tip) { self.held.known_on = self.z.tip.clone(); }
+    }
     /// The tip of a peer that this node asked is above the ceiling: said once in ten minutes, so that a wrong start time, a wrong clock or a node that is left alone
     /// shows itself. A block that somebody pushed is refused without a word
     fn too_high(&mut self, height: i64, ceiling: i64, peer: &str) -> Option<String> {
@@ -1006,8 +1049,7 @@ impl Node {
         let rx_from = if from_public && self.rx_needed(b) { self.request_from } else { None };
         if let Some(k) = rx_from { if !self.rx_budget(&k) { return Some("busy".into()); } }
         let tip_height = self.height();
-        let since = self.z.blocks.get(&self.z.tip).and_then(|x| x.time_()).or(self.start_time.filter(|_| tip_height == 0));
-        let ceiling = ceiling(tip_height, since.map(|t| self.now_().saturating_sub(t)), self.z.config.block_time.unwrap_or(crate::chain::BLOCK_TIME));
+        let ceiling = ceiling(tip_height, self.tip_age(), self.block_time());
         if let Some(y) = height_of(b).filter(|y| *y > ceiling) {
             if let Some(l) = sender.filter(|_| fetched).and_then(|p| self.too_high(y, ceiling, p)) { self.write_(&l); }
             return Some("height".into());
@@ -1384,14 +1426,16 @@ impl Node {
 
     // ---- MINER ENDPOINT: serves RandomX jobs in the protocol xmrig speaks; the reward goes to the address the miner gave at login
     /// Current job for this reward address. Renewed when the tip or the pending txs change, or after 20 s (so the block time does not go stale).
-    fn mining_job(&mut self, reward: &str) -> Option<Value> {
+    fn mining_job(&mut self, reward: &str) -> Result<Value, String> {
+        const NONE: &str = "RandomX is not active on this chain, or this node does not mine now";
         let height = self.height() + 1;
-        if !self.z.rx_on(height) || self.halted.is_some() || !self.clock.may_produce() || self.z.awaits_pin() { return None; }
+        if !self.z.rx_on(height) || self.halted.is_some() || !self.clock.may_produce() || self.z.awaits_pin() { return Err(NONE.into()); }
+        if self.hold(true) { return Err(HELD.into()); }
         if let Some((no, queue, t)) = self.mining_last.get(reward) {
-            if let Some((_, tip, work)) = self.mining_jobs.get(no) { if *tip == self.z.tip && *queue == self.z.queue_mark() && t.elapsed() < Duration::from_secs(20) { return Some(work.clone()); } }
+            if let Some((_, tip, work)) = self.mining_jobs.get(no) { if *tip == self.z.tip && *queue == self.z.queue_mark() && t.elapsed() < Duration::from_secs(20) { return Ok(work.clone()); } }
         }
         let (b, work) = self.z.candidate(reward, 200, self.now_());
-        let key = self.z.rx_key(&self.z.tip, height)?;
+        let key = self.z.rx_key(&self.z.tip, height).ok_or(NONE)?;
         let v2 = self.z.config.randomx_version == 2;
         self.mining_counter += 1;
         let no = self.mining_counter;
@@ -1401,10 +1445,11 @@ impl Node {
         self.mining_jobs.retain(|n, _| *n + 256 > no);
         if self.mining_last.len() > 2000 { self.mining_last.clear(); }
         self.mining_last.insert(reward.to_string(), (no, self.z.queue_mark(), Instant::now()));
-        Some(json)
+        Ok(json)
     }
     fn mining_result(&mut self, no: u64, nonce: u32) -> Result<(), String> {
         if !self.clock.may_produce() { return Err("Clock beyond the correction cap".into()); }
+        if self.hold(false) { return Err(HELD.into()); }
         let mut b = match self.mining_jobs.get(&no) { None => return Err("Unknown job".into()), Some((_, tip, _)) if *tip != self.z.tip => return Err("Block expired".into()), Some((candidate, _, _)) => candidate.clone() };
         b["nonce"] = nonce.into();
         let h = block_hash(&b);
@@ -1905,6 +1950,7 @@ impl Node {
                 disk.extend(self.store.as_ref().and_then(|s| s.status()));
                 if !disk.is_empty() { st["diskWarnings"] = json!(disk); }          // only while a file cannot be written, or a stored block not read back
                 st["mining"] = self.mining.into();
+                if let Some(t) = self.held.since { st["miningHeld"] = t.into(); }          // only while a miner of this node has to wait, and since when
                 st["version"] = crate::version::PROGRAM.into();
                 st["peerVersionClaims"] = crate::version::PEERS.lock().unwrap().of(&self.peers.lock().unwrap());          // what they say, not checked
                 own_only(j(200, st))
@@ -2181,7 +2227,7 @@ fn builtin_miner(main_: mpsc::Sender<Event>, rate: f64, seq: u64) {
         if seq >= miners::threads() { machine = None; last_no.clear(); std::thread::sleep(Duration::from_secs(1)); continue; }
         let (g, a) = mpsc::channel();
         if main_.send(Event::MiningJob { reward: String::new(), response: g }).is_err() { return; }
-        let job = match a.recv() { Ok(Some(j)) => j, Ok(None) => { machine = None; last_no.clear(); std::thread::sleep(Duration::from_secs(1)); continue; } Err(_) => return };
+        let job = match a.recv() { Ok(Ok(j)) => j, Ok(Err(_)) => { machine = None; last_no.clear(); std::thread::sleep(Duration::from_secs(1)); continue; } Err(_) => return };
         let job_no = job["job_id"].as_str().unwrap_or("").to_string();
         if job_no != last_no {
             let key: [u8; 32] = match hex::decode(job["seed_hash"].as_str().unwrap_or("")).ok().and_then(|x| x.try_into().ok()) { Some(x) => x, None => { std::thread::sleep(Duration::from_secs(1)); continue; } };
@@ -2224,7 +2270,7 @@ fn miner_connection(mut connection: TcpStream, main_: mpsc::Sender<Event>, sessi
     let (mut buffer, mut read_bytes) = (Vec::<u8>::new(), [0u8; 4096]);
     let (mut reward, mut announced): (Option<String>, String) = (None, String::new());
     let write_ = |b: &mut TcpStream, v: Value| b.write_all(format!("{}\n", v).as_bytes()).is_ok();
-    let take_job = |reward: &str| -> Option<Value> { let (g, a) = mpsc::channel(); main_.send(Event::MiningJob { reward: reward.to_string(), response: g }).ok()?; a.recv().ok()? };
+    let take_job = |reward: &str| -> Result<Value, String> { let (g, a) = mpsc::channel(); let _ = main_.send(Event::MiningJob { reward: reward.to_string(), response: g }); a.recv().unwrap_or(Err("The node stops".into())) };
     loop {
         match connection.read(&mut read_bytes) {
             Ok(0) => return,
@@ -2244,12 +2290,12 @@ fn miner_connection(mut connection: TcpStream, main_: mpsc::Sender<Event>, sessi
                     // login name = address the reward goes to (jj1... or the 88-hex on-chain form)
                     let entry_ = request["params"]["login"].as_str().unwrap_or("");
                     let address = if is_address(entry_) { Some(entry_.to_string()) } else { read_address(entry_) };
-                    match address.and_then(|a| take_job(&a).map(|work| (a, work))) {
-                        Some((a, work)) => { reward = Some(a); announced = work["job_id"].as_str().unwrap_or("").to_string(); ok_(json!({ "id": session.to_string(), "job": work, "extensions": ["algo"], "status": "OK" })) }
-                        None => { let _ = write_(&mut connection, error("Invalid payout address, or RandomX is not active on this chain")); return; }
+                    match address.ok_or("Invalid payout address".to_string()).and_then(|a| take_job(&a).map(|work| (a, work))) {
+                        Ok((a, work)) => { reward = Some(a); announced = work["job_id"].as_str().unwrap_or("").to_string(); ok_(json!({ "id": session.to_string(), "job": work, "extensions": ["algo"], "status": "OK" })) }
+                        Err(why) => { let _ = write_(&mut connection, error(&why)); return; }
                     }
                 }
-                "getjob" => match reward.as_deref().and_then(|o| take_job(o)) { Some(work) => { announced = work["job_id"].as_str().unwrap_or("").to_string(); ok_(work) } None => error("Not logged in") },
+                "getjob" => match reward.as_deref().ok_or("Not logged in".to_string()).and_then(|o| take_job(o)) { Ok(work) => { announced = work["job_id"].as_str().unwrap_or("").to_string(); ok_(work) } Err(why) => error(&why) },
                 "keepalived" => ok_(json!({ "status": "KEEPALIVED" })),
                 "submit" => {
                     let p = &request["params"];
@@ -2269,7 +2315,7 @@ fn miner_connection(mut connection: TcpStream, main_: mpsc::Sender<Event>, sessi
             if !write_(&mut connection, response) { return; }
         }
         if let Some(o) = &reward {
-            if let Some(work) = take_job(o) { let no = work["job_id"].as_str().unwrap_or("").to_string(); if no != announced { announced = no; if !write_(&mut connection, json!({ "jsonrpc": "2.0", "method": "job", "params": work })) { return; } } }
+            if let Ok(work) = take_job(o) { let no = work["job_id"].as_str().unwrap_or("").to_string(); if no != announced { announced = no; if !write_(&mut connection, json!({ "jsonrpc": "2.0", "method": "job", "params": work })) { return; } } }
         }
     }
 }
@@ -2677,7 +2723,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock, clock_offset, mined: 0,
         envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
         sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: number("file-hold", 900) * 1000, binds: BTreeMap::new(), bridge_on: bridge.open_(), bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: (number("bind-fail-limit", BIND_FAIL_LIMIT as i64).max(1)) as u32, bind_max_age: if o.contains_key("bind-max-age") { number("bind-max-age", 0).max(0) * 86_400_000 } else { BIND_MAX_AGE_MS }, gateway_requests: Vec::new(), gateway_key: gateway_key.clone(), gateway_wait: number("gateway-wait", 120) * 1000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_: main_.clone(), busy: Arc::new(AtomicBool::new(false)), busy_public: Arc::new(AtomicBool::new(false)), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
-        vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() };
+        vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() };
     d.open_store();
 
     // node-to-node transport (p2p.rs): mode from --p2p-encryption, else the rules, else "prefer" (the legacy network only)
@@ -2702,6 +2748,9 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     d.test_network = entry.test;
     d.start_time = entry.start_time;
     d.mining = mine;
+    d.held.any_peer = discovery_on && (!seeds.is_empty() || known_file.as_ref().map_or(false, |f| !crate::peers::Known::load(f, local_time()).peers.is_empty()));
+    d.held.alone = o.get("mine-alone").map_or(false, |k| k != "0");
+    if d.held.alone { d.write_("--mine-alone 1: this node mines also when its newest block is old and no peer has named a block of its chain. If the network has gone on meanwhile, the node can stay alone on a chain of its own, and what it mines there is lost. Leave the option out as soon as other nodes answer"); }
     for n in &entry.notes { d.write_(n); }
     // the checkpoint (or the decision to start without one) is kept in join.json, so that later starts know it
     let mut own_record = read_record.clone();
@@ -2878,6 +2927,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     let (m, l, p, a, n) = (main1.clone(), peers1.clone(), peer.clone(), self_addr1.clone(), name1.clone());
                     std::thread::spawn(move || handover::start(m, l, p, a, &n));
                 }
+                let _ = main1.send(Event::TipNamed(tip.clone()));
                 if tip == root1 { continue; }
                 if busy1.load(Ordering::SeqCst) { continue; }
                 if ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
@@ -3154,7 +3204,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 };
                 if let Some(n) = note { d.write_(&format!("name bind {} {}", name_, n)); }
             }
-            Ok(Event::MiningJob { reward, response }) => { let _ = response.send(if !reward.is_empty() { d.mining_job(&reward) } else if d.mining && !miners::waiting() { let own = d.reward.clone(); d.mining_job(&own) } else { None }); }
+            Ok(Event::MiningJob { reward, response }) => { let _ = response.send(if !reward.is_empty() { d.mining_job(&reward) } else if d.mining && !miners::waiting() { let own = d.reward.clone(); d.mining_job(&own) } else { Err("Mining is off".into()) }); }
+            Ok(Event::TipNamed(tip)) => d.tip_named(&tip),
             Ok(Event::MiningResult { no, nonce, response }) => { let _ = response.send(d.mining_result(no, nonce)); }
             Ok(Event::Clock(y, answers)) => {
                 take_clock(&mut d.clock, (y, answers), &clock_file, &d.name);
@@ -3190,7 +3241,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         }
         // a node whose clock has not been measured against peers does not timestamp blocks: a future-stamped block from a skewed node disturbs the difficulty (waits at most 10 s)
         // a clock beyond the correction cap (ClockGuard) stops block production until it is fixed
-        if !d.mining || miners::waiting() { candidate = None; continue; }
+        let wants = d.mining && !miners::waiting();
+        if d.hold(wants) || !wants { candidate = None; continue; }
         if d.halted.is_some() || !d.clock.may_produce() || d.z.awaits_pin() || last_tick.elapsed() < Duration::from_millis(50) || (!clock_ok && startup.elapsed() < Duration::from_secs(10)) { continue; }
         // mining: in small slices; the candidate is renewed when the tip or the pending txs change
         let passed = last_tick.elapsed().as_millis() as u64;
@@ -3265,7 +3317,7 @@ mod tests {
             envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
             sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: 900_000, binds: BTreeMap::new(), bridge_on: false, bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: 6, bind_max_age: 0,
             gateway_requests: Vec::new(), gateway_key: "k".into(), gateway_wait: 120_000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_, busy: Default::default(), busy_public: Default::default(), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
-            vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
+            vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
     }
     const SEC: fn(u64) -> Duration = Duration::from_secs;
     fn list_of(l: &str) -> Vec<String> { l.split(' ').map(String::from).collect() }
@@ -3317,6 +3369,51 @@ mod tests {
         d.start_time = Some(d.now_());
         let b = mine(&d, "a");
         assert_eq!((d.block_arrived(&b, None, false), of(&mut d, 1003).as_str()), (None, "hash"));
+    }
+    /// Mining waits on an old chain until a peer names a block of it
+    #[test]
+    fn a_miner_with_an_old_chain_waits_for_a_word_of_a_peer() {
+        const T: f64 = 60_000.0;
+        assert_eq!((is_old(500 * 60_000, T), is_old(500 * 60_000 + 1, T), is_old(-1, T), ceiling(0, Some(0), T)), (false, true, false, 2 * 500));
+        let node = |start: Option<i64>| {
+            let mut d = test_node(mpsc::channel().0);
+            (d.z.config.block_time, d.z.config.timed_height, d.start_time) = (Some(T), Some(1), start.map(|t| d.now_() - t * 60_000));
+            d.peers.lock().unwrap().push("http://a:1".into());
+            d
+        };
+        // without a chain: only the listed start can say that the network is old
+        for (start, waits) in [(None, false), (Some(499), false), (Some(501), true), (Some(-501), false)] { let mut d = node(start); assert_eq!((d.hold(true), d.held.since.is_some(), d.held.said), (waits, waits, waits), "{start:?}"); }
+        let mut d = node(Some(501));
+        d.held.alone = true;
+        assert!(!d.hold(true), "the operator wants it");
+        let mut d = node(Some(501));
+        d.peers.lock().unwrap().clear();
+        assert!(!d.hold(true), "nobody to ask");
+        d.peers.lock().unwrap().push("http://a:1".into());
+        assert!(d.hold(false) && !d.held.said, "nobody wants to mine: nothing is said");
+        d.peers.lock().unwrap().clear();
+        assert!(d.hold(true) && d.held.said, "one that left the list was there");
+        // the root and a block that we do not have say nothing
+        let root = d.z.root.clone();
+        for tip in [&root[..], "unknown"] { d.tip_named(tip); assert!(d.hold(true), "{tip}"); }
+        // no work, and no result of work given out before
+        d.z.config.randomx_height = Some(1);
+        assert_eq!((d.mining_job("a").unwrap_err(), d.mining_result(1, 1).unwrap_err()), (HELD.to_string(), HELD.to_string()));
+        d.z.config.randomx_height = None;
+        // with a chain: a new block ends the wait, and an old one begins it again; a lower block of ours is a word too
+        let add = |d: &mut Node, ago: i64| { let t = d.now_() - ago * 60_000; let (mut b, work) = d.z.candidate("a", 200, t); find_work(&mut b, work, 1, 0, u64::MAX).unwrap(); d.z.add_block(&b, i64::MAX).unwrap(); d.z.tip.clone() };
+        let first = add(&mut d, 700);
+        assert!(d.hold(true));
+        add(&mut d, 600);
+        assert!(d.hold(true));
+        d.tip_named(&first);
+        assert!(!d.hold(true) && d.held.since.is_none() && !d.held.said);
+        // that word was about this tip: after a sleep on a later one it needs another
+        add(&mut d, 550);
+        assert!(d.hold(true));
+        add(&mut d, 1);
+        assert!(!d.hold(true));
+        assert_eq!(d.mining_job("a").unwrap_err().split(' ').next(), Some("RandomX"));
     }
     /// A tip that is refused for its height is said once in ten minutes, and only if this node asked for it
     #[test]

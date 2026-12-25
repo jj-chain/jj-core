@@ -620,6 +620,12 @@ short time, so this is a margin, not a proof. It grows with the age: at 60 s a b
 A node that has a chain compares `startTime` with the time of its own block 1 at each start. If they differ, the list is wrong or the node is not on the chain of this network. It cannot know which: it says so
 (`START TIME DIFFERS`) and does not use the listed time.
 
+**When mining waits.** A block made now has a new time, so a node that makes one on an old chain follows from then on only what is hardly more than 1000 blocks above it, and stays alone if the network is further ahead.
+So a node does not mine, and gives no work at the miner endpoint, while its newest block is older than 500 block times (half of that 1000), until it has caught up or a peer has named a tip that this node has in its
+chain. The first block of all does not count for this. If the network stood still, its nodes name the same tip to each other and go on. A node without a chain waits only if the network has a listed `startTime` that is
+so old; in a network that is not in the list it mines at once. A node that has never had a peer in this run, and knows no seed and no earlier peer, mines at once too. `/status` has `miningHeld` (since when, network time in ms)
+while it waits, and the log says `MINING WAITS`. `--mine-alone 1` turns the wait off, for a network whose other nodes do not come back.
+
 **A checkpoint file** is the signed text, six lines ending in `\n`, and directly after it the SSH signature block of `ssh-keygen -Y sign` (SSHSIG
 version 1, `ssh-ed25519`, SHA-512 or SHA-256, namespace `jj-checkpoint`). `block` is a final block of the network, `height` its height, `date` the UTC day of
 the signature. The text has one spelling only. It is accepted from the checkpoint keys built into the program (`CHECKPOINT_KEYS`). Release keys (`RELEASE_KEYS`) are a
