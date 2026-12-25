@@ -1601,14 +1601,20 @@ static std::wstring odaSozu(const std::string& c, DWORD kod) {
   while (!y.empty() && (y.back() == L'\n' || y.back() == L'\r' || y.back() == L' ')) y.pop_back();
   return y.empty() ? (kod ? D(L"Olmadı.") : D(L"Tamam.")) : y;
 }
-static void kalanSoyle() { // the picture closes, or goes to another network, and nobody has seen how work ended: said now, or it would be said nowhere
+static std::wstring odaKalanAl() { // how work ended that nobody has seen: of rooms that were left, below the button of a room that is behind another program, and of a name
   std::wstring y;
   y.swap(odaKalan);
+  if (ozPencere && odaGorulmedi && !odaDurumYazi.empty()) y += (y.empty() ? L"" : L"\n") + odaDurumYazi;
+  odaGorulmedi = false;
   {
     std::lock_guard<std::mutex> k(isimKilit);
     if (!isimSonuc.empty()) y += (y.empty() ? L"" : L"\n") + odaSozu(isimSonuc, isimKod);
     isimSonuc.clear();
   }
+  return y;
+}
+static void kalanSoyle() { // the picture closes, or goes to another network: said now, or it would be said nowhere
+  const std::wstring y = odaKalanAl();
   if (y.empty()) return;
   gunluk("kapanirken soylendi: %s", dar(y).c_str());
   if (!denetim && agKlasor.empty()) MessageBoxW(nullptr, gorunen(D(L"Bıraktığın işin sonucu:\n\n") + y).c_str(), L"JJ", MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
@@ -2105,7 +2111,7 @@ static void odaKapat() { // leave: the fields vanish, the view draws back
   if (!geride) odaUstte(true); // before the panels are let go: they come to lie above it
   odaPanelBirak();
   if (geride) { // closed from the taskbar while another program is in front: no passage over that program
-    if (odaGorulmedi && !odaDurumYazi.empty()) odaKalan = odaDurumYazi; // the next room says it
+    if (odaGorulmedi && !odaDurumYazi.empty()) odaKalan += (odaKalan.empty() ? L"" : L"\n") + odaDurumYazi; // the next room says it, and what waited already
     gunluk("oda kapandi: onde degildi");
     DestroyWindow(sahne);
     return;

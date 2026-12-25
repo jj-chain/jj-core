@@ -511,6 +511,17 @@ static int kendiniDene(const std::wstring& yol) {
     bak("a room: closed from behind, its result is kept", !sahne && odaKalan == L"done one");
     denemeArkada = false;
     hazir = gir(1);
+    denemeArkada = true;
+    odaKalan = L"done one"; // the room has shown the one before
+    odaSonuc("send", "done three", 1, simdikiKasa());
+    bak("the program closes while a room is behind another program: what waits and what stands there are both said, once", hazir && odaKalanAl() == L"done one\ndone three" && odaKalanAl().empty());
+    odaKalan = L"done one";
+    odaSonuc("send", "done three", 1, simdikiKasa());
+    odaKapat();
+    bak("closed from behind while another result waits: both are kept", !sahne && odaKalan == L"done one\ndone three");
+    odaKalan = L"done one";
+    denemeArkada = false;
+    hazir = gir(1);
     odaKalanGoster();
     bak("the next room says it", hazir && odaDurumYazi == L"done one" && odaKalan.empty());
     denemeArkada = true;
