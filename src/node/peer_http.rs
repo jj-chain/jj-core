@@ -143,16 +143,17 @@ pub(super) fn read_rules_plain(peer: &str, duration_ms: u64) -> Option<Value> {
 pub fn read_rules(peer: &str) -> Option<Value> { read_rules_plain(peer, 3000) }
 /// A peer's /rules for the running check (rules.rs compare), over Noise. A plain answer counts only for a peer that never
 /// completed a handshake (and is not pinned by the operator): otherwise someone on the path could block Noise, fake a plain
-/// answer and get a good peer dropped. None: nothing to compare now. The flag: it came encrypted, or this node wants everything in plain (`PeerSet::only_warned`)
+/// answer and get a good peer dropped. None: nothing to compare now. The flag: it counts for everything (`PeerSet::only_warned`), because
+/// it came encrypted, or the mode is not "require": then a peer may speak plain, and its word counts like all it says
 pub(super) fn rules_to_compare(peer: &str, duration_ms: u64) -> Option<(Value, bool)> { compare_rules(p2p::context()?, peer, duration_ms) }
 fn compare_rules(ctx: &Context, peer: &str, duration_ms: u64) -> Option<(Value, bool)> {
     let url = format!("{}/rules", peer);
     let base = format!("http://{}", parts(&url)?.0);
     let pinned = || ctx.pins.lock().unwrap().pinned(&base, super::local_time());
     if ctx.mode == p2p::Mode::Off && pinned() { return None; }          // "off" has no Noise answer to offer
-    if let Some(k) = json_of(send(Some(ctx), "GET", &url, None, duration_ms)) { return Some((k, ctx.mode == p2p::Mode::Off || pinned())); }
+    if let Some(k) = json_of(send(Some(ctx), "GET", &url, None, duration_ms)) { return Some((k, ctx.mode != p2p::Mode::Require || pinned())); }
     // asked again after the attempt: it may just have completed the first handshake
-    if pinned() { None } else { read_rules_plain(peer, duration_ms).map(|k| (k, ctx.mode == p2p::Mode::Off)) }
+    if pinned() { None } else { read_rules_plain(peer, duration_ms).map(|k| (k, ctx.mode != p2p::Mode::Require)) }
 }
 
 /// GET from a peer by its name, with the names of `ctx`
@@ -267,7 +268,7 @@ mod tests {
             // Noise blocked, no handshake so far: the plain answer counts (this is how a node of another network is recognised)
             noise.store(false, Ordering::SeqCst);
             let c = ctx(mode);
-            assert_eq!(compare_rules(&c, &url, 3000), Some((fake.clone(), false)));
+            assert_eq!(compare_rules(&c, &url, 3000), Some((fake.clone(), mode == Mode::Prefer)));
             assert_eq!(plain.lock().unwrap().len(), 1);
             // a handshake completes: the Noise answer counts and the peer is pinned
             noise.store(true, Ordering::SeqCst);
