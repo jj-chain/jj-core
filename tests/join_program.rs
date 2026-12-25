@@ -189,6 +189,27 @@ fn the_start_of_the_network_limits_what_a_new_node_follows() {
         assert!(answer.contains(&format!("{{\"sonuc\":\"{why}\"}}")), "{name}: {answer}\n{}", n.log());
     }
 }
+/// A peer names a tip that is higher than the network can be by its listed start: the log of the node says why it does not follow
+#[test]
+fn a_node_says_that_a_chain_is_too_high_for_it() {
+    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", peer.local_addr().unwrap());
+    std::thread::spawn(move || for mut s in peer.incoming().flatten() {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
+        let hash = "ab".repeat(32);
+        let v = if line.contains(" /tip ") { json!({ "tepe": hash, "yukseklik": 5000 }) } else if line.contains(" /block/") { json!({ "hash": hash, "yukseklik": 5000 }) } else { continue }.to_string();
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
+    });
+    let d = Dir::new("too-high");
+    let dir = d.0.join("n");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+    let start = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64).to_string();
+    let n = Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &[("mine", "0"), ("discovery", "0"), ("p2p-encryption", "off"), ("peers", &url), (jj_core::join::FROM_GENESIS, "1"), ("start-time", &start)]);
+    until("the line", 40, || n.log().contains("CHAIN NOT FOLLOWED"));
+    assert!(n.log().contains(&format!("{url} names a tip at height 5000, this node is at 0")) && n.log().contains(&start), "{}", n.log());
+}
 /// A node with a chain compares the listed start with its own first block, at its start
 #[test]
 fn a_wrong_start_in_the_list_shows_itself_at_the_next_start() {
