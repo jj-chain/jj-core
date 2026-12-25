@@ -132,6 +132,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   beklenen++;
   bak("not while the wallet works", durur(800) && (tus(ozAna, y), !akisVar()) && !odaGec(3));
   beklenen--;
+  sonTus = 0; // of the key just now: it would hold what follows
   odaIste++;
   bak("not while a job of the room is on its way", durur(800) && !odaGec(3));
   odaIste--;
