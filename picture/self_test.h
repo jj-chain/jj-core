@@ -43,8 +43,22 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     sonTus = 0;
     return k && don([] { return kenarUzak; }, 5000);
   };
-  bool oldu = gir(0);
+  bool oldu = true;
+  for (int r = 0; r < 4; r++)
+    for (int k = 0; k < 4; k++) {
+      const int n = KOMSU[r][k];
+      if (n < 0) continue;
+      float x0, y0, x1, y1;
+      odaOrta(r, x0, y0);
+      odaOrta(n, x1, y1);
+      const float dx = x1 - x0, dy = y1 - y0;
+      oldu &= k == SOL ? dx < -fabsf(dy) : k == SAG ? dx > fabsf(dy) : k == UST ? dy < -fabsf(dx) : dy > fabsf(dx);
+      oldu &= KOMSU[n][k ^ 1] == r;
+    }
+  bak("each edge leads to the colour that lies on that side of the picture, and back again", oldu);
+  oldu = gir(0);
   const std::vector<uint32_t> ilk = odaDuran;
+  ULONGLONG enKisa = ~0ULL; // so long the mouse lay at an edge until it led on
   static const char* const YOL[] = {"by the edge", "by a click on its light", "by Alt+arrow"};
   for (int nasil = 0; nasil < 3; nasil++) {
     denemeHiz = nasil ? 6 : 1;
@@ -58,6 +72,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
           oldu = false;
           break;
         }
+        const ULONGLONG t0 = GetTickCount64();
         if (!nasil) kenar(y, 0);
         else if (nasil == 1) {
           const int d = ow(30);
@@ -65,6 +80,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
           SendMessageW(ozPencere, WM_LBUTTONDOWN, 0, MAKELPARAM(p.x, p.y));
         } else oldu &= tus(ozAna, y);
         oldu &= don([] { return akisVar(); }, 5000);
+        if (!nasil) enKisa = std::min(enKisa, GetTickCount64() - t0);
         orta();
         oldu &= don(vardi, 20000) && ozRenk == git && sahne == s;
         sonTus = 0;
@@ -73,6 +89,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     }
     bak((std::string("from room to room, all eight ways ") + YOL[nasil]).c_str(), oldu);
   }
+  bak(("the edge leads on after half a second: " + std::to_string(enKisa)).c_str(), enKisa >= 420 && enKisa < 900);
   bak("the desktop is not seen on the way", dolu);
   bak("and gets no click, but does again behind a room", tutar && (GetWindowLongPtrW(sahne, GWL_EXSTYLE) & WS_EX_TRANSPARENT));
   bak("back in the first room it looks as at first", ilk.size() > 0 && odaDuran == ilk);
@@ -115,6 +132,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   beklenen++;
   bak("not while the wallet works", durur(800) && (tus(ozAna, y), !akisVar()) && !odaGec(3));
   beklenen--;
+  sonTus = 0; // of the key just now: it would hold what follows
   odaIste++;
   bak("not while a job of the room is on its way", durur(800) && !odaGec(3));
   odaIste--;
