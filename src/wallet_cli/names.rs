@@ -8,10 +8,13 @@
 //! 3. A purchase that is begun again takes the kept salt, so it is the same commitment: the chain refuses it (`commit-exists`) while it has it. If the first
 //!    deposit may be burned, the chain is asked by the free reveal, and a new deposit is locked only after a yes in that run (`--new-deposit`, or typed).
 //!    `--finish` never sends a commitment.
-//! What one lying node can still do: if a reveal was handed to it, it can show it in a block that does not exist. The name then counts as bought and lost
+//! What one lying node can still do. It can state a height far too high when a commitment is sent. That height is lowered as soon as a run sees the commitment in
+//! a block; if no run did, and the height was more than one `nameCommitMaxAge` too high, a later run can take the burned commitment for one that was never
+//! mined, and lock a new deposit without a question. And if a reveal was handed to it, it can show it in a block that does not exist. The name then counts as bought and lost
 //! again, and the next purchase locks a second deposit under a new salt. The first one stays in the file and in the list, but of the two only one can be
 //! finished (the older one goes first), and the deposit of the other burns.
-//! A salt whose reveal was sent is public and is used again all the same: who kept that reveal learns early which name is bought, and our commitment is older.
+//! A salt whose reveal was sent is public and is used again all the same: who kept that reveal learns early which name is bought. Our commitment is older, if the chain
+//! has it: where the first one was refused, a purchase that is taken up again after one `nameCommitMaxAge` shows its name and salt before it is on the chain.
 use super::{accounts_of, get_json, is_name, jj, short, tip_height, Outcome};
 use crate::chain::{full, height_of, min_name_deposit, name_commit_hash, name_price, sha, signed_by_sender, Config, NAME_YEAR};
 use crate::services::{is_address, write_address};
@@ -33,14 +36,17 @@ pub(super) fn path(keystore: &Path) -> PathBuf {
     keystore.parent().map(|p| p.join("name-commits.json")).unwrap_or_else(|| PathBuf::from("name-commits.json"))
 }
 /// One entry. `network`: None in a file of an earlier version, which did not write it; Some(""): the chain without a name. The heights are those of the node's
-/// chain when this program did something: `made`: it sent the commitment (last); `refused`: it was given a reason of the chain instead, and the commitment had
-/// not been sent before (that a node said so only chooses the words, and nothing is decided by it); `sent`: it handed over the reveal. A version that was never released also wrote `blok` and `bitti`: they are read and not used
+/// chain when this program did something: `made`: it sent the commitment (last), or the block in which it saw it, if that is lower; `refused`: it was given a
+/// reason of the chain instead, and the commitment had not been sent before (that a node said so only chooses the words, and nothing is decided by it); `unsent`:
+/// there was no connection, so no commitment of this entry ever left this computer. That is this program's own knowledge: no deposit can be locked, at any age.
+/// It is taken away before the commitment is handed over; `sent`: it handed over the reveal. A version that was never released also wrote `blok` and `bitti`: they are read and not used
 #[derive(Clone)]
-pub(super) struct Begun { pub key: String, pub address: String, pub name: String, pub salt: zeroize::Zeroizing<String>, pub sig: String, network: Option<String>, pub deposit: i64, pub made: Option<i64>, pub refused: Option<i64>, pub sent: Option<i64> }
-/// `depozito`: the released version also wrote one that no chain takes, before a node could refuse it. It must not lock out the others; `name-register` looks before it sends
+pub(super) struct Begun { pub key: String, pub address: String, pub name: String, pub salt: zeroize::Zeroizing<String>, pub sig: String, network: Option<String>, pub deposit: i64, pub odd: Option<Value>, pub made: Option<i64>, pub refused: Option<i64>, pub unsent: Option<i64>, pub sent: Option<i64> }
+/// `depozito`: the released version also wrote one that no chain takes, before a node could refuse it. It must not lock out the others: it is kept as it stands (`odd`), and as no chain took it,
+/// nothing is locked
 fn entry(key: &str, v: &Value) -> Option<Begun> {
     let o = v.as_object()?;
-    if o.keys().any(|k| !["isim", "tuz", "depozito", "imza", "ag", "yapildi", "blok", "ret", "gonderildi", "bitti"].contains(&k.as_str())) { return None; }
+    if o.keys().any(|k| !["isim", "tuz", "depozito", "imza", "ag", "yapildi", "blok", "ret", "ayrilmadi", "gonderildi", "bitti"].contains(&k.as_str())) { return None; }
     let hex = |k: &str, n: usize| o.get(k)?.as_str().filter(|s| s.len() == n && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).map(String::from);
     let height = |k: &str| match o.get(k) { None => Some(None), Some(x) => full(Some(x)).filter(|h| *h >= 0).map(Some) };
     let network = match o.get("ag") { None => None, Some(x) => Some(x.as_str().filter(|n| n.is_empty() || crate::join::name_ok(n))?.to_string()) };
@@ -49,7 +55,10 @@ fn entry(key: &str, v: &Value) -> Option<Begun> {
     let (address, name, ending, number) = (parts.next()?, parts.next()?, parts.next(), parts.next());
     if parts.next().is_some() || number.map_or(false, |n| n.parse::<u32>().map_or(true, |x| x < 2 || x.to_string() != n)) || !is_address(address) || !is_name(name) || o.get("isim")?.as_str() != Some(name) || ending.is_some() && ending != network.as_deref() { return None; }
     height("blok")?; height("bitti")?;
-    Some(Begun { key: key.into(), address: address.into(), name: name.into(), salt: hex("tuz", 32)?.into(), sig: hex("imza", 128)?, network, deposit: o.get("depozito")?.as_i64().filter(|d| *d >= 0)?, made: height("yapildi")?, refused: height("ret")?, sent: height("gonderildi")? })
+    let amount = o.get("depozito")?;
+    let deposit = full(Some(amount)).filter(|d| *d >= 0);
+    if deposit.is_none() && !amount.is_u64() { return None; }
+    Some(Begun { key: key.into(), address: address.into(), name: name.into(), salt: hex("tuz", 32)?.into(), sig: hex("imza", 128)?, network, deposit: deposit.unwrap_or(0), odd: deposit.is_none().then(|| amount.clone()), made: height("yapildi")?, refused: height("ret")?, unsent: height("ayrilmadi")?, sent: height("gonderildi")? })
 }
 /// All of it or nothing: what is written back later must not have lost an entry, and an entry that is wrong says nothing about the others
 fn parse(text: &[u8]) -> Option<Vec<Begun>> {
@@ -58,8 +67,9 @@ fn parse(text: &[u8]) -> Option<Vec<Begun>> {
 fn text(l: &[Begun]) -> String {
     Value::Object(l.iter().map(|b| {
         let mut v = json!({ "isim": b.name, "tuz": b.salt.as_str(), "depozito": b.deposit, "imza": b.sig });
+        if let Some(x) = &b.odd { v["depozito"] = x.clone(); }
         if let Some(n) = &b.network { v["ag"] = json!(n); }
-        for (k, h) in [("yapildi", b.made), ("ret", b.refused), ("gonderildi", b.sent)] { if let Some(h) = h { v[k] = json!(h); } }
+        for (k, h) in [("yapildi", b.made), ("ret", b.refused), ("ayrilmadi", b.unsent), ("gonderildi", b.sent)] { if let Some(h) = h { v[k] = json!(h); } }
         (b.key.clone(), v)
     }).collect::<Map<_, _>>()).to_string()
 }
@@ -92,7 +102,7 @@ pub(super) fn change(p: &Path, f: impl FnOnce(&mut Vec<Begun>)) -> Outcome<()> {
 pub(super) fn mark(p: &Path, key: &str, f: impl Fn(&mut Begun)) -> Outcome<()> { change(p, |l| l.iter_mut().filter(|b| b.key == key).for_each(f)) }
 /// A new salt: written before the commitment is sent, beside what is there
 pub(super) fn keep(p: &Path, address: &str, name: &str, network: Option<&str>, salt: &str, sig: &str, deposit: i64, tip: i64) -> Outcome<Begun> {
-    let mut b = Begun { key: String::new(), address: address.into(), name: name.into(), salt: salt.to_string().into(), sig: sig.into(), network: Some(network.unwrap_or("").into()), deposit, made: Some(tip), refused: None, sent: None };
+    let mut b = Begun { key: String::new(), address: address.into(), name: name.into(), salt: salt.to_string().into(), sig: sig.into(), network: Some(network.unwrap_or("").into()), deposit, odd: None, made: Some(tip), refused: None, unsent: None, sent: None };
     change(p, |l| {
         let (first, second) = (format!("{}|{}", address, name), format!("{}|{}|{}", address, name, network.unwrap_or("")));
         b.key = [first, second.clone()].into_iter().chain((2..).map(|n| format!("{}|{}", second, n))).find(|k| l.iter().all(|x| x.key != *k)).unwrap();
@@ -146,6 +156,8 @@ pub(super) enum State {
     Past,
     /// as Unknown(Nowhere), and a node had said that it did not take it
     Refused,
+    /// the commitment never left this computer
+    Unsent,
     /// somebody else has the name. back: a reveal still brings the deposit back
     Taken { back: bool },
     /// the name is this account's already
@@ -259,7 +271,9 @@ fn look_once(node_: &str, rules: &Value, l: &[Begun]) -> Outcome<Option<(i64, Ve
             }
             else if queued { if other { State::Taken { back: false } } else if own { State::Own } else { State::Waiting } }
             else if own { State::Done }              // too long ago to be seen
-            else if f.is_some() { State::Burned }    // below the floor, whatever height was noted
+            // below the floor, whatever height was noted. But one that was sent again later has the same hash, and may wait where the node does not show it
+            else if let Some((height, _)) = f { if full_queue && b.made > Some(height) { State::Unknown(Why::Queue) } else { State::Burned } }
+            else if b.unsent.is_some() { State::Unsent }
             else if !whole { State::Unknown(Why::Blocks) }
             else if begun > tip { State::Unknown(Why::Behind { tip, begun }) }
             else if full_queue { State::Unknown(Why::Queue) }
@@ -267,7 +281,7 @@ fn look_once(node_: &str, rules: &Value, l: &[Begun]) -> Outcome<Option<(i64, Ve
             else if !old { State::Unknown(Why::Nowhere) }
             else if b.sent > b.made { State::Past }          // the reveal of an earlier round says nothing about this one
             else { State::Unknown(Why::Old) };
-        k.ask = match k.state { State::Burned | State::Past | State::Unknown(Why::Blocks) => true, State::Unknown(_) => old, _ => false };
+        k.ask = match k.state { State::Burned | State::Past | State::Unknown(Why::Blocks | Why::Behind { .. }) => true, State::Unknown(_) => old || f.is_some(), _ => false };
         if k.state != State::Burned && f.map_or(false, |x| x.0 < floor) && !matches!(k.state, State::Sent { .. }) { (k.height, k.deposit) = (None, b.deposit); }
         looks.push(k);
     }
@@ -308,9 +322,9 @@ pub(super) fn list(keystore: &Path, k: &Value, node_: &str, rules: &Value, netwo
         let busy = is_held(&p, b, network);
         let back = match k.state { State::Taken { back } => Some(back), _ => None };
         if data {
-            let state = if busy { "busy" } else { match k.state { State::Ready => "ready", State::Waiting => "waiting", State::Sent { .. } => "sent", State::Burned => "burned", State::Past => "past", State::Refused => "refused", State::Taken { .. } => "taken", State::Own => "own", State::Unknown(_) | State::Done => "unknown" } };
+            let state = if busy { "busy" } else { match k.state { State::Ready => "ready", State::Waiting => "waiting", State::Sent { .. } => "sent", State::Burned => "burned", State::Past => "past", State::Refused => "refused", State::Unsent => "unsent", State::Taken { .. } => "taken", State::Own => "own", State::Unknown(_) | State::Done => "unknown" } };
             let why = match k.state { State::Unknown(w) if !busy => Some(w.word()), _ => None };
-            out.push(json!({ "name": b.name, "account": account, "address": write_address(&b.address), "network": network, "state": state, "why": why, "height": k.height, "wait": k.wait, "left": k.left, "deposit": full(Some(&json!(k.deposit))).map(|n| json!({ "coin": "JJ", "units": n, "places": 8 })), "depositBack": back, "owner": k.owner.as_deref().and_then(write_address) }));
+            out.push(json!({ "name": b.name, "account": account, "address": write_address(&b.address), "network": network, "state": state, "why": why, "height": k.height, "wait": k.wait, "left": k.left, "deposit": (b.odd.is_none() || k.height.is_some()).then(|| json!({ "coin": "JJ", "units": k.deposit, "places": 8 })), "depositBack": back, "owner": k.owner.as_deref().and_then(write_address) }));
             continue;
         }
         let (again, deposit) = (command(&b.name, account, true), jj(k.deposit));
@@ -328,6 +342,7 @@ pub(super) fn list(keystore: &Path, k: &Value, node_: &str, rules: &Value, netwo
             State::Taken { back: false } => format!("the name belongs to {}. The deposit of {} JJ does not come back", owner, deposit),
             State::Own => format!("the name is yours already; the deposit of {} JJ is not needed for it and burns{}. (The chain would take it for one more year; this wallet does not do that)", deposit, left),
             State::Refused => format!("a node said that it did not take the commitment, and this one has it neither waiting nor in a block. {}", if owner.is_empty() { format!("Buy it with: {}", command(&b.name, account, false)) } else { new }),
+            State::Unsent => format!("the commitment never left this computer, so no deposit is locked. {}", if owner.is_empty() { format!("Buy it with: {}", command(&b.name, account, false)) } else { new }),
             State::Unknown(w) if !owner.is_empty() && w != Why::Blocks => format!("{}. {}", w, new),
             State::Unknown(Why::Old) => format!("{}. {}", Why::Old, new),
             State::Unknown(Why::Blocks) => format!("{}{}. This asks the chain itself, and locks no deposit: {}", Why::Blocks, if k.old { "; it may be too old" } else { "" }, again),

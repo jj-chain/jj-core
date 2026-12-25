@@ -250,7 +250,9 @@ The secret that finishes a purchase stands only in `name-commits.json` next to t
 If `name-register` finds a purchase that it cannot place, it first asks the chain with the second step, which has no fee and locks
 nothing; if the chain takes it, the name is bought, and what the deposit does not cover of the price is paid. If the chain does not take it, the first deposit may be burned, and buying the name costs a new one: at a terminal the wallet asks, elsewhere it stops, and goes on only with
 `--new-deposit`. It then sends the same commitment again, and the chain refuses that while it has the first one, so two deposits are not locked at once.
-There is one exception: a node that was given the second step can show it in a block that does not exist. The wallet then takes the purchase for finished,
+The wallet goes on without that question only if it knows itself that the commitment never left this computer, or if it saw every block since the commitment was sent.
+Two things a lying node can still do. It can state a height that is far too high (by more than `nameCommitMaxAge` blocks) when the commitment is sent; if that run ends before it
+sees the commitment in a block, a later run can take a burned commitment for one that was never mined, and lock a second deposit without asking. And a node that was given the second step can show it in a block that does not exist. The wallet then takes the purchase for finished,
 and buying the name again locks a second deposit under a new secret. The first one stays in the file and is listed by any honest node, but only one of the two
 can be finished, and the deposit of the other burns. The second step also makes its secret public; a commitment that is sent again after it uses the
 same one, so whoever kept it learns early which name is bought. While a purchase runs, a second one of the same name with the same account is refused, and so is an option that
