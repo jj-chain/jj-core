@@ -238,12 +238,13 @@ fn a_miner_that_was_off_for_long_waits_for_a_peer() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("rules.json"), rules.to_string()).unwrap();
         if blocks > 0 { std::fs::write(dir.join("zincir.jsonl"), lines[..blocks].iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap(); }
-        let n = Node::known(&d, port, &dir, &Key::throwaway(), &[], None, &[&[("discovery", "0"), (jj_core::join::FROM_GENESIS, "1")][..], options].concat());
+        let n = Node::known(&d, port, &dir, &Key::throwaway(), &[], None, &[&[("discovery", "0"), ("rate", "3000"), (jj_core::join::FROM_GENESIS, "1")][..], options].concat());
         until("it answers", 60, || n.height() >= blocks as i64);
         n
     };
     let waits = |n: &Node| n.get("/status").map_or(false, |s| s["miningHeld"].as_i64().map_or(false, |t| (now() - t).abs() < 60_000));
-    let quiet = |n: &Node, h: i64| { until("it waits", 10, || waits(n) && n.log().contains("MINING WAITS")); std::thread::sleep(Duration::from_secs(8)); assert!(n.height() == h && waits(n), "{}", n.log()); };
+    // a node that could not compare its clock with anybody does not mine in its first 10 s anyway
+    let quiet = |n: &Node, h: i64| { until("it waits", 20, || waits(n) && n.log().contains("MINING WAITS")); std::thread::sleep(Duration::from_secs(20)); assert!(n.height() == h && waits(n), "{}", n.log()); };
     // its peer is not there yet; when it comes, the node takes its chain and then mines on it
     let (port, r) = (free_port(), rules());
     let peer = format!("http://127.0.0.1:{port}");

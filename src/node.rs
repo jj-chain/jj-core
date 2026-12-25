@@ -998,9 +998,9 @@ impl Node {
         }
         true
     }
-    /// A peer names its tip. The root says nothing: everybody has it, also who has no chain yet
+    /// A peer names its tip. The root says nothing, because everybody has it, also who has no chain yet; it is not among the blocks
     fn tip_named(&mut self, tip: &str) {
-        if self.held.since.is_some() && tip != self.z.root && self.z.blocks.contains_key(tip) && !self.z.is_ignored(tip) { self.held.known_on = self.z.tip.clone(); }
+        if self.held.since.is_some() && self.z.blocks.contains_key(tip) && !self.z.is_ignored(tip) { self.held.known_on = self.z.tip.clone(); }
     }
     /// The tip of a peer that this node asked is above the ceiling: said once in ten minutes, so that a wrong start time, a wrong clock or a node that is left alone
     /// shows itself. A block that somebody pushed is refused without a word
@@ -3392,7 +3392,8 @@ mod tests {
         d.peers.lock().unwrap().push("http://a:1".into());
         assert!(d.hold(false) && !d.held.said, "nobody wants to mine: nothing is said");
         d.peers.lock().unwrap().clear();
-        assert!(d.hold(true) && d.held.said, "one that left the list was there");
+        d.held.since = Some(5);
+        assert!(d.hold(true) && d.held.said && d.held.since == Some(5), "one that left the list was there; and it is known since when");
         // the root and a block that we do not have say nothing
         let root = d.z.root.clone();
         for tip in [&root[..], "unknown"] { d.tip_named(tip); assert!(d.hold(true), "{tip}"); }
