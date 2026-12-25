@@ -50,6 +50,8 @@ pub struct Network {
     pub test: bool,
     /// its first start needs no checkpoint and no consent (`parse`: only with `test`, and never with a checkpoint)
     pub free_start: bool,
+    /// the time of its first block (ms). It bounds what a node without a chain follows (`node::ceiling`); no rule depends on it
+    pub start_time: Option<i64>,
 }
 /// what a node on a test network says in its log, in /status and in the setup
 pub const TEST_NETWORK: &str = "test network, coins have no value";
@@ -65,7 +67,7 @@ impl Trust {
         let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let mut networks: Vec<Network> = Vec::new();
         for n in v["networks"].as_array().ok_or("no list of networks")? {
-            const KEYS: [&str; 8] = ["name", "label", "state", "rulesHash", "seeds", "checkpoint", "test", "startWithoutCheckpoint"];
+            const KEYS: [&str; 9] = ["name", "label", "state", "rulesHash", "seeds", "checkpoint", "test", "startWithoutCheckpoint", "startTime"];
             let o = n.as_object().ok_or("an entry is not an object")?;
             if let Some(k) = o.keys().find(|k| !KEYS.contains(&k.as_str())) { return Err(format!("unknown key '{}'", k)); }
             let text = |k: &str| n[k].as_str().map(String::from).ok_or(format!("'{}' is missing", k));
@@ -83,7 +85,8 @@ impl Trust {
             if without && !test { return Err(format!("{}: only a test network may start without a checkpoint", name)); }
             // an entry with a checkpoint always asks for it, also if it turns out not to be valid
             let free_start = without && checkpoint.is_none();
-            networks.push(Network { label: text("label")?, name, state, rules_hash, seeds, checkpoint, test, free_start });
+            let start_time = match &n["startTime"] { Value::Null => None, t => Some(t.as_i64().filter(|t| *t > 0).ok_or(format!("{}: startTime is not a time in ms", name))?) };
+            networks.push(Network { label: text("label")?, name, state, rules_hash, seeds, checkpoint, test, free_start, start_time });
         }
         if let Some(k) = checkpoint_keys.iter().chain(release_keys).find(|k| crate::sshsig::public_key(k).is_none()) { return Err(format!("not an Ed25519 public key: {}", k)); }
         let own = |l: &[&str]| l.iter().map(|k| k.to_string()).collect();
@@ -247,7 +250,9 @@ pub fn more_than_brought(dir: &Path) -> Result<Vec<String>, String> {
 pub fn brings_link(dir: &Path) -> bool { BROUGHT.iter().any(|f| crate::own_folders::link(&dir.join(f))) }
 /// What the node in this folder will do when it is started from the folder alone (`jjnet folder --data <dir>`), for somebody who did not make the folder. Reads only.
 /// `rewardKey`: `named` (an address stands in join.json) · `folder` (the key of the address lies in the folder: whoever made the folder has it too) · `new` (made at the first start)
-/// `seeds` and `peers`: whom it calls · `checkpoint`, `fromGenesis`: where its chain begins, or whether it believes those peers from the first block on
+/// `seeds` and `peers`: whom it calls; `seedsInvalid`: seeds that are no address · `checkpoint`, `fromGenesis`: where its chain begins, or whether it believes those peers from the first block on
+/// `peers`: the addresses that the node will call (`node::peer_entries`, the same for both); `peersInvalid`: how many entries are none, and nobody is called for them. An entry is
+/// shown to somebody who is asked for a yes, and could be any sentence; so could what stands before an address
 /// `chainBlocks`: how many blocks the folder brings along; `null`: none. A node that is started with `--check-entry 1` puts such a folder through the checks of a first start,
 /// and `checkpoint` and `fromGenesis` of the folder count for nothing there
 /// `digest`: of all that decides this (`Decides`): a yes is given for it
@@ -264,11 +269,13 @@ pub fn describe(dir: &Path, trust: &Trust) -> Result<Value, String> {
     let network = rules.as_ref().map(|r| r["network"].clone()).unwrap_or_else(|| json!(o.get("network")));
     let hash = rules.as_ref().map(rules::hash);
     let other_rules = hash.as_ref().map_or(false, |h| trust.networks.iter().any(|n| network == n.name.as_str() && !n.rules_hash.is_empty() && n.rules_hash != *h));
-    let seeds = rules.as_ref().map(|r| crate::peers::seed_list(r, None)).unwrap_or_default();
+    // the node asks the same of a seed before it calls it (peers::next_round)
+    let (seeds, no_seeds): (Vec<String>, Vec<String>) = rules.as_ref().map(|r| crate::peers::seed_list(r, None)).unwrap_or_default().into_iter().partition(|s| crate::node::is_peer_address(s));
+    let (peers, no_address) = crate::node::peer_entries(o.get("peers").map_or("", |p| p));
     // a chain that is a link is not opened here; it stands in `more`
     let chain = match if crate::own_folders::link(&dir.join("zincir.jsonl")) { Ok(0) } else { crate::chain_file::blocks_in(&dir.join("zincir.jsonl")) } { Ok(n) => (n > 0).then_some(n), Err(e) if e.kind() == std::io::ErrorKind::NotFound => None, Err(e) => return Err(e.to_string()) };
-    Ok(json!({ "digest": digest, "more": more_than_brought(dir)?, "network": network, "rulesHash": hash, "otherRules": other_rules, "seeds": seeds, "checkpoint": record.checkpoint.as_ref().map(|(h, x)| json!({ "height": h, "hash": x })), "fromGenesis": record.from_genesis, "chainBlocks": chain, "mines": mines(&o),
-        "reward": reward.and_then(|a| crate::services::write_address(&a)), "rewardKey": whose, "peers": o.get("peers"), "port": o.get("port") }))
+    Ok(json!({ "digest": digest, "more": more_than_brought(dir)?, "network": network, "rulesHash": hash, "otherRules": other_rules, "seeds": seeds, "seedsInvalid": no_seeds.len(), "checkpoint": record.checkpoint.as_ref().map(|(h, x)| json!({ "height": h, "hash": x })), "fromGenesis": record.from_genesis, "chainBlocks": chain, "mines": mines(&o),
+        "reward": reward.and_then(|a| crate::services::write_address(&a)), "rewardKey": whose, "peers": o.get("peers").map(|_| peers.iter().map(|(_, url)| url.as_str()).collect::<Vec<_>>().join(", ")), "peersInvalid": no_address.len(), "port": o.get("port") }))
 }
 
 /// what a starting node knows, once it has its rules
@@ -295,6 +302,8 @@ pub struct Entry {
     pub network: Option<String>,
     /// the entry is a test network
     pub test: bool,
+    /// the time of the first block, if the list has it
+    pub start_time: Option<i64>,
     /// the checkpoint is older than `OLD_AFTER_DAYS`: its age
     pub old_days: Option<i64>,
     /// for the start log and the setup page
@@ -310,7 +319,7 @@ pub fn entry(trust: &Trust, g: &Given) -> Result<Entry, String> {
             return Err(format!("OTHER RULES: these rules name the network '{}', but their hash is {} and the known network of that name has {}; use its rules, or another name for a network of your own", n.name, hash, if n.rules_hash.is_empty() { "none yet" } else { &n.rules_hash }));
         }
     }
-    let mut e = Entry { seeds: known.map(|n| n.seeds.clone()).unwrap_or_default(), network: known.map(|n| n.name.clone()), test: known.map_or(false, |n| n.test), ..Entry::default() };
+    let mut e = Entry { seeds: known.map(|n| n.seeds.clone()).unwrap_or_default(), network: known.map(|n| n.name.clone()), test: known.map_or(false, |n| n.test), start_time: known.and_then(|n| n.start_time), ..Entry::default() };
     if e.test { e.notes.push(TEST_NETWORK.to_uppercase()); }
     let check = |text: &str| -> Result<Checkpoint, String> {
         let c = Checkpoint::verify(text, trust)?;
