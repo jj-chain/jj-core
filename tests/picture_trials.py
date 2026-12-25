@@ -79,6 +79,8 @@ c.kernel.OpenProcess.argtypes, c.kernel.OpenProcess.restype = [w.DWORD, w.BOOL, 
 c.kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.c_void_p]
 c.kernel.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
 c.kernel.CloseHandle.argtypes = [w.HANDLE]
+c.kernel.VirtualAllocEx.argtypes, c.kernel.VirtualAllocEx.restype = [w.HANDLE, ctypes.c_void_p, ctypes.c_size_t, w.DWORD, w.DWORD], ctypes.c_void_p
+c.kernel.WriteProcessMemory.argtypes = [w.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
 c.kernel.VirtualQueryEx.argtypes, c.kernel.VirtualQueryEx.restype = [w.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t], ctypes.c_size_t
 c.kernel.ReadProcessMemory.argtypes = [w.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
 text_of = ctypes.WinDLL('user32').SendMessageW
@@ -347,6 +349,46 @@ def dialog(p):
     """a window of Windows itself: what is typed goes to whoever is in front"""
     window(p, DIALOG)
     step(p, '  and in front', lambda: user.GetForegroundWindow() == c.windows(p.pid).get(DIALOG))
+
+
+class LINE(ctypes.Structure):  # TVITEMW
+    _fields_ = [('mask', w.UINT), ('item', ctypes.c_void_p), ('state', w.UINT), ('of_state', w.UINT), ('text', ctypes.c_void_p), ('longest', ctypes.c_int), ('image', ctypes.c_int),
+                ('image_selected', ctypes.c_int), ('children', ctypes.c_int), ('more', ctypes.c_ssize_t)]
+
+
+def chosen_folder(p, tree):
+    """what is selected in Windows' list of folders. It is another program's list: question and answer lie in the memory of that one"""
+    at, n = c.kernel.VirtualAllocEx(p.process, None, 4096, 0x3000, 4), ctypes.c_size_t()  # small, and gone with the program
+    q, b = LINE(mask=1, item=user.SendMessageW(tree, 0x110A, 9, 0), text=at + 1024, longest=260), ctypes.create_unicode_buffer(261)  # TVM_GETNEXTITEM, TVGN_CARET
+    if not at or not q.item or not c.kernel.WriteProcessMemory(p.process, at, ctypes.byref(q), ctypes.sizeof(q), ctypes.byref(n)) or not user.SendMessageW(tree, 0x113E, 0, at):  # TVM_GETITEMW
+        return None
+    c.kernel.ReadProcessMemory(p.process, at, ctypes.byref(q), ctypes.sizeof(q), ctypes.byref(n))
+    c.kernel.ReadProcessMemory(p.process, q.text, b, 520, ctypes.byref(n))
+    return b.value
+
+
+def choose_folder(p, name):
+    """down the list, as with the keyboard, until the folder is the selected one: whatever else would be published if Enter came at another line"""
+    trees = []
+
+    def one(h, _):
+        b = ctypes.create_unicode_buffer(50)
+        user.GetClassNameW(h, b, 50)
+        if b.value == 'SysTreeView32':
+            trees.append(h)
+        return True
+    user.EnumChildWindows(c.windows(p.pid)[DIALOG], EACH(one), 0)
+    c.said(len(trees) == 1, '  the dialog has a list of folders', f'{len(trees)}')
+    press_at(*middle(trees[0]))
+    key(0x24)  # Home
+    time.sleep(0.5)
+    passed = []
+    while (x := chosen_folder(p, trees[0])) != name and len(passed) < 100:
+        passed.append(x)
+        key(0x28)
+        time.sleep(0.1)
+    if not c.said(x == name, '  the folder is selected in it', f'{passed[:40]}'):
+        raise Red
 
 
 def alt_tab():
@@ -695,7 +737,7 @@ def wallet_of_new_words(p, keystore, network):
     new = step(p, 'the program has 24 new words', lambda: words() - before, 30)
     c.said(len(new) == 1, 'and no others', f'{len(new)}')
     word = new.pop().split()
-    seen, same = [], []
+    seen, same = [], set()
     while len(seen) < 8 and not (len(seen) >= 4 and len(same) == 1):  # it asks for three others each time: only their place changes with every look
         if seen:
             press(p, k, WALLET['cancel'], 'back to the words')
@@ -704,10 +746,10 @@ def wallet_of_new_words(p, keystore, network):
         control(p, k, WALLET['word'], 'the first of the three words')
         seen.append(three_asked(p))
         # each of the three has changed: a number that always stands the same beside them would make a second place, one step before or after the right one
-        same = [x for x in seen[-1] if all(x in s for s in seen) and all(len({s[x][i] for s in seen}) > 1 for i in range(3))]
-    if not c.said(len(same) == 1, 'it is known which words are asked for', f'{len(same)} places after {len(seen)} looks'):
+        same = {seen[-1][x] for x in seen[-1] if all(x in s for s in seen) and all(len({s[x][i] for s in seen}) > 1 for i in range(3))}
+    if not c.said(len(same) == 1, 'it is known which words are asked for', f'{len(same)} answers after {len(seen)} looks'):
         raise Red
-    for i, n in enumerate(seen[-1][same[0]]):
+    for i, n in enumerate(same.pop()):
         fill(p, k, WALLET['word'] + i, word[n], f'word {i + 1} of the three')
     press(p, k, WALLET['main'], 'go on')
     fill(p, k, WALLET['p1'], PASSWORD, 'the password')
@@ -725,24 +767,18 @@ def wallet_of_new_words(p, keystore, network):
     leave(p, o)
 
 
-class ICON_OF(ctypes.Structure):
-    _fields_ = [('size', w.DWORD), ('window', w.HWND), ('no', w.UINT), ('guid', ctypes.c_byte * 16)]
+class ICON_OF(ctypes.Structure):  # NOTIFYICONDATAW
+    _fields_ = [('size', w.DWORD), ('window', w.HWND), ('no', w.UINT), ('changes', w.UINT), ('message', w.UINT), ('icon', w.HICON), ('tip', w.WCHAR * 128), ('state', w.DWORD), ('of_state', w.DWORD),
+                ('info', w.WCHAR * 256), ('version', w.UINT), ('title', w.WCHAR * 64), ('flags', w.DWORD), ('guid', ctypes.c_byte * 16), ('large', w.HICON)]
 
 
 def beside_a_node(p, node, address, watched):
     """what the picture says about a node that it did not start is what the node says"""
     step(p, 'it hears the node', lambda: re.search(rf'(?:kapi|port) {node.port}\b', written()))
-    of, at = ICON_OF(ctypes.sizeof(ICON_OF), main_window(p), 1), w.RECT()
-    got = []
-
-    def has_icon():
-        got[:] = [ctypes.windll.shell32.Shell_NotifyIconGetRect(ctypes.byref(of), ctypes.byref(at))]
-        return got[0] == 0 and at.right > at.left
-    try:
-        step(p, 'Windows has its icon', has_icon)
-    except Red:
-        print(f'    Windows says {got[0] & 0xffffffff:#x}, {at.left},{at.top},{at.right},{at.bottom}', flush=True)
-        raise
+    # a change of an icon that changes nothing is taken only if there is one of this window with this number. For the place of one among the hidden ones Windows Server 2022 gives none
+    icon_is = lambda no: ctypes.windll.shell32.Shell_NotifyIconW(1, ctypes.byref(ICON_OF(ctypes.sizeof(ICON_OF), main_window(p), no)))  # noqa: E731  NIM_MODIFY
+    step(p, 'Windows has its icon', lambda: icon_is(1))
+    c.said(not icon_is(2), 'and says no for one that is not there')
 
     # another address than the one that this node mines for: of its own blocks the picture need not say anything there. A row that only names the other computer is not enough
     found = node.found_by(watched)
@@ -1069,6 +1105,8 @@ def to_a_name(p, node, mine, other):
     """money to a name that somebody else has by now; a message to one of our own: the first press shows whose it is and sends nothing"""
     o = room(p, 0)
     before = node.has(other)
+    if not c.said(owner(node, NAME) == raw[other], 'the name was handed over before', 'it was not, so money to it would come back to who sends it'):
+        raise Red
     fill(p, o, FIELD, NAME, 'recipient')
     fill(p, o, FIELD + 1, '2', 'amount')
     fill(p, o, PASS, PASSWORD, 'password')
@@ -1149,9 +1187,8 @@ def violet(p, node, mine, other):
         press(p, o, MAIN, 'choose a folder')
         dialog(p)
         time.sleep(3)
-        if chosen:  # what lies on the desktop is in the list as it opens, and typing goes to the folder of that name
-            write(site_folder.name)
-            time.sleep(1)
+        if chosen:  # what lies on the desktop is in the list as it opens
+            choose_folder(p, site_folder.name)
         key(0x0D if chosen else 0x1B)
         gone(p, DIALOG)
         if not chosen:
