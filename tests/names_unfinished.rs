@@ -20,8 +20,9 @@ const OLDEST: i64 = 12;
 
 struct World { z: Chain, rules: Value, miner: String, waiting: Vec<Value>, given: usize, mines: bool, oldest: i64, shift: i64,
     /// `odd`: how /tx answers; `rounds`: how often a run has looked for its commitment (only that asks for single blocks)
+    /// `shut`: after the present answer nobody listens at the address any more
     /// the last request was `/tip`; what `then` brings into a block without the queue; so many strangers wait in front of ours; the reveal's salt comes back as the reason; after the n-th request that begins with this, that happens
-    tip_asked: bool, later: Vec<Value>, crowd: usize, echo: bool, odd: &'static str, asks: Vec<String>, rounds: usize, then: Option<(&'static str, usize, fn(&mut World))> }
+    tip_asked: bool, later: Vec<Value>, crowd: usize, echo: bool, shut: bool, below: bool, odd: &'static str, asks: Vec<String>, rounds: usize, then: Option<(&'static str, usize, fn(&mut World))> }
 // the only part of a chain that is not `Send` is the machine of RandomX, and this chain has none
 unsafe impl Send for World {}
 impl World {
@@ -48,7 +49,7 @@ impl World {
         let last = |p: &str| path.strip_prefix(p).map(String::from);
         if path == "/rules" { return Some(self.rules.clone()); }
         if path == "/tip" { if self.mines && self.tip_asked { self.next_block(); }          // only a wait asks twice in a row: a look sees a chain that stands still
-            return Some(json!({ "yukseklik": self.height(), "tepe": self.z.tip })); }
+            return Some(json!({ "yukseklik": if self.below { -7 } else { self.height() }, "tepe": self.z.tip })); }
         if path == "/pending" { return Some(json!((0..self.crowd).map(|n| json!({ "tur": "para", "gon": "x", "sira": n })).chain(self.waiting.iter().cloned()).take(500).collect::<Vec<_>>())); }          // as node.rs
         if path == "/tx" {
             let t = serde_json::from_slice::<Value>(body).ok()?["tx"].clone();
@@ -87,7 +88,10 @@ impl World {
         if l.is_empty() { None } else if most == 1 { l.pop() } else { Some(json!(l)) }
     }
 }
-fn serve(mut s: TcpStream, w: &Mutex<World>) -> Option<()> {
+fn listen(l: TcpListener, w: Arc<Mutex<World>>) {
+    std::thread::spawn(move || { let mut l = Some(l); while let Some(Ok((s, _))) = l.as_ref().map(|l| l.accept()) { serve(s, &w, &mut l); } });
+}
+fn serve(mut s: TcpStream, w: &Mutex<World>, l: &mut Option<TcpListener>) -> Option<()> {
     let (mut raw, mut part) = (Vec::new(), [0u8; 4096]);
     let (head, body) = loop {
         let n = s.read(&mut part).ok()?;
@@ -99,6 +103,7 @@ fn serve(mut s: TcpStream, w: &Mutex<World>) -> Option<()> {
         if raw.len() >= end + 4 + length { break (head, raw[end + 4..].to_vec()); }
     };
     let reply = w.lock().unwrap().asked(head.split_whitespace().nth(1)?, &body);
+    if std::mem::take(&mut w.lock().unwrap().shut) { *l = None; }
     if reply.as_ref().map_or(false, |r| r["status"] == 0) { return None; }          // it has taken it, and the answer never comes
     let (code, reply) = match reply { Some(v) if v["status"].is_i64() => (504, json!({ "sonuc": "balance" }).to_string()), Some(v) => (200, v.to_string()), None => (404, "{}".into()) };
     s.write_all(format!("HTTP/1.0 {} OK\r\nContent-Length: {}\r\n\r\n{}", code, reply.len(), reply).as_bytes()).ok()
@@ -128,10 +133,10 @@ impl Setup {
         let me: Vec<Account> = (0..2).map(|n| account(&seed(&words, ""), n)).collect();
         let rules = json!({ "network": NET, "networkSigHeight": 1, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
         let z = Chain::new_(Config::from_rules(&rules, 1));
-        let w = Arc::new(Mutex::new(World { z, rules, miner: me[0].address.clone(), waiting: Vec::new(), given: 0, mines: false, oldest: 0, shift: 0, tip_asked: false, later: Vec::new(), crowd: 0, echo: false, odd: "", asks: Vec::new(), rounds: 0, then: None }));
+        let w = Arc::new(Mutex::new(World { z, rules, miner: me[0].address.clone(), waiting: Vec::new(), given: 0, mines: false, oldest: 0, shift: 0, tip_asked: false, later: Vec::new(), crowd: 0, echo: false, shut: false, below: false, odd: "", asks: Vec::new(), rounds: 0, then: None }));
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let (node, seen) = (format!("http://{}", l.local_addr().unwrap()), w.clone());
-        std::thread::spawn(move || for s in l.incoming().flatten() { serve(s, &seen); });
+        listen(l, seen);
         Setup { dir, node, w, me, salts: Mutex::new((0..=255).map(salt).collect()), kept: Mutex::new(Vec::new()) }
     }
     /// blocks that pay this account
@@ -141,13 +146,18 @@ impl Setup {
         let o: serde_json::Map<String, Value> = l.iter().map(|(a, n, v)| (format!("{}|{}", a.address, n), v.clone())).collect();
         std::fs::write(self.file(), Value::Object(o).to_string()).unwrap();
     }
+    /// one more word in the entry of alice
+    fn note(&self, k: &str, v: Value) { let mut l = self.kept(); l[format!("{}|alice", self.me[0].address)][k] = v; std::fs::write(self.file(), l.to_string()).unwrap(); }
     fn kept(&self) -> Value { std::fs::read(self.file()).map_or(json!({}), |b| serde_json::from_slice(&b).unwrap()) }
-    fn start(&self, args: &[&str]) -> Run {
+    /// the node is there again, at the same address
+    fn open(&self) { let a = self.node.strip_prefix("http://").unwrap(); let l = (0..100).find_map(|_| TcpListener::bind(a).map_err(|_| std::thread::sleep(Duration::from_millis(100))).ok()); listen(l.unwrap(), self.w.clone()); }
+    fn start(&self, args: &[&str]) -> Run { self.start_as_typed(&[args, &["--expect-network", NET, "--node", &self.node, "--keystore", self.dir.join("k.json").to_str().unwrap()]].concat()) }
+    fn start_as_typed(&self, args: &[&str]) -> Run {
         let salts = std::fs::read(self.file()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
         *self.kept.lock().unwrap() = salts.into_iter().map(|(k, v)| (k, v["tuz"].clone())).collect();
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-        c.env("JJ_DATA", &self.dir).env_remove("JJ_INPUT").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut p = c.args(args).args(["--expect-network", NET, "--node", &self.node, "--keystore"]).arg(self.dir.join("k.json")).spawn().unwrap();
+        c.env("JJ_DATA", self.dir.join("elsewhere")).env_remove("JJ_INPUT").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut p = c.args(args).spawn().unwrap();
         let _ = p.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes());         // a command that asks for nothing may be done before it is written
         Run(Some(p))
     }
@@ -227,7 +237,7 @@ fn every_state_is_said_as_the_chain_has_it() {
     let l = s.list();
     let is = |n: &str| (l[n]["state"].as_str().unwrap(), l[n]["height"].as_i64(), l[n]["wait"].as_i64(), l[n]["left"].as_i64(), l[n]["depositBack"].as_bool());
     assert_eq!(is("older"), ("burned", Some(start), None, None, None));
-    assert_eq!((is("oldest"), l["oldest"]["why"].as_str()), (("unknown", None, None, None, None), Some("old")), "nobody has seen its block: that it is burned is likely, and not known");
+    assert_eq!(is("oldest"), ("burned", Some(start), None, None, None), "the file has no height of it, and the blocks have");
     assert_eq!(is("evita"), ("taken", Some(start + 1), Some(0), Some(1), Some(true)));
     assert_eq!(is("frank"), ("taken", Some(start + 4), Some(0), Some(4), Some(false)));
     assert_eq!(is("ownit"), ("own", Some(start + 2), Some(0), Some(2), None));
@@ -245,7 +255,7 @@ fn every_state_is_said_as_the_chain_has_it() {
     // for a person, one line each
     let o = s.run(&["names-unfinished"]);
     for (name, says) in [("alice", "can be finished: name-register alice --account 0 --keystore "), ("bobby", "waiting for 1 more blocks"), ("carol", "waits for a block"), ("gerda", "waits for the next block"), ("older", "Buying the name again costs a new deposit"),
-                         ("oldest", "not known: this node has the commitment neither waiting nor in a block"), ("evita", "comes back with: name-register evita"), ("frank", "does not come back"), ("ownit", "yours already"), ("daveb", "not known: this node has the commitment neither waiting nor in a block")] {
+                         ("oldest", "too late: the deposit of 2,00 JJ is burned"), ("evita", "comes back with: name-register evita"), ("frank", "does not come back"), ("ownit", "yours already"), ("daveb", "not known: this node has the commitment neither waiting nor in a block")] {
         assert_eq!(o.all.lines().filter(|l| l.starts_with(&format!("{name}.jj  ")) && l.contains(says) && (name != "alice" || l.ends_with(" --finish (4 blocks left)"))).count(), 1, "{name}: {}", o.all);
     }
 
@@ -255,14 +265,14 @@ fn every_state_is_said_as_the_chain_has_it() {
     let o = s.run(&["name-register", "frank"]);
     assert!(!o.ok && o.all.contains("belongs to"), "{}", o.all);
     let has = |n: &str| s.kept().get(format!("{}|{n}", a.address)).is_some();
-    assert!(["donny", "older", "oldest", "daveb", "frank"].into_iter().all(has) && s.kept()[format!("{}|donny", a.address)]["bitti"] == json!(start + 4), "nothing leaves the file; what is finished is marked");
+    assert!(["donny", "older", "oldest", "daveb", "frank"].into_iter().all(has), "nothing leaves the file");
     // --finish begins nothing: not for one that is burned, nor one that was never begun, nor one that is ours
-    for (name, says) in [("older", "the deposit of 2,00 JJ of the earlier purchase of older.jj is burned"), ("oldest", "the earlier commitment for oldest.jj is too old; if a block had it"), ("wendy", "no unfinished purchase of wendy.jj"), ("ownit", "is yours already"), ("donny", "is yours already")] {
+    for (name, says) in [("older", "the deposit of 2,00 JJ of the earlier purchase of older.jj is burned"), ("oldest", "the deposit of 2,00 JJ of the earlier purchase of oldest.jj is burned"), ("wendy", "no unfinished purchase of wendy.jj"), ("ownit", "is yours already"), ("donny", "is yours already")] {
         let before = s.kept();
         let o = s.run(&["name-register", "--finish", name]);
-        assert!(!o.ok && o.all.contains(says) && o.all.contains("Nothing was sent") && s.kept() == before, "{}", o.all);
+        assert!(!o.ok && o.all.contains(says) && (o.all.contains("Nothing was sent") || o.all.contains("No new deposit was locked. A new purchase: name-register old")) && s.kept() == before, "{}", o.all);
     }
-    assert_eq!(s.w.lock().unwrap().given, given);
+    { let w = s.w.lock().unwrap(); assert_eq!((w.given, w.waiting.len()), (given + 2, 0), "for the two that are burned the chain was asked by the second step, and took nothing"); }
     let o = s.run(&["name-register", "evita", "--finish"]);
     assert!(!o.ok && o.all.contains("your deposit is refunded"), "{}", o.all);
     { let mut w = s.w.lock().unwrap(); w.next_block(); assert_eq!(w.balance(a), before + 2 * UNIT); }
@@ -270,32 +280,36 @@ fn every_state_is_said_as_the_chain_has_it() {
     assert!(o.ok && o.all.contains("resuming the earlier commitment") && o.all.contains("step 2/2"), "{}", o.all);
     { let mut w = s.w.lock().unwrap(); w.next_block(); assert_eq!(w.z.state().names.get("alice").unwrap().owner, a.address); assert_eq!(w.balance(a), before + 3 * UNIT); }
     let l = s.list();
-    assert!(!l.contains_key("alice") && !l.contains_key("evita") && l["frank"]["state"] == "taken");
+    assert!(l["alice"]["state"] == "sent" && l["evita"]["state"] == "sent" && l["frank"]["state"] == "taken");
     // the one that is burned is bought again: that the old deposit is gone is said before the new one is locked
     s.w.lock().unwrap().mines = true;
+    // and only if whoever runs it has said so: here nobody can be asked
     let o = s.run(&["name-register", "older"]);
+    assert!(!o.ok && o.all.contains("ERROR: the deposit of 2,00 JJ of the earlier purchase of older.jj is burned: its commitment in block ") && o.all.contains("is too old. No new deposit was locked. To lock a new one and buy the name: name-register older --account 0 --keystore ") && o.all.trim_end().ends_with(" --new-deposit"), "{}", o.all);
+    assert!(s.w.lock().unwrap().waiting.is_empty());
+    let o = s.run(&["name-register", "older", "--new-deposit"]);
     assert!(o.ok && o.all.find("is burned").unwrap() < o.all.find("step 1/2").unwrap(), "{}", o.all);
     // one that may have been burned in an older block: who buys sends the same one, so nothing that is still on its way can lock another deposit beside it
     s.w.lock().unwrap().mines = false;
-    let mut p = s.start(&["name-register", "oldest"]);
+    let mut p = s.start(&["name-register", "oldest", "--new-deposit"]);
     s.until("the same commitment is sent", || s.w.lock().unwrap().waiting.iter().any(|t| t["ozet"] == oldest["ozet"]));
-    std::thread::sleep(Duration::from_secs(1));
-    assert!(p.0.as_mut().unwrap().try_wait().unwrap().is_none(), "it waits for the new one: the one of long ago, still among the last blocks, is not taken for it");
+    let from = s.w.lock().unwrap().rounds;
+    s.until("it has looked", || s.w.lock().unwrap().rounds >= from + 3);
+    assert!(s.w.lock().unwrap().waiting.iter().all(|t| t["isim"] != "oldest") && p.0.as_mut().unwrap().try_wait().unwrap().is_none(), "it waits for the new one: the one of long ago, still among the last blocks, is not taken for it");
     s.w.lock().unwrap().mines = true;
     let o = s.end(p);
-    assert!(o.ok && o.all.contains("the same one is sent again") && o.all.contains("if a block had it, its deposit of 2,00 JJ is burned") && o.all.contains("step 2/2"), "{}", o.all);
+    assert!(o.ok && o.all.contains("the same one is sent again") && o.all.contains("step 2/2"), "{}", o.all);
     let mut w = s.w.lock().unwrap();
     w.next_block();
     assert_eq!((&w.z.state().names["older"].owner, &w.z.state().names["oldest"].owner), (&a.address, &a.address));
     w.mines = false;
     // the one that somebody else was faster with is over now, and the name is still theirs
-    for _ in 0..OLDEST { w.mine(vec![]); }
-    let given = w.given;
+    while w.height() < start + 4 + OLDEST { w.mine(vec![]); }
     drop(w);
     assert_eq!(s.list()["frank"]["state"], "burned");
     assert!(s.run(&["names-unfinished"]).all.contains("is burned. The name belongs to"));
     let o = s.run(&["name-register", "frank"]);
-    assert!(!o.ok && o.all.contains("frank.jj belongs to") && o.all.contains("the deposit of 2,00 JJ of your purchase of frank.jj is burned") && ends_with_block(&o) && s.w.lock().unwrap().given == given, "{}", o.all);
+    assert!(!o.ok && o.all.contains("frank.jj belongs to") && o.all.contains("the deposit of 2,00 JJ of the earlier purchase of frank.jj is burned") && ends_with_block(&o) && s.w.lock().unwrap().waiting.is_empty(), "{}", o.all);
 }
 
 #[test]
@@ -324,13 +338,11 @@ fn only_one_run_finishes_a_purchase() {
     w.next_block();
     assert_eq!((w.z.state().names.get("alice").unwrap().owner.as_str(), w.given), (a.address.as_str(), 2), "one commitment and one reveal");
     drop(w);
-    // the entry stays until the block of the name is some blocks deep, and the next purchase marks it as finished
-    let key = format!("{}|alice", a.address);
-    let away = |name: &str| { let mut p = s.start(&["name-register", name]); s.until("sent", || !s.w.lock().unwrap().waiting.is_empty()); p.kill(); s.end(p); s.kept()[&key]["bitti"].is_i64() };
-    assert!(s.kept()[&key]["gonderildi"].is_i64() && s.list().is_empty());
-    assert!(!away("bobby"));
-    for _ in 0..6 { s.w.lock().unwrap().next_block(); }
-    assert!(away("carol"));
+    // it is shown until the block of the name is some blocks deep, and the file stays as it is
+    let kept = s.kept();
+    assert!(kept[format!("{}|alice", a.address)]["gonderildi"].is_i64());
+    for _ in 0..5 { assert_eq!(s.list()["alice"]["state"], "sent"); s.w.lock().unwrap().next_block(); }
+    assert!(s.list().is_empty() && s.kept() == kept);
 }
 #[test]
 fn two_names_at_once_keep_both_their_salts() {
@@ -410,7 +422,7 @@ fn a_node_that_cannot_tell_or_tells_nonsense() {
     assert_eq!(s.list()["alice"]["state"], "unknown", "the block is older than what the node has");
     // it goes on: the chain itself knows the commitment, refuses a second one and takes the reveal
     let o = s.run(&["name-register", "alice", "--finish"]);
-    assert!(o.ok && o.all.contains("the chain has it") && o.all.contains("step 2/2"), "{}", o.all);
+    assert!(o.ok && o.all.contains("asking the chain for the earlier commitment") && o.all.contains("step 2/2") && s.w.lock().unwrap().given == 1, "{}", o.all);
     assert_eq!(s.w.lock().unwrap().z.state().commits.len(), 1);
     s.keep(&[(a, "alice", entry("alice", 1, &tx))]);
     let kept = s.kept();
@@ -446,13 +458,9 @@ fn a_commitment_whose_fee_was_raised_is_still_ours() {
     assert!(o.ok && o.all.contains("raised"), "{}", o.all);
     assert_ne!(s.w.lock().unwrap().waiting[0]["imza"], before["imza"]);
     let height = s.w.lock().unwrap().next_block();
-    // the run that waits finds it, and notes where; what it had noted at the start is the height then
-    let key = format!("{}|alice", a.address);
-    s.until("the block is noted", || s.kept()[&key]["blok"] == json!(height));
-    assert_eq!(s.kept()[&key]["yapildi"], json!(start));
-    let mut first = first;
-    first.kill();
-    s.end(first);
+    // the run that waits finds it. What it noted is the height at which it sent it
+    let o = s.stop_waiting(first);
+    assert!(o.all.contains(&format!("commitment mined in block {height}")) && s.kept()[format!("{}|alice", a.address)]["yapildi"] == json!(start), "{}", o.all);
     assert_eq!((s.list()["alice"]["state"].as_str(), s.list()["alice"]["height"].as_i64()), (Some("waiting"), Some(height)));
     for _ in 0..2 { s.w.lock().unwrap().mine(vec![]); }
     let o = s.run(&["name-register", "alice", "--finish"]);
@@ -476,7 +484,7 @@ fn a_name_that_comes_during_the_look_is_not_a_burned_deposit() {
     begun(&s, true);
     { let mut w = s.w.lock().unwrap(); w.later = vec![reveal(&s.me[0], "alice", 1, 1)]; w.then = Some(("/blocks/", 1, |w| { let l = std::mem::take(&mut w.later); w.mine(l); })); }
     let l = s.list();
-    assert!(own(&s, "alice") && l.is_empty(), "{l:?}");
+    assert!(own(&s, "alice") && l["alice"]["state"] == "sent" && l["alice"]["height"] == json!(13), "{l:?}");
 }
 #[test]
 fn a_purchase_goes_on_when_a_block_comes_between_two_answers() {
@@ -505,19 +513,30 @@ fn a_reveal_that_leaves_the_queue_is_sent_again() {
     assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
     // it is dropped again, and nobody comes back in time: that it was sent is known, and what became of it is not
     { let mut w = s.w.lock().unwrap(); w.waiting.clear(); for _ in 0..OLDEST { w.mine(vec![]); } }
+    assert_eq!(s.list()["alice"]["state"], "burned", "every block since then is seen, and the reveal is in none");
+    { let mut w = s.w.lock().unwrap(); for _ in 0..OLDEST { w.mine(vec![]); } }
     assert_eq!(s.list()["alice"]["state"], "past");
     assert!(s.run(&["names-unfinished"]).all.contains("the second step was sent; what became of it"));
-    // a node has seen that salt: the next purchase takes another one, and the old one stays beside it
-    let (old, commitments) = (s.kept(), |s: &Setup| s.w.lock().unwrap().z.state().commits.len());
+    // the next purchase takes the same commitment: if the first one were alive after all, no second deposit could stand beside it
+    let old = s.kept();
     let o = s.run(&["name-register", "alice", "--finish"]);
-    assert!(!o.ok && o.all.contains("Nothing was sent. A new purchase: name-register alice --account 0"), "{}", o.all);
+    assert!(!o.ok && o.all.contains("if it never got into a block, its deposit of 2,00 JJ is burned. No new deposit was locked. A new purchase: name-register alice --account 0"), "{}", o.all);
     s.w.lock().unwrap().mines = true;
     let o = s.run(&["name-register", "alice"]);
-    assert!(o.ok && o.all.contains("if it never got into a block, its deposit is burned") && o.all.contains("step 1/2: commitment for alice.jj sent"), "{}", o.all);
+    assert!(!o.ok && o.all.contains("To lock a new one and buy the name: ") && s.kept() == old && s.w.lock().unwrap().waiting.is_empty(), "{}", o.all);
+    let p = s.start(&["name-register", "alice", "--new-deposit"]);
+    s.until("it waits", || s.w.lock().unwrap().z.state().commits.len() == 1);
+    s.w.lock().unwrap().mines = false;
+    let o = s.stop_waiting(p);
+    assert!(o.all.contains("the same one is sent again"), "{}", o.all);
     let l = s.kept();
     let key = format!("{}|alice", s.me[0].address);
-    assert!(l.as_object().unwrap().len() == 2 && l[&key] == old[&key] && l[format!("{key}|{NET}")]["tuz"] != old[&key]["tuz"] && commitments(&s) == 1);
-    assert_eq!(s.run(&["names-unfinished"]).all.lines().filter(|l| l.starts_with("alice.jj  ")).count(), 1, "the old one is not named beside it");
+    assert!(l.as_object().unwrap().len() == 1 && l[&key]["tuz"] == old[&key]["tuz"] && l[&key]["gonderildi"] == old[&key]["gonderildi"]);
+    // nobody comes back for this one either. The second step that was sent belongs to the first time: this deposit is burned, and that is said
+    { let mut w = s.w.lock().unwrap(); for _ in 0..=OLDEST { w.mine(vec![]); } }
+    assert_eq!(s.list()["alice"]["state"], "burned");
+    { let mut w = s.w.lock().unwrap(); for _ in 0..OLDEST { w.mine(vec![]); } }
+    assert_eq!((s.list()["alice"]["state"].as_str(), s.list()["alice"]["why"].as_str()), (Some("unknown"), Some("old")));
 }
 #[test]
 fn a_node_that_says_the_salt_back_is_not_repeated() {
@@ -553,8 +572,11 @@ fn a_commitment_that_was_dropped_is_sent_again_and_only_once() {
     let tx = begun(&s, false);
     s.w.lock().unwrap().waiting.clear();
     let kept = s.kept();
+    // a commitment locks a deposit: --finish does not send it
+    let o = s.run(&["name-register", "alice", "--finish"]);
+    assert!(!o.ok && o.all.contains("neither waiting nor in a block since it was sent. Nothing was sent. To send the same commitment again, with its deposit: name-register alice") && s.w.lock().unwrap().given == 0, "{}", o.all);
     let again = |says: &str, given: usize| {
-        let p = s.start(&["name-register", "alice", "--finish", "--fee", "0.001"]);
+        let p = s.start(&["name-register", "alice", "--fee", "0.001"]);
         let o = s.stop_waiting(p);
         assert!(o.all.contains(says), "{says}: {}", o.all);
         assert_eq!(s.w.lock().unwrap().given, given, "{}", o.all);
@@ -598,7 +620,7 @@ fn a_node_that_is_behind_or_shows_a_part_of_its_queue_stops_nothing() {
         assert_eq!((l["alice"]["state"].as_str(), l["alice"]["why"].as_str(), l["alice"]["height"].as_i64()), (Some("unknown"), Some(why), None));
         assert!(s.run(&["names-unfinished"]).all.contains(says));
     };
-    is(&s, "behind", "not known: this node is at block 4, behind block 9 of this purchase. It goes on with: name-register alice --account 0 --keystore");
+    is(&s, "behind", "not known: this node is at block 4, behind block 8 of this purchase. Look again later, or with another node");
     let o = s.run(&["name-register", "alice"]);
     assert!(!o.ok && o.all.contains("node rejected the commitment: insufficient balance (2,00 JJ deposit"), "the account has nothing there yet: {}", o.all);
     is(&s, "behind", "not known");
@@ -627,30 +649,210 @@ fn what_is_too_old_and_what_only_looks_so() {
     s.w.lock().unwrap().mine(vec![]);
     assert_eq!(s.list()["alice"]["why"], "old");
     let o = s.run(&["name-register", "alice", "--finish"]);
-    assert!(!o.ok && o.all.contains("is too old") && o.all.contains("Nothing was sent. A new purchase: name-register alice --account 0 --keystore") && s.w.lock().unwrap().given == 0, "{}", o.all);
+    assert!(!o.ok && o.all.contains("the chain has no commitment for alice.jj that can be finished now; if an older block had it, its deposit of 2,00 JJ is burned. No new deposit was locked. A new purchase: name-register alice --account 0 --keystore") && s.w.lock().unwrap().waiting.is_empty(), "{}", o.all);
+    assert!(s.run(&["names-unfinished"]).all.contains("If an older block had it, its deposit is burned. Buying the name again costs a new deposit"));
 
-    // seen in a block that is too far back: burned only if every block and the whole queue is there to see
+    // in a block that is too far back: where the node does not have that block the chain itself is asked, and no deposit is locked without a yes.
+    // An entry of an earlier version has no height, and it is the same
+    for (made, crowd) in [(true, 0), (true, 500), (false, 0), (false, 500)] {
+        let s = Setup::new();
+        begun(&s, true);
+        if !made { let mut e = s.kept()[format!("{}|alice", s.me[0].address)].clone(); for k in ["yapildi", "blok", "ag"] { e.as_object_mut().unwrap().remove(k); } s.keep(&[(&s.me[0], "alice", e)]); }
+        { let mut w = s.w.lock().unwrap(); while w.height() < 9 + OLDEST + 9 { w.mine(vec![]); } w.crowd = crowd; }
+        assert_eq!((s.list()["alice"]["state"].as_str(), s.list()["alice"]["height"].as_i64()), (Some("burned"), Some(9)));
+        { let mut w = s.w.lock().unwrap(); w.oldest = w.height() - 3; }
+        assert_eq!(s.list()["alice"]["why"], "blocks");
+        assert!(s.run(&["names-unfinished"]).all.contains("it may be too old. This asks the chain itself, and locks no deposit: name-register alice"));
+        let before = s.w.lock().unwrap().balance(&s.me[0]);
+        for finish in [true, false] {
+            let o = s.run(&["name-register", "alice", "--finish"][..if finish { 3 } else { 2 }]);
+            assert!(!o.ok && o.all.contains("the chain has no commitment for alice.jj that can be finished now") && o.all.contains("No new deposit was locked"), "{}", o.all);
+        }
+        let w = s.w.lock().unwrap();
+        assert_eq!((w.waiting.len(), w.z.state().commits.len(), w.balance(&s.me[0])), (0, 0, before));
+    }
+
+    // a node whose rules are not true: the chain is asked before anything is paid, and has it. Also if the second step was sent before
+    for sent in [false, true] {
+        let s = Setup::new();
+        begun(&s, true);
+        if sent { s.note("gonderildi", json!(11)); }
+        s.w.lock().unwrap().rules["params"][0]["values"]["nameCommitMaxAge"] = json!(1);
+        assert_eq!(s.list()["alice"]["state"], if sent { "past" } else { "unknown" });
+        let o = s.run(&["name-register", "alice"]);
+        assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
+        let mut w = s.w.lock().unwrap();
+        w.next_block();
+        assert_eq!((w.given, w.z.state().commits.len()), (1, 1));
+        drop(w);
+        assert!(own(&s, "alice"));
+    }
+
+    // its time has just ended: the next block has no use for it, and the chain still holds it
     let s = Setup::new();
     begun(&s, true);
-    { let mut w = s.w.lock().unwrap(); while w.height() < 9 + OLDEST + 9 { w.mine(vec![]); } w.crowd = 500; }
-    assert_eq!(s.list()["alice"]["why"], "queue");
-    { let mut w = s.w.lock().unwrap(); w.crowd = 0; w.oldest = w.height() - 3; }
-    assert_eq!(s.list()["alice"]["why"], "blocks");
-    let o = s.run(&["name-register", "alice", "--finish"]);
-    assert!(!o.ok && o.all.contains("is too old") && s.w.lock().unwrap().given == 0, "{}", o.all);
-    s.w.lock().unwrap().oldest = 0;
-    assert_eq!((s.list()["alice"]["state"].as_str(), s.list()["alice"]["height"].as_i64()), (Some("burned"), Some(9)));
-
-    // a node whose rules are not true: it says burned, but the salt stays and no second deposit is locked
+    { let mut w = s.w.lock().unwrap(); while w.height() < 9 + OLDEST { w.mine(vec![]); } }
+    let o = s.run(&["name-register", "alice", "--new-deposit"]);
+    assert!(!o.ok && o.all.contains("its time has just ended. No new deposit was locked. Try again after the next blocks: name-register alice") && s.w.lock().unwrap().waiting.is_empty(), "{}", o.all);
+    s.w.lock().unwrap().mine(vec![]);
+    s.w.lock().unwrap().mines = true;
+    let o = s.run(&["name-register", "alice", "--new-deposit"]);
+    assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
+}
+/// One amount or height that the program could write and not read again would lock every salt out
+#[test]
+fn nothing_is_written_that_cannot_be_read_again() {
     let s = Setup::new();
     begun(&s, true);
-    let rules = std::mem::replace(&mut s.w.lock().unwrap().rules["params"][0]["values"]["nameCommitMaxAge"], json!(1));
-    assert_eq!(s.list()["alice"]["state"], "burned");
-    let o = s.run(&["name-register", "alice"]);
-    assert!(!o.ok && o.all.contains("is burned") && o.all.contains("the chain has it"), "{}", o.all);
-    { let mut w = s.w.lock().unwrap(); assert_eq!((w.waiting.len(), w.z.state().commits.len()), (0, 1)); w.rules["params"][0]["values"]["nameCommitMaxAge"] = rules; }
+    let kept = s.kept();
+    let o = s.run(&["name-register", "bobby", "--deposit", "200000000"]);
+    assert!(!o.ok && o.all.contains("is more than an amount on this chain can be. Nothing was sent") && s.kept() == kept && s.w.lock().unwrap().given == 0, "{}", o.all);
+    // a node that states heights below zero
+    s.w.lock().unwrap().then = Some(("/seq/", 1, |w| w.below = true));
+    let p = s.start(&["name-register", "bobby"]);
+    let o = s.end(p);
+    assert!(!o.ok, "{}", o.all);
+    s.w.lock().unwrap().below = false;
+    s.w.lock().unwrap().waiting.clear();
+    assert_eq!(s.list()["alice"]["state"], "ready");
     let o = s.run(&["name-register", "alice", "--finish"]);
     assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
+}
+/// What one node said is not kept as the truth: a mark in the file hides nothing
+#[test]
+fn a_purchase_that_the_file_calls_finished_is_looked_at_all_the_same() {
+    let s = Setup::new();
+    begun(&s, true);
+    s.note("bitti", json!(11)); s.note("ret", json!(8)); s.note("gonderildi", json!(11));
+    assert_eq!(s.list()["alice"]["state"], "ready");
+    let o = s.run(&["name-register", "alice", "--finish"]);
+    assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
+    // its block is some blocks deep on one branch, and on the one that counts it is in none
+    let begin = |s: &Setup| { let mut w = s.w.lock().unwrap(); let z = Chain::new_(Config::from_rules(&w.rules, 1)); std::mem::replace(&mut w.z, z) };
+    let s = Setup::new();
+    let tx = begun(&s, true);
+    { let mut w = s.w.lock().unwrap(); let t = reveal(&s.me[0], "alice", 1, 1); w.mine(vec![t]); for _ in 0..6 { w.mine(vec![]); } }
+    assert!(s.list().is_empty());
+    let o = s.run(&["name-register", "alice"]);
+    assert!(o.ok && o.all.contains("extended"), "{}", o.all);
+    begin(&s);
+    s.w.lock().unwrap().waiting.clear();
+    s.fund(&s.me[0], 8);
+    { let mut w = s.w.lock().unwrap(); w.mine(vec![tx]); for _ in 0..3 { w.mine(vec![]); } }
+    assert_eq!(s.list()["alice"]["state"], "ready");
+    let o = s.run(&["name-register", "alice"]);
+    assert!(o.ok && o.all.contains("resuming") && s.kept().as_object().unwrap().len() == 1, "{}", o.all);
+}
+#[test]
+fn a_second_step_that_was_sent_does_not_begin_a_second_purchase() {
+    let s = Setup::new();
+    let tx = begun(&s, false);
+    s.w.lock().unwrap().waiting.clear();
+    s.note("gonderildi", json!(9));
+    s.w.lock().unwrap().mine(vec![]);
+    assert_eq!(s.list()["alice"]["why"], "nowhere");
+    let p = s.start(&["name-register", "alice"]);
+    s.stop_waiting(p);
+    let w = s.w.lock().unwrap();
+    assert_eq!((w.waiting.len(), &w.waiting[0]["ozet"]), (1, &tx["ozet"]));
+    drop(w);
+    assert_eq!(s.kept().as_object().unwrap().len(), 1);
+}
+#[test]
+fn a_node_that_cannot_be_reached_at_the_moment_of_sending() {
+    let s = Setup::new();
+    s.fund(&s.me[0], 8);
+    let key = format!("{}|alice", s.me[0].address);
+    s.w.lock().unwrap().then = Some(("/seq/", 1, |w| w.shut = true));
+    let o = s.run(&["name-register", "alice"]);
+    assert!(!o.ok && o.all.contains("cannot reach node") && !o.all.contains("NOT KNOWN"), "{}", o.all);
+    assert!(s.kept()[&key]["ret"].is_i64() && s.kept()[&key]["tuz"].is_string());
+    s.open();
+    assert_eq!(s.list()["alice"]["state"], "refused");
+    let p = s.start(&["name-register", "alice"]);
+    s.stop_waiting(p);
+    { let mut w = s.w.lock().unwrap(); w.next_block(); for _ in 0..3 { w.mine(vec![]); } w.then = Some(("/seq/", 1, |w| w.shut = true)); }
+    let o = s.run(&["name-register", "alice", "--finish"]);
+    assert!(!o.ok && o.all.contains("cannot reach node") && o.all.contains("(the commitment is kept in "), "{}", o.all);
+    assert!(s.kept()[&key].get("gonderildi").is_none(), "it never left");
+    s.open();
+    let o = s.run(&["name-register", "alice", "--finish"]);
+    assert!(o.ok && s.kept()[&key]["gonderildi"].is_i64(), "{}", o.all);
+}
+#[test]
+fn a_full_queue_does_not_hide_that_the_node_lacks_blocks() {
+    let b = account_from_seed([2; 32]);
+    for taken in [false, true] {
+        let s = Setup::new();
+        s.fund(&b, 3);
+        begun(&s, true);
+        { let mut w = s.w.lock().unwrap(); if taken { w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..2 { w.mine(vec![]); } w.mine(vec![reveal(&b, "alice", 20, 1)]); } w.crowd = 500; w.oldest = w.height(); }
+        assert_eq!(s.list()["alice"]["why"], "blocks");
+        let before = s.w.lock().unwrap().balance(&s.me[0]);
+        let o = s.run(&["name-register", "alice", "--finish"]);
+        assert!(o.ok != taken && o.all.contains(if taken { "the second step of your purchase of alice.jj is sent" } else { "step 2/2" }), "{}", o.all);
+        s.w.lock().unwrap().next_block();
+        assert!(if taken { s.w.lock().unwrap().balance(&s.me[0]) == before + 2 * UNIT } else { own(&s, "alice") });
+    }
+}
+#[test]
+fn a_node_that_is_behind_does_not_make_a_purchase_older() {
+    let s = Setup::new();
+    let tx = begun(&s, true);
+    let made = s.kept()[format!("{}|alice", s.me[0].address)]["yapildi"].clone();
+    let old = { let mut w = s.w.lock().unwrap(); let z = Chain::new_(Config::from_rules(&w.rules, 1)); std::mem::replace(&mut w.z, z) };
+    s.fund(&s.me[0], 4);
+    let p = s.start(&["name-register", "alice"]);
+    let o = s.stop_waiting(p);
+    assert!(o.all.contains("the same one is sent again") && s.w.lock().unwrap().waiting[0]["ozet"] == tx["ozet"], "{}", o.all);
+    assert_eq!(s.kept()[format!("{}|alice", s.me[0].address)]["yapildi"], made);
+    { let mut w = s.w.lock().unwrap(); w.z = old; w.waiting.clear(); while w.height() < 9 + OLDEST - 1 { w.mine(vec![]); } w.oldest = w.height() - 1; }
+    let o = s.run(&["name-register", "alice", "--finish"]);
+    assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
+}
+#[test]
+fn a_height_that_cannot_be_and_blocks_that_are_enough() {
+    // a node once stated a height far above the chain: the age is not known then, and nothing new is paid without a yes
+    let s = Setup::new();
+    begun(&s, true);
+    s.note("yapildi", json!(1_000_000));
+    { let mut w = s.w.lock().unwrap(); while w.height() < 9 + OLDEST + 2 { w.mine(vec![]); } }
+    assert_eq!(s.list()["alice"]["state"], "burned");
+    let o = s.run(&["name-register", "alice"]);
+    assert!(!o.ok && o.all.contains("To lock a new one and buy the name: ") && s.w.lock().unwrap().waiting.is_empty(), "{}", o.all);
+
+    // sent not long ago: the node has every block since then, so it is told that no block has it, and the salt is not given away for nothing
+    let s = Setup::new();
+    begun(&s, false);
+    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); for _ in 0..5 { w.mine(vec![]); } w.oldest = 3; }
+    assert_eq!(s.list()["alice"]["why"], "nowhere");
+    s.w.lock().unwrap().oldest = 4;
+    assert_eq!(s.list()["alice"]["why"], "blocks");
+}
+#[test]
+fn a_second_step_of_an_earlier_time_does_not_end_the_present_one() {
+    let (s, b) = (Setup::new(), account_from_seed([2; 32]));
+    let a = &s.me[0];
+    s.fund(&b, 3);
+    begun(&s, true);
+    let began = s.kept()[format!("{}|alice", a.address)]["blok"].as_i64().unwrap();
+    let mut w = s.w.lock().unwrap();
+    w.mine(vec![commit(&b, "alice", 20, 0)]);
+    for _ in 0..2 { w.mine(vec![]); }
+    w.mine(vec![reveal(&b, "alice", 20, 1)]);
+    let first = w.mine(vec![reveal(a, "alice", 1, 1)]);
+    while w.height() < began + OLDEST + 1 { w.mine(vec![]); }
+    let second = w.mine(vec![commit(a, "alice", 1, 2)]);
+    drop(w);
+    s.note("yapildi", json!(second - 1));
+    // one that is found nowhere makes the look go back as far as the first time
+    let (lost, mut l) = (commit(a, "bobby", 2, 9), s.kept());
+    l[format!("{}|bobby", a.address)] = entry("bobby", 2, &lost);
+    std::fs::write(s.file(), l.to_string()).unwrap();
+    s.w.lock().unwrap().asks.clear();
+    let l = s.list();
+    assert!(second - first < OLDEST && l["bobby"]["state"] == "unknown", "{l:?}");
+    assert_eq!((l["alice"]["state"].as_str(), l["alice"]["height"].as_i64()), (Some("taken"), Some(second)));
 }
 #[test]
 fn only_a_reason_of_the_chain_is_a_refusal() {
@@ -670,7 +872,7 @@ fn only_a_reason_of_the_chain_is_a_refusal() {
         assert_eq!((s.list()["alice"]["state"].as_str(), s.w.lock().unwrap().waiting.len()), (Some(if refused { "refused" } else if taken { "waiting" } else { "unknown" }), taken as usize));
         // the same one again
         s.w.lock().unwrap().waiting.clear();
-        let o = run(&["name-register", "alice", "--finish"], odd);
+        let o = run(&["name-register", "alice"], odd);
         says(&o, "node rejected the commitment: \"queue-full\"");
         s.w.lock().unwrap().waiting.clear();
         let p = s.start(&["name-register", "alice"]);
@@ -725,9 +927,31 @@ fn somebody_else_is_faster() {
     begun(&s, true);
     { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.mine(vec![reveal(&b, "alice", 20, 1)]); w.oldest = w.height(); }
     let before = s.w.lock().unwrap().balance(&s.me[0]);
-    assert!(s.run(&["names-unfinished"]).all.contains("It goes on with: name-register alice"));
+    assert!(s.run(&["names-unfinished"]).all.contains("This asks the chain itself, and locks no deposit: name-register alice"));
     let o = s.run(&["name-register", "alice", "--finish"]);
     assert!(!o.ok && o.all.contains("alice.jj belongs to") && ends_with_block(&o) && o.all.contains("the second step of your purchase of alice.jj is sent"), "{}", o.all);
+    let mut w = s.w.lock().unwrap();
+    w.next_block();
+    assert_eq!((w.given, w.balance(&s.me[0])), (1, before + 2 * UNIT));
+    w.mine(vec![]);
+    w.oldest = w.height();
+    drop(w);
+    // the same again: ours is used now, and this node does not have that block. The chain says so, and who has the name is said
+    let o = s.run(&["name-register", "alice"]);
+    assert!(!o.ok && ends_with_block(&o) && o.all.contains("the chain has no commitment for alice.jj that can be finished now") && !o.all.contains("rejected"), "{}", o.all);
+
+    // right after ours: the second step has to wait for its block, and does
+    let s = Setup::new();
+    s.fund(&b, 3);
+    let tx = begun(&s, false);
+    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); w.mine(vec![commit(&b, "alice", 20, 0)]); w.mine(vec![]); w.mine(vec![tx]); w.mine(vec![reveal(&b, "alice", 20, 1)]); w.rules["params"][0]["values"]["nameCommitMinAge"] = json!(4); let c = Config::from_rules(&w.rules, 1); w.z.config = c; }
+    assert_eq!((s.list()["alice"]["depositBack"].as_bool(), s.list()["alice"]["wait"].as_i64()), (Some(true), Some(2)));
+    assert!(s.run(&["names-unfinished"]).all.contains("comes back after 2 more blocks with: name-register alice"));
+    let (before, p) = (s.w.lock().unwrap().balance(&s.me[0]), s.start(&["name-register", "alice", "--finish"]));
+    s.until("it waits", || s.w.lock().unwrap().rounds > 1);
+    { let mut w = s.w.lock().unwrap(); assert_eq!(w.given, 0); w.mines = true; }
+    let o = s.end(p);
+    assert!(!o.ok && o.all.contains("your deposit is refunded in the next block"), "{}", o.all);
     let mut w = s.w.lock().unwrap();
     w.next_block();
     assert_eq!((w.given, w.balance(&s.me[0])), (1, before + 2 * UNIT));
@@ -743,16 +967,28 @@ fn the_command_line() {
     let tx = commit(&s.me[1], "alice", 1, 0);
     s.keep(&[(&s.me[1], "alice", entry("alice", 1, &tx))]);
     // an option that is not known does not make a run that pays out of one that must not
-    for x in [vec!["--finish=1"], vec!["--finnish", "1"], vec!["--deposits", "5"]] {
+    for x in [vec!["--finish=1"], vec!["--finnish", "1"], vec!["--deposits", "5"], vec!["--newdeposit", "1"]] {
         let o = s.run(&[vec!["name-register", "alice", "--account", "1"], x].concat());
         assert!(!o.ok && o.all.contains("name-register has no option --") && !o.all.contains("password") && s.w.lock().unwrap().given == 0, "{}", o.all);
     }
-    // the command that is printed is for the same account: typed as it stands, it goes on with the same entry
+    // an amount behind the word that says yes, and two words that do not go together
+    for (x, says) in [(vec!["--new-deposit", "5"], "takes one name"), (vec!["--finish", "--new-deposit"], "--finish locks no deposit"), (vec!["--finish", "--deposit", "5"], "--finish locks no deposit")] {
+        let o = s.run(&[vec!["name-register", "alice", "--account", "1"], x].concat());
+        assert!(!o.ok && o.all.contains(says) && s.w.lock().unwrap().given == 0, "{}", o.all);
+    }
+    // the command that is printed is typed as it stands: the same account, keystore, node and network, and it goes on with the same entry
+    let typed = |o: &Out, after: &str| -> Vec<String> {
+        let line = o.all.lines().find_map(|l| l.split_once(after)).unwrap_or_else(|| panic!("{}", o.all)).1.to_string();
+        line.split('"').enumerate().flat_map(|(n, x)| if n % 2 == 1 { vec![x.to_string()] } else { x.split_whitespace().map(String::from).collect() }).collect()
+    };
+    let as_typed = |l: Vec<String>, more: &[&str]| s.end(s.start_as_typed(&l.iter().map(|x| x.as_str()).chain(more.iter().copied()).collect::<Vec<_>>()));
     let o = s.run(&["name-register", "alice", "--account", "1", "--finish"]);
-    let line = o.all.lines().find_map(|l| l.split_once("A new purchase: ")).unwrap().1.to_string();
+    let line = typed(&o, "A new purchase: ");
+    for x in [["--node", &s.node], ["--expect-network", NET], ["--account", "1"], ["--keystore", s.dir.join("k.json").to_str().unwrap()]] { assert!(line.windows(2).any(|w| w == x), "{line:?}"); }
+    let line = typed(&as_typed(line, &[]), "buy the name: ");
     s.w.lock().unwrap().mines = true;
-    let o = s.run(&line.split_whitespace().chain(["--deposit", "7"]).collect::<Vec<_>>());
-    assert!(o.ok && o.all.contains("deposit 7,00 JJ") && s.kept().as_object().unwrap().len() == 1, "{line}: {}", o.all);
+    let o = as_typed(line, &["--deposit", "7"]);
+    assert!(o.ok && o.all.contains("deposit 7,00 JJ") && s.kept().as_object().unwrap().len() == 1, "{}", o.all);
     let mut w = s.w.lock().unwrap();
     w.next_block();
     assert_eq!(w.z.state().names["alice"].owner, s.me[1].address);

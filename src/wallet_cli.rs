@@ -1,6 +1,6 @@
 //! JJ wallet (Rust). Uses the same keystore file, the same addresses and the same node endpoints as the original JavaScript wallet.
 //! Commands: create · restore [--file <path>] · mnemonic · address [no] [--internal 1] · balance · send <recipient> <JJ>
-//!           name-register <name> [--deposit <JJ>] [--finish] · names · names-unfinished [--as json] · name-transfer <name> <to> · mailbox-open · msg-send <recipient> "<message>" · msg-read
+//!           name-register <name> [--deposit <JJ>] [--finish] [--new-deposit] · names · names-unfinished [--as json] · name-transfer <name> <to> · mailbox-open · msg-send <recipient> "<message>" · msg-read
 //!           mail-send <recipient> "<subject>" "<text>" · mail-read · site-publish <folder or html> · page-write "<title>" "<text>" · mine
 //!           bond --identity <kimlik.json> · unbond --identity <kimlik.json>   (finality membership of a node, rules `bondHeight`)
 //!           swap-ask <JJ> <NIM-test or XRP-test> <amount> · swap-lock "<request>" · swap-pay "<answer>" · swaps [--watch 1]   (a swap with another chain; PROTOCOL.md, "Agreeing on a swap")
@@ -512,7 +512,7 @@ fn read_swaps(keystore: &Path) -> Outcome<Vec<Kept>> {
     Ok(all)
 }
 fn tip_height(node_: &str) -> Outcome<i64> {
-    get_json(&format!("{}/tip", node_)).and_then(|t| crate::chain::height_of(&t)).ok_or_else(|| format!("cannot reach node: {}", node_))
+    get_json(&format!("{}/tip", node_)).and_then(|t| crate::chain::height_of(&t)).filter(|h| *h >= 0).ok_or_else(|| format!("cannot reach node: {}", node_))
 }
 fn in_pending(node_: &str, is: &dyn Fn(&Value) -> bool) -> bool {
     get_json(&format!("{}/pending", node_)).and_then(|l| l.as_array().map(|l| l.iter().any(is))).unwrap_or(false)
@@ -522,7 +522,7 @@ fn mined_height(node_: &str, is: &dyn Fn(&Value) -> bool, depth: usize) -> Optio
     let mut h = get_json(&format!("{}/tip", node_))?["tepe"].as_str()?.to_string();
     for _ in 0..depth {
         let b = get_json(&format!("{}/block/{}", node_, h))?;
-        if b["txler"].as_array().map(|l| l.iter().any(is)).unwrap_or(false) { return crate::chain::height_of(&b); }
+        if b["txler"].as_array().map(|l| l.iter().any(is)).unwrap_or(false) { return crate::chain::height_of(&b).filter(|h| *h >= 0); }
         h = b["onceki"].as_str()?.to_string();
     }
     None
@@ -535,16 +535,15 @@ fn name_command(pick: &HashMap<String, String>, name: &str, account: usize, fini
 /// Waits until this commitment is mined and deep enough for a reveal in the next block. Error if it is lost.
 /// `rules`: the node's rule set (the minimum commitment age is read at the height of the next block).
 /// Lost means: found nowhere three times in a row. Once proves nothing, because a block can take the commitment between the look into the chain
-/// and the look into the queue, and an answer can fail. `mined_at`: told once the height is known.
-fn wait_for_commit(node_: &str, is: &dyn Fn(&Value) -> bool, rules: &Config, pause: std::time::Duration, mined_at: &mut dyn FnMut(i64)) -> Outcome<()> {
-    let (mut last, mut missing, mut told) = (None, 0, None);
+/// and the look into the queue, and an answer can fail.
+fn wait_for_commit(node_: &str, is: &dyn Fn(&Value) -> bool, rules: &Config, pause: std::time::Duration) -> Outcome<()> {
+    let (mut last, mut missing) = (None, 0);
     loop {
         let tip = tip_height(node_)?;
         let min_age = rules.param("nameCommitMinAge", tip + 1);
         let mined = mined_height(node_, is, 64.min(rules.param("nameCommitMaxAge", tip + 1).max(1) as usize));          // one that is too old to be used is not the one that is waited for
         let waits = mined.is_none() && in_pending(node_, is);
         missing = if mined.is_some() || waits { 0 } else { missing + 1 };
-        if mined.is_some() && told != mined { told = mined; mined_at(mined.unwrap_or(0)); }
         match mined {
             Some(y) if tip + 1 - y >= min_age => { say!("commitment is {} blocks deep (block {})", tip + 1 - y, y); return Ok(()); }
             Some(y) => if last != Some(tip) { say!("commitment mined in block {}; waiting for {} more block(s)...", y, min_age - (tip + 1 - y)); last = Some(tip); },
@@ -576,7 +575,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
         input = Input { lines_: Some(vec![password.clone(), password]), terminal: false, quiet: room.is_some(), room };
     } else {
         let mut i = 0;
-        while i < a.len() { if a[i] == "--finish" { pick.insert("finish".into(), "1".into()); if a.get(i + 1).map_or(false, |x| x == "1") { i += 1; } } else if let Some(name) = a[i].strip_prefix("--") { pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
+        while i < a.len() { if let Some(flag) = ["finish", "new-deposit"].into_iter().find(|f| a[i].strip_prefix("--") == Some(f)) { pick.insert(flag.into(), "1".into()); if a.get(i + 1).map_or(false, |x| x == "1") { i += 1; } } else if let Some(name) = a[i].strip_prefix("--") { pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
     }
     let command = remaining.first().cloned().unwrap_or_default();
     let data = std::env::var("JJ_DATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_else(|_| ".".into())).join("JJ"));
@@ -919,7 +918,10 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             let raw_ = remaining.get(1).map(|x| x.trim().to_lowercase()).unwrap_or_default();
             let name_ = raw_.strip_suffix(".jj").unwrap_or(&raw_).to_string();
             // an option that is not known could have been meant to keep this command from paying
-            if let Some(x) = pick.keys().find(|k| !["keystore", "node", "port", "expect-network", "account", "deposit", "fee", "fee-exact", "finish"].contains(&k.as_str())) { return Err(format!("name-register has no option --{}. Nothing was sent.", x)); }
+            if let Some(x) = pick.keys().find(|k| !["keystore", "node", "port", "expect-network", "account", "deposit", "fee", "fee-exact", "finish", "new-deposit"].contains(&k.as_str())) { return Err(format!("name-register has no option --{}. Nothing was sent.", x)); }
+            // `--new-deposit 5` is no amount
+            if remaining.len() > 2 { return Err("name-register takes one name; an amount stands behind --deposit. Nothing was sent.".into()); }
+            if pick.contains_key("finish") && ["new-deposit", "deposit"].iter().any(|k| pick.contains_key(*k)) { return Err("--finish locks no deposit. Nothing was sent.".into()); }
             read_keystore()?;
             if !is_name(&name_) { return Err("a name has lowercase letters, digits and hyphens; at most 32 characters (example: name-register alice)".into()); }
             let state_of = || get_json(&format!("{}/name/{}", node_, name_)).ok_or_else(unreachable_);
@@ -946,22 +948,16 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             let sent_already = || format!("the registration of {}.jj is sent already and waits for the next block. Nothing was sent.", name_);
             if waits == Some(true) { return Err(sent_already()); }
             // what was begun, and what this node says about it. Nothing leaves the file: what is finished is marked
-            use names::State;
-            let (mut begun, mut past) = (None, false);
-            if !renewal {
+            use names::{State, Why};
+            let begun = if renewal { None } else {
                 let all = names::of(&path, &h.address, network)?;
                 let looks = if all.is_empty() { Vec::new() } else { names::look(&node_, rules_r, &all)?.1 };
-                for (b, l) in all.iter().zip(&looks) {
-                    if let (Some((r, true)), None) = (l.revealed, b.finished) { let _ = names::mark(&path, &b.key, |b| b.finished = Some(r)); }
-                    past |= b.name == name_ && l.state == State::Past;
-                }
-                begun = names::choose(&name_, all.into_iter().zip(looks).collect());
-            }
+                names::choose(&name_, all.into_iter().zip(looks).collect())
+            };
             let state = begun.as_ref().map(|x| x.1.state);
-            if state == Some(State::Sent) { return Err(sent_already()); }
-            let far = || format!("the second step of the earlier purchase of {}.jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit is burned", name_);
-            if finish && begun.is_none() { return Err(if past { format!("{}. Nothing was sent. A new purchase: {}", far(), again(false)) } else { format!("no unfinished purchase of {}.jj by account {} is kept here. Nothing was sent.", name_, no) }); }
-            let blocks_missing = state == Some(State::Unknown(names::Why::Blocks));
+            if state == Some(State::Sent { block: None }) { return Err(sent_already()); }
+            if finish && begun.is_none() { return Err(format!("no unfinished purchase of {}.jj by account {} is kept here. Nothing was sent.", name_, no)); }
+            let ask = commit_height != 0 && begun.as_ref().map_or(false, |x| x.1.ask);
             let belongs = |owner: &str, expiry: i64, free_from: i64| if free_from - 1 > expiry {
                 format!("{}.jj belongs to {}: it expires at block {}, stays in grace (only its owner can renew it) until block {}, and is free from block {}", name_, short(owner), expiry, free_from - 1, free_from)
             } else {
@@ -969,14 +965,11 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             };
             // a name someone else holds (live or in grace) gets no commitment: its deposit would be burned, not refunded. A purchase that was begun before that is
             // finished if its deposit then comes back, and also if only the chain itself can tell that
-            let mut other = false;
             if let NameAction::Taken { owner, expiry, free_from } = &action {
-                other = true;
-                if state != Some(State::Taken { back: true }) && !blocks_missing {
+                if state != Some(State::Taken { back: true }) && !ask {
                     let mine = match &begun {
                         Some((_, l)) => match l.state {
                             State::Taken { .. } => format!("the deposit of {} JJ of your purchase of {}.jj does not come back", jj(l.deposit), name_),
-                            State::Burned => format!("the deposit of {} JJ of your purchase of {}.jj is burned", jj(l.deposit), name_),
                             State::Unknown(why) => format!("what became of your own purchase of {}.jj is {} {}", name_, why, kept_in()),
                             _ => String::new(),
                         },
@@ -987,79 +980,108 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 }
             }
             if commit_height != 0 && !renewal && tip_height(&node_)? + 1 >= commit_height {
-                if state == Some(State::Done) { return Err(format!("the registration of {}.jj is in a block already. Nothing was sent.", name_)); }
-                // commit-reveal: 1) a commitment carrying only a hash of name + salt; 2) once it is nameCommitMinAge blocks deep, the name with the salt
-                let mut deep = false;                       // the reveal can go out at once
-                let kept = match begun {
-                    // it is in a block or on its way to one. Or this node lacks the blocks and somebody else has the name: a commitment would burn now, the reveal is free, and the chain knows
-                    Some((b, l)) if matches!(l.state, State::Ready | State::Waiting | State::Taken { .. }) || other => {
-                        say!("resuming the earlier commitment for {}.jj", name_);
-                        if let Some(y) = l.height { let _ = names::mark(&path, &b.key, |b| b.block = Some(y)); }
-                        deep = l.wait == Some(0) || other;
-                        b
-                    }
-                    begun => {
-                        // Deposit: locked with the commitment, counted toward the price at the reveal, any excess refunded; burned if never revealed.
-                        // Default: the full price (at least 1 JJ). The deposit is public, so it hints at the price class (name length);
-                        // --deposit <JJ> can pay more to hide it (the excess comes back). It must be at least nameDepositBps / 10000 of the price (10% by default).
-                        let price = name_price(&name_);
-                        let rules_c = Config::from_rules(rules_r, 0);
-                        let tip = tip_height(&node_)?;
-                        let next = tip + 1;
-                        let least = min_name_deposit(price, rules_c.param("nameDepositBps", next));
-                        // One that is too old has lost its deposit, if it had one. The chain has forgotten it and would take it again with another deposit: that is buying
-                        let too_old = begun.as_ref().map_or(false, |(_, l)| l.old && l.state != State::Refused || l.state == State::Unknown(names::Why::Old));
-                        if let Some((_, l)) = begun.as_ref().filter(|_| too_old) {
-                            let what = if l.state == State::Burned { format!("the deposit of {} JJ of the earlier purchase of {}.jj is burned: its commitment in block {} is too old", jj(l.deposit), name_, l.height.unwrap_or(0)) }
-                                else { format!("the earlier commitment for {}.jj is too old; if a block had it, its deposit of {} JJ is burned", name_, jj(l.deposit)) };
-                            if finish { return Err(format!("{}. Nothing was sent. A new purchase: {}", what, again(false))); }
-                            say!("{}", what);
-                        }
-                        if begun.is_none() && past { say!("{}", far()); }
-                        let deposit = match (pick.get("deposit"), &begun) { (Some(x), _) => units(x, UNIT).ok_or("--deposit must be a JJ amount")?, (None, Some((b, _))) => b.deposit.max(least), (None, None) => price.max(UNIT) };
-                        if deposit < least { return Err(format!("the deposit must be at least {} JJ for the {} JJ price", jj(least), jj(price))); }
-                        let fee = network_fee(&mut input, &pick, rules_fee(rules_r))?;
-                        // the kept salt again, so that it is the same commitment: if the first one is still somewhere, the chain takes only one of the two
-                        let salt = begun.as_ref().map_or_else(|| zeroize::Zeroizing::new(new_name_salt()), |(b, _)| b.salt.clone());
-                        let tx = name_commit_tx(&h, &name_, &salt, deposit, fee, seq_of(&h)?, network);
-                        let first = begun.is_none();
-                        let b = match begun { Some((b, _)) => b, None => names::keep(&path, &h.address, &name_, network, &salt, tx["imza"].as_str().unwrap_or(""), deposit, tip)? };             // a new salt is written before it is used
-                        let never = || if first { let _ = names::mark(&path, &b.key, |b| b.refused = Some(tip)); };
-                        let given = give_name(&node_, tx);
-                        // sent again, or perhaps: the notes of the first time say nothing about it any more
-                        if !first && matches!(given, Given::Taken | Given::NotKnown) { let _ = names::mark(&path, &b.key, |b| { b.made = Some(tip); b.deposit = deposit; b.block = None; b.refused = None; }); }
-                        match given {
-                            Given::Taken => {
-                                if first { say!("step 1/2: commitment for {}.jj sent (fee {} JJ, deposit {} JJ locked); the name stays hidden until it is {} blocks deep", name_, jj(fee), jj(deposit), rules_c.param("nameCommitMinAge", next)); }
-                                else { say!("step 1/2: the commitment for {}.jj was found nowhere; the same one is sent again (fee {} JJ, deposit {} JJ), and the chain takes it only once", name_, jj(fee), jj(deposit)); }
-                            }
-                            Given::Refused(r) if r == "commit-exists" => {
-                                say!("resuming the earlier commitment for {}.jj: the chain has it", name_);
-                                let _ = names::mark(&path, &b.key, |b| b.refused = None);
-                                deep = blocks_missing;          // its block cannot be found here, so there is nothing to wait for
-                            }
-                            Given::Refused(r) => {
-                                never();
-                                return Err(format!("node rejected the commitment: {}", if r == "balance" { format!("insufficient balance ({} JJ deposit + {} JJ fee needed)", jj(deposit), jj(fee)) } else { json!(r).to_string() }));
-                            }
-                            Given::NotSent => { never(); return Err(unreachable_()); }
-                            Given::NotKnown => return Err(format!("{} {}", NOT_KNOWN, kept_in())),
-                        }
-                        b
+                if matches!(state, Some(State::Sent { .. })) { return Err(format!("the registration of {}.jj is in a block already. Nothing was sent.", name_)); }
+                // The second step. It has no fee and locks nothing. false: the chain has no commitment that it opens now. That it was handed
+                // over is noted; the entry stays: a reveal is the first to leave a full queue, and then it is sent again from there. If a note cannot be written the
+                // salt is still there, and the next run asks the chain
+                let hand = |b: &names::Begun| -> Outcome<bool> {
+                    let tip = tip_height(&node_)?;
+                    let tx = name_reveal_tx(&h, &name_, &b.salt, seq_of(&h)?, network);
+                    let handed = || { let _ = names::mark(&path, &b.key, |b| b.sent = b.sent.max(Some(tip))); };
+                    match give_name(&node_, tx) {
+                        Given::Taken => { handed(); Ok(true) }
+                        Given::Refused(r) if r == "name-commit" => Ok(false),
+                        Given::Refused(r) => Err(format!("{} {}", rejected(&r), kept_in())),
+                        Given::NotSent => Err(format!("{} {}", unreachable_(), kept_in())),
+                        Given::NotKnown => { handed(); Err(format!("{} {}", NOT_KNOWN, kept_in())) }
                     }
                 };
-                if !deep { wait_for_commit(&node_, &|t| names::is_commitment(t, &kept), &Config::from_rules(rules_r, 0), std::time::Duration::from_secs(3), &mut |y| { let _ = names::mark(&path, &kept.key, |b| b.block = Some(y)); }).map_err(|e| format!("{} {}", e, kept_in()))?; }
-                // Somebody registered it meanwhile: the reveal is still sent, it costs nothing and is what brings the deposit back if that came after our commitment
-                let now = names::look(&node_, rules_r, std::slice::from_ref(&kept)).ok().and_then(|x| x.1.into_iter().next()).map(|l| l.state);
-                let taken = state_of().ok().map(|x| name_register_action(&x, &h.address));
-                let (tx, tip) = (name_reveal_tx(&h, &name_, &kept.salt, seq_of(&h)?, network), tip_height(&node_)?);
-                // the entry stays: a reveal has no fee and is the first to leave a full queue. Then it is sent again from there
-                let handed = || { let _ = names::mark(&path, &kept.key, |b| b.sent = Some(tip)); };
-                match give_name(&node_, tx) {
-                    Given::Taken => handed(),
-                    Given::Refused(r) => return Err(format!("{} {}", rejected(&r), kept_in())),
-                    Given::NotSent => return Err(format!("{} {}", unreachable_(), kept_in())),
-                    Given::NotKnown => { handed(); return Err(format!("{} {}", NOT_KNOWN, kept_in())); }
+                // commit-reveal: 1) a commitment carrying only a hash of name + salt; 2) once it is nameCommitMinAge blocks deep, the name with the salt
+                let mut now = None;                         // what the look before the second step said
+                let mut taken = Some(action);
+                let mut gone = None;                        // the chain takes no second step for what is kept
+                if let Some((b, l)) = begun.as_ref().filter(|_| ask) {
+                    say!("asking the chain for the earlier commitment for {}.jj", name_);
+                    if !hand(b)? {
+                        let what = match l.state {
+                            State::Burned => format!("the deposit of {} JJ of the earlier purchase of {}.jj is burned: its commitment in block {} is too old", jj(l.deposit), name_, l.height.unwrap_or(0)),
+                            State::Past => format!("the second step of the earlier purchase of {}.jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit of {} JJ is burned", name_, jj(l.deposit)),
+                            _ => format!("the chain has no commitment for {}.jj that can be finished now; if an older block had it, its deposit of {} JJ is burned", name_, jj(l.deposit)),
+                        };
+                        if let Some(NameAction::Taken { owner, expiry, free_from }) = &taken { say!("{}", what); return Err(belongs(owner, *expiry, *free_from)); }
+                        if finish { return Err(format!("{}. No new deposit was locked. A new purchase: {}", what, again(false))); }
+                        gone = Some((what, l.old));
+                    }
+                }
+                if !ask || gone.is_some() {
+                    let kept = match begun {
+                        // it is in a block or on its way to one
+                        Some((b, l)) if matches!(l.state, State::Ready | State::Waiting | State::Taken { .. }) => {
+                            say!("resuming the earlier commitment for {}.jj", name_);
+                            (b, l.wait == Some(0))
+                        }
+                        // a commitment locks a deposit: `--finish` sends none
+                        Some((_, l)) if finish => return Err(match l.state {
+                            State::Refused => format!("a node did not take the commitment of the earlier purchase of {}.jj, so no deposit is locked. Nothing was sent. A new purchase: {}", name_, again(false)),
+                            State::Unknown(Why::Nowhere) => format!("what became of the earlier purchase of {}.jj is {}. Nothing was sent. To send the same commitment again, with its deposit: {}", name_, Why::Nowhere, again(false)),
+                            State::Unknown(why) => format!("what became of the earlier purchase of {}.jj is {}. Nothing was sent. Try again later, or with another node", name_, why),
+                            _ => format!("the earlier purchase of {}.jj cannot be finished. Nothing was sent.", name_),
+                        }),
+                        begun => {
+                            // Deposit: locked with the commitment, counted toward the price at the reveal, any excess refunded; burned if never revealed.
+                            // Default: the full price (at least 1 JJ). The deposit is public, so it hints at the price class (name length);
+                            // --deposit <JJ> can pay more to hide it (the excess comes back). It must be at least nameDepositBps / 10000 of the price (10% by default).
+                            let price = name_price(&name_);
+                            let rules_c = Config::from_rules(rules_r, 0);
+                            let tip = tip_height(&node_)?;
+                            let next = tip + 1;
+                            let least = min_name_deposit(price, rules_c.param("nameDepositBps", next));
+                            let deposit = match (pick.get("deposit"), &begun) { (Some(x), _) => units(x, UNIT).ok_or("--deposit must be a JJ amount")?, (None, Some((b, _))) => b.deposit.max(least), (None, None) => price.max(UNIT) };
+                            if deposit < least { return Err(format!("the deposit must be at least {} JJ for the {} JJ price", jj(least), jj(price))); }
+                            if full(Some(&json!(deposit))).is_none() { return Err(format!("a deposit of {} JJ is more than an amount on this chain can be. Nothing was sent.", jj(deposit))); }
+                            // The first deposit may be burned, and this one is new: only whoever runs this says yes to that
+                            if let Some((what, true)) = &gone {
+                                if !pick.contains_key("new-deposit") {
+                                    if !input.terminal { return Err(format!("{}. No new deposit was locked. To lock a new one and buy the name: {} --new-deposit", what, again(false))); }
+                                    if input.ask(&format!("{}. Lock a new deposit of {} JJ? (yes/no) ", what, jj(deposit)), false).trim().to_lowercase() != "yes" { return Err("No new deposit was locked.".into()); }
+                                } else { say!("{}", what); }
+                            }
+                            let fee = network_fee(&mut input, &pick, rules_fee(rules_r))?;
+                            // the kept salt again, so that it is the same commitment: if the first one is still somewhere, the chain takes only one of the two
+                            let salt = begun.as_ref().map_or_else(|| zeroize::Zeroizing::new(new_name_salt()), |(b, _)| b.salt.clone());
+                            let tx = name_commit_tx(&h, &name_, &salt, deposit, fee, seq_of(&h)?, network);
+                            let first = begun.is_none();
+                            let b = match begun { Some((b, _)) => b, None => names::keep(&path, &h.address, &name_, network, &salt, tx["imza"].as_str().unwrap_or(""), deposit, tip)? };             // a new salt is written before it is used
+                            let never = || if first { let _ = names::mark(&path, &b.key, |b| b.refused = Some(tip)); };
+                            let given = give_name(&node_, tx);
+                            // sent again, or perhaps. A node that is behind does not make it older than it is
+                            if !first && matches!(given, Given::Taken | Given::NotKnown) { let _ = names::mark(&path, &b.key, |b| { b.made = b.made.max(Some(tip)); b.deposit = deposit; b.refused = None; }); }
+                            match given {
+                                Given::Taken => {
+                                    if first { say!("step 1/2: commitment for {}.jj sent (fee {} JJ, deposit {} JJ locked); the name stays hidden until it is {} blocks deep", name_, jj(fee), jj(deposit), rules_c.param("nameCommitMinAge", next)); }
+                                    else { say!("step 1/2: the commitment for {}.jj was found nowhere; the same one is sent again (fee {} JJ, deposit {} JJ), and the chain takes it only once", name_, jj(fee), jj(deposit)); }
+                                }
+                                Given::Refused(r) if r == "commit-exists" => {
+                                    let _ = names::mark(&path, &b.key, |b| b.refused = None);
+                                    if gone.is_some() { return Err(format!("the chain has the earlier commitment for {}.jj, but does not take its second step now: it is too young, or its time has just ended. No new deposit was locked. Try again after the next blocks: {}", name_, again(false))); }
+                                    say!("resuming the earlier commitment for {}.jj: the chain has it", name_);
+                                }
+                                Given::Refused(r) => {
+                                    never();
+                                    return Err(format!("node rejected the commitment: {}", if r == "balance" { format!("insufficient balance ({} JJ deposit + {} JJ fee needed)", jj(deposit), jj(fee)) } else { json!(r).to_string() }));
+                                }
+                                Given::NotSent => { never(); return Err(unreachable_()); }
+                                Given::NotKnown => return Err(format!("{} {}", NOT_KNOWN, kept_in())),
+                            }
+                            (b, false)
+                        }
+                    };
+                    let (kept, deep) = kept;
+                    if !deep { wait_for_commit(&node_, &|t| names::is_commitment(t, &kept), &Config::from_rules(rules_r, 0), std::time::Duration::from_secs(3)).map_err(|e| format!("{} {}", e, kept_in()))?; }
+                    // Somebody registered it meanwhile: the reveal is still sent, it costs nothing and is what brings the deposit back if that came after our commitment
+                    now = names::look(&node_, rules_r, std::slice::from_ref(&kept)).ok().and_then(|x| x.1.into_iter().next()).map(|l| l.state);
+                    taken = state_of().ok().map(|x| name_register_action(&x, &h.address));
+                    if !hand(&kept)? { return Err(format!("{} {}", rejected("name-commit"), kept_in())); }
                 }
                 if let Some(NameAction::Taken { owner, expiry, free_from }) = taken {
                     return Err(match now {
@@ -1407,10 +1429,10 @@ mod tests {
         let rules = Config::from_rules(&json!({ "params": [{ "height": 0, "values": { "nameCommitMinAge": 1 } }] }), 1);
         let pause = std::time::Duration::from_millis(1);
         // each round asks /tip twice. Round 1: the chain does not have it yet, the queue no longer; from round 2 on it is in a block
-        assert_eq!(wait_for_commit(&fake_node(|tips| if tips <= 2 { ("a", false) } else { ("b", false) }), &|t| t["imza"] == "mine", &rules, pause, &mut |_| ()), Ok(()));
+        assert_eq!(wait_for_commit(&fake_node(|tips| if tips <= 2 { ("a", false) } else { ("b", false) }), &|t| t["imza"] == "mine", &rules, pause), Ok(()));
         // the rounds without it count only in a row: missing, missing, queued, missing, missing, mined
-        assert_eq!(wait_for_commit(&fake_node(|tips| match (tips + 1) / 2 { 3 => ("a", true), 0..=5 => ("a", false), _ => ("b", false) }), &|t| t["imza"] == "mine", &rules, pause, &mut |_| ()), Ok(()));
-        assert!(wait_for_commit(&fake_node(|_| ("a", false)), &|t| t["imza"] == "mine", &rules, pause, &mut |_| ()).unwrap_err().contains("neither pending nor in a recent block"));
+        assert_eq!(wait_for_commit(&fake_node(|tips| match (tips + 1) / 2 { 3 => ("a", true), 0..=5 => ("a", false), _ => ("b", false) }), &|t| t["imza"] == "mine", &rules, pause), Ok(()));
+        assert!(wait_for_commit(&fake_node(|_| ("a", false)), &|t| t["imza"] == "mine", &rules, pause).unwrap_err().contains("neither pending nor in a recent block"));
     }
     #[test]
     fn only_this_machine_gets_no_plain_http_warning() {

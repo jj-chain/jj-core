@@ -240,15 +240,20 @@ final, in no block yet). It needs no password. JJ that come back without a trans
 out, are in no block and are not listed, so the lines need not add up to the balance.
 
 **Names that were begun.** Buying a name takes two transactions: a commitment with a deposit, and a few blocks later the name itself. If the
-wallet stops in between, `name-register <name> --finish` goes on from there; it never begins a purchase and never renews a name. `jjnet names-unfinished`
-lists such purchases with their account and the height of the commitment, and says for each what the chain shows now: it can be finished (and for how
-many blocks), it still waits, its deposit is burned, somebody else has the name (and whether the deposit comes back), or another run of the wallet is
-finishing it at this moment. If the node cannot tell, because it is behind or finds the commitment nowhere, the list says "not known". The list needs
-no password and sends nothing; `--as json` prints one line for a program. The secret that finishes a purchase stands only in `name-commits.json` next to
-the keystore, and is never printed. No entry ever leaves that file: a finished one is only marked. So whatever a node says, `name-register` can send the
-same commitment again, and the chain refuses it while it has the first one: two deposits are not locked at once. A commitment that is too old has lost its
-deposit; buying the name again then costs a new one, which `name-register` says first and `--finish` does not do. A new secret is taken only when the old
-one was sent and its time is over. While a purchase runs, a second one of the same name with the same account is refused, and so is an option that
+wallet stops in between, `name-register <name> --finish` goes on from there. It never sends a commitment, so it locks no deposit, and never renews a
+name. `jjnet names-unfinished` lists such purchases with their account and the height of the commitment, and says for each what the chain shows now:
+it can be finished (and for how many blocks), it still waits, its deposit is burned, somebody else has the name (and whether the deposit comes back),
+or another run of the wallet is finishing it at this moment. If the node cannot tell, the list says "not known" and why. The list needs no password
+and sends nothing; `--as json` prints one line for a program. A purchase leaves the list when its second step is some blocks deep or the name is yours.
+The secret that finishes a purchase stands only in `name-commits.json` next to the keystore, and is never printed. No entry ever leaves that file.
+
+If `name-register` finds a purchase that it cannot place, it first asks the chain with the second step, which costs nothing. If the chain does not
+take it, the first deposit may be burned, and buying the name costs a new one: at a terminal the wallet asks, elsewhere it stops, and goes on only with
+`--new-deposit`. It then sends the same commitment again, and the chain refuses that while it has the first one, so two deposits are not locked at once.
+There is one exception: a node that was given the second step can show it in a block that does not exist. The wallet then takes the purchase for finished,
+and buying the name again locks a second deposit under a new secret. The first one stays in the file, is listed by any honest node, and can be finished
+while its time runs. The second step also makes its secret public; a commitment that is sent again after it uses the same one, so whoever kept it learns
+early which name is bought. While a purchase runs, a second one of the same name with the same account is refused, and so is an option that
 `name-register` does not know.
 
 **Remote nodes.** With `--node http://<another machine>` the wallet warns on stderr: over plain HTTP the node's answers, including the
