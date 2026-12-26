@@ -100,6 +100,8 @@ static void ilkAcilisHaberi() { // once, at the very first start. An icon that W
   haberVer(-1, L"JJ", D(L"Ayarlar saatin yanındaki simgede."));
 }
 static void takasAc();
+static HWND takasPencere = nullptr; // the window of the swap desk
+static bool takasOnde();
 static bool haberGeri(int kutu, int oda) { // true: there was one. It was read, or belongs to another wallet: its notice goes. oda: only a notice for this room; -1: any
   for (int n = 0; n < 2; n++)
     if (kutu & (1 << n)) kutuDendi[n] = 0;
@@ -151,14 +153,17 @@ static void kutuHaber(int ne) { // thread of the windows (WM_APP + 12)
 }
 // A piece of work has ended and nobody looks at its room: that there is something to see, and where; not what it was, nor how it ended
 static std::wstring isHaberYazi(int renk) { return yerKoy(D(L"Cüzdandan haber var: {1} odası."), OZELLIK[renk].baslik); }
+static void isHaberVer(int renk) {
+  gunluk("is haberi: %d", renk);
+  haberGeri(HB_SONUC, renk); // one for each room
+  haberVer(renk, L"JJ", isHaberYazi(renk), HB_SONUC);
+}
 static void isHaberi(int renk) {
   if (odaAciliyor) { // a room is just being entered: it says it (WM_APP + 2)
     odaHaberBekler = true;
     return;
   }
-  gunluk("is haberi: %d", renk);
-  haberGeri(HB_SONUC, renk); // one for each room
-  haberVer(renk, L"JJ", isHaberYazi(renk), HB_SONUC);
+  isHaberVer(renk);
 }
 static bool odaYazili() { // a text or a password that is lost with the room
   for (HWND a : {ozAlan[0], ozAlan[1], ozAlan[2], ozParola})
@@ -194,6 +199,28 @@ static void odaSec(int renk) { // a room was chosen from the icon or in the pict
   ozellikAc(renk);
 }
 static void haberAc(const Haber& h) {
+  const bool masa = h.oda < 0; // the swap desk
+  if (beklenen > 0 && (masa ? !takasOnde() : !ozPencere || odaSonuyor)) { // no room and no desk opens while a job is waited for (menuYap): this one after it. What is open says it itself, below
+    static std::vector<Haber> sonra; // the last click on a room counts, and the desk beside it
+    static UINT_PTR saat = 0;
+    sonra.erase(std::remove_if(sonra.begin(), sonra.end(), [&](const Haber& s) { return (s.oda < 0) == masa; }), sonra.end());
+    sonra.push_back(h);
+    if (!saat)
+      saat = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR no, DWORD) {
+        if (beklenen > 0) return;
+        KillTimer(nullptr, no);
+        saat = 0;
+        std::vector<Haber> l;
+        l.swap(sonra);
+        for (const Haber& s : l) haberAc(s);
+      });
+    return;
+  }
+  if (masa) {
+    if (!denemeKay) SetForegroundWindow(ana); // while the click counts
+    takasAc();
+    return;
+  }
   const bool burasi = ozPencere && !odaSonuyor && ozRenk == h.oda, baskaHesap = burasi && (h.kutu & 3) && hesapNo(); // the boxes of the first account are the ones that are counted
   if (odaDolu() || (burasi && !baskaHesap)) { // what is written there stays
     if (!burasi) odaBaska |= 1 << h.oda;
@@ -219,11 +246,7 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
   if (ne != NIN_BALLOONUSERCLICK) return false;
   const Haber h = haberVar ? haberBu : Haber{};
   haberVar = haberVerildi = false;
-  if (h.oda >= 0) haberAc(h);
-  else if (takasMi(h)) {
-    if (!denemeKay) SetForegroundWindow(ana); // while the click counts
-    takasAc();
-  }
+  if (h.oda >= 0 || takasMi(h)) haberAc(h);
   haberIleri();
   return h.oda >= 0 || takasMi(h);
 }

@@ -237,6 +237,14 @@ def step(p, what, good, seconds=20):
     return x
 
 
+def by_block(p, node, what, good, blocks=30, seconds=90):
+    """what a block brings. Red only when so many blocks have come without it and the time is over too: a slow chain is no fault, and one that stands still is said to stand still"""
+    before, begun = node.height(), time.time()
+    c.until(p, lambda: good() or (node.height() >= before + blocks and time.time() - begun > seconds), 360)  # less than what watch() takes for a standstill
+    print(f'    {node.height() - before} blocks came in {time.time() - begun:.0f} s', flush=True)
+    return step(p, what, good, 1)
+
+
 def main_window(p):
     """also while it is hidden: an open room takes the place of the picture"""
     h, pid = None, w.DWORD()
@@ -368,8 +376,10 @@ def chosen_folder(p, tree):
 
 
 def choose_folder(p, name):
-    """down the list, as with the keyboard, until the folder is the selected one: whatever else would be published if Enter came at another line"""
-    trees = []
+    """down the list, as with the keyboard, until the folder is the selected one: whatever else would be published if Enter came at another line. Then Enter, which is the
+    dialog's OK. The dialog takes over what is selected only when the keys have rested for a moment: if that was at a line that is no folder ("Libraries"), OK stays grey for
+    0.4 s at the folder too, and an Enter in that time is lost. So it is pressed once OK can be used"""
+    trees, d = [], c.windows(p.pid)[DIALOG]
 
     def one(h, _):
         b = ctypes.create_unicode_buffer(50)
@@ -377,7 +387,7 @@ def choose_folder(p, name):
         if b.value == 'SysTreeView32':
             trees.append(h)
         return True
-    user.EnumChildWindows(c.windows(p.pid)[DIALOG], EACH(one), 0)
+    user.EnumChildWindows(d, EACH(one), 0)
     c.said(len(trees) == 1, '  the dialog has a list of folders', f'{len(trees)}')
     press_at(*middle(trees[0]))
     key(0x24)  # Home
@@ -389,6 +399,15 @@ def choose_folder(p, name):
         time.sleep(0.1)
     if not c.said(x == name, '  the folder is selected in it', f'{passed[:40]}'):
         raise Red
+    grey, begun = not user.IsWindowEnabled(user.GetDlgItem(d, 1)), time.time()
+    control(p, d, 1, 'OK of the dialog')
+    print(f'    pressed: Enter, with "{chosen_folder(p, trees[0])}" selected after {len(passed)} others, {time.time() - begun:.1f} s after it was; OK was {"grey" if grey else "ready"} then', flush=True)
+    key(0x0D)
+    try:
+        gone(p, DIALOG)
+    except Red:
+        print(f'    selected: "{chosen_folder(p, trees[0])}"; OK can be used: {bool(user.IsWindowEnabled(user.GetDlgItem(d, 1)))}; the dialog is in front: {user.GetForegroundWindow() == d}', flush=True)
+        raise
 
 
 def alt_tab():
@@ -868,7 +887,7 @@ def amber(p, node, mine, other):
     c.said(node.has(other) == 0, 'after a no nothing is sent', f'{node.has(other)}')
     send(amount)
     agree(p, o, amount)
-    step(p, f'after a yes {amount} JJ are at the recipient', lambda: node.has(other) == 150000000, 90)
+    by_block(p, node, f'after a yes {amount} JJ are at the recipient', lambda: node.has(other) == 150000000)
     for n, name in ((1, 'balance'), (2, 'history')):
         tab(p, o, n, name)
         main_button(p, o, name)
@@ -1013,6 +1032,7 @@ def comes_in(p, node, mine, sender):
 
 
 NAME, MEANWHILE = 'trial-name', 'trial-two'
+sent_on = []  # the names that a trial has handed over
 
 
 def owner(node, name):
@@ -1032,7 +1052,7 @@ def purchases(code):
 
 
 def bought(p, node, name, count):
-    step(p, f'{name} is ours', lambda: owner(node, name), 180)
+    by_block(p, node, f'{name} is ours', lambda: owner(node, name), 60, 180)
     step(p, 'and the program that bought it ended well', lambda: purchases(0) == count, 60)
 
 
@@ -1111,14 +1131,15 @@ def to_a_name(p, node, mine, other):
     """money to a name that somebody else has by now; a message to one of our own: the first press shows whose it is and sends nothing"""
     o = room(p, 0)
     before = node.has(other)
-    if not c.said(owner(node, NAME) == raw[other], 'the name was handed over before', 'it was not, so money to it would come back to who sends it'):
+    if not c.said(owner(node, NAME) == raw[other], 'the name was handed over before', 'it was handed over, but another one has it: ' + str(owner(node, NAME)) if NAME in sent_on
+                  else 'not tried: the trial "violet" ended before it handed the name over. What is red there is the reason'):
         raise Red
     fill(p, o, FIELD, NAME, 'recipient')
     fill(p, o, FIELD + 1, '2', 'amount')
     fill(p, o, PASS, PASSWORD, 'password')
     press(p, o, MAIN, 'send')
     agree(p, o, '2')
-    step(p, 'the JJ are at who has the name', lambda: node.has(other) == before + 200000000, 90)
+    by_block(p, node, 'the JJ are at who has the name', lambda: node.has(other) == before + 200000000)
     leave(p, o)
     o, count = room(p, 1), lambda: node.status().get('zarf')
     before = count()
@@ -1196,9 +1217,9 @@ def violet(p, node, mine, other):
         time.sleep(3)
         if chosen:  # what lies on the desktop is in the list as it opens
             choose_folder(p, site_folder.name)
-        key(0x0D if chosen else 0x1B)
-        gone(p, DIALOG)
-        if not chosen:
+        else:
+            key(0x1B)
+            gone(p, DIALOG)
             time.sleep(3)
             c.said(not ask(node.port, '/sites'), 'no folder chosen: nothing is published')
         answers(p, 'a folder chosen' if chosen else 'no folder chosen')
@@ -1226,7 +1247,8 @@ def violet(p, node, mine, other):
     fill(p, o, PASS, PASSWORD, 'password')
     press(p, o, MAIN, 'hand over')
     agree(p, o, name)
-    step(p, 'the name has another owner', lambda: owner(node, name) not in (None, first), 90)
+    sent_on.append(name)
+    by_block(p, node, 'the name has another owner', lambda: owner(node, name) not in (None, first))
     c.said(typed(by_address) and not typed(by_name), 'the page stays with its address and does not go with the name', page(node, by_name)[:300])
     tab(p, o, 3, 'open my site')
     fill(p, o, FIELD, '', 'name')
