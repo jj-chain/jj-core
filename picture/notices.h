@@ -261,10 +261,12 @@ static void kartSaat() { // every 33 ms while a room is there (odaSaat), and eve
     kartGoster(i, p.x - kartBoy[i].cx / 2, p.y - kartBoy[i].cy / 2, 1);
   }
 }
-static bool kartVer(int renk, const std::wstring& ust, const std::wstring& alt) { // true: it is said in the room that is in front
+static bool kartVer(int renk, const std::wstring& ust) { // what happened, and below it the name of the room that a click leads to. True: it is said in the room that is in front
   if (ozPencere && ozRenk == renk && odaOnde()) return true; // there already
   kartIsik[renk] = true;
+  if (!haberAcik) return true; // notices are off: only the light
   if (!odaOnde()) return false;
+  const std::wstring alt = kenarAdi(renk);
   gunluk("kart: %d", renk);
   for (size_t i = 0; i < kartSira.size(); i++)
     if (kartSira[i].renk == renk) { // the newer one stands in its place
@@ -291,8 +293,8 @@ static bool kartGit(int renk) { // a click on the card or on the light: the same
   return akisVar() || ozPencere != once;
 }
 static void kutuKart(int& ne) { // message (1) and mail (2): what is said here needs no notice of Windows
-  if ((ne & 1) && kartVer(1, D(L"Yeni mesaj"), D(L"Açmak için parolan gerekir."))) ne &= ~1;
-  if ((ne & 2) && kartVer(2, D(L"Yeni mail"), D(L"Açmak için parolan gerekir."))) ne &= ~2;
+  if ((ne & 1) && kartVer(1, D(L"Yeni mesaj"))) ne &= ~1;
+  if ((ne & 2) && kartVer(2, D(L"Yeni mail"))) ne &= ~2;
 }
 
 // ---- JJ that came in and names that became ours: read from the blocks themselves, not from the balance (which also grows by mining) and not from what still waits
@@ -384,8 +386,7 @@ static void zincirKart() { // thread of the windows (WM_APP + 15)
     std::swap(h, zincirGelen);
   }
   gunluk("zincir haberi: JJ %d, isim %d", h.para > 0, (int)h.isim.size()); // never how much, and no name
-  if (h.para > 0) kartVer(0, yerKoy(D(L"{1} geldi"), jjYaz(h.para)), D(L"Bakiyen arttı. Hareketler'de görünür."));
+  if (h.para > 0) kartVer(0, yerKoy(D(L"{1} geldi"), jjYaz(h.para)));
   if (!h.isim.empty())
-    kartVer(3, h.isim.size() == 1 ? yerKoy(D(L"{1} artık senin"), genis(h.isim[0]) + L".jj") : yerKoy(D(L"{1} isim artık senin"), std::to_wstring(h.isim.size())),
-            D(L"Ağ, sahibi olarak seni gösteriyor."));
+    kartVer(3, h.isim.size() == 1 ? yerKoy(D(L"{1} artık senin"), genis(h.isim[0]) + L".jj") : yerKoy(D(L"{1} isim artık senin"), std::to_wstring(h.isim.size())));
 }

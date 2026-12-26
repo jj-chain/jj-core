@@ -2325,7 +2325,7 @@ static int kendiniDene(const std::wstring& yol) {
     haberSira.clear();
     haberVar = haberVerildi = false;
     haber(1);
-    bak("card: a message in the wallet, and no notice of Windows", gorunur(4) && !haberVar && kartSira.size() == 1 && kartSira[0].renk == 1);
+    bak("card: a message in the wallet, and no notice of Windows", gorunur(4) && !haberVar && kartSira.size() == 1 && kartSira[0].renk == 1 && kartSira[0].alt == kenarAdi(1));
     bak("card: it never takes the keyboard", kartPen[4] && (GetWindowLongW(kartPen[4], GWL_EXSTYLE) & WS_EX_NOACTIVATE) && SendMessageW(kartPen[4], WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
     haber(2);
     bak("card: one at a time, the next one waits with its light", kartSira.size() == 2 && kartSira[0].renk == 1 && gorunur(2) && !gorunur(1));
@@ -2421,6 +2421,17 @@ static int kendiniDene(const std::wstring& yol) {
       bak("blocks: JJ in amber, the name in violet", gorunur(4) && kartSira.size() == 2 && kartSira[0].renk == 0 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(200000000)) && kartSira[1].renk == 3 &&
                                                           kartSira[1].ust == yerKoy(D(L"{1} artık senin"), L"defne.jj"));
     }
+    { // notices are off
+      const auto sira = kartSira;
+      const bool acik = haberAcik;
+      kartSira.clear();
+      kartIsik[3] = haberAcik = false;
+      zincirGelen = ZincirHaber{0, {"defne"}};
+      anaIslem(nullptr, WM_APP + 15, 0, 0);
+      bak("card: with the notices off there is only the light", kartSira.empty() && kartIsik[3]);
+      haberAcik = acik;
+      kartSira = sira;
+    }
     { // places: every room, every colour, several screens
       const int w0 = penW, h0 = penH;
       const float s0 = penS;
@@ -2435,9 +2446,9 @@ static int kendiniDene(const std::wstring& yol) {
         penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
         const int sag = penW - ow(154);
         const RECT f{sag - ow(894), ow(300), sag, penH}, c{sag - ow(180), ow(54), sag, ow(98)}, ekran{0, 0, penW, penH};
-        const Kart ornekler[] = {{0, yerKoy(D(L"{1} geldi"), jjYaz(123456700000000LL)), D(L"Bakiyen arttı. Hareketler'de görünür.")},
-                                 {1, D(L"Yeni mesaj"), D(L"Açmak için parolan gerekir.")},
-                                 {3, yerKoy(D(L"{1} artık senin"), L"defne-deniz.jj"), D(L"Ağ, sahibi olarak seni gösteriyor.")}};
+        const Kart ornekler[] = {{0, yerKoy(D(L"{1} geldi"), jjYaz(123456700000000LL)), kenarAdi(0)},
+                                 {1, D(L"Yeni mesaj"), kenarAdi(1)},
+                                 {3, yerKoy(D(L"{1} artık senin"), L"defne-deniz.jj"), kenarAdi(3)}};
         for (const Kart& k : ornekler) {
           const KartOlcu o = kartOlc(k);
           sigar &= o.sigar;
