@@ -2346,7 +2346,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
-                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), ('ten menus right after the notice was asked for', as_the_notice_comes, node, mine, sender, [0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.15]), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
+                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), ('fifteen menus right after the notice was asked for', as_the_notice_comes, node, mine, sender, [0, 0, 0, 0, 0, 0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.15]), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
                                ('the menu beside twenty notices', how_often, node, mine, sender),
                                ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
