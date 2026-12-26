@@ -216,6 +216,18 @@ fn a_future_only_difference_keeps_the_peer_and_shows_a_warning() {
     assert!(n.lines().is_empty());
 }
 
+/// Other rules that a peer of the operator showed in plain: one line in ten minutes for each, and in /status all the time
+#[test]
+fn a_difference_that_only_warns_is_said_now_and_then() {
+    let mut n = Notes::default();
+    let said = |n: &mut Notes, p: &str, t: i64| { n.set(p, &Verdict::Drop("x".into())); n.stays(p, "other network): network '', ours 'a'", t).is_some() };
+    assert_eq!([("p", 0), ("p", 599_999), ("q", 599_999), ("p", 600_000), ("p", 5)].map(|(p, t)| said(&mut n, p, t)), [true, false, true, true, true]);
+    assert!(n.lines().len() == 2 && n.lines()[0].starts_with("p shows other rules (other network): network '', ours 'a'. It said so in plain"), "{:?}", n.lines());
+    n.keep(&["p".into()]);
+    assert!(n.lines().len() == 1 && said(&mut n, "q", 600_001), "one that left and came back is said again");
+    n.set("p", &Verdict::Same);
+    assert!(n.lines().iter().all(|l| l.starts_with("q ")), "{:?}", n.lines());
+}
 #[test]
 fn the_same_difference_drops_the_peer_once_the_tip_reaches_it() {
     for (new, old) in future_changes() {

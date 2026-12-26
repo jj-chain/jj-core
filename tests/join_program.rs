@@ -4,6 +4,7 @@
 mod common;
 use common::{checkpoint, Dir, Key};
 use serde_json::{json, Value};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -11,11 +12,13 @@ use std::time::{Duration, Instant};
 
 fn rules() -> Value { json!({ "timedHeight": 1, "blockTime": 200, "window": 20, "initialWork": 256, "p2pEncryption": "require", "network": "join-1", "strictBlockHeight": 1, "feeHeight": 1 }) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
-/// a port whose gateway port (10 above) is free too
+/// A port whose gateway port (10 above) is free too. No number is given out twice in one run, so a test keeps its own, also while nobody listens there
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     loop {
-        let p = 23_000 + (std::process::id() % 400) as u16 * 40 + NEXT.fetch_add(1, Ordering::SeqCst) % 10;
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        assert!(n < 100, "no ports left");
+        let p = 23_000 + (std::process::id() % 40) as u16 * 200 + n / 10 * 20 + n % 10;
         if [p, p + 10].iter().all(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()) { return p; }
     }
 }
@@ -87,9 +90,11 @@ impl Node {
     }
     /// with a catalogue of one network, join-1. With --check-entry its user has said yes to the folder as it is now
     fn known(d: &Dir, port: u16, data: &Path, key: &Key, seeds: &[&str], checkpoint: Option<&str>, options: &[(&str, &str)]) -> Node {
-        let catalogue = json!({ "networks": [{ "name": "join-1", "label": "Test", "state": "open", "rulesHash": jj_core::rules::hash(&serde_json::from_str(&std::fs::read_to_string(data.join("rules.json")).unwrap_or(rules().to_string())).unwrap()), "seeds": seeds, "checkpoint": checkpoint }] });
+        // `start-time` is no option of the node: it goes into the catalogue
+        let start = options.iter().find(|x| x.0 == "start-time").map(|x| x.1.parse::<i64>().unwrap());
+        let catalogue = json!({ "networks": [{ "name": "join-1", "label": "Test", "state": "open", "rulesHash": jj_core::rules::hash(&serde_json::from_str(&std::fs::read_to_string(data.join("rules.json")).unwrap_or(rules().to_string())).unwrap()), "seeds": seeds, "checkpoint": checkpoint, "startTime": start }] });
         let mut o = json!({ "port": port.to_string(), "data": data.to_string_lossy(), "difficulty": "8", "discovery-interval": "1", "rate": "200" });
-        for (k, v) in options { o[*k] = json!(v); }
+        for (k, v) in options.iter().filter(|x| x.0 != "start-time") { o[*k] = json!(v); }
         let state = d.0.join("state");
         if options.contains(&("check-entry", "1")) { jj_core::own_folders::yes(&state.join(if cfg!(windows) { "JJ" } else { "jj" }).join("folders.json"), data, &jj_core::join::Decides::read(data).unwrap().digest(), true).unwrap(); }
         let mut c = Command::new(std::env::current_exe().unwrap());
@@ -187,6 +192,216 @@ fn a_new_node_follows_only_the_chain_with_the_signed_block() {
     let mut n = Node::known(&d, port, &dir, &k, &[&au], None, &[]);
     assert_eq!(n.exit(), Some(3), "{}", n.log());
     assert!(n.log().contains("CHECKPOINT CONFLICT"), "{}", n.log());
+}
+/// The start in the list reaches the node: without a chain it looks at no block that is higher than its network can be. One second is five blocks here
+#[test]
+fn the_start_of_the_network_limits_what_a_new_node_follows() {
+    let d = Dir::new("start");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    for (name, start, height, why) in [("listed", Some((now + 3_600_000).to_string()), 1002, "height"), ("low", Some((now + 3_600_000).to_string()), 1000, "hash"), ("unlisted", None, 1002, "hash")] {
+        let dir = d.0.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+        let mut options = vec![("mine", "0"), ("discovery", "0"), (jj_core::join::FROM_GENESIS, "1")];
+        if let Some(s) = &start { options.push(("start-time", s)); }
+        let n = Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &options);
+        until("it answers", 30, || n.height() == 0);
+        let body = json!({ "blok": { "yukseklik": height, "hash": "x" } }).to_string();
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", n.port)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(c, "POST /block HTTP/1.0\r\nHost: 127.0.0.1:{}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}", n.port, body.len(), body).unwrap();
+        let mut answer = String::new();
+        let _ = c.read_to_string(&mut answer);
+        assert!(answer.contains(&format!("{{\"sonuc\":\"{why}\"}}")), "{name}: {answer}\n{}", n.log());
+    }
+}
+/// A peer that names this tip, and gives this for its block
+fn names(tip: &str, height: i64) -> String {
+    let (hash, peer) = (tip.to_string(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let url = format!("http://{}", peer.local_addr().unwrap());
+    std::thread::spawn(move || for mut s in peer.incoming().flatten() {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
+        let v = if line.contains(" /tip ") { json!({ "tepe": hash, "yukseklik": height }) } else if line.contains(" /block/") { json!({ "hash": hash, "yukseklik": height }) } else { continue }.to_string();
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
+    });
+    url
+}
+fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
+#[test]
+fn a_miner_that_was_off_for_long_waits_for_a_peer() { old_miner("off"); }
+#[test]
+fn a_miner_of_a_network_that_stood_still_goes_on() { old_miner("still"); }
+#[test]
+fn a_new_miner_waits_and_the_one_beside_it_is_told() { old_miner("new"); }
+#[test]
+fn a_miner_that_knows_only_a_seed_waits_for_it() { old_miner("seed"); }
+#[test]
+fn a_miner_that_is_the_seed_itself_goes_on() { old_miner("itself"); }
+/// Another address that leads to this port
+fn lead(outside: std::net::TcpListener, port: u16) -> String {
+    let url = format!("http://{}", outside.local_addr().unwrap());
+    std::thread::spawn(move || for c in outside.incoming().flatten() {
+        let Ok(to) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+        for (mut a, mut b) in [(c.try_clone().unwrap(), to.try_clone().unwrap()), (to, c)] { std::thread::spawn(move || { let _ = std::io::copy(&mut a, &mut b); let _ = b.shutdown(std::net::Shutdown::Write); }); }
+    });
+    url
+}
+/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are. In parts, which run
+/// side by side
+fn old_miner(part: &str) {
+    let d = Dir::new(&format!("hold-{part}"));
+    let (mut z, miner, end) = (jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules(), 8)), jj_core::services::Identity::new_().address, now());
+    let lines: Vec<String> = (0..2100).map(|i| { let b = z.decode_(&miner, 0, end - (2100 - i) * 200); z.add_block(&b, end).unwrap(); b.to_string() }).collect();
+    let block = |i: usize| -> Value { serde_json::from_str(&lines[i - 1]).unwrap() };
+    let start = |name: &str, port: u16, blocks: usize, rules: &Value, options: &[(&str, &str)]| {
+        let dir = d.0.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("rules.json"), rules.to_string()).unwrap();
+        if blocks > 0 { std::fs::write(dir.join("zincir.jsonl"), lines[..blocks].iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap(); }
+        let n = Node::known(&d, port, &dir, &Key::throwaway(), &[], None, &[&[("discovery", "0"), ("rate", "3000"), (jj_core::join::FROM_GENESIS, "1")][..], options].concat());
+        until("it answers", 60, || n.height() >= blocks as i64);
+        n
+    };
+    let waits = |n: &Node| n.get("/status").map_or(false, |s| s["miningHeld"].as_i64().map_or(false, |t| (now() - t).abs() < 60_000));
+    // a node that could not compare its clock with anybody does not mine in its first 10 s anyway
+    let quiet = |n: &Node, h: i64| { until("it waits", 20, || waits(n) && n.log().contains("MINING WAITS")); std::thread::sleep(Duration::from_secs(20)); assert!(n.height() == h && waits(n), "{}", n.log()); };
+    let r = rules();
+    // somebody who never answers; the port stays taken, so that no other node of these tests gets it
+    let silent = || { let port = free_port(); (port, [port, port + 10].map(|p| std::net::TcpListener::bind(("127.0.0.1", p)).unwrap())) };
+    if part == "off" {
+        // its peer is not there yet; when it comes, the node takes its chain and then mines on it
+        let (port, closed) = silent();
+        let peer = format!("http://127.0.0.1:{port}");
+        let n = start("off", free_port(), 100, &r, &[("peers", &peer)]);
+        quiet(&n, 100);
+        assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 0 }));
+        drop(closed);
+        let honest = start("honest", port, 2100, &r, &[("mine", "0")]);
+        until("it mines on the chain of the others", 90, || n.height() > 2100);
+        assert!(n.chain()[2099]["hash"] == block(2100)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
+        drop((n, honest));
+    }
+    let (port, _closed) = silent();
+    let gone = format!("http://127.0.0.1:{port}");
+    if part == "still" {
+        // the network stood still: the peer has the same tip
+        let same = names(id(&block(100)), 100);
+        let n = start("still", free_port(), 100, &r, &[("peers", &same), ("p2p-encryption", "off")]);
+        until("it mines", 60, || n.height() > 100);
+        assert!(n.log().contains("MINING WAITS") == n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
+        drop(n);
+        // nobody to ask; and the operator who takes the risk
+        for (name, options, word) in [("solo", vec![], ""), ("alone", vec![("peers", &gone[..]), ("mine-alone", "1")], "--mine-alone 1: ")] {
+            let n = start(name, free_port(), 100, &r, &options);
+            until("it mines", 60, || n.height() > 100);
+            assert!(n.log().contains(word) && !n.log().contains("MINING WAITS") && !waits(&n), "{name}: {}", n.log());
+        }
+    }
+    if part == "seed" {
+        let n = start("seed", free_port(), 100, &r, &[("discovery", "1"), ("seeds", &gone)]);
+        quiet(&n, 100);
+        assert_eq!(n.get("/live").unwrap()["miningHeld"], n.get("/status").unwrap()["miningHeld"]);
+        drop(n);
+        // one that does not mine has nothing that waits
+        let n = start("follower", free_port(), 100, &r, &[("mine", "0"), ("peers", &gone)]);
+        std::thread::sleep(Duration::from_secs(3));
+        for p in ["/live", "/status"] { assert!(n.get(p).unwrap().get("miningHeld").is_none(), "{p}"); }
+        assert!(!n.log().contains("MINING WAITS"));
+    }
+    if part == "itself" {
+        // the seed of this network is the node: under the address that it knows, or under one that leads to it from outside, which only its identity shows
+        for known in [true, false] {
+            let port = free_port();
+            let outside = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let other = lead(outside, port);
+            let seed = if known { format!("http://127.0.0.1:{port}") } else { other };
+            let n = start(if known { "address" } else { "identity" }, port, 100, &r, &[("discovery", "1"), ("seeds", &seed)]);
+            until("it mines", 60, || n.height() > 100);
+            assert!(!known || !n.log().contains("MINING WAITS"), "{}", n.log());
+        }
+        // its own address, as it looks from outside, stands among its peers beside one that is silent: what it says to itself is no word of a peer
+        let (port, outside) = (free_port(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let own = lead(outside, port);
+        let n = start("alone-with-itself", port, 100, &r, &[("peers", &format!("{own},{gone}"))]);
+        quiet(&n, 100);
+        assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 0 }));
+    }
+    if part != "new" { return; }
+    // a new node, and a peer that names what everybody has: the root
+    let (root, long_ago) = (names(&z.root, 0), (now() - 400_000).to_string());
+    let n = start("new", free_port(), 0, &r, &[("peers", &root), ("p2p-encryption", "off"), ("start-time", &long_ago)]);
+    quiet(&n, 0);
+    assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 1 }));
+    drop(n);
+    // a miner beside the node is told why it gets no work
+    let mut rx = rules();
+    rx["randomxHeight"] = json!(1); rx["randomxInitialWork"] = json!(16);
+    let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let n = start("beside", free_port(), 0, &rx, &[("peers", &gone), ("start-time", &long_ago), ("stratum", &own.to_string())]);
+    until("it waits", 10, || waits(&n));
+    let mut c = std::net::TcpStream::connect(("127.0.0.1", own)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    writeln!(c, "{}", json!({ "id": 1, "method": "login", "params": { "login": miner } })).unwrap();
+    let mut answer = String::new();
+    let _ = c.read_to_string(&mut answer);
+    assert!(answer.contains("Mining waits: the newest block of this node is old"), "{answer}\n{}", n.log());
+}
+/// A peer names a tip that is higher than the network can be by its listed start: the log of the node says why it does not follow
+#[test]
+fn a_node_says_that_a_chain_is_too_high_for_it() {
+    let url = names(&"ab".repeat(32), 5000);
+    let d = Dir::new("too-high");
+    let dir = d.0.join("n");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+    let start = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64).to_string();
+    let n = Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &[("mine", "0"), ("discovery", "0"), ("p2p-encryption", "off"), ("peers", &url), (jj_core::join::FROM_GENESIS, "1"), ("start-time", &start)]);
+    until("the line", 40, || n.log().contains("CHAIN NOT FOLLOWED"));
+    assert!(n.log().contains(&format!("{url} names a tip at height 5000, this node is at 0")) && n.log().contains(&start), "{}", n.log());
+}
+/// A proxy before the operator's own peer answers everything itself: that is said, and the peer stays
+#[test]
+fn a_wrong_answer_in_plain_does_not_cost_the_operators_peer() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", proxy.local_addr().unwrap());
+    std::thread::spawn(move || for mut s in proxy.incoming().flatten() {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
+        let (code, v) = if line.contains(" /p2p ") { (404, "{}") } else { (200, r#"{"error":"down"}"#) };
+        let _ = write!(s, "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}", v.len());
+    });
+    let d = Dir::new("proxy");
+    let dir = d.0.join("n");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+    let n = Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &[("mine", "0"), ("discovery", "0"), ("peers", &url), (jj_core::join::FROM_GENESIS, "1")]);
+    until("the line", 40, || n.log().contains(&format!("PEER WARNING: {url} shows other rules (other network)")));
+    // the next look comes after 15 s
+    std::thread::sleep(Duration::from_secs(17));
+    assert!(n.get("/peers") == Some(json!([url])) && !n.log().contains("PEER REMOVED") && n.log().matches("shows other rules").count() == 1, "{}", n.log());
+}
+/// A node with a chain compares the listed start with its own first block, at its start
+#[test]
+fn a_wrong_start_in_the_list_shows_itself_at_the_next_start() {
+    let d = Dir::new("start-wrong");
+    let dir = d.0.join("n");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
+    let start = |time: Option<&str>, mine: &str| {
+        let mut options = vec![("mine", mine), ("discovery", "0"), (jj_core::join::FROM_GENESIS, "1")];
+        if let Some(t) = time { options.push(("start-time", t)); }
+        Node::known(&d, free_port(), &dir, &Key::throwaway(), &[], None, &options)
+    };
+    let n = start(None, "1");
+    until("it has blocks", 60, || n.height() >= 2);
+    let first = n.chain()[0]["zaman"].as_i64().unwrap();
+    drop(n);
+    for (time, differs) in [(first, false), (first + 1, true)] {
+        let n = start(Some(&time.to_string()), "0");
+        until("it answers", 30, || n.height() >= 2);
+        assert_eq!(n.log().contains("START TIME DIFFERS"), differs, "{}", n.log());
+    }
 }
 /// A node that followed X's chain before there was a checkpoint: it gets A's chain, leaves X's, and says so
 #[test]
