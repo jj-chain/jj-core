@@ -1149,6 +1149,9 @@ def comes_in(p, node, mine, sender):
     opened_letter(p, o, 'from outside')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
+    if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one
+        user.PostMessageW(c.windows(p.pid)['JJTepsi'], 0x10, 0, 0)
+        gone(p, 'JJTepsi')
 
 
 def from_outside(sender, node, to, t):
