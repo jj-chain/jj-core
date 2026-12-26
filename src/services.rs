@@ -158,6 +158,8 @@ pub fn file_hash(content: &[u8]) -> String {
 }
 
 // ---------------------------------------------------------------- mailbox manifest
+/// Does a manifest with version `new` take the place of the one there? Every node keeps the one with the highest version, and of two equal ones the first it saw
+pub fn mailbox_replaces(there: Option<i64>, new: i64) -> bool { there.map_or(true, |v| new > v) }
 /// -> (owner, version). Manifest: { govde, imza }; govde = JSON { tur:'kutu', sahip, kutu, surum }
 pub fn verify_mailbox_manifest(manifest: &Value) -> Result<(String, i64), &'static str> {
     let body = manifest["govde"].as_str().ok_or("broken")?;

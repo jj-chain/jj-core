@@ -138,6 +138,21 @@ fn a_sender_takes_the_current_epoch_key_and_daily_tag_from_the_manifest() {
     assert_eq!(ring.open_mail(&late).unwrap().text, "stale manifest");
 }
 
+/// Mail that was sealed to a key which was published long ago, or too early, is asked for on every day that the nodes keep
+#[test]
+fn a_published_key_is_read_on_every_day() {
+    let b = person(2);
+    let e = wallet::epoch_of(T, EPOCH_MS);
+    for epoch in [e - 5, e + 1] {
+        let mut ring = EpochKeyring::from_seed(&b.seed, 0, T, EPOCH_MS, KEY_RETENTION_MS);
+        let key = wallet::derive_epoch_mailbox(&b.seed, 0, epoch).1;
+        let asked = |ring: &EpochKeyring, d: i64| ring.tags_to_read(T, 30).iter().any(|(t, _)| *t == wallet::mail_tag_day(&key, d));
+        assert!(!asked(&ring, day(T)));
+        assert_eq!(ring.add_published(&b.seed, &key, T), Some(epoch));
+        assert!(asked(&ring, day(T)) && asked(&ring, day(T) - 30), "{epoch}");
+    }
+}
+
 #[test]
 fn padding_is_used_only_when_the_recipient_advertises_it() {
     let (a, b) = (person(1), person(2));
