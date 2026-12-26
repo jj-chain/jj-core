@@ -548,15 +548,19 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
     return true;
   };
   if (baskaAg()) return false;
+  std::optional<ParaYolda> yolda;
   if (k.tur ==
       "ode") { // like everything that sends money: the full terms are shown, the amount is typed again. The wallet gets the approved address, amount and fee, not what the site wrote
     std::vector<std::string> kalan{"send", k.kime, dar(mk)};
     std::wstring neden;
-    bool olur = onayAl(kalan, ek, neden, kapiPencere, 0, k.yer, kapiSiteAdi(k.site));
-    if (!olur && neden.rfind(D(L"Vazgeçildi"), 0) == 0) {
+    bool hayir = false;
+    bool olur = onayAl(kalan, ek, neden, kapiPencere, 0, k.yer, yolda, kapiSiteAdi(k.site), &hayir);
+    if (hayir || (!olur && neden.rfind(D(L"Vazgeçildi"), 0) == 0)) { // the site hears only that: that something else waits for a yes is for the window
       kapiBirak(k, "", "reddedildi");
       gunluk("kapi: odeme onaylanmadi");
-      return true;
+      if (neden.empty() || neden.rfind(D(L"Vazgeçildi"), 0) == 0) return true;
+      mesaj = dar(neden);
+      return false;
     }
     if (!olur) {
       mesaj = dar(neden);
@@ -580,11 +584,17 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
       return false;
     }
   }
+  if (!zincirAyni(k.yer)) {
+    mesaj = std::string(ZINCIR_BASKA()).substr(6);
+    while (!mesaj.empty() && isspace((unsigned char)mesaj.back())) mesaj.pop_back();
+    kapiBirak(k, "", mesaj);
+    gunluk("kapi: ilk blok sorulamadi");
+    return false;
+  }
   // From the yes on nothing is read from what the picture knows by now: the job goes to the wallet that was shown
   DWORD kod;
   std::string gir = cuzdanGirdi({"gateway-job", is, k.site}, parola, ek, k.yer);
   Silen girSil(gir);
-  const ParaYolda yolda(k.tur == "ode");
   std::string c = cuzdanYap(gir, kod), sonuc, hata, sebep;
   size_t i = 0;
   while (i < c.size()) {
@@ -601,6 +611,10 @@ static bool kapiYap(const KapiIstek k, const std::string& parola, std::string& m
     kapiBirak(k, sonuc, "");
     gunluk("kapi: %s yapildi", k.tur.c_str());
     return true;
+  }
+  if (kod && hata.empty() && sebep.empty()) {
+    cokmeKaydi(k.tur, c, kod);
+    if (kod > 3) kayit("kapi: %s: cuzdan programi sonucu soylemeden kapandi, cikis kodu 0x%08lx", k.tur.c_str(), kod);
   }
   // It was at work and nothing says how it ended: the money or the mail may be on its way. The site hears exactly that, and the window stays
   if ((k.tur == "ode" || k.tur == "mail-gonder") && (kod == 998 || hata.rfind("NOT KNOWN: ", 0) == 0 || (hata.empty() && sebep.empty()))) {

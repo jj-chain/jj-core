@@ -45,7 +45,7 @@ jobs:
           - { name: windows-b, os: windows-2025, container: "" }
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash

@@ -918,8 +918,8 @@ An amount is `coin`, `units` (whole number of the smallest unit), `places` and `
 `onAgain` is `null` if nothing of one's own is locked. Otherwise it says until when the program has to be on again if it is closed now: at the time `by`, or `withinMs` after closing. `elseLost`: `true` if coins can be lost after that, `false` if only the swap does not happen and one's own coins return. It is in `swaps --data 1` too, and comes from the wallet's own file, so no
 silent node can hide it.
 
-States of a request: `waiting-for-answer`, `asked`, `asked-late`, `declined`, `lock-awaited`, `answered`, `answer-refused`, `answer-unseen`. Of a swap: `locking-jj`, `jj-locked`, `other-lock-wrong`, `taking-coins`, `coins-arriving`, `locking-coins`, `coins-locked`, `coins-taken`, `coins-returning`, `taking-jj`, `jj-unseen`, `leaked`, `trouble`. At
-the end: `complete`, `returned`, `not-sent`, `over`, `coins-gone`, `jj-missed`, `jj-gone`, `leaked-lost`.
+States of a request: `waiting-for-answer`, `asked`, `asked-late`, `declined` (also in `ended`, for a take of an offer to buy), `lock-awaited`, `answered`, `answer-refused`, `answer-unseen`. Of a swap: `locking-jj`, `jj-locked`, `other-lock-wrong`, `taking-coins`, `coins-arriving`, `locking-coins`, `coins-locked`, `coins-taken`, `coins-returning`, `taking-jj`, `jj-unseen`, `leaked`, `trouble`. At
+the end: `complete`, `returned`, `not-sent`, `over`, `take-gone` (the node does not hold the take any more; if it comes back, it leaves `ended`), `coins-gone`, `jj-missed`, `jj-gone`, `leaked-lost`.
 
 Lines to it, each with a number `nr` of one's choice; it answers each with `{"type":"answer","to":<nr>,"ok":...}`:
 

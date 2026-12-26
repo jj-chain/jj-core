@@ -81,8 +81,8 @@ def status(**more):
     return {'yukseklik': 41, 'tepe': 'aa', 'ad': 'x', 'version': '0.2.0', 'kural': {'network': NET}, 'arz': 5, 'mining': False, 'esSayisi': 1, 'sonZaman': 1, 'agSaati': 2, **more}
 
 
-def picture(port, *options, seconds=60):
-    """(exit code or 'hangs', what it wrote down)"""
+def picture(port, *options, seconds=60, goes=False):
+    """(exit code or 'hangs', what it wrote down). goes: another one is open already, and this one is meant to go"""
     log = work / 'log.txt'
     log.unlink(missing_ok=True)
     p = subprocess.Popen([str(exe), 'picture', '--ag', str(port), '--ag-klasor', str(work), '--gunluk', str(log), *map(str, options)], creationflags=IDLE)
@@ -91,12 +91,451 @@ def picture(port, *options, seconds=60):
     except subprocess.TimeoutExpired:
         p.kill()
         code = 'hangs'
-    return code, log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
+    said, what = log.read_text(encoding='utf-8', errors='replace') if log.exists() else '', ' '.join(map(str, options))[:80]
+    if code == 'hangs' or code == 101 or not 0 <= code < 256:  # what a trial looks for can stand in the log before the picture broke down
+        check(f'the picture ends by itself ({what})', False, str(code))
+    if '--takas-tam' in options and not said and not goes:  # another check build is open: this one ended at once, and did nothing that a trial could object to
+        check(f'the picture opened at all ({what})', False, str(code))
+    nothing_unexpected(said, what)
+    return code, said
+
+
+def nothing_unexpected(said, what):
+    """an exception in a window is caught and written down, and the picture goes on"""
+    lines = [x for x in said.splitlines() if ('beklenmeyen hata' in x or 'unexpected error' in x) and not x.endswith(': test: on purpose')]  # self_test.h
+    if lines:
+        check(f'nothing unexpected happened inside ({what})', False, str(lines[:3]))
 
 
 def wallet(*command, **record):
     r = {'parola': 'attack-pass-1', 'kalan': list(command), 'sec': {'keystore': str(work / 'k.json'), 'network': NET}, **record}
     return subprocess.run([str(exe)], input=json.dumps(r).encode(), capture_output=True, creationflags=IDLE, timeout=120, env={**os.environ, 'JJ_INPUT': 'json', 'JJ_DATA': str(work)})
+
+
+class Hidden:
+    """the whole picture on a desktop of its own, which nobody sees, driven by the messages that Windows sends for keys and clicks (as clicks.py does)"""
+    user, kernel, desk = ctypes.WinDLL('user32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True), None
+    ICON, AGAIN, ROOM, TO_PORT = 0x8007, 0x8009, 0x8003, 0x800A  # the messages of the main window (window.h); the last two only in a check build
+    KEY, CHAR, DOWN, MOVE, UP, RIGHT_UP, COMMAND = 0x100, 0x102, 0x201, 0x200, 0x202, 0x205, 0x111
+
+    def __init__(self, port, *options, line=None):
+        u, P = self.user, ctypes.c_void_p
+        if not Hidden.desk:
+            u.SetProcessDPIAware()
+            u.CreateDesktopW.restype, u.CreateDesktopW.argtypes = P, [ctypes.c_wchar_p, P, P, ctypes.c_ulong, ctypes.c_ulong, P]
+            u.SendMessageTimeoutW.argtypes = [P, ctypes.c_uint, P, P, ctypes.c_uint, ctypes.c_uint, P]
+            u.PostMessageW.argtypes, u.GetWindowThreadProcessId.argtypes = [P, ctypes.c_uint, P, P], [P, P]
+            u.GetDlgItem.argtypes, u.GetDlgItem.restype, u.GetClassNameW.argtypes = [P, ctypes.c_int], P, [P, ctypes.c_wchar_p, ctypes.c_int]
+            u.IsWindowEnabled.argtypes = [P]
+            u.IsWindowVisible.argtypes, u.GetMenuItemCount.argtypes, u.GetMenuItemID.argtypes = [P], [P], [P, ctypes.c_int]
+            Hidden.each = ctypes.WINFUNCTYPE(ctypes.c_int, P, P)
+            u.EnumDesktopWindows.argtypes = [P, Hidden.each, P]
+            Hidden.desk = u.CreateDesktopW('jj-attacks', None, None, 0, 0x10000000, None)
+            Hidden.other = u.CreateDesktopW('jj-attacks-2', None, None, 0, 0x10000000, None)
+            assert Hidden.desk and Hidden.other, ctypes.get_last_error()
+        self.log, self.ends = work / 'log.txt', False  # ends: this trial lets the picture end by itself
+        self.log.unlink(missing_ok=True)
+        args = [str(exe), 'picture', *(('--ag', str(port)) if port else ()), '--ag-klasor', str(work), '--gunluk', str(self.log), *map(str, options)]
+        if line is not None:
+            os.environ['JJ_PICTURE_LINE'] = subprocess.list2cmdline([str(exe), *line, *args[2:]])
+        try:
+            self.process, self.pid = self.start(args)
+        finally:
+            os.environ.pop('JJ_PICTURE_LINE', None)
+        self.main = self.until('JJYasayanResimDeneme')
+        if not self.main:
+            check('the picture opens on the hidden desktop', False, f'still runs: {self.runs()} {self.said()[-400:]}')
+
+    def start(self, args, desk='jj-attacks'):
+        P, info, made = ctypes.c_void_p, (ctypes.c_byte * 104)(), (ctypes.c_byte * 24)()
+        name = ctypes.create_unicode_buffer(desk)
+        ctypes.c_uint32.from_buffer(info).value, P.from_buffer(info, 16).value = 104, ctypes.addressof(name)
+        if not self.kernel.CreateProcessW(None, ctypes.create_unicode_buffer(subprocess.list2cmdline(args)), None, None, False, IDLE, None, str(work), info, made):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return P.from_buffer(made).value, ctypes.c_uint32.from_buffer(made, 16).value
+
+    def again(self, *options, desk='jj-attacks'):
+        """the program is started once more while this picture is open; what the second one wrote down"""
+        log = work / 'second.txt'
+        log.unlink(missing_ok=True)
+        p = ctypes.c_void_p(self.start([str(exe), 'picture', '--ag-klasor', str(work), '--gunluk', str(log), *map(str, options)], desk)[0])
+        if self.kernel.WaitForSingleObject(p, 20000):
+            self.kernel.TerminateProcess(p, 1)
+            check(f'a second start ends by itself {options}', False)
+        code = ctypes.c_ulong(99)
+        if not self.kernel.GetExitCodeProcess(p, ctypes.byref(code)) or code.value:
+            check(f'a second start ends without an error {options}', False, f'{code.value:x}')
+        time.sleep(4)
+        said = log.read_text(encoding='utf-8', errors='replace') if log.exists() else ''
+        nothing_unexpected(said, 'a second start')
+        return said
+
+    def __enter__(self):
+        time.sleep(1.5)
+        return self
+
+    def __exit__(self, *_):
+        code = ctypes.c_ulong()
+        if not self.runs() and self.kernel.GetExitCodeProcess(ctypes.c_void_p(self.process), ctypes.byref(code)) and not (self.ends and code.value == 0):
+            check('the whole picture is still there at the end of its trial', False, f'{code.value:x} {self.said()[-400:]}')
+        nothing_unexpected(self.said(), 'the whole picture')
+        self.kernel.TerminateProcess(ctypes.c_void_p(self.process), 1)
+        self.kernel.WaitForSingleObject(ctypes.c_void_p(self.process), 5000)
+
+    def runs(self):
+        return self.kernel.WaitForSingleObject(ctypes.c_void_p(self.process), 0) == 258
+
+    def windows(self):
+        out = {}
+
+        def one(h, _):
+            who, text = ctypes.c_ulong(), ctypes.create_unicode_buffer(80)
+            self.user.GetWindowThreadProcessId(h, ctypes.byref(who))
+            self.user.GetClassNameW(h, text, 80)
+            if who.value == self.pid and self.user.IsWindowVisible(h):
+                out.setdefault(text.value, h)
+            return 1
+
+        self.user.EnumDesktopWindows(self.desk, self.each(one), None)
+        return out
+
+    def until(self, kind, there=True, seconds=20):
+        """the window of this class once it is there; there=False: whether it has gone"""
+        end = time.time() + seconds
+        while time.time() < end:
+            h = self.windows().get(kind)
+            if bool(h) == there:
+                return h if there else True
+            time.sleep(0.1)
+        return None
+
+    def post(self, h, message, w=0, l=0):
+        self.user.PostMessageW(h, message, w, l)
+
+    def send(self, h, message, w=0, l=0):
+        out = ctypes.c_size_t()
+        self.user.SendMessageTimeoutW(h, message, w, l, 2, 5000, ctypes.byref(out))
+        return out.value
+
+    def item(self, h, n):
+        return self.user.GetDlgItem(h, n)
+
+    def click(self, h):
+        self.post(h, self.DOWN, 1, 0x50005)
+        self.post(h, self.UP, 0, 0x50005)
+
+    def said(self):
+        return self.log.read_text(encoding='utf-8', errors='replace') if self.log.exists() else ''
+
+
+def quiet_node(**more):
+    return Node(lambda h, path, body: {'/rules': {'network': NET}, '/status': status(rulesHash='aa', **more)}.get(path, {}))
+
+
+def settings(section, key):
+    import configparser
+    c, f = configparser.ConfigParser(strict=False, interpolation=None), work / 'yasayan-resim.ini'
+    b = f.read_bytes() if f.exists() else b''
+    c.read_string(b.decode('utf-16') if b[:2] == b'\xff\xfe' else b.decode('latin-1'))
+    return c.get(section, key, fallback=None)
+
+
+def the_icon():
+    """the icon beside the clock, its window and its menu, and starting with Windows"""
+    import winreg
+    node, ini = quiet_node(), work / 'yasayan-resim.ini'
+    ini.unlink(missing_ok=True)
+    ROW, WINDOW, RUN = 600, 'JJTepsi', 'Software\\JJDeneme\\Run'
+
+    def entry():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as k:
+                return winreg.QueryValueEx(k, 'JJ')[0]
+        except OSError:
+            return None
+
+    with Hidden(node.port, '--cift-dene', 3000) as p:  # how long a double click may take: a slow computer must not turn it into two clicks
+        p.post(p.main, p.ICON, 0, p.UP)
+        t = p.until(WINDOW)
+        p.send(t, 6)  # the second press on the icon takes the window its place in front (WM_ACTIVATE)
+        p.post(p.main, p.ICON, 0, p.UP)
+        time.sleep(4)
+        check('a double click on the icon opens its window and leaves it open', bool(t) and WINDOW in p.windows())
+        p.post(p.main, p.ICON, 0, p.UP)
+        check('a click later on closes it', p.until(WINDOW, False, 5))
+        p.post(p.main, p.AGAIN)
+        check('the program is started again right after that: the window opens', bool(p.until(WINDOW, seconds=3)))
+        for _ in range(3):  # an odd number: a window that opens and closes in turn would be away
+            p.post(p.main, p.AGAIN)
+            time.sleep(1)
+        t = p.windows().get(WINDOW)
+        check('the program is started three times more: the window stays', bool(t))
+        t = t or (p.post(p.main, p.AGAIN), p.until(WINDOW))[1]
+        time.sleep(4)
+        p.post(t, p.COMMAND, ROW + 13)
+        time.sleep(1)
+        check('another language: the window of the icon opens again', WINDOW in p.windows())
+
+    ini.unlink(missing_ok=True)
+    with Hidden(node.port, '--fare-dene', '20,20') as p:  # the mouse is far from the picture, as it is beside the clock
+        for _ in range(6):
+            p.post(p.main, p.ICON, 0, p.RIGHT_UP)
+            m = p.until('#32768', seconds=5)
+            menu = p.send(m, 0x1E1)
+            row = next(i for i in range(p.user.GetMenuItemCount(menu)) if p.user.GetMenuItemID(menu, i) == 4)
+            p.send(m, 0x1E5, row)
+            p.post(m, p.KEY, 0x0D)
+            p.until('#32768', False, 5)
+            time.sleep(0.7)
+        time.sleep(2)
+        x, y, size = (int(settings('pencere', k) or -1) for k in ('x', 'y', 'olcek'))
+        # without a saved place the picture stands in the middle of the screen
+        middle = [p.user.GetSystemMetrics(i) // 2 for i in (0, 1)]
+        check('larger, six times from the menu of the icon: it grows where it stands', size > 600 and abs(x - middle[0]) < 60 and abs(y - middle[1]) < 60, f'{x},{y} {middle} {size}')
+
+    ini.unlink(missing_ok=True)
+    make_wallet()
+    address = wallet('address', '0').stdout.decode().strip()
+    node = quiet_node(tepe='a' * 64)
+    follows = lambda n: any(x.startswith('/block/') for x, _ in n.asked)  # the blocks are read only for a watched address
+    plain = f'{exe} picture'
+    f = work / 'zincir-5'
+    f.mkdir()
+    OTHER, second = 'other-test-1', wallet('address', '1').stdout.decode().strip()
+    (f / 'rules.json').write_text(json.dumps({'network': OTHER}))
+    digest = about_folder(f)['rulesHash']
+    other = Node(lambda h, path, body: {'/rules': {'network': OTHER}, '/status': status(rulesHash=digest, kural={'network': OTHER}, tepe='a' * 64)}.get(path, {}))
+    (f / 'join.json').write_text(json.dumps({'node': {'port': str(other.port)}}))
+    choose = lambda n: ctypes.windll.kernel32.WritePrivateProfileStringW('ag', 'kapi', str(n), str(ini))  # nothing else in the settings is touched
+
+    def old_entry(port, who):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN) as k:  # as an older picture wrote it
+            winreg.SetValueEx(k, 'JJ', 0, winreg.REG_SZ, f'"{exe}" picture --ag {port} --izle-adres {who}')
+
+    try:
+        old_entry(8, address.upper())
+        with Hidden(9):
+            time.sleep(1)
+        check('what an old entry said goes into the settings before it is replaced', (entry() or '').replace('"', '') == plain and settings('ag', 'kapi') == '8' and settings('izle', 'kapi 8') == '?' + address, f'{entry()} {settings("ag", "kapi")} {settings("izle", "kapi 8")}')
+        ini.unlink(missing_ok=True)
+        old_entry(9, address)
+        with Hidden(node.port, '--izle-adres', address) as p:
+            time.sleep(6)
+            check('an entry with options becomes the plain one', (entry() or '').replace('"', '') == plain, str(entry()))
+            p.post(p.main, p.AGAIN)
+            t = p.until(WINDOW)
+            p.post(t, p.COMMAND, ROW + 10)
+            time.sleep(1.5)
+            check('the network of the command line is the one chosen last, and the address is kept for its name', settings('ag', 'kapi') == str(node.port) and settings('izle', NET) == address and settings('izle', f'kapi {node.port}') is None, f'{settings("ag", "kapi")} {settings("izle", NET)} {settings("izle", f"kapi {node.port}")}')
+            check('it counted as on: the first press takes it away', entry() is None, str(entry()))
+            p.post(t, p.COMMAND, ROW + 10)
+            time.sleep(1.5)
+            check('start with Windows: the program and nothing else', (entry() or '').replace('"', '') == plain, str(entry()))
+            before, p.ends = set(all_pictures()), True
+            p.post(p.main, p.TO_PORT, other.port)
+            end = time.time() + 20
+            while p.runs() and time.time() < end:
+                time.sleep(0.2)
+            time.sleep(3)
+            new = set(all_pictures()) - before
+            check('another network: one new picture goes there', not p.runs() and len(new) == 1 and any(x in p.said() for x in (f'ag secimi: kapi {other.port}', f'network choice: port {other.port}')), f'{new} {p.said()[-400:]}')
+            check('and the entry stays as it is', (entry() or '').replace('"', '') == plain, str(entry()))
+        time.sleep(3)
+        for q in all_pictures():
+            subprocess.run(['taskkill', '/F', '/PID', str(q)], capture_output=True)
+        check('the watched address stays with its network', follows(node) and other.asked and not follows(other), f'{follows(node)} {other.asked[-5:]}')
+        time.sleep(1)
+        # started as Windows does it, without options: the network chosen last, and the address of that network
+        other.asked.clear()
+        node.asked.clear()
+        with Hidden(0) as p:
+            time.sleep(6)
+            said = p.said()
+        check('without options it goes to the network chosen last', settings('ag', 'kapi') == str(other.port) and not node.asked and any(x == '/status' for x, _ in other.asked) and not follows(other) and any(f'{x} {other.port}' in said for x in ('baglandi, kapi', 'connected, port')), f'{settings("ag", "kapi")} {node.asked[-3:]} {other.asked[-5:]}')
+        choose(node.port)
+        node.asked.clear()
+        with Hidden(0) as p:
+            time.sleep(8)
+            check('and to the address that was watched there', follows(node), str(node.asked[-5:]))
+            # the program is started again with another address, while this picture is open
+            node.asked.clear()
+            p.again('--izle-adres', second.upper())
+            check('another address in capitals reaches the picture that is open', settings('izle', NET) == second and follows(node), f'{settings("izle", NET)} {node.asked[-5:]}')
+            said = p.again('--izle-adres', second[:-1] + ('q' if second[-1] != 'q' else 'p'))
+            check('one that is no address is refused aloud, and changes nothing', settings('izle', NET) == second and any(x in said for x in ('bir JJ adresi de\u011fil', 'is not a JJ address')), f'{settings("izle", NET)} {said}')
+            said = p.again('--ag', other.port, '--izle-adres', address)
+            check('one for another network waits for it, and that is said', settings('izle', NET) == second and settings('izle', f'kapi {other.port}') == address and any(x in said for x in ('ba\u015fka bir a\u011f\u0131 g\u00f6steriyor', 'shows another network')), f'{settings("izle", NET)} {said}')
+            said = p.again('--ag', other.port, '--izle-adres', second, desk='jj-attacks-2')  # there it does not find the window of this one
+            check('a picture that is open and cannot be reached: said, and nothing changes', settings('izle', f'kapi {other.port}') == address and any(x in said for x in ('izlenecek adresi alamad\u0131', 'could not take the address')), said)
+            p.again('--izle-adres')
+            node.asked.clear()
+            time.sleep(4)
+            check('without an address behind it: nothing is watched any more', settings('izle', NET) is None and node.asked and not follows(node), f'{settings("izle", NET)} {node.asked[-5:]}')
+            p.again('--izle-adres', address)
+            p.until(WINDOW, False, 1) or (p.post(p.main, p.ICON, 0, p.UP), p.until(WINDOW, False, 5))
+            time.sleep(1)
+            p.post(p.main, p.AGAIN)
+            t = p.until(WINDOW)
+            there = bool(p.item(t, ROW + 15))
+            p.post(t, p.COMMAND, ROW + 15)
+            time.sleep(3)
+            t, _ = p.windows().get(WINDOW), node.asked.clear()
+            time.sleep(4)
+            check('the row in the window of the icon ends it, and goes', there and settings('izle', NET) is None and bool(t) and not p.item(t, ROW + 15) and node.asked and not follows(node), f'{there} {t} {settings("izle", NET)} {node.asked[-5:]}')
+        node.asked.clear()
+        with Hidden(0):
+            time.sleep(6)
+        check('and the next start watches nothing either', node.asked and not follows(node), str(node.asked[-5:]))
+    finally:
+        for k in (RUN, 'Software\\JJDeneme'):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, k)
+            except OSError:
+                pass
+        shutil.rmtree(f, ignore_errors=True)
+        ini.unlink(missing_ok=True)
+
+
+def all_pictures():
+    """the pictures that this trial's program has started itself (a change of the network), by their command line"""
+    out = subprocess.run(['powershell', '-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='jjnet.exe'\" | ForEach-Object { \"$($_.ProcessId)|$($_.CommandLine)\" }"], capture_output=True, text=True, creationflags=IDLE).stdout
+    return [int(x.split('|')[0]) for x in out.splitlines() if str(work) in x]
+
+
+def while_it_works():
+    """keys and clicks while a job is waited for: what begins nothing is taken, and nothing begins a second job"""
+    make_wallet()
+    node, jobs = quiet_node(), work / 'jobs.txt'
+    slow = wallet_that_says('x', wait=25, slow=('balance',))
+    own = ('--kasa-yolu', work / 'k.json', '--cuzdan-programi', slow)
+    PASSWORD, MAIN, FIRST = fields('O_PAROLA'), fields('O_SEC'), fields('O_ALAN')
+    address, ini = wallet('address', '0').stdout.decode().strip(), work / 'yasayan-resim.ini'
+
+    def reading(p):
+        """the room of the wallet, while its first list is read"""
+        jobs.unlink(missing_ok=True)
+        p.post(p.main, p.ROOM, 0)
+        room, end = p.until('JJOda'), time.time() + 15
+        while not jobs.exists() and time.time() < end:
+            time.sleep(0.1)
+        time.sleep(0.5)
+        return room
+
+    with Hidden(node.port, *own) as p:
+        room = reading(p)
+        password = p.item(room, PASSWORD)
+        for c in 'abc':
+            p.post(password, p.CHAR, ord(c))
+        p.click(p.item(room, MAIN))
+        time.sleep(1)
+        check('a password typed while the room reads its list is there', p.send(password, 0x0E) == 3, str(p.send(password, 0x0E)))
+        # and with everything that a payment needs, the button and Enter begin none
+        for field, text in ((FIRST, address), (FIRST + 1, '1.5')):
+            for c in text:
+                p.post(p.item(room, field), p.CHAR, ord(c))
+        time.sleep(0.5)
+        filled = [p.send(p.item(room, FIRST + i), 0x0E) for i in (0, 1)]
+        p.click(p.item(room, MAIN))
+        p.post(password, p.KEY, 0x0D)
+        time.sleep(2)
+        check('nor does a whole payment begin then', filled == [len(address), 3] and jobs.read_text().split() == ['balance'] and 'JJOnay' not in p.windows() and p.send(password, 0x0E) == 3, f'{filled} {jobs.read_text()} {p.windows()}')
+        p.post(password, p.KEY, 0x1B)
+        gone = p.until('JJOda', False, 6)
+        check('Esc leaves the room before the wallet program is done', bool(gone) and p.runs() and jobs.read_text().split() == ['balance'], f'{gone} {jobs.read_text()}')
+        time.sleep(1.5)
+        p.post(p.main, p.DOWN, 1, 0x100010)
+        p.post(p.main, p.UP, 0, 0x100010)
+        time.sleep(1)
+        check('a click on the picture opens nothing on top of that job', p.runs() and not {'JJOda', 'JJDurum'} & set(p.windows()), str(p.windows()))
+    with Hidden(node.port, *own) as p:
+        room = reading(p)
+        p.click(p.item(room, 2))
+        check('the way out of the room is a button that works too', bool(p.until('JJOda', False, 6)) and p.runs(), f'{room} {p.item(room, 2)} {p.runs()} {p.said()[-500:]}')
+    # a payment is on its way
+    ini.unlink(missing_ok=True)
+    paying = ('--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: x', wait=25, slow=('send',)), '--onay-dene', 'dogru')
+    with Hidden(node.port, *paying) as p:
+        p.post(p.main, p.AGAIN)
+        icon = p.until('JJTepsi')
+        p.post(icon, p.COMMAND, 624)
+        desk = p.until('JJTakas')
+        room = reading(p)
+        time.sleep(3)
+        password = p.item(room, PASSWORD)
+        for field, text in ((FIRST, address), (FIRST + 1, '1.5'), (PASSWORD, 'attack-pass-1')):
+            for c in text:
+                p.post(p.item(room, field), p.CHAR, ord(c))
+        time.sleep(0.5)
+        p.click(p.item(room, MAIN))
+        end = time.time() + 20
+        while 'send' not in jobs.read_text() and time.time() < end:
+            time.sleep(0.1)
+        time.sleep(1)
+        length = p.send(password, 0x0E)
+        for c in 'abc':
+            p.post(password, p.CHAR, ord(c))
+        p.post(password, p.KEY, 0x0D)
+        p.click(p.item(room, MAIN))
+        time.sleep(1)
+        check('letters do nothing while a payment is sent', p.send(password, 0x0E) == length and jobs.read_text().split().count('send') == 1, f'{length} {jobs.read_text()} {p.said()[-400:]}')
+        # with the password in the field, set past the filter for keys, a press that got through would begin a second payment
+        text = ctypes.create_unicode_buffer('attack-pass-1')
+        p.send(password, 0x0C, 0, ctypes.addressof(text))
+        p.post(password, p.KEY, 0x0D)
+        p.click(p.item(room, MAIN))
+        time.sleep(1.5)
+        check('nor do Enter and the button, with everything filled in', p.send(password, 0x0E) == 13 and 'JJOnay' not in p.windows() and jobs.read_text().split().count('send') == 1, f'{p.send(password, 0x0E)} {jobs.read_text()} {p.windows()}')
+
+        def rows():
+            """the window of the icon: it goes with every press"""
+            p.until('JJTepsi', False, 5)
+            p.post(p.main, p.AGAIN)
+            h = p.until('JJTepsi')
+            time.sleep(1.5)
+            return h
+
+        icon = rows()
+        off = [bool(p.user.IsWindowEnabled(p.item(icon, 600 + i))) for i in (8, 20, 21, 24, 9, 10)]
+        p.click(p.item(icon, 602))
+        p.click(p.item(desk, fields('TK_GIZLE')))
+        hid = p.until('JJTakas', False, 5)
+        check('a setting is taken, and the desk can be hidden', bool(desk) and bool(hid) and settings('pencere', 'ustte') is not None, f'{desk} {hid} {settings("pencere", "ustte")}')
+        for i in (8, 21):
+            p.post(rows(), p.COMMAND, 600 + i)
+            time.sleep(1)
+        check('what begins something else cannot be pressed, and opens nothing', off == [False] * 4 + [True, False] and 'JJDurum' not in p.windows() and p.windows().get('JJOda') == room and jobs.read_text().split()[-1] == 'send', f'{off} {p.windows()} {jobs.read_text()}')
+    ini.unlink(missing_ok=True)
+    # outside the screen, where a place in a message counts as the place of the mouse
+    with Hidden(node.port, '--takas-tam', 1, '--takas-dene', 'bekle:2000;mesgul:15000;bekle:20000') as p:
+        end = time.time() + 20
+        while 'mesgul' not in p.said() and time.time() < end:
+            time.sleep(0.1)
+        time.sleep(1)
+        p.post(p.main, p.DOWN, 1, 0x640064)
+        p.post(p.main, p.MOVE, 1, 0x960096)
+        p.post(p.main, p.UP, 0, 0x960096)
+        time.sleep(1)
+        said = p.said()
+        check('the picture is moved while a job is waited for', ('tasindi: merkez' in said or 'moved' in said) and 'bekleme bitti' not in said, said[-500:])
+    # the setup in the browser goes on as the picture: its own option is not one of the picture's
+    asked = quiet_node()
+    with Hidden(0, line=('picture', '--setup', '--ag', str(asked.port))) as p:
+        time.sleep(4)
+        check('the picture opens after its setup, with the options that stand there', p.runs() and any(x == '/status' for x, _ in asked.asked), p.said()[-300:])
+
+
+def fields(name):
+    """the number of a field or button, as the source counts it"""
+    import re
+    for f in pathlib.Path(__file__).parent.glob('*.h'):
+        if m := re.search(r'enum \{([^}]*\b' + name + r'\b[^}]*)\}', f.read_text(encoding='utf-8')):
+            n = -1
+            for x in m[1].split(','):
+                k, _, v = (y.strip() for y in x.partition('='))
+                n = int(v) if v else n + 1
+                if k == name:
+                    return n
+    raise SystemExit(f'{name} is not in the source')
 
 
 def nothing_on_the_screen():
@@ -167,8 +606,8 @@ def make_wallet():
         assert wallet('create').returncode == 0
 
 
-def wallet_that_says(*lines, wait=0, old=False):
-    """a wallet program of our own making: finds every recipient, answers a job with these lines, what sends something after `wait` seconds. old: it does not know --expect-network"""
+def wallet_that_says(*lines, wait=0, old=False, slow=('gateway-job', 'name-register', 'send'), code=1):
+    """a wallet program of our own making: finds every recipient, answers a job with these lines, those in `slow` after `wait` seconds. old: it does not know --expect-network. code: what it ends with; without lines it prints nothing at all"""
     address = wallet('address', '0').stdout.decode().strip()
     py, cmd = work / 'wallet.py', work / 'wallet.cmd'
     py.write_text(f"""import json, sys, time
@@ -183,9 +622,10 @@ else:
     open({str(work / 'sec.txt')!r}, 'a').write(json.dumps(record['sec']) + '\\n')
     open({str(work / 'jobs.txt')!r}, 'a').write(job[0] + '\\n')
     open({str(work / 'whole.txt')!r}, 'a').write(json.dumps(job) + '\\n')
-    time.sleep({wait} if job[0] in ('gateway-job', 'name-register', 'send') else 0)
-    print({chr(10).join(lines)!r})
-    sys.exit(1)
+    time.sleep({wait} if job[0] in {slow!r} else 0)
+    if {bool(lines)}:
+        print({chr(10).join(lines)!r})
+    sys.exit({code})
 """)
     cmd.write_text(f'@"{sys.executable}" "{py}"\n')
     return cmd
@@ -242,6 +682,9 @@ def requests():
     lost = wallet_that_says('ERROR: NOT KNOWN: the node did not answer after it was given this.')
     code, g, done = run(mail, wallet=lost)
     check('an answer that was lost: the site hears that it is not known', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len(done) == 1, f'{code} {g} {done}')
+    code, g, done = run(mail, wallet=wallet_that_says(code=-1073741819))
+    said = (work / 'log.txt').read_text(encoding='utf-8', errors='replace')
+    check('a wallet program that crashed: the same, and the log names the job and the code', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len([x for x in said.splitlines() if ': mail-gonder: ' in x and '0xc0000005' in x]) == 1, f'{code} {g} {said[-500:]}')
     code, g, done = run(mail, wallet=wallet_that_says(wait=60), more=('--cuzdan-suresi', 2000))
     check('a wallet program that was stopped at its work: the same', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len(done) == 1, f'{code} {g} {done}')
     code, g, done = run(mail, wallet=wallet_that_says('HATA: all is well', 'x ERROR: wrong password'))
@@ -250,6 +693,11 @@ def requests():
     # the whole way of a payment: the last check opens, the amount is typed, the wallet gets it once
     code, g, done = run({'is': 'ode', 'kime': wallet('address', '0').stdout.decode().strip(), 'miktar': '1.5'}, wallet=lost, sites=['a' * 62], more=('--onay-dene', 'dogru', '--onay-resim', work / 'pay.png'))
     check('a payment whose answer was lost', code == 0 and [x.get('red') for x in g] == ['bilinmiyor'] and len(done) == 1, f'{code} {g} {done}')
+    code, g_, done_ = run({'is': 'ode', 'kime': wallet('address', '0').stdout.decode().strip(), 'miktar': '1.5'}, wallet=lost, more=('--onay-dene', 'mesgul'))
+    check('a payment while something else waits for a yes: the site hears a plain no', code == 0 and [x.get('red') for x in g_] == ['reddedildi'] and not done_, f'{code} {g_} {done_}')
+    code, g_, done_ = run(sign, wallet=work / 'no-such-program.exe')
+    said = (work / 'log.txt').read_text(encoding='utf-8', errors='replace')
+    check('the wallet program cannot be started for a site: the log names the job', code == 0 and len(g_) == 1 and 'red' in g_[0] and any(' gateway-job: ' in x and any(y in x for y in ('baslatilamadi', 'could not be started')) for x in said.splitlines()), f'{code} {g_} {said[-600:]}')
 
     # the key Enter in the last check: on "Vazgeç" it goes back, in the field where the amount was typed it is the yes
     for where, sent in (('vazgec', 0), ('alan', 1)):
@@ -284,7 +732,7 @@ def the_unnamed_chain():
     first = '0000e5f1dcb97ce65520e60dadcf0af6a94874b32ee27874eb182f23b73d1780'
     key = work / 'key.txt'
     key.write_text('abc123')
-    waiting, how = [], {'network': ''}
+    waiting, blocks, how, turn = [], [], {'network': '', 'first': 'good'}, work / 'turn-first'
     rules = {'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
 
     def answers(h, path, body):
@@ -293,7 +741,17 @@ def the_unnamed_chain():
             return {'bos': True, 'fiyat': 100000000}  # the price of five letters
         if path == '/wallet-requests':
             return waiting
-        return {'/rules': r, '/status': status(rulesHash='aa', kural=r, testNetwork='x'), f'/block/{first}': {'hash': first, 'yukseklik': 1}}.get(path, {})
+        late = turn.exists()
+        if path.startswith(('/block/', '/blocks/')):
+            blocks.append(path)
+            if late or (how.get('once') and len(blocks) > 1):  # what it says about the first block from the press on; before that it is the real one
+                if how['first'] == 'silent':
+                    return None
+                if how['first'] == 'slow':
+                    time.sleep(7)
+                if how['first'] == 'other':
+                    return {}
+        return {'/rules': r, '/status': status(rulesHash='aa', kural=r, testNetwork='x', tepe='bb' if late and how.get('new block') else 'aa'), f'/block/{first}': {'hash': first, 'yukseklik': 1}}.get(path, {})
 
     node = Node(answers)
     address = wallet('address', '0').stdout.decode().strip()
@@ -319,6 +777,40 @@ def the_unnamed_chain():
             said = [x for x in log.splitlines() if 'ag yazisi:' in x]
             check(f"{what}: the window names the network as it is ({network or 'no name'}, called a test network)", said and all(any(r in x for r in right) and not any(w in x for w in wrong) for x in said),
                   f'{code} {said[:2]} {log[-400:]}')
+    # right before a password goes out the node is asked for the first block again: another chain without a name can answer at this port by now
+    how['network'], jobs, refused = '', work / 'jobs.txt', ('ya da ba\u015fka bir zincirde', 'is on another chain')
+
+    def fresh(**more):
+        for f in (jobs, turn):
+            f.unlink(missing_ok=True)
+        waiting[:] = []
+        blocks[:] = []
+        for k in ('once', 'new block'):
+            how.pop(k, None)
+        how.update(more)
+
+    for says, sent in (('good', 1), ('other', 0), ('silent', 0)):
+        fresh(first=says)
+        code, log = room(0, '--alan1', address, '--alan2', 'hello', '--don-dene', turn, colour=1)
+        times = jobs.read_text().split().count('msg-send') if jobs.exists() else 0
+        end = [x for x in log.splitlines() if 'oda durumu: ' in x]
+        check(f'a message on the chain without a name, and its first block then: {says}', code == 0 and times == sent and len(end) == 1 and any(x in end[0] for x in refused) == (not sent), f'{code} {times} {end} {log[-700:]}')
+    for says, sent in (('good', 1), ('other', 0)):
+        fresh(first=says, once=True)
+        waiting[:] = [{'no': f'n{time.time_ns()}', 'site': 'pazar.jj', 'is': {'is': 'mail-gonder', 'kime': 'a.jj', 'konu': 'a', 'metin': 'b'}}]
+        code, log = picture(node.port, '--kapi-dene', 8, '--kapi-anahtar', key, '--kasa-yolu', own, '--parola-dene', 'attack-pass-1', '--cuzdan-programi', lost)
+        times = jobs.read_text().split().count('gateway-job') if jobs.exists() else 0
+        check(f'a mail for a site there, and the first block then: {says}', code == 0 and times == sent, f'{code} {times} {log[-700:]}')
+    # the room is left while that is asked: nothing goes out for it, and nothing is asked about a fee
+    fresh(first='slow')
+    code, log = picture(node.port, '--takas-tam', 1, '--takas-dene', f'bekle:1500;resim:{turn};mesaj:{address};birak;sonra;bekle:9000', '--parola-dene', 'attack-pass-1', '--kasa-yolu', own, '--onay-dene', 'dogru', '--ucret-dene', 'kabul', '--cuzdan-programi', lost, seconds=90)
+    check('the room is left while the first block is asked for: nothing is sent', code == 0 and 'takas-dene: tamam' in log and turn.exists() and len(blocks) > 1 and 'msg-send' not in (jobs.read_text() if jobs.exists() else ''), f'{code} {blocks} {log[-900:]}')
+    # a new block, and the node does not say the first one in time: that is silence, and no other network. What was typed stays
+    fresh(first='silent', **{'new block': True})
+    code, log = room(0, '--alan1', address, '--alan2', 'hello', '--don-dene', turn, colour=1)
+    end = [x for x in log.splitlines() if 'oda durumu: ' in x]
+    check('a new block, and no word about the first one: silent, not another network', code == 0 and 'msg-send' not in (jobs.read_text() if jobs.exists() else '') and len(end) == 1 and any(x in end[0] for x in ('cevap vermiyor', 'not answer')) and 'oda parolasi: 13 harf' in log, f'{code} {end} {log[-700:]}')
+    fresh()
 
 
 def closing():
@@ -338,6 +830,40 @@ def closing():
         code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: x', wait=wait), '--onay-dene', 'dogru', '--dil', 'tr')
         check(what, code == 0 and (log.count(asked) or log.count('asked first')) == times, f'{code} {log[-600:]}')
         check('and no password is missing meanwhile', 'takas-dene: isim, eksik: Bir isim zaten' in log and 'eksik: Kasa' not in log, log[-600:])
+    # work that runs and a locked swap: two questions, each is asked once, and the yes to the first still counts at the second
+    amount = lambda n, coin='JJ', places=8: {'units': n, 'places': places, 'coin': coin}
+    desk = work / 'locked.txt'
+    desk.write_text(json.dumps({'type': 'state', 'questions': [], 'ended': [], 'offers': [], 'swaps': [
+        {'id': 'ab' * 32, 'state': 'coins-locked', 'buysJJ': True, 'until': 9, 'onAgain': {'by': int(time.time() * 1000) + 9000000, 'elseLost': True}, 'jj': amount(500000000), 'other': amount(1000000, 'NIM-test', 5)}]}, separators=(',', ':')) + '\n')
+    buying = ('--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--onay-dene', 'dogru')
+    for wish, what in (('kapat', 'closed'), ('aggec', 'another network')):
+        code, log = go(f'besle:{desk};isim:abcde;{wish};bekle:700;kapan:474;bekle:700;dugme:{fields("TK_MASA")};cikti', *buying, '--cuzdan-programi', wallet_that_says('ERROR: x', wait=90), seconds=45)
+        check(f'{what} while a name is bought and a swap is locked: a yes to each, and it is done', code == 0 and 'takas-dene: tamam' in log and (wish == 'kapat' or any(x in log for x in ('ag secimi: kapi 1', 'network choice: port 1'))), f'{code} {log[-700:]}')
+        time.sleep(1)
+        for q in all_pictures():
+            subprocess.run(['taskkill', '/F', '/PID', str(q)], capture_output=True)
+    (work / 'yasayan-resim.ini').unlink(missing_ok=True)
+    told = lambda log: [x.split('is haberi: ')[1] for x in log.splitlines() if 'is haberi: ' in x] # the rooms that a notice has named
+    # it ends while another room is open, or none: the result waits for the room of the names, and is said there once
+    for where, wait, steps in [('another room is open', 3, 'isim:abcde;oda:1;oda:3;oda:3'), ('no room is open', 9, 'isim:abcde;oda:1;bekle:6000;oda:3;oda:3')]:
+        code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: x', wait=wait), '--onay-dene', 'dogru', seconds=90)
+        room = [x for x in log.splitlines() if 'oda soz: ' in x]
+        check(f'the name is bought while {where}: its room says how it ended', code == 0 and len(room) == 3 and [not x.endswith('soz: ') for x in room] == [False, True, False] and told(log) == ['3'], f'{code} {room} {told(log)} {log[-900:]}')
+    code, log = go('isim:abcde;oda:1;oda:3;oda:3', *buying, '--cuzdan-programi', wallet_that_says('ERROR: x', wait=4, slow=('names', 'name-register')), seconds=90)
+    room = [x for x in log.splitlines() if 'oda soz: ' in x]
+    check('the name is bought while its room still reads its list: the result comes after that', code == 0 and len(room) == 3 and room[0].endswith('soz: ') and any(not x.endswith('soz: ') for x in room[1:]), f'{code} {room} {log[-900:]}')
+    code, log = go('acik:3;kilitle:0;isimsonuc:two;bekle:1500;odasoz;odayaz:one;kilitle:1;bekle:1500;odasoz')
+    room = [x for x in log.splitlines() if 'oda soz: ' in x]
+    check('the name is bought while its room asks something: said after that, and what the other work left there stays', code == 0 and len(room) == 2 and 'two' not in room[0] and 'one' in log.split('oda soz: ')[-1] and 'two' in log.split('oda soz: ')[-1], f'{code} {room} {log[-600:]}')
+    code, log = go('acik:3;kilitle:0;isimsonuc:two;bekle:50;birak')
+    check('the same, and the room is left before it was said: beside the clock', code == 0 and told(log) == ['3'], f'{code} {told(log)} {log[-600:]}')
+    code, log = go('solarken;oda:3;oda:3', seconds=60)
+    room, notice = [x for x in log.splitlines() if 'oda soz: ' in x], told(log)
+    check('the name is bought while its room fades: said beside the clock, and in the room', code == 0 and notice == ['3'] and [not x.endswith('soz: ') for x in room] == [True, False], f'{code} {notice} {room} {log[-600:]}')
+    # the wallet program crashes without a word: the sentence on the screen points to the log, so the log says which job it was and how it ended, and nothing of what the job was about
+    code, log = go('isim:abcde;bekle:7000;odasoz', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says(wait=3, code=-1073741819), '--onay-dene', 'dogru')
+    line = [x for x in log.splitlines() if '0xc0000005' in x and ': name' in x]  # the desk reads its lists too
+    check('the wallet program crashes without a word: the log names the job and the code', code == 0 and len(line) == 2 and ' names: ' in line[0] and ' name-register: ' in line[1] and not any('abcde' in x for x in line) and any(x in log for x in ("denemeden \u00f6nce Hareketler'e bak", 'look at History before')), f'{code} {line} {log[-600:]}')
     # money that is on its way: the same question, and it can be answered while the window waits for the wallet program. Windows itself is told why it should not end now
     slow, address = wallet_that_says('ERROR: x', wait=50), wallet('address', '0').stdout.decode().strip()
     for language, steps, times, what in [
@@ -346,6 +872,101 @@ def closing():
         code, log = go(steps.format(address), '--dil', language, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', slow, '--onay-dene', 'dogru', seconds=40)
         check(what, code == 0 and (log.count(asked) or log.count('asked first')) == times and (work / 'jobs.txt').read_text().split()[-1] == 'send', f'{code} {log[-600:]}')
         check('and no password is missing meanwhile', 'takas-dene: odeme, eksik: .' in log, log[-600:])
+    # the room is left while the payment is sent: beside the clock stands which room says what became of it, and that one says it once
+    sending = ('--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--onay-dene', 'dogru')
+    code, log = go(f'gonder:{address};birak;sonra;bekle:500;oda:0;oda:0', *sending, '--cuzdan-programi', wallet_that_says('ERROR: x', wait=7), seconds=90)
+    room, notice = [x for x in log.splitlines() if 'oda soz: ' in x], told(log)
+    check('the room is left while a payment is sent: a notice, and the room says how it ended when it is opened again', code == 0 and notice == ['0'] and [not x.endswith('soz: ') for x in room] == [True, False], f'{code} {notice} {room} {log[-900:]}')
+    # what nobody has read is said when the program closes
+    code, log = go(f'gonder:{address};birak;sonra;bekle:500;kapat;cikti', *sending, '--cuzdan-programi', wallet_that_says(f'sent: 1.5 JJ -> {address}  (processed in the next block)', wait=7, code=0), seconds=90)
+    last = log.split('kapanirken soylendi: ')
+    check('a payment is done after its room was left, and the program closes: a notice, and the sentence is said before the end', code == 0 and told(log) == ['0'] and len(last) == 2 and address in last[1], f'{code} {told(log)} {log[-900:]}')
+    # the rules change while the user says yes, and he has left the room before that is seen: he learns that nothing was sent.
+    # They change with the second question to the wallet program, the one for the full address: the terms were read before it, and the window opens after it, however fast that goes
+    (work / 'jobs.txt').unlink(missing_ok=True)
+    def moves(h, path, body):
+        if path == '/rules':
+            return rules
+        if path != '/status':
+            return {}
+        moved = (work / 'calls.txt').read_text() == 'old?address'
+        time.sleep(1.5 if moved else 0)
+        return status(rulesHash='bb' if moved else 'aa', kural=rules)
+    (work / 'calls.txt').write_text('')
+    program = wallet_that_says('ERROR: x')
+    py = work / 'wallet.py'
+    py.write_text(py.read_text().replace("job = record['kalan']\n", f"job = record['kalan']\nif job[0] == 'resolve': open({str(work / 'calls.txt')!r}, 'a').write('old?' if record['sec'].get('expect-network') == '?' else 'address')\n"))
+    code, log = picture(Node(moves).port, '--takas-tam', 1, '--takas-dene', f'reddet:{address};oda:0', '--dil', 'en', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', program, '--onay-dene', 'dogru', seconds=60)
+    room = [x for x in log.splitlines() if 'oda soz: ' in x]
+    sent = (work / 'jobs.txt').exists() and 'send' in (work / 'jobs.txt').read_text().split()
+    check('the payment was refused after the yes and its room is left: said', code == 0 and not sent and told(log) == ['0'] and len(room) == 1 and any(x in room[0] for x in ('onaylarken', 'While you were')), f'{code} sent {sent} {told(log)} {room} {log[-900:]}')
+    # a higher fee is asked for after the room was left: no answer can count as a yes to it
+    fee = 'ERROR: the node asks for a network fee of 0.05 JJ, the standard minimum is 0.001 JJ; this wallet pays at most 0.01 JJ without asking; add --fee 0.05'
+    for leave, sent in (('bekle:100', 5), ('birak', 1)):
+        (work / 'jobs.txt').unlink(missing_ok=True)
+        code, log = go(f'mesaj:{address};{leave};sonra;bekle:500', *sending, '--ucret-dene', 'kabul', '--cuzdan-programi', wallet_that_says(fee, wait=8 if leave == 'birak' else 2, slow=('msg-send',)), seconds=90)
+        times = (work / 'jobs.txt').read_text().split().count('msg-send')
+        check(f'a higher fee is asked for, {leave}: the message is tried {sent} times', code == 0 and times == sent, f'{code} {times} {log[-900:]}')
+    # the room is left while its terms are read: one notice that nothing was sent, and no question
+    (work / 'jobs.txt').unlink(missing_ok=True)
+    code, log = go(f'okurken:{address};oda:0', *sending, '--cuzdan-programi', wallet_that_says('ERROR: x'))
+    room = [x for x in log.splitlines() if 'oda soz: ' in x]
+    done = lambda: (work / 'jobs.txt').read_text().split() if (work / 'jobs.txt').exists() else []
+    check('the room of a payment is left while its terms are read: said, and nothing is asked or sent', code == 0 and told(log) == ['0'] and 'send' not in done() and not any(x in log for x in ('onay: ', 'approval: ')) and len(room) == 1 and any(x in room[0] for x in ('Vazge\u00e7ildi', 'Cancelled')), f'{code} {told(log)} {room} {done()} {log[-900:]}')
+    # another room is opened while the question stands there (to compare the address, say): the question stays, and its yes counts
+    names = Node(lambda h, path, body: {'bos': how['free'], 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': rules, '/status': status(rulesHash='aa', kural=rules)}.get(path, {}))
+    how = {}
+    for job in ('send', 'name-transfer', 'name-register'):
+        (work / 'jobs.txt').unlink(missing_ok=True)
+        how['free'] = job == 'name-register'
+        code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', f'baskaoda:{job},{address}', *sending, '--cuzdan-programi', wallet_that_says('ERROR: x'))
+        check(f'another room is open when the question is answered with yes: it is done ({job})', code == 0 and 'simdi oda 1' in log and done().count(job) == 1, f'{code} {done()} {log[-900:]}')
+    # another window waits inside the last check: every question keeps its own answer
+    def nested(steps, node=names.port, seconds=90):
+        for x in ('jobs.txt', 'whole.txt'):
+            (work / x).unlink(missing_ok=True)
+        code, log = picture(node, '--takas-tam', 1, '--takas-dene', steps, *sending, '--dil', 'tr', '--cuzdan-programi', wallet_that_says('ERROR: x'), seconds=seconds)
+        jobs = [json.loads(x) for x in (work / 'whole.txt').read_text().splitlines()] if (work / 'whole.txt').exists() else []
+        return code, log, [x for x in jobs if x[0] in ('send', 'name-register')]
+    how['free'] = False
+    code, log, jobs = nested(f'icice:hayir,send,{address},{address}')
+    check('a payment is refused, another one gets a yes before the first has heard of that: only the second is sent', code == 0 and len(jobs) == 1 and any(x.startswith('2.5') for x in jobs[0]), f'{code} {jobs} {log[-900:]}')
+    at_the_end = lambda log: log.split('oda sonda: ')[-1]
+    check('and the room does not say afterwards that nothing was sent', at_the_end(log).startswith('HATA: ') and 'Vazge' not in at_the_end(log), log[-900:])
+    code, log, jobs = nested(f'icice:evet,send,{address},{address}')
+    check('a payment gets a yes while another window waits: closing asks at once, a second one is not begun, and the first is sent once', code == 0 and 'suren is: 2' in log and 'kapanis sorusu 1' in log and 'daha onay bekliyor' in log and len(jobs) == 1 and any(x.startswith('1.5') for x in jobs[0]), f'{code} {jobs} {log[-900:]}')
+    how['free'] = True
+    code, log, jobs = nested('icice:hayir,name-register,abcde,xyzab')
+    check('a name is refused and another one bought before that is heard of: the room says what became of the second', code == 0 and len(jobs) == 1 and 'xyzab' in jobs[0] and at_the_end(log).startswith('HATA: ') and 'Vazge' not in at_the_end(log), f'{code} {jobs} {log[-900:]}')
+    code, log, jobs = nested('icice:evet,name-register,abcde,xyzab')
+    check('the same with a name: closing asks about the one that got the yes', code == 0 and 'suren is: 1' in log and 'kapanis sorusu 1, isim abcde.jj' in log and len(jobs) == 1 and 'abcde' in jobs[0], f'{code} {jobs} {log[-900:]}')
+    # after a no there is nothing to tell, also when its room was left before
+    (work / 'jobs.txt').unlink(missing_ok=True)
+    code, log = go(f'baskaoda:send,{address};odasoz', *sending[:-1], 'vazgec', '--cuzdan-programi', wallet_that_says('ERROR: x'))
+    room = [x for x in log.splitlines() if 'oda soz: ' in x]
+    check('another room is open when the question is answered with no: nothing is sent, and nothing said', code == 0 and 'simdi oda 1' in log and 'send' not in done() and told(log) == [] and len(room) == 1 and room[0].endswith('soz: '), f'{code} {told(log)} {room} {done()} {log[-900:]}')
+    # the program closes right after the yes, while the node is asked once more
+    def slowly(h, path, body):
+        if path == '/rules' and (work / 'calls.txt').exists():
+            time.sleep(2.5)
+        return {'bos': True, 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': rules, '/status': status(rulesHash='aa', kural=rules)}.get(path, {})
+    again = Node(slowly)
+    for job, what in (('send', address), ('name-register', 'abcde')):
+        for x in ('jobs.txt', 'calls.txt'):
+            (work / x).unlink(missing_ok=True)
+        program = wallet_that_says('ERROR: x')
+        py = work / 'wallet.py'
+        py.write_text(py.read_text().replace("job = record['kalan']\n", f"job = record['kalan']\nif job[0] == 'resolve': open({str(work / 'calls.txt')!r}, 'a').close()\n"))
+        code, log = picture(again.port, '--takas-tam', 1, '--takas-dene', f'evette:{what};bekle:1500', *sending, '--cuzdan-programi', program)
+        check(f'closed right after the yes ({job}): asked, and it is still done', code == 0 and (log.count(asked) or log.count('asked first')) == 1 and done().count(job) == 1, f'{code} {done()} {log[-900:]}')
+    # and while the room reads its list again after the payment: the sentence is not on the screen yet
+    program = wallet_that_says(f'sent: 1.5 JJ -> {address}  (processed in the next block)', wait=2, code=0)
+    py = work / 'wallet.py'
+    py.write_text(py.read_text().replace("    time.sleep(", f"    if job[0] == 'balance' and 'send' in open({str(work / 'jobs.txt')!r}).read().split(): time.sleep(20)\n    time.sleep(", 1))
+    (work / 'jobs.txt').unlink(missing_ok=True)
+    code, log = go(f'bitince:{address};cikti', *sending, '--cuzdan-programi', program, seconds=40)
+    last = log.split('kapanirken soylendi: ')
+    check('closed while the room reads its list again after a payment: the sentence is said before the end', code == 0 and len(last) == 2 and last[1].count(address) == 1 and done().count('send') == 1, f'{code} {done()} {log[-900:]}')
     # a name is in the list of its owner only some blocks after the wallet has said that it is done
     began, program = time.time(), wallet_that_says('done', wait=1)
     blocks = Node(lambda h, path, body: {'bos': True, 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': rules, '/status': status(rulesHash='aa', kural=rules, yukseklik=41 + int(time.time() - began) // 3)}.get(path, {}))
@@ -362,6 +983,72 @@ def closing():
     check('a name that never comes into the list is looked for with five blocks and no more', code == 0 and 'yine okundu' not in log and len(listed.read_text()) == 7 and time.time() - began > 28, f'{code} {len(listed.read_text())} {log[-700:]}')
     code, log = go('mesgul:50000;kapat;cikti', seconds=30)
     check('closed while a job is waited for: the program ends, and not only when the job does', code == 0 and 'mesgul' in log and 'bekleme bitti' not in log, f'{code} {log[-600:]}')
+    # the picture's own node still opens its chain: it runs, and is asked about like any other
+    f, ini = work / 'zincir-6', work / 'yasayan-resim.ini'
+    f.mkdir()
+    opening = Node(lambda h, path, body: {'hata': 'opening'})
+    (f / 'rules.json').write_text(json.dumps({'network': NET}))
+    (f / 'join.json').write_text(json.dumps({'node': {'port': str(opening.port)}}))
+    ours(f)
+    ini.write_text(f'[ag]\nbaslattigim={f}\n', encoding='utf-16')
+    code, log = picture(opening.port, '--takas-tam', 1, '--takas-dene', 'bekle:9000;kapat;bekle:700;kapan:472;kapan:473;bekle:500;kapan:0')
+    check('closed while its own node still opens: asked, and it cannot be told to stop yet', code == 0 and 'takas-dene: kapan:473' in log and 'takas-dene: kapan 472 donuk' in log and 'takas-dene: tamam' in log, f'{code} {log[-600:]}')
+    # a locked swap: another network is asked about, and after the yes it is another network and not the end
+    digest = about_folder(f)['rulesHash']
+    stays = Node(lambda h, path, body: {'/rules': {'network': NET}, '/status': status(rulesHash=digest)}.get(path, {}))
+    (f / 'join.json').write_text(json.dumps({'node': {'port': str(stays.port)}}))
+    ours(f)
+    (work / 'nodes.json').unlink(missing_ok=True)
+    # after the yes the own node does not stop, so the network stays: the desk with its swap must not have been closed for that
+    code, log = picture(stays.port, '--takas-tam', 1, '--takas-dene', f'bekle:9000;besle:{desk};agdegis;dugme:{fields("TK_MASA")};masadurur')
+    check('the network does not change after all: the desk with its swap is still there', code == 0 and ('ag secimi: dugum durmadi' in log or 'did not stop' in log) and 'takas-dene: tamam' in log, f'{code} {log[-900:]}')
+    # it stops, but the node of the other network does not come up: the own one runs again, and stays the one of this picture
+    new, program, runs = work / 'zincir-8', work / 'nodes.cmd', work / 'runs.txt'
+    new.mkdir()
+    (new / 'rules.json').write_text(json.dumps({'network': 'other-test-1'}))
+    (new / 'join.json').write_text(json.dumps({'node': {'port': '9'}}))
+    for old, up in (('comes back', 1), ('does not', 0)):
+        ours(f)
+        (new / 'dugum.txt').unlink(missing_ok=True)  # a log makes it look like a node's own folder
+        ini.write_text(f'[ag]\nbaslattigim={f}\n', encoding='utf-16')
+        runs.unlink(missing_ok=True)
+        lives = f'if "%~3"=="{f}" (ping -n 8 127.0.0.1 >nul)' if up else 'ver >nul'
+        program.write_text(f'@if "%1"=="folder" ("{exe}" %*) else if "%1"=="folder-yes" ("{exe}" %*) else (>>"{runs}" echo %*\n{lives})\n')
+        code, log = picture(stays.port, '--takas-tam', 1, '--takas-dene', f'bekle:6000;agkapali:{new};bekle:500', '--evet-dene', 1, '--cuzdan-programi', program)
+        did = [x.split()[0] for x in runs.read_text().splitlines() if x.startswith(('stop', 'node'))] if runs.exists() else []
+        check(f'the other node does not start, and the own one {old}: it was started again', code == 0 and did == ['stop', 'node', 'node'] and str(f) in runs.read_text().splitlines()[-1] and settings('ag', 'baslattigim') == str(f) and settings('ag', 'kapi') == str(stays.port)
+              and any(f'{x}: {up}' in log for x in ('eski dugum yeniden acildi', 'was started again')), f'{code} {did} {settings("ag", "baslattigim")} {settings("ag", "kapi")} {log[-900:]}')
+    ours(f)
+    (new / 'dugum.txt').unlink(missing_ok=True)
+    ini.write_text(f'[ag]\nbaslattigim={f}\n', encoding='utf-16')
+    runs.unlink(missing_ok=True)
+    # the question about its folder stands there, and a name is bought meanwhile in the room: asked before the node stops, whichever way that is answered
+    terms = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    sells = Node(lambda h, path, body: {'bos': True, 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': terms, '/status': status(rulesHash=digest, kural=terms)}.get(path, {}))
+    (f / 'join.json').write_text(json.dumps({'node': {'port': str(sells.port)}}))
+    for press, does in ((473, []), (474, ['stop', 'node', 'node'])):
+        ours(f)
+        for x in ('dugum.txt', 'asked.json'):
+            (new / x).unlink(missing_ok=True)
+        (work / 'nodes.json').unlink(missing_ok=True)
+        ini.write_text(f'[ag]\nbaslattigim={f}\n', encoding='utf-16')
+        for x in (runs, work / 'jobs.txt'):
+            x.unlink(missing_ok=True)
+        buys = wallet_that_says('ERROR: x', wait=60)
+        program.write_text(f'@if "%1"=="folder" ("{exe}" %*) else if "%1"=="folder-yes" ("{exe}" %*) else if "%1"=="stop" (>>"{runs}" echo %*) else if "%1"=="node" (>>"{runs}" echo %*) else ("{buys}")\n')
+        code, log = picture(sells.port, '--takas-tam', 1, '--takas-dene', f'bekle:6000;agsoruda:{new};bekle:700;kapan:{press};bekle:700', '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--onay-dene', 'dogru', '--cuzdan-programi', program, seconds=90)
+        did = [x.split()[0] for x in runs.read_text().splitlines() if x.startswith(('stop', 'node'))] if runs.exists() else []
+        jobs = (work / 'jobs.txt').read_text().split() if (work / 'jobs.txt').exists() else []
+        check(f'a name is bought while the question about the folder stands there: asked before the node stops ({press})', code == 0 and 'isim suruyor 1, kapanis sorusu 1' in log and jobs.count('name-register') == 1 and did == does, f'{code} {jobs} {did} {log[-900:]}')
+    shutil.rmtree(new, ignore_errors=True)
+    ini.unlink()
+    shutil.rmtree(f, ignore_errors=True)
+    code, log = go(f'besle:{desk};agdegis;dugme:{fields("TK_MASA")};cikti')
+    check('another network with a locked swap: asked, and after a yes it goes there', code == 0 and ('ag secimi: kapi 1' in log or 'port 1' in log), f'{code} {log[-600:]}')
+    time.sleep(1)
+    for q in all_pictures():
+        subprocess.run(['taskkill', '/F', '/PID', str(q)], capture_output=True)
+    ini.unlink(missing_ok=True)
 
 
 def a_name_that_moves():
@@ -625,12 +1312,12 @@ def folders():
     check('a quotation mark in the list of places: nobody is asked in the name of the user', code == 0 and not s and not asked and far.name not in noted.read_text() and about_folder(far)['whose'] is None, f'{code} {s} {noted.read_text()}')
     ini = work / 'yasayan-resim.ini'
     kept = ini.read_bytes() if ini.exists() else None
-    launch = ('--takas-tam', 1, '--takas-dene', 'bekle:12000')  # the whole picture, outside the screen
+    launch = ('--takas-tam', 1, '--takas-dene', 'bekle:7000')  # the whole picture, outside the screen; the rows with a question or a start show that this is long enough for the others
     for path in evil:
         ini.write_text(f'[ag]\nbaslattigim={path.strip()}\n', encoding='utf-16')
         list_.write_text(json.dumps([path]))
         code, s, asked = go(1, *launch)
-        check(f'the same in the settings: {path!r}', not s and not asked and about_folder(far)['whose'] is None, f'{code} {s} {asked}')
+        check(f'the same in the settings: {path!r}', code == 0 and 'takas-dene: tamam' in (work / 'log.txt').read_text(encoding='utf-8', errors='replace') and not s and not asked and about_folder(far)['whose'] is None, f'{code} {s} {asked}')
     ours(inside, own=False)
     odd = work / "zincir 7 & --asked 1 %TEMP%"
     shutil.copytree(far, odd, ignore=shutil.ignore_patterns('dugum.txt'))
@@ -647,14 +1334,14 @@ def folders():
     # the node that belongs to the picture lies in a folder from before there was a list: the picture asks when it opens, and does not only write it into the log
     ini.write_text(f'[ag]\nbaslattigim={inside}\n', encoding='utf-16')
     code, s, asked = go(0, *launch)
-    check('a node from before the list, at the start of the picture: the question, and a no starts nothing', not s and asked == 1, f'{code} {s} {asked}')
+    check('a node from before the list, at the start of the picture: the question, and a no starts nothing', code == 0 and not s and asked == 1, f'{code} {s} {asked}')
     code, s, asked = go(1, *launch)
-    check('a yes, and it starts with the checks', s.startswith('node --data') and '--check-entry 1' in s and asked == 1, f'{code} {s} {asked}')
+    check('a yes, and it starts with the checks', code == 0 and s.startswith('node --data') and '--check-entry 1' in s and asked == 1, f'{code} {s} {asked}')
     code, s, asked = go(0, *launch)
-    check('and the next time without a question', s.startswith('node --data') and '--check-entry 1' in s and not asked, f'{code} {s} {asked}')
+    check('and the next time without a question', code == 0 and s.startswith('node --data') and '--check-entry 1' in s and not asked, f'{code} {s} {asked}')
     ours(inside)
     code, s, asked = go(0, *launch)
-    check('one that the setup made: without a question, as it was set up', s.startswith('node --data') and '--check-entry' not in s and not asked, f'{code} {s} {asked}')
+    check('one that the setup made: without a question, as it was set up', code == 0 and s.startswith('node --data') and '--check-entry' not in s and not asked, f'{code} {s} {asked}')
     # a folder from somebody else brings rules, options and a chain. With a node's own files in it there is no question and no yes, only the sentence that names them
     ini.unlink()
     for name in ('hizmet.jsonl', 'anchors.json', 'known-peers.json', 'peer-ids.json', 'noise-key.json', 'saat.json', 'kimlik.json', 'kural.json', 'verified-chain.json', 'oy-kaydi.jsonl', 'dosya'):
@@ -675,15 +1362,25 @@ def folders():
     shutil.rmtree(inside)
     shutil.copytree(far, inside)
     (inside / 'hizmet.jsonl').write_text('{}\n')
-    for by in ('settings', 'double-click'):
+    for by, answer in (('settings', 0), ('settings', 1), ('double-click', 1)):
         ours(inside, own=False)
         ini.unlink(missing_ok=True)
         if by == 'settings':
             ini.write_text(f'[ag]\nbaslattigim={inside}\n', encoding='utf-16')
         started.unlink(missing_ok=True)
-        code, log = picture(9, *launch, '--evet-dene', 1, '--cuzdan-programi', program, *(('--ilk-klasor', inside, '--ilk-kapi', 9) if by == 'double-click' else ()))
+        code, log = picture(9, *launch, '--evet-dene', answer, '--cuzdan-programi', program, *(('--ilk-klasor', inside, '--ilk-kapi', 9) if by == 'double-click' else ()))
         s = started.read_text() if started.exists() else ''
-        check(f'a whole node that nobody noted, by {by}: refused, and the setup', 'klasor soruldu' not in log and '"hizmet.jsonl"' in log.splitlines() and s.strip() == 'picture --setup' and about_folder(inside)['whose'] is None, f'{code} {s} {log[-900:]}')
+        # from the settings the picture stays open, and the setup comes only if it is wanted
+        check(f'a whole node that nobody noted, by {by}, answer {answer}: refused, and the setup', code == 0 and (by != 'settings' or bool(answer) or 'takas-dene: tamam' in log) and ('kurulum soruldu' in log) == (by == 'settings') and 'klasor soruldu' not in log and '"hizmet.jsonl"' in log.splitlines() and s.strip() == ('picture --setup' if answer else '') and about_folder(inside)['whose'] is None, f'{code} {s} {log[-900:]}')
+    # the setup would close the picture: with a locked swap the desk asks first, as at any other closing
+    ours(inside, own=False)
+    ini.write_text(f'[ag]\nbaslattigim={inside}\n', encoding='utf-16')
+    started.unlink(missing_ok=True)
+    amount, desk = (lambda n, coin='JJ', places=8: {'units': n, 'places': places, 'coin': coin}), work / 'locked-setup.txt'
+    desk.write_text(json.dumps({'type': 'state', 'questions': [], 'ended': [], 'offers': [], 'swaps': [
+        {'id': 'ab' * 32, 'state': 'coins-locked', 'buysJJ': True, 'until': 9, 'onAgain': {'by': int(time.time() * 1000) + 9000000, 'elseLost': True}, 'jj': amount(500000000), 'other': amount(1000000, 'NIM-test', 5)}]}, separators=(',', ':')) + '\n')
+    code, log = picture(9, '--takas-tam', 1, '--takas-dene', f'besle:{desk};uyari;bekle:1000;dugme:{fields("TK_MASA")};bekle:1500', '--mesgul', 8000, '--evet-dene', 1, '--cuzdan-programi', program)
+    check('a yes to the setup with a locked swap: the desk asks first, and after the yes there it is still the setup that opens', code == 0 and 'kurulum soruldu' in log and 'takas-dene: tamam' in log and started.exists() and started.read_text().strip() == 'picture --setup', f'{code} {started.exists()} {log[-900:]}')
     # noted once, and changed since: it is asked about, with the sentence that it is a whole node; a yes starts it with the checks
     ours(inside)
     join.write_text(json.dumps({'node': {'port': '9', 'reward': address}}))
@@ -693,7 +1390,7 @@ def folders():
         started.unlink(missing_ok=True)
         code, log = picture(9, *launch, '--evet-dene', answer, '--cuzdan-programi', program)
         s = started.read_text() if started.exists() else ''
-        check(f'a whole node in the list that has changed, answer {answer}', log.count('klasor soruldu') == 1 and any(x in log for x in whole) and '"hizmet.jsonl"' in log.splitlines() and (s.startswith('node --data') and '--check-entry 1' in s if answer else not s), f'{code} {s} {log[-900:]}')
+        check(f'a whole node in the list that has changed, answer {answer}', code == 0 and log.count('klasor soruldu') == 1 and any(x in log for x in whole) and '"hizmet.jsonl"' in log.splitlines() and (s.startswith('node --data') and '--check-entry 1' in s if answer else not s), f'{code} {s} {log[-900:]}')
     (inside / 'hizmet.jsonl').unlink()
     # opened by double-click with a folder that nobody was asked about: nothing of it is written down before the yes, and after a no comes the setup
     for answer in (0, 1):
@@ -701,18 +1398,18 @@ def folders():
         ini.unlink(missing_ok=True)
         code, s, asked = go(answer, *launch, '--ilk-klasor', inside, '--ilk-kapi', 9)
         t = ini.read_bytes().decode('utf-16', 'ignore') + ini.read_bytes().decode('latin-1') if ini.exists() else ''
-        check(f'opened with a foreign folder, answer {answer}', asked == 1 and (inside.name in t) == bool(answer) and ('kapi=9' in t) == bool(answer) and (s.startswith('node --data') if answer else s.strip() == 'picture --setup'), f'{code} {s} {asked} {t}')
+        check(f'opened with a foreign folder, answer {answer}', code == 0 and asked == 1 and (inside.name in t) == bool(answer) and ('kapi=9' in t) == bool(answer) and (s.startswith('node --data') if answer else s.strip() == 'picture --setup'), f'{code} {s} {asked} {t}')
     # the question waits until no job is waited for: it would run inside that job, and a yes would answer for a window that is not finished
     ours(inside, own=False)
     ini.write_text(f'[ag]\nbaslattigim={inside}\n', encoding='utf-16')
-    code, log = picture(9, *launch, '--mesgul', 4000, '--evet-dene', 0, '--cuzdan-programi', program)
-    check('the question at the start comes after the job that is waited for', 'bekleme bitti' in log and log.count('klasor soruldu') == 1 and log.index('bekleme bitti') < log.index('klasor soruldu'), log[-600:])
+    code, log = picture(9, *launch[:-1], 'bekle:12000', '--mesgul', 4000, '--evet-dene', 0, '--cuzdan-programi', program)
+    check('the question at the start comes after the job that is waited for', code == 0 and 'bekleme bitti' in log and log.count('klasor soruldu') == 1 and log.index('bekleme bitti') < log.index('klasor soruldu'), log[-600:])
     # paths that lead off this computer: to look at one is a connection already. A pipe of this computer notices who knocks, by each of its names
     ini.unlink(missing_ok=True)
     knocked = Pipes('rules.json', 'join.json', 'jj-attack')
     list_.write_text(json.dumps([p + q for p in ('\\\\localhost\\pipe', '\\\\?\\UNC\\localhost\\pipe', '\\\\.\\pipe', '\\\\?\\pipe', '//localhost/pipe', '\\\\?\\GLOBALROOT\\Device\\NamedPipe') for q in ('', '\\jj-attack')]))
     code, s, asked = go(1, *launch)
-    check('places on another computer and devices in the list: nobody looks there', not knocked.by() and not s and not asked, f'{code} {s} {asked} {knocked.by()}')
+    check('places on another computer and devices in the list: nobody looks there', code == 0 and 'takas-dene: tamam' in (work / 'log.txt').read_text(encoding='utf-8', errors='replace') and not knocked.by() and not s and not asked, f'{code} {s} {asked} {knocked.by()}')
     ini.unlink(missing_ok=True)
     if kept is not None:
         ini.write_bytes(kept)
@@ -782,7 +1479,11 @@ else:
     for job, (field, typed) in forms.items():
         fresh()
         code, log = picture(node.port, '--cuzdan-programi', program, '--takas-dene', f'ilan;{typed};yazili:{field};{press}')
-        check(f'{job}: without a change it goes out, for the network on the screen', code == 0 and went() == [[job, NET, f'{NET}.json']], f'{code} {went()} {log[-600:]}')
+        check(f'{job}: without a change it goes out, for the network on the screen', code == 0 and went() == [[job, NET, f'{NET}.json']] and (job == 'swap-room' or len([x for x in log.splitlines() if f' {job} ' in x and any(y in x for y in ('cikis kodu 1,', 'exit code 1,'))]) == 1), f'{code} {went()} {log[-600:]}')  # and a wallet that ends without a word stands in the log
+        if job != 'swap-room':
+            fresh()
+            code, log = picture(node.port, '--cuzdan-programi', program, '--takas-dene', f"ilan;{typed};program:{work / 'gone.exe'};{press}")
+            check(f'{job}: the wallet program cannot be started, and the log says so', code == 0 and went() == [] and len([x for x in log.splitlines() if f' {job}: ' in x and any(y in x for y in ('baslatilamadi', 'could not be started'))]) == 1, f'{code} {went()} {log[-600:]}')
         for timer in (False, True):
             fresh()
             # resim writes the file that makes the node name the other network
@@ -806,6 +1507,25 @@ else:
     gone = work / 'gone'
     code, log = picture(node.port, '--cuzdan-programi', program, '--takas-dene', f'ilan;yaz:0:abc;resim:{gone};zaman;bekle:3000;soz;dugme:{SATIR};soz')
     check('a row whose offer is gone opens nothing', code == 0 and went() == [] and ('Liste bu arada de\u011fi\u015fti' in log or 'The list has changed meanwhile' in log), f'{code} {log[-900:]}')
+    # the node says nothing for a while. One late answer changes nothing; when it is really away nothing is done, and what was typed is still there when it is back
+    silent = work / 'silent'
+
+    def mute(h, path, body):
+        if silent.exists() and time.time() - silent.stat().st_mtime < how['silent']:
+            time.sleep(5)  # the picture waits 4 s for an answer
+            return None
+        return {'/rules': {'network': NET}, '/status': status(rulesHash='aa')}.get(path, {})
+
+    muted, away = Node(mute), ('cevap vermiyor', 'does not answer')
+    for job, (field, typed) in forms.items():
+        for what, seconds, steps, right in [('one late answer', 9, f'bekle:6500;zaman;{press}', [[job, NET, f'{NET}.json']]),
+                                            ('no answer for longer, and the node is back', 17, f'bekle:14500;zaman;dugme:{ANA};soz;yazili:{field};bekle:10000;zaman;{press}', [[job, NET, f'{NET}.json']])]:
+            fresh()
+            silent.unlink(missing_ok=True)
+            how['silent'] = seconds
+            code, log = picture(muted.port, '--cuzdan-programi', program, '--takas-dene', f'ilan;{typed};resim:{silent};{steps}', seconds=90)
+            check(f'{job}: {what}', code == 0 and went() == right and (seconds == 9 or (f'alan {field}: 13 harf' in log and any(x in log for x in away))), f'{code} {went()} {log[-900:]}')
+    silent.unlink(missing_ok=True)
     # a network without a name: no offer
     fresh('')
     code, log = picture(node.port, '--cuzdan-programi', program, '--takas-dene', f'bekle:3000;soz;dugme:{ILANVER};yaz:0:5;yaz:1:10;yaz:2:attack-pass-1;{press}')
@@ -822,6 +1542,23 @@ else:
                                 '--cuzdan-programi', program, *texts, *more, seconds=120)
             below = [x for x in log.splitlines() if 'parolanin altinda:' in x]
             check(f'{job}: {what}', code == 0 and went() == right and len(below) == presses and NET in below[0] and (presses == 1 or other in below[1]) and (not more or f'{NET} -> {other}' in log), f'{code} {went()} {below} {log[-700:]}')
+    # the node says nothing for longer: the password that was typed stays, and nothing goes out
+    fresh()
+    how['silent'] = 60
+    code, log = picture(muted.port, '--ozellik-dene', work / 'w.png', '--renk', 1, '--sekme', 0, '--bekle', 1500, '--ara', 300, '--ana-bas', 1, '--parola-dene', 'attack-pass-1', '--sonuc', work / 'r.txt', '--cuzdan-programi', program,
+                        '--alan1', address, '--alan2', 'hello', '--don-dene', silent, seconds=120)
+    said = [x for x in log.splitlines() if 'oda durumu:' in x]
+    check('msg-send: no answer for longer after the password is typed', code == 0 and went() == [] and 'oda parolasi: 13 harf' in log and len(said) == 1 and any(x in said[0] for x in away), f'{code} {went()} {log[-900:]}')
+    silent.unlink(missing_ok=True)
+    # the node answers, but no longer says its rules: it is not silent, the network is another one
+    fresh()
+    quiet = work / 'no-rules'
+    quiet.unlink(missing_ok=True)
+    bare = Node(lambda h, path, body: {'/rules': {'network': NET}, '/status': {k: v for k, v in status(rulesHash='aa').items() if k != 'kural' or not quiet.exists()}}.get(path, {}))
+    code, log = picture(bare.port, '--ozellik-dene', work / 'w.png', '--renk', 1, '--sekme', 0, '--bekle', 1500, '--ara', 300, '--ana-bas', 1, '--parola-dene', 'attack-pass-1', '--sonuc', work / 'r.txt', '--cuzdan-programi', program,
+                        '--alan1', address, '--alan2', 'hello', '--don-dene', quiet, seconds=120)
+    said = [x for x in log.splitlines() if 'oda durumu:' in x]
+    check('msg-send: the node no longer says which network it is', code == 0 and went() == [] and len(said) == 1 and not any(x in said[0] for x in away) and any(x in said[0] for x in ('de\u011fi\u015fti', 'changed')), f'{code} {went()} {log[-900:]}')
     # another room is opened while the wallet still works for the first one: what was asked for there does not appear here, the password typed here stays, and the result is said
     for what, to, sent, sentence in [('the address of a recipient is looked up', 'somebody.jj', [], False), ('a message goes out', address, [['msg-send', NET, f'{NET}.json']], True)]:
         fresh()
@@ -887,7 +1624,7 @@ def side_by_side():
         # the same folder, written in another way: this one goes, and the picture of that folder shows the window of its icon. Once for each folder:
         # whichever window Windows lists first, it is the wrong one for one of them
         for i, name in enumerate(('first', 'second')):
-            code, log = picture(9, '--ag-klasor', str(folders[i]).upper() + '\\', '--takas-tam', 1, '--takas-dene', 'bekle:300')
+            code, log = picture(9, '--ag-klasor', str(folders[i]).upper() + '\\', '--takas-tam', 1, '--takas-dene', 'bekle:300', goes=True)
             end = time.time() + 40  # a picture that is still drawing its room looks at messages after that
             while not shows_its_icon_window(long[i].pid) and time.time() < end:
                 time.sleep(0.3)
@@ -1064,7 +1801,7 @@ def planted_libraries():
 
 
 try:
-    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, closing):
+    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, closing, the_icon, while_it_works):
         if len(sys.argv) < 3 or attack.__name__ in sys.argv[2:]:
             attack()
 finally:

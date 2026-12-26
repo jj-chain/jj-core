@@ -309,6 +309,7 @@ static void gorusGuncelle(
 static NOTIFYICONDATAW tepsi{};
 static UINT tepsiYeniden = 0;
 static bool tepsiVar = false;
+static std::string dar(const std::wstring& w);
 static bool denemeHaberYok = false; // check build: Windows takes nothing for the icon
 static bool tepsiGonder(DWORD ne, NOTIFYICONDATAW* t);
 static std::wstring yeniYazi() { // unread messages and mail in words: "2 yeni mesaj · 1 yeni mail"
@@ -435,12 +436,20 @@ static std::wstring dugumGunlugu() {
 } // output of the node the picture started, otherwise that of the supervisor
 static void dilKur();
 static bool pencereAcik();
+static void isimBitti();
+static void kalanSoyle();
+static bool izleniyor();
+static void izleBirak();
+static void izleYeniden();
 static void menuYap(int c, POINT p);
 static void takasAc();
-static void tepsiPenceresiAc(POINT f);
-static void menuAc() {
-  POINT p;
-  GetCursorPos(&p);
+static void tepsiPenceresiAc(POINT f, bool dugme);
+#ifdef JJ_DENETIM
+static bool denemeFare = false; // check build: where the mouse is when the menu opens; on a desktop that nobody sees it is nowhere
+static POINT denemeFareYer{0, 0};
+#endif
+static HMENU menuKur() {
+  const bool mesgul = beklenen > 0; // what would begin a second job waits until the first is done
   HMENU m = CreatePopupMenu();
   wchar_t s[200];
   swprintf(s, 200, D(L"%d blok · %d JJ basıldı · %d işlem · %d mesaj · %d mail · %d site ve isim"), blok, basilan, islemSayisi, mesajSayisi,
@@ -483,6 +492,7 @@ static void menuAc() {
     menuEkle(m, MF_STRING | MF_GRAYED, 0, s);
   }
   if (const std::wstring iz = izleOzet(); canli && !iz.empty()) menuEkle(m, MF_STRING | MF_GRAYED, 0, iz.c_str());
+  if (izleniyor()) menuEkle(m, MF_STRING, 15, D(L"Öbür bilgisayarı izlemeyi bırak"));
   if (canli && agKilitBoy > 0) {
     swprintf(s, 200, D(L"Kesinleşen blok: %d / %d (geri alınamaz)"), agKilitBoy.load(), blok);
     menuEkle(m, MF_STRING | MF_GRAYED, 0, s);
@@ -490,12 +500,12 @@ static void menuAc() {
   if (agAcilamadi) wcscpy(s, D(L"Ağın durumu: düğüm açılamadı…"));
   else if (notSayisi) swprintf(s, 200, D(L"Ağın durumu: %d not…"), notSayisi);
   else wcscpy(s, D(L"Ağın durumu…"));
-  menuEkle(m, MF_STRING, 8, s);
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 8, s);
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
-  menuEkle(m, MF_STRING, 20, D(L"Kehribar: cüzdan ve kazma…"));
-  menuEkle(m, MF_STRING, 21, D(L"Turkuaz: mesaj…"));
-  menuEkle(m, MF_STRING, 22, D(L"Yeşil: mail…"));
-  menuEkle(m, MF_STRING, 23, D(L"Menekşe: site ve isim…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 20, D(L"Kehribar: cüzdan ve kazma…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 21, D(L"Turkuaz: mesaj…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 22, D(L"Yeşil: mail…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 23, D(L"Menekşe: site ve isim…"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   menuEkle(m, MF_STRING, 4, D(L"Büyüt"));
   menuEkle(m, MF_STRING, 5, D(L"Küçült"));
@@ -503,21 +513,33 @@ static void menuAc() {
   menuEkle(m, MF_STRING | (dalga ? MF_CHECKED : 0), 7, D(L"Dalgalanma"));
   menuEkle(m, MF_STRING | (ustte ? MF_CHECKED : 0), 2, D(L"Hep üstte"));
   menuEkle(m, MF_STRING | (haberAcik ? MF_CHECKED : 0), 14, D(L"Yeni mesaj ve maili bildir"));
-  menuEkle(m, MF_STRING | (acilisVar() ? MF_CHECKED : 0), 10, D(L"Windows açılınca başla"));
+  menuEkle(m, MF_STRING | (acilisVar() ? MF_CHECKED : 0) | (mesgul ? MF_GRAYED : 0), 10, D(L"Windows açılınca başla"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
-  if (kasaYok()) menuEkle(m, MF_STRING, 6, D(L"Cüzdan kur…"));
+  if (kasaYok()) menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 6, D(L"Cüzdan kur…"));
   else menuEkle(m, MF_STRING | MF_GRAYED, 0, cuzdanKasasi().empty() ? agAsil == 0 ? D(L"Cüzdan: bu ağ tanınmıyor") : D(L"Cüzdan: düğüm cevap vermiyor") : D(L"Bu ağdaki cüzdanın kurulu"));
   menuEkle(m, MF_STRING | (pencereAcik() ? MF_GRAYED : 0), 13, ingilizce ? L"Türkçe" : L"English");
   menuEkle(m, MF_STRING, 11, D(L"Günlüğü aç"));
   if (GetFileAttributesW(dugumGunlugu().c_str()) != INVALID_FILE_ATTRIBUTES) menuEkle(m, MF_STRING, 12, D(L"Düğümün günlüğünü aç"));
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   menuEkle(m, MF_STRING, 9, D(L"Kapat"));
+  return m;
+}
+static void menuAc(bool simge) { // simge: opened at the icon next to the clock, otherwise on the picture
+  POINT p{merkezX, merkezY};
+  GetCursorPos(&p);
+#ifdef JJ_DENETIM
+  if (denemeFare) p = denemeFareYer;
+#endif
+  const HMENU m = menuKur();
   SetForegroundWindow(ana);
   int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, ana, nullptr);
   DestroyMenu(m);
+  if (simge) p = POINT{merkezX, merkezY}; // the mouse is beside the clock: the picture grows where it stands and does not wander towards that corner
   menuYap(c, p);
 }
+static bool isBaslatir(int c) { return c == 6 || c == 8 || c == 10 || c >= 20; } // the rows that open a window with work of its own (8 asks jjnet for its version; 10 a box if Windows refuses, and with a box every window takes presses): not while a job is waited for
 static void menuYap(int c, POINT p) { // the right-click menu and the window of the icon do the same things
+  if (beklenen > 0 && isBaslatir(c)) return; // a job began while the menu was open
   if (c == 2) ustte = !ustte;
   if (c == 14) {
     haberAcik = !haberAcik;
@@ -547,6 +569,7 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
     dilAyari = ingilizce ? 1 : 2;
     dilKur();
   }
+  if (c == 15) izleBirak();
   if (c == 9) {
     kapat();
     return;
@@ -602,6 +625,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_WTSSESSION_CHANGE: ayrilisBak(m, w); return 0;
   case WM_POWERBROADCAST: ayrilisBak(m, w); return TRUE;
   case WM_APP + 4: kapiPenceresiAc(); return 0;
+  case WM_APP + 8: isimBitti(); return 0; // the name bought in the background is done
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
   case WM_APP + 12: // a message or mail has come (w), or was read, or another wallet is looked at (l): said by kutuDongu and kutuOkundu
     if (l & 3) haberGeri((int)l & 3);
@@ -610,17 +634,19 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;
-    if (LOWORD(l) == WM_RBUTTONUP) menuAc();
+    if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);
     else if (LOWORD(l) == WM_LBUTTONUP || LOWORD(l) == NIN_BALLOONUSERCLICK) {
       POINT f;
       GetCursorPos(&f);
-      tepsiPenceresiAc(f);
+      tepsiPenceresiAc(f, LOWORD(l) == WM_LBUTTONUP);
     }
     return 0; // the icon in the notification area was clicked      // a site wants something from the wallet (said by kapiDongu)
-  case WM_APP + 9: {
+  case WM_APP + 9: { // w: 2: which port is listened to · 1: with an address to watch, which is written down already (izleVer)
+    if (w == 2) return agKapi;
+    if (w == 1) izleYeniden();
     RECT r{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &r, 0);
-    tepsiPenceresiAc(POINT{r.right, r.bottom});
+    tepsiPenceresiAc(POINT{r.right, r.bottom}, false);
     return 0;
   } // the program was started a second time: this window instead of a second copy
 #ifdef JJ_DENETIM
@@ -664,7 +690,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
           gorusTasi();
         }
         float ux = (p.x - merkezX) / ol, uy = (p.y - merkezY) / ol;
-        if (perdeden) {
+        if (perdeden || beklenen > 0) { // while a job is waited for the picture can be moved, but nothing opens
         } else if (hypotf(ux, uy) > 70) {
           float a = atan2f(uy, ux);
           if (a < 0) a += 2 * PI;
@@ -678,7 +704,13 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     }
     return 0;
   case WM_CAPTURECHANGED: surukleniyor = false; return 0;
-  case WM_RBUTTONUP: menuAc(); return 0;
+  case WM_RBUTTONUP: menuAc(false); return 0;
+  case WM_SETCURSOR:
+    if (beklenen > 0) {
+      SetCursor(LoadCursorW(nullptr, IDC_APPSTARTING));
+      return TRUE;
+    }
+    break;
   case WM_MOUSEWHEEL: {
     POINT c{(short)LOWORD(l), (short)HIWORD(l)};
     tekerYer = c;
@@ -711,6 +743,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     }
     return 0;
   case WM_DESTROY:
+    kalanSoyle();
     if (tepsiVar) {
       tepsiGonder(NIM_DELETE, &tepsi);
       tepsiVar = false;
