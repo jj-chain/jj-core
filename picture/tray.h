@@ -217,6 +217,11 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
 static int surenIs() { return (isimSuruyor || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
 // Closing the program also takes what was written in a room and not sent (4). So does another network: the program begins anew there
 static int birakilan() { return surenIs() | (yaziBekler() ? 4 : 0); }
+static std::wstring kapanYazi; // the texts of which it was said that they may go
+static int kapanKalan() {        // and is not agreed to yet. The yes for the texts was for those: one that was written after it is asked about like any other
+  if ((kapanEvet & 4) && yaziHepsi() != kapanYazi) kapanEvet &= ~4;
+  return birakilan() & ~kapanEvet;
+}
 static int kapanIs = 0;       // the one that the window asks about
 static bool kapanDevir = false, kapanGec = false; // the money is a name that is handed over; after the yes to the network kapanAg, otherwise the program closes
 static AgSecenek kapanAg;
@@ -277,6 +282,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_COMMAND:
     if (LOWORD(w) == KP_BIRAK) {
       kapanEvet |= kapanIs;
+      if (kapanIs == 4) kapanYazi = yaziHepsi();
       const KapanSoz soz;
       const bool gec = kapanGec;
       const AgSecenek ag = kapanAg;
@@ -286,7 +292,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (gec) agGec(ag);
       else kapatSur();
       kapanBitti();
-    } else if ((LOWORD(w) == KP_KALSIN || LOWORD(w) == KP_DURSUN) && (birakilan() & ~kapanEvet)) { // it began while the question about the node stood here
+    } else if ((LOWORD(w) == KP_KALSIN || LOWORD(w) == KP_DURSUN) && kapanKalan()) { // it began while the question about the node stood here
       const KapanSoz soz;
       DestroyWindow(h);
       soz.geri();
@@ -373,6 +379,10 @@ static bool beklerkenIletisi(MSG& m) {
   if (!tus && ((ana && m.hwnd == ana) || (perde && m.hwnd == perde))) return gonder();
   if (m.message == WM_MOUSEWHEEL) return false;
   if (tus && icinde(ozPencere) && odaTusu(m)) return true; // held down since before the room was there; and every key counts for the edges, as in the main loop
+  if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE && sahne && m.hwnd == sahne) { // on the way the keys are there (sahneIslem)
+    odaKapat();
+    return true;
+  }
   if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE)
     for (HWND p : {ozPencere, durumPencere, tepsiPencere, takasPencere})
       if (icinde(p)) {
@@ -402,7 +412,7 @@ static const wchar_t* kapanmaz() {
 }
 // While such work runs, closing and changing the network ask first. true: not now. ag: the network to go to, nothing: the program closes
 static bool isDurdurur(const AgSecenek* ag) {
-  const int kalan = birakilan() & ~kapanEvet;
+  const int kalan = kapanKalan();
   if (!kalan) return false;
   const KapanSoz soz;
   if (kapanPencere) DestroyWindow(kapanPencere);

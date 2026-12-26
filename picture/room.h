@@ -150,6 +150,8 @@ static void akisKes();
 static void akisBasla();
 static void taslakAl();
 static bool taslakKoy();
+static bool soruMu(HWND h);
+static bool odaSoruVar();
 static HWND denemeOdak = nullptr; // check build: its rooms never get the keys; this is the field that would have
 static void odakVer(HWND h) {
   if (denemeKay) denemeOdak = h;
@@ -1049,7 +1051,7 @@ static std::wstring odaEksikBul() {
   if (komut.empty() || kazmaSekmesi(o.komut[odaSekme])) return L"";
   if (komut == "#ac") return kasaYok() && alanOku(ozAlan[0]).empty() ? D(L"Cüzdan") : L""; // the name may be left out: then it is the site of the wallet
   if (kasaYok()) return ozRenk ? D(L"Cüzdan") : L"";                                 // in the wallet's own room the button makes one
-  if (isimSuruyor && komut == "name-register") return isimSuruyorSozu();             // no second one
+  if (komut == "name-register" && isimDolu()) return isimSuruyorSozu();             // no second one
   if (odaIste_()) return L"";                                                       // the work has what it needs
   for (const char* a = o.alanlar[odaSekme]; a && *a; a++)
     if (ozAlan[*a - '0'] && alanOku(ozAlan[*a - '0']).empty()) {
@@ -1801,6 +1803,14 @@ static void odaGorulmeyen() { // the room goes, and nobody has seen the result: 
     if (!simdilik) y += (y.empty() ? L"" : L"\n") + s;
   }
   if (!y.empty()) odaKalan.push_back({ozRenk, y});
+  odaGorulmedi = false; // once: the window can stand there a little longer
+}
+static void odaIsSozuAlta(int sekme) {
+  if (sekme == odaSekme) odaSatirEkle(isSozu(ozRenk, sekme));
+} // below what the last press was answered with: what became of this text before
+static void odaKalanSoz() { // the sentence below the button was replaced: that something waits in another room is still true
+  for (const OdaKalan& k : odaKalan)
+    if (k.oda != ozRenk && !k.buraya) return odaKalanSatiri(k.oda);
 }
 static void odaIsSozu() { // what became of the text that stands in this tab, above the warnings of the list. It has been seen before: no notice
   const std::wstring soz = isSozu(ozRenk, odaSekme);
@@ -2044,6 +2054,7 @@ static void odaSekmeSec(int i) {
   if (odaHazir) { // and only now, for the reading takes the line for itself: the text in this tab was given to a job already; it was written for another account
     odaIsSozu();
     if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
+    odaKalanSoz();
   }
   odaYenile();
   if (odaCizgiBas >= 0) SetTimer(ozPencere, 2, 15, nullptr);
@@ -2420,16 +2431,19 @@ static void odaVar() { // arrived inside: the fields appear
   odaVaris = simdiMs();
   if (ozPencere) {
     SetLayeredWindowAttributes(ozPencere, 0, 0, LWA_ALPHA);
+    const HWND onde = GetForegroundWindow();
+    const bool soru = denemeKay ? odaSoruVar() : onde && soruMu(onde); // one that has opened on the way has the keys, and what is typed is the answer to it
     if (denemeKay) ShowWindow(ozPencere, SW_SHOWNA);
     else {
-      ShowWindow(ozPencere, SW_SHOW);
-      SetForegroundWindow(ozPencere);
+      ShowWindow(ozPencere, soru ? SW_SHOWNA : SW_SHOW);
+      if (!soru) SetForegroundWindow(ozPencere);
     }
     HWND odak = ozAna;
     for (int k = 2; k >= 0; k--)
       if (odaAlanAcik[k]) odak = ozAlan[k];
     if (taslakOdak >= 0 && odaAlanAcik[taslakOdak]) odak = ozAlan[taslakOdak]; // where it was when the room was left
-    odakVer(odak);
+    if (soru) odaOdakTut = odak; // when it gets them (odakGeri)
+    else odakVer(odak);
   }
   odaUstte(false); // after the room has come to the front, so that the taskbar does not show in between
   odaPanelAl();
@@ -2570,9 +2584,11 @@ static void odaSaat() {
   odaIsikCiz(0.033f);
   if (odaSustu && (!agSessiz() || odaSusSon != odaSusYazi())) { // the node answers again, or something else is the matter now: the sentence is no longer true
     odaSustu = false;
-    if (odaDurumYazi == odaSusSon) {
-      odaDurum(L"");
+    const size_t n = odaSusSon.size();
+    if (!odaDurumYazi.compare(0, n, odaSusSon) && (odaDurumYazi.size() == n || odaDurumYazi[n] == L'\n')) { // news from another room may stand below it, and stays
+      odaDurum(odaDurumYazi.size() == n ? L"" : odaDurumYazi.substr(n + 1));
       odaIsSozu(); // it had taken the place of what became of the text that stands there
+      if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
     }
   }
   kenarSaat();
@@ -2801,7 +2817,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case DM_GETDEFID: return MAKELONG(O_SEC, DC_HASDEFID);
   case WM_APP + 5: { // the name bought in the background is done (isimBitti)
     if (odaSonuyor || odaKapaniyor || odaAciliyor) return 0; // asked for again when the room is there (WM_APP + 2)
-    if (beklenen > 0 || odaIste || !IsWindowEnabled(h)) { // work or a question is open, and its next sentence would replace this one: asked again when that is over
+    if (beklenen > 0 || odaIste_() || !IsWindowEnabled(h)) { // work or a question of this room is open, and its next sentence would replace this one: asked again when that is over
       isimErteli = true;
       SetTimer(h, ISIM_SAAT, 300, nullptr);
       if (!odaOnde() && !isimDendi) { // a question can stand there for hours: whoever is in another program hears of it now
@@ -2813,7 +2829,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
       return 0;
     }
-    const bool dendi = std::exchange(isimDendi, false), bekledi = std::exchange(isimErteli, false) && odaDurumYazi != isimSurerYazi();
+    const bool dendi = std::exchange(isimDendi, false), bekledi = std::exchange(isimErteli, false) && odaDurumYazi != isimSurerYazi() && odaDurumYazi.rfind(isimSuruyorSozu(), 0) != 0;
     std::string c;
     DWORD k;
     if (!isimSonucAl(c, k)) return 0;
@@ -2917,7 +2933,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (ozParola) SetWindowTextW(ozParola, L"");
     hesapNo();
     ozHesap = ozParola = ozCikti = ozCik = ozAna = nullptr;
-    if (hesapOnce >= 0) seciliHesap = std::exchange(hesapOnce, -1); // the account of the text that waited was that of this room only
+    if (hesapOnce >= 0) parolaYer.hesap = seciliHesap = std::exchange(hesapOnce, -1); // the account of the text that waited was that of this room only
     odaHesapSoz.clear();
     for (auto& a : ozAyar) a = nullptr;
     kazmaAcik = false;

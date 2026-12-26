@@ -1498,6 +1498,8 @@ static int takasAdimlar(const std::wstring& adimlar) {
       PostMessageW(ana, WM_APP + 6, 0, 0);
     } else if (ne == L"oda") {
       ozellikAc(_wtoi(v.c_str()));
+      for (int k = 0; k < 200 && (!odaHazir || !odaYaziBitti); k++) don(50);
+      gunluk("takas-dene: oda %d burada", ozRenk); // what is to happen while it is open can wait for this
       don(5000);
       gunluk("takas-dene: oda soz: %s", dar(odaDurumYazi).c_str());
       odaKapat();
@@ -1569,8 +1571,9 @@ static int takasAdimlar(const std::wstring& adimlar) {
       SetWindowTextW(ozAlan[0], is == L"send" || ne == L"evette" ? kime.c_str() : L"abcde");
       if (is != L"name-register") SetWindowTextW(ozAlan[1], is == L"send" ? L"1.5" : kime.c_str());
       SetWindowTextW(ozParola, denemeParola.c_str());
-      static bool soruldu, oldu, yolda, zaten;
+      static bool soruldu, oldu, yolda, zaten, bitmis;
       zaten = kime == L"zaten"; // baskaoda:name-register,zaten: and another name is being bought by the time of the yes
+      bitmis = kime == L"bitmis"; // or its purchase has ended, and nobody has taken the result yet
       static wchar_t neZaman;
       soruldu = oldu = yolda = false;
       neZaman = ne == L"bitince" ? L'B' : ne[0];
@@ -1587,6 +1590,11 @@ static int takasAdimlar(const std::wstring& adimlar) {
             isVer(3, "name-register", 0, {L"fghij"});
             isimSuruyor = true;
           }
+          if (bitmis) {
+            std::lock_guard<std::mutex> kl(isimKilit);
+            isimSonuc = "HATA: x";
+            isimKod = 1;
+          }
           ozellikAc(1);
         }
         else odaKapat();
@@ -1598,6 +1606,10 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (zaten) {
         gunluk("takas-dene: oteki isim suruyor %d, oda soz: %s", odaIsler[3].size() == 1 && odaIsler[3][0].surer && odaIsler[3][0].soz.empty(), dar(odaDurumYazi).c_str());
         isimSuruyor = false;
+      }
+      if (bitmis) {
+        for (int k = 0; k < 100 && isimVar(); k++) don(50);
+        gunluk("takas-dene: isim suruyor %d, bekleyen %d, oda soz: %s", (int)isimSuruyor, (int)odaKalan.size(), dar(odaDurumYazi).c_str());
       }
     } else if (ne == L"icice") { // <evet|hayir>,<send|name-register>,<first>,<second>: the last check of the first stands, a word opens above it, the first is answered, the second is begun, and the word is closed last
       std::vector<std::wstring> p;
@@ -1688,6 +1700,13 @@ static int takasAdimlar(const std::wstring& adimlar) {
       SetWindowTextW(ozAlan[1], L"1.5");
       SetWindowTextW(ozParola, denemeParola.c_str());
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+    } else if (ne == L"yine") { // the same payment once more in the room that is open, and a no to its question.
+      onayTur = L"vazgec";
+      SetWindowTextW(ozParola, denemeParola.c_str());
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+      std::wstring s = odaDurumYazi;
+      std::replace(s.begin(), s.end(), L'\n', L'|');
+      gunluk("takas-dene: yine, bekler %d, soz: %s", (int)yaziBekler(), dar(s).c_str());
     } else if (ne == L"gecoda") { // a row of the icon; and what stands in that room then
       odaSec(_wtoi(v.c_str()));
       for (int k = 0; k < 200 && (akisVar() || !odaHazir || !odaYaziBitti); k++) don(50);

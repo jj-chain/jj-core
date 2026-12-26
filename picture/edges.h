@@ -27,6 +27,14 @@ static void taslakVerilen(int renk) { // what was given to a job, and is done, d
   }
   if (!t.var) t = OdaTaslak{};
 }
+static void isGeriKoy(int renk, const std::optional<OdaIs>& eski) { // the user said no: it is again as it was, done, if no other one began meanwhile and the text is still the same
+  if (!eski || std::any_of(odaIsler[renk].begin(), odaIsler[renk].end(), [&](const OdaIs& s) { return s.komut == eski->komut; })) return;
+  const bool burada = ozPencere && ozRenk == renk;
+  for (int i = 0; i < 3; i++)
+    if (!eski->alan[i].empty() && !eski->baska[i] && eski->alan[i] != (burada ? alanHam(ozAlan[i]) : odaTaslak[renk].alan[i])) return;
+  odaIsler[renk].push_back(*eski);
+  if (!burada) taslakVerilen(renk);
+}
 static void taslakAl() { // the room is left for another one
   OdaTaslak t;
   t.sekme = odaSekme;
@@ -78,6 +86,16 @@ static bool yaziBekler() { // and would be gone with the program
   for (int r = 0; r < 4; r++)
     if (odadaBekler(r)) return true;
   return false;
+}
+static std::wstring yaziHepsi() { // all of it, in the same way whether its room is open or not
+  std::wstring y;
+  for (int r = 0; r < 4; r++) {
+    if (!odadaBekler(r)) continue;
+    for (int i = 0; i < 3; i++)
+      for (const std::wstring& a : {ozPencere && ozRenk == r ? alanHam(ozAlan[i]) : std::wstring(), odaTaslak[r].alan[i]})
+        if (!a.empty()) y += (wchar_t)(L'0' + r) + std::to_wstring(i) + a + L'\1';
+  }
+  return y;
 }
 static std::wstring yaziYeri() { // the rooms where it is
   std::wstring y;
@@ -337,16 +355,20 @@ static void akisKes() { // the room is closed while the view is still on its way
 static ULONGLONG sonTus = 0; // when a key was last pressed in a room
 static bool denemeBasili = false; // check build: a mouse button is held
 static POINT denemeFare{-1, -1};  // check build: the mouse in the room
+static bool soruMu(HWND h) {
+  wchar_t s[16] = L"";
+  if (!GetClassNameW(h, s, 16)) return false;
+  for (const wchar_t* k : {L"JJOnay", L"JJUcret", L"JJSoru", L"JJKasa", L"JJKapanis", L"JJKapi", L"#32770"})
+    if (!wcscmp(s, k)) return true;
+  return false;
+}
 static bool odaSoruVar() { // a window that waits for an answer, wherever it stands
   if (sorVar()) return true;
   bool var = false;
   EnumThreadWindows(
       GetCurrentThreadId(),
       [](HWND h, LPARAM l) -> BOOL {
-        wchar_t s[16] = L"";
-        if (!IsWindowVisible(h) || !GetClassNameW(h, s, 16)) return TRUE;
-        for (const wchar_t* k : {L"JJOnay", L"JJUcret", L"JJSoru", L"JJKasa", L"JJKapanis", L"JJKapi", L"#32770"})
-          if (!wcscmp(s, k)) *(bool*)l = true;
+        if (IsWindowVisible(h) && soruMu(h)) *(bool*)l = true;
         return TRUE;
       },
       (LPARAM)&var);

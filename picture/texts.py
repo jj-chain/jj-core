@@ -115,7 +115,7 @@ for f in ('kazmaBas', 'kazmaAyar'):
     t = body('jobs.h', f)
     if not 0 <= t.find('= odaNo;') < t.find('kapiAnahtari('):
         bad.append(f'jobs.h: {f}: the number of the room is taken after a wait')
-if 'isimSuruyor.exchange(true)) {\n      if (no == odaNo) odaDurum(isimSuruyorSozu());' not in (here / 'jobs.h').read_text(encoding='utf-8'):
+if 'if (!surer) isimSuruyor = false;\n      isGeriKoy(renk, eski); // nothing was given to the wallet\n      if (no == odaNo) {\n        odaDurum(isimSuruyorSozu());' not in (here / 'jobs.h').read_text(encoding='utf-8'):
     bad.append('jobs.h: a name that is being bought already: said in whatever room is open')
 if not re.search(r'if \([^\n]*\boda != odaNo\b', body('room.h', 'odaListeKur')):
     bad.append('room.h: odaListeKur: does not look whether the room is still the same')
@@ -150,12 +150,12 @@ ALLOW = {
     'ozPencere ozParola ozAlan ozRenk odaNo OZELLIK odaSekme odaDurumYazi odaIste odaIsteNo panelAlanEski tepsiUzerinde': 'likewise',
     'odaBekci masaBekci kapiBekci kasaBekci': 'whether the user has left the computer: a password field is then emptied, nothing else',
     'odaSonucSoz odaIsimListe odaYine isimBiten': 'what stands below the button and which name the list is read again for: shown afterwards, never signed',
-    'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
+    'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
     'sorPan sorPencere sorEvet sorCevap sorKime sorOkundu sorBaslik sorEvetYazi sorYuk sorTam sorKay sorTeker sorYazi sorSonra': 'the window of the question about a folder: its text is given to it',
     'odaTaslak': 'whether something written waits in a room: asked about before the program closes',
     'odaIsler': 'and whether it was sent already',
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
-    'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
+    'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
     'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi': 'the program: its main window, its language, and the switches of the check build',
 }
 ALLOW = set(' '.join(ALLOW).split())
@@ -193,7 +193,7 @@ PASS = {
     'isci': 'runs what it is given in a thread of its own, and that is looked at where it stands',
     'kutuBasla': 'what counts as read in the inbox', 'kutuOkundu': 'the same', 'kapatSur': 'the same as kapat, after a yes', 'kapat': 'closes the picture. It reads which node belongs to it and asks whether that one is to stop: that window (kapanPenceresi) is looked at itself', 'agGec': 'goes to another network: asks by itself (klasorIzni)', 'agListeBak': 'reads the list of networks again for the next menu', 'kasaPenceresiAc': 'opens the window of the wallet, which is looked at itself',
     'kasaBittiGoster': 'after the wallet is made: its result, and the list of the wallet room read again for the present place', 'odaYenile': 'draws the whole room again, with what the picture knows at this moment (node, mining, lists). What stands below its password is parolaYeriYazi, and that is looked at itself', 'odaYerlesim': 'places the fields',
-    'odaBitti': 'after the work: its result. The list beside it is then read again for the present place, which can be another one than that of the work', 'odaKalanVer': 'the same, in a room that was left: only a sentence', 'kazmaBak': 'after the work: the numbers about mining', 'jjnetKomutu': 'the path of jjnet, and in the check build another one', 'kendiBul': 'which node belongs to the picture, and whether it runs: the question that follows (klasorIzni) is about its folder and is looked at itself', 'cuzdanKaydi': 'writes the log', 'yerlestir': 'where a window opens',
+    'odaBitti': 'after the work: its result. The list beside it is then read again for the present place, which can be another one than that of the work', 'odaTusu': 'a key in a room beside the question: it goes there or nowhere, and answers nothing', 'odaKalanVer': 'the same, in a room that was left: only a sentence', 'kazmaBak': 'after the work: the numbers about mining', 'jjnetKomutu': 'the path of jjnet, and in the check build another one', 'kendiBul': 'which node belongs to the picture, and whether it runs: the question that follows (klasorIzni) is about its folder and is looked at itself', 'cuzdanKaydi': 'writes the log', 'yerlestir': 'where a window opens',
     'klasorBilgisi': 'asks jjnet what the folder that is given will do. It follows the folder and keeps the answer until a file in it changes; it reads nothing about the network that is listened to',
     'hataTurkce': 'turns a sentence of the wallet program, which has ended by then, into the user\'s language. If the wallet says that no node answers it names the port of the node that is listened to now, which can be another one than the wallet asked: a hint beside a failure, never part of what is agreed to',
 }

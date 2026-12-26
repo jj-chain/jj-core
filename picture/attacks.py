@@ -849,25 +849,47 @@ def closing():
     (work / 'yasayan-resim.ini').unlink(missing_ok=True)
     told = lambda log: [x.split('is haberi: ')[1] for x in log.splitlines() if 'is haberi: ' in x] # the rooms that a notice has named
     # it ends while another room is open, or none: that room says where to look, or a notice does, and the room of the names says it once
-    for where, wait, steps, first, notice in [('another room is open', 3, 'isim:abcde;oda:1;oda:3;oda:3', True, []), ('no room is open', 9, 'isim:abcde;oda:1;bekle:6000;oda:3;oda:3', False, ['3'])]:
-        code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: x', wait=wait), '--onay-dene', 'dogru', seconds=90)
+    # the purchase waits for that itself, not for a time: for the room to be there, or for it to be left (the log says both)
+    def ends_after(line, then=0):
+        cmd, py = wallet_that_says('ERROR: x'), work / 'wallet.py'
+        py.write_text(py.read_text().replace("    time.sleep(", f"""    until = time.time() + 60
+    while job[0] == 'name-register' and {line!r} not in open({str(work / 'log.txt')!r}, errors='replace').read() and time.time() < until:
+        time.sleep(.1)
+    time.sleep({then} if job[0] == 'name-register' else 0)
+    time.sleep(""", 1))
+        return cmd
+
+    for where, mark, then, steps, first, notice in [('another room is open', 'oda 1 burada', 0, 'isim:abcde;oda:1;oda:3;oda:3', True, []), ('no room is open', 'oda soz: ', 3, 'isim:abcde;oda:1;bekle:6000;oda:3;oda:3', False, ['3'])]:
+        code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', ends_after(mark, then), '--onay-dene', 'dogru', seconds=90)
         room = [x for x in log.splitlines() if 'oda soz: ' in x]
         check(f'the name is bought while {where}: its room says how it ended', code == 0 and len(room) == 3 and [not x.endswith('soz: ') for x in room] == [first, True, False] and told(log) == notice, f'{code} {room} {told(log)} {log[-900:]}')
-    # the purchase ends one second after the violet room has begun to read its list again, which takes four
+    # the purchase ends one second after the violet room has begun to read its list again, and that reading waits for it. Whether its first visit has read it too depends on the machine: only one that begins after the purchase counts
     reads, late = work / 'reads.txt', wallet_that_says('ERROR: x')
     reads.write_text('')
     py = work / 'wallet.py'
     py.write_text(py.read_text().replace("    time.sleep(", f"""    if job[0] == 'names':
-        open({str(reads)!r}, 'a').write('x')
-        time.sleep(4)
+        was = open({str(reads)!r}).read()
+        if 'p' in was and 'x' not in was:
+            open({str(reads)!r}, 'a').write('x')
+            until = time.time() + 60
+            while 'e' not in open({str(reads)!r}).read() and time.time() < until:
+                time.sleep(.1)
+            time.sleep(2)
+            open({str(reads)!r}, 'a').write('y')
     until = time.time() + 60
-    while job[0] == 'name-register' and len(open({str(reads)!r}).read()) < 2 and time.time() < until:
+    while job[0] == 'name-register' and 'oda 1 burada' not in open({str(work / 'log.txt')!r}, errors='replace').read() and time.time() < until:
         time.sleep(.1)
-    time.sleep(1 if job[0] == 'name-register' else 0)
+    if job[0] == 'name-register':
+        open({str(reads)!r}, 'a').write('p')
+        while 'x' not in open({str(reads)!r}).read() and time.time() < until:
+            time.sleep(.1)
+        time.sleep(1)
+        open({str(reads)!r}, 'a').write('e')
     time.sleep(""", 1))
-    code, log = go('isim:abcde;oda:1;acik:3;bekle:8000;odasoz', *buying, '--cuzdan-programi', late, seconds=90)
+    code, log = go('isim:abcde;oda:1;acik:3;bekle:12000;odasoz', *buying, '--cuzdan-programi', late, seconds=90)
+    order = reads.read_text()  # p: the purchase waits, x: a reading begins, e: the purchase ends, y: the reading ends
     room = [x for x in log.splitlines() if 'oda soz: ' in x]
-    check('the name is bought while its room still reads its list: the result comes after that, and nothing else says it', code == 0 and len(room) == 2 and room[0].endswith('soz: ') and room[1].count('HATA: ') == 1 and not told(log), f'{code} {room} {told(log)} {log[-900:]}')
+    check('the name is bought while its room still reads its list: the result comes after that, and nothing else says it', code == 0 and len(room) == 2 and room[0].endswith('soz: ') and room[1].count('HATA: ') == 1 and not told(log) and order == 'pxey', f'{code} {order} {room} {told(log)} {log[-900:]}')
     code, log = go('acik:3;kilitle:0;isimsonuc:two;bekle:1500;odasoz;odayaz:one;kilitle:1;bekle:1500;odasoz')
     room = [x for x in log.splitlines() if 'oda soz: ' in x]
     check('the name is bought while its room asks something: said after that, and what the other work left there stays', code == 0 and len(room) == 2 and 'two' not in room[0] and 'one' in log.split('oda soz: ')[-1] and 'two' in log.split('oda soz: ')[-1], f'{code} {room} {log[-600:]}')
@@ -941,6 +963,16 @@ def closing():
     (work / 'jobs.txt').unlink(missing_ok=True)
     code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', 'baskaoda:name-register,zaten', *sending, '--dil', 'tr', '--cuzdan-programi', wallet_that_says('ERROR: x'))
     check('a second name gets its yes while the first is being bought, and its room was left: refused, and the first goes on', code == 0 and 'oteki isim suruyor 1, oda soz: HATA: Bir isim zaten al' in log and not done().count('name-register'), f'{code} {done()} {log[-900:]}')
+    # or it has ended, and nobody has taken the result yet: a second one would take its place
+    code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', 'baskaoda:name-register,bitmis', *sending, '--dil', 'tr', '--cuzdan-programi', wallet_that_says('ERROR: x'))
+    check('the same when the first has just ended: refused, and how that one ended is not lost', code == 0 and 'isim suruyor 0, bekleyen 1, oda soz: ' in log and 'Bir isim zaten al' in log and not done().count('name-register'), f'{code} {done()} {log[-900:]}')
+    # the same payment once more, and a no: the no says nothing about the first one
+    for said, ended, waits, stands in (('sent', 0, 0, False), ('ERROR: NOT KNOWN: x', 1, 1, True)):
+        (work / 'jobs.txt').unlink(missing_ok=True)
+        code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', f'ode:{address};yine', *sending, '--dil', 'tr', '--cuzdan-programi', wallet_that_says(said, code=ended))
+        line = ([x for x in log.splitlines() if 'dene: yine, ' in x] or [''])[-1]
+        check(f'a payment that {"may have gone" if ended else "was sent"}, the same once more and a no: ' + ('that it may have gone still stands there' if ended else 'its text does not wait as one that was not sent'),
+              code == 0 and done().count('send') == 1 and f'bekler {waits}, soz: Vazge\u00e7ildi' in line and ('|HATA: ' in line and 'bilinmiyor' in line) == stands, f'{code} {done()} {line} {log[-900:]}')
     # another window waits inside the last check: every question keeps its own answer
     def nested(steps, node=names.port, seconds=90):
         for x in ('jobs.txt', 'whole.txt'):
