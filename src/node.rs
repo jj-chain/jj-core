@@ -1647,6 +1647,13 @@ impl Node {
         }
         Ok(())
     }
+    /// Mail older than a month and messages older than a week are not served any more and make room (`MAIL_BYTE_LIMIT`, `ENVELOPE_LIMIT`). The files are cleaned at a
+    /// start, by the stricter rule below
+    fn drop_expired(&mut self, now: i64) {
+        self.mails.retain(|_, l| { l.retain(|x| now.saturating_sub(x.time_) < MONTH); !l.is_empty() });
+        self.mail_bytes = self.mails.values().flat_map(|l| l.iter()).map(|x| x.envelope["icerik"].as_str().map(|s| s.len()).unwrap_or(0)).sum();
+        self.envelopes.retain(|_, l| { l.retain(|x| now.saturating_sub(x.time_) < WEEK); !l.is_empty() });
+    }
     /// Whether mail or a message from `time_` may leave its file: expired after `life` ms by this computer's clock and by the newest block's time too.
     /// A clock that is far ahead hides records, but must not delete them. Without a block time nothing may go.
     fn expired_for_good(&self, time_: i64, life: i64) -> bool {
@@ -3304,12 +3311,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         tip_height.store(d.height(), Ordering::Relaxed);
         if last_bind.elapsed() > Duration::from_secs(5) { last_bind = Instant::now(); d.reward_bind(); d.check_peer_warnings(); let l = d.peers.lock().unwrap().clone(); d.final_claims.keep(&l); d.sync_floor.retain(|p, t| l.contains(p) && t.elapsed() < Duration::from_secs(600)); d.warn_start(); }
         if last_cleanup.elapsed() > cleanup_interval { last_cleanup = Instant::now(); d.clean_files(); d.check_site_stake(); }
-        if last_mail.elapsed() > Duration::from_secs(3600) {           // mail older than a month is dropped
-            last_mail = Instant::now();
-            let t = local_time();
-            d.mails.retain(|_, l| { l.retain(|x| t.saturating_sub(x.time_) < MONTH); !l.is_empty() });
-            d.mail_bytes = d.mails.values().flat_map(|l| l.iter()).map(|x| x.envelope["icerik"].as_str().map(|s| s.len()).unwrap_or(0)).sum();
-        }
+        if last_mail.elapsed() > Duration::from_secs(3600) { last_mail = Instant::now(); d.drop_expired(local_time()); }
         // a node whose clock has not been measured against peers does not timestamp blocks: a future-stamped block from a skewed node disturbs the difficulty (waits at most 10 s)
         // a clock beyond the correction cap (ClockGuard) stops block production until it is fixed
         let wants = d.mining && !miners::waiting();
@@ -4183,6 +4185,23 @@ mod tests {
             assert_eq!(r["hata"], "expired", "{}", path_);
             assert_eq!(d.mail_count() + d.envelope_count(), 0);
         }
+    }
+    /// Without a restart too: a node that runs for long would otherwise serve old messages, and in the end be full for new ones
+    #[test]
+    fn a_running_node_drops_expired_mail_and_messages() {
+        let mut d = test_node(mpsc::channel().0);
+        for path_ in ["/mail", "/envelope"] { assert_eq!(post(&mut d, path_, json!({ "etiket": TAG, "zarf": mail(1) }))["tamam"], true); }
+        let (of_mail, of_message) = (mail_time(&d), d.envelopes[TAG][0].time_);
+        d.drop_expired(of_message + WEEK - 1);
+        assert_eq!((d.mail_count(), d.envelope_count(), d.mail_bytes), (1, 1, 8));
+        d.drop_expired(of_message + WEEK);
+        assert_eq!((d.mail_count(), d.envelope_count(), d.envelopes.len()), (1, 0, 0));
+        assert_eq!(d.request("GET", &format!("/envelope/{TAG}"), b"").body, b"[]");
+        // a peer that still has it does not bring it back
+        let old = json!({ "etiket": TAG, "zarf": mail(2), "zaman": local_time() - WEEK, "kimden": "http://127.0.0.1:9" });
+        assert_eq!(post(&mut d, "/envelope", old)["hata"], "expired");
+        d.drop_expired(of_mail + MONTH);
+        assert_eq!((d.mail_count(), d.mail_bytes), (0, 0));
     }
     /// The time is no part of what makes two copies the same mail: nodes that stored different times still see one record.
     #[test]
