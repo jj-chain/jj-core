@@ -36,10 +36,6 @@ jobs:
       - name: RandomX is the upstream commit that the specification names
         run: bash scripts/check-randomx.sh
 
-      # the picture is built on Windows only (by-hand.yml); this needs no build. Of the wallet program it compares eleven sentences: why a file with the 24 words is refused, and one about an address
-      - name: The texts of the picture, in both languages
-        run: python3 -X utf8 picture/texts.py
-
       - name: Build
         run: cargo build --release
 

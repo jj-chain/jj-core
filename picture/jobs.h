@@ -918,13 +918,16 @@ struct OdaIs {
   std::array<std::wstring, 3> alan; // empty: not one of its fields
   bool surer = true;
   std::wstring soz; // it was not done, or that is not known
+  std::array<bool, 3> baska{}; // done, and this field was used for another tab since then: that says nothing about the other fields
 };
 static std::vector<OdaIs> odaIsler[4];
 static void isVer(int renk, const char* komut, int sekme, const std::array<std::wstring, 3>& alan) { // a job starts: what was said about these fields before is over
   std::vector<OdaIs>& l = odaIsler[renk];
+  for (OdaIs& s : l)
+    for (int i = 0; i < 3; i++) s.baska[i] |= s.komut != komut && !s.surer && s.soz.empty() && !s.alan[i].empty() && !alan[i].empty();
   l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) {
             bool ortak = s.komut == komut;
-            for (int i = 0; i < 3; i++) ortak |= !s.surer && !s.alan[i].empty() && !alan[i].empty();
+            for (int i = 0; i < 3; i++) ortak |= !s.surer && !s.baska[i] && !s.alan[i].empty() && !alan[i].empty();
             return ortak;
           }), l.end());
   l.push_back({komut, sekme, alan});
@@ -936,19 +939,35 @@ static void isBit(int renk, const std::string& komut, DWORD kod, const std::wstr
       if (kod) s.soz = soz;
     }
 }
-static void isAlan(int renk, int i, const std::wstring& yazi) { // this field was changed, or stands there with this text
+static void isAlan(int renk, int i, const std::wstring& yazi, int sekme) { // this field was changed in this tab, or (-1) a new one stands there with this text
   std::vector<OdaIs>& l = odaIsler[renk];
-  l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) { return !s.alan[i].empty() && s.alan[i] != yazi; }), l.end());
+  for (OdaIs& s : l)
+    if (sekme >= 0 && sekme != s.sekme && !s.surer && s.soz.empty() && !s.alan[i].empty() && s.alan[i] != yazi) s.baska[i] = true;
+  l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) { return !s.alan[i].empty() && (s.baska[i] ? s.sekme == sekme : s.alan[i] != yazi); }), l.end());
 }
-static const OdaIs* isAlani(int renk, int i, const std::wstring& yazi, bool biten) { // the job that has this text. biten: only one that is done
-  for (const OdaIs& s : odaIsler[renk])
-    if (s.soz.empty() && s.alan[i] == yazi && !(biten && s.surer)) return &s;
-  return nullptr;
+enum { IS_BITTI, IS_SURER, IS_YENI };
+// Of each field: empty or done with, given to a job that still runs, or not sent. A job has its fields as long as all of its tab stand there as it was given them: if one is another one it is a new
+// text, and the others belong to it. The tabs of the room of the names share their fields: what the open tab (sekme) needs for a text that was not sent stays too
+static std::array<int, 3> isAlanlari(int renk, const std::array<std::wstring, 3>& alan, int sekme) {
+  std::array<int, 3> y;
+  for (int i = 0; i < 3; i++) y[i] = alan[i].empty() ? IS_BITTI : IS_YENI;
+  for (const OdaIs& s : odaIsler[renk]) {
+    bool ayni = s.soz.empty();
+    for (const char* a = OZELLIK[renk].alanlar[s.sekme]; *a; a++) ayni &= s.baska[*a - '0'] || alan[*a - '0'] == s.alan[*a - '0'];
+    if (!ayni) continue;
+    for (int i = 0; i < 3; i++)
+      if (!s.alan[i].empty() && !s.baska[i]) y[i] = s.surer || y[i] == IS_SURER ? IS_SURER : IS_BITTI;
+  }
+  const char* const bu = OZELLIK[renk].alanlar[sekme];
+  bool yeni = false;
+  for (const char* a = bu; *a; a++) yeni |= y[*a - '0'] == IS_YENI;
+  for (const char* a = bu; yeni && *a; a++)
+    if (!alan[*a - '0'].empty()) y[*a - '0'] = IS_YENI;
+  return y;
 }
-static bool isVerildi(int renk, const std::array<std::wstring, 3>& alan) { // all that stands there. If one field is another one it is a new text, and the others belong to it
-  for (int i = 0; i < 3; i++)
-    if (!alan[i].empty() && !isAlani(renk, i, alan[i], false)) return false;
-  return true;
+static bool isBekler(int renk, const std::array<std::wstring, 3>& alan, int sekme) { // something there was not sent
+  const std::array<int, 3> y = isAlanlari(renk, alan, sekme);
+  return std::count(y.begin(), y.end(), (int)IS_YENI) > 0;
 }
 static std::wstring isSozu(int renk, int sekme) { // what became of the text that stands in this tab
   for (const OdaIs& s : odaIsler[renk])

@@ -1659,6 +1659,14 @@ static void odaGorulmeyen() { // the room goes, and nobody has seen the result: 
   }
   if (!y.empty()) odaKalan.push_back({ozRenk, y});
 }
+static void odaIsSozu() { // what became of the text that stands in this tab, above the warnings of the list. It has been seen before: no notice
+  const std::wstring soz = isSozu(ozRenk, odaSekme);
+  if (soz.empty() || odaDurumYazi.find(soz) != std::wstring::npos) return;
+  const std::wstring uyari = std::exchange(odaDurumYazi, std::wstring());
+  odaSonucYaz(soz);
+  odaSatirEkle(uyari);
+  odaYenile();
+}
 static void odaKalanGoster() { // called again when the room has been entered and its list was read (WM_APP + 2)
   if (!ozPencere || odaSonuyor || odaAciliyor) return;
   const std::wstring soz = isSozu(ozRenk, odaSekme);
@@ -1669,12 +1677,7 @@ static void odaKalanGoster() { // called again when the room has been entered an
       k = odaKalan.erase(k);
     } else ++k;
   if (y.empty()) {
-    if (!soz.empty() && odaDurumYazi.find(soz) == std::wstring::npos) { // it has been seen before: no notice
-      const std::wstring uyari = std::exchange(odaDurumYazi, std::wstring()); // the warnings of the list, below it
-      odaSonucYaz(soz);
-      odaSatirEkle(uyari);
-      odaYenile();
-    }
+    odaIsSozu();
     if (!odaKalan.empty() && (odaDurumYazi.empty() || !soz.empty())) odaKalanSatiri(odaKalan[0].oda);
     return;
   }
@@ -1863,7 +1866,6 @@ static void odaSekmeSec(int i) {
   }
   odaSekme = i;
   odaDurumYazi.clear();
-  if (const std::wstring soz = odaHazir ? isSozu(ozRenk, i) : L""; !soz.empty()) odaDurumYazi = odaSonucSoz = soz; // the text in this tab was given to a job already
   odaYerlesim();
   if (ozRenk == 0 && !kazmaAcik) {
     const char* liste = !strcmp(OZELLIK[0].komut[i], "history") ? "history" : "balance";
@@ -1871,6 +1873,10 @@ static void odaSekmeSec(int i) {
     if (odaListeTur != liste) odaListeGetir(liste);
     if (no != odaNo) return;
   } // the list on the left follows the tab
+  if (odaHazir) { // and only now, for the reading takes the line for itself: the text in this tab was given to a job already; it was written for another account
+    odaIsSozu();
+    if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
+  }
   odaYenile();
   if (odaCizgiBas >= 0) SetTimer(ozPencere, 2, 15, nullptr);
   if (!odaHazir) return; // nobody sees this room yet: no key goes there (odaVar)
@@ -2695,7 +2701,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
     } else if (kim >= O_ALAN && kim < O_ALAN + 3) {
       if (ne == EN_CHANGE) {
-        isAlan(ozRenk, kim - O_ALAN, alanHam(ozAlan[kim - O_ALAN])); // changed: it is not the one that was sent
+        isAlan(ozRenk, kim - O_ALAN, alanHam(ozAlan[kim - O_ALAN]), odaSekme); // changed: it is not the one that was sent
         odaSecimSil();
         odaEksikBak();
       }

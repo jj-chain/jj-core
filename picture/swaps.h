@@ -1455,6 +1455,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
       gunluk("takas-dene: oda %d, alanlar [%s|%s], soz [%s]", ozPencere ? ozRenk : -1, alanOku(ozAlan[0]).c_str(), alanOku(ozAlan[1]).c_str(), dar(odaDurumYazi).c_str());
     } else if (ne == L"cik") odaKapat();
     else if (ne == L"solarken") { // the purchase of a name ends while the fields of the room fade out: the message about it is there, and is read after that
+      for (int k = 0; k < 200 && (!odaHazir || !odaYaziBitti); k++) don(50);
       for (int k = 0; k < 1000 && !isimVar(); k++) Sleep(20);
       odaKapat();
       if (!isimVar() || !odaSonuyor) return 13;

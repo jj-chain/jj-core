@@ -195,6 +195,7 @@ static void kasaBittiGoster(const std::wstring& sonuc) { // the result stands in
       odaListeGetir("balance");
       if (no != odaNo) return;
       odaDurum(L"");
+      odaIsSozu(); // the payment whose fields still stand there
     }
     odaYenile();
   } // the wallet room behind it shows the new wallet

@@ -160,6 +160,11 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   denemeArkada = false;
   dur(800);
   bak("nor when that one is gone, as long as the mouse only lies there", !akisVar() && ozRenk == 2 && !kenarDolu);
+  denemeOrtuk = true; // the room is in front, and only its edge is covered
+  oldu = durur(800) && gecOlur(true);
+  denemeOrtuk = false;
+  dur(800);
+  bak("nor under a taskbar at the edge, nor when it goes, as long as the mouse only lies there", oldu && !akisVar() && ozRenk == 2 && !kenarDolu);
   denemeArkada = true;
   bak("nor by Alt+arrow or a click there", (tus(ozAna, y), !akisVar()) && (isigi(y), !akisVar()));
   denemeArkada = false;
@@ -313,7 +318,10 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   yeniKutu[0]--;
   bak("in the tab it was written in, and its field gets the keys", odaSekme == 0 && denemeOdak == ozAlan[1]);
   bak("under the account it was written for", alanOku(ozHesap) == "3" && hesapNo() == 3);
-  bak("and it says so", don([] { return odaDurumYazi.find(yerKoy(D(L"Bu yazı {1} ile yazılmıştı."), hesapSoz(3))) != std::wstring::npos; }, 5000));
+  bak("and it says so", don([] { return odaDurumYazi.find(yerKoy(D(L"Bu yazı {1} ile yazılmıştı; oda o hesaba geçti."), hesapSoz(3))) != std::wstring::npos; }, 5000));
+  odaSekmeSec(1);
+  odaSekmeSec(0);
+  bak("also after a look into another tab", odaDurumYazi.find(odaHesapSoz) != std::wstring::npos && !odaHesapSoz.empty());
   {
     DWORD b = 0, s = 0;
     if (ozAlan[1]) SendMessageW(ozAlan[1], EM_GETSEL, (WPARAM)&b, (LPARAM)&s);
@@ -458,7 +466,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   SetWindowTextW(ozAlan[0], L"ayse");
   oldu = yaziBekler();
   auto verildi = [](int r, const char* k, std::array<std::wstring, 3> a, bool biten) { // given to a job, that has ended well
-    isVer(r, k, 0, a);
+    isVer(r, k, strcmp(k, "#sayfa") ? 0 : 1, a);
     if (biten) isBit(r, k, 0, L"");
   };
   verildi(2, "mail-send", {L"ayse"}, true);
@@ -479,6 +487,89 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   oldu = don(vardi, 20000) && !odaTaslak[2].var && !yaziBekler();
   odaGec(2);
   bak("what was sent does not come back into its field", oldu && don(vardi, 20000) && alanOku(ozAlan[0]).empty());
+  { // a mail as it is sent: all of its fields go to the job, and its text leaves them (gidenSil)
+    const wchar_t* const yazi[] = {L"ayse", L"konu", L"metin"};
+    for (int i = 0; i < 3; i++) SetWindowTextW(ozAlan[i], yazi[i]);
+    oldu = yaziBekler();
+    isVer(2, "mail-send", 0, {yazi[0], yazi[1], yazi[2]});
+    gidenSil({"mail-send", "ayse", "konu", "metin"});
+    odaBitti(odaNo, "mail-send", "gitti", 0, simdikiKasa());
+    oldu &= alanOku(ozAlan[0]) == "ayse" && alanOku(ozAlan[1]).empty() && alanOku(ozAlan[2]).empty() && !yaziBekler();
+    odaGec(1);
+    oldu &= don(vardi, 20000) && !odaTaslak[2].var && !yaziBekler();
+    odaGec(2);
+    bak("a mail that was sent: nothing of it waits, not even its recipient", oldu && don(vardi, 20000) && alanOku(ozAlan[0]).empty());
+    odaKalan.clear();
+  }
+  { // a payment of which nobody knows whether it went. The list on the left follows the tabs of this room, and is read at each change
+    gir(0);
+    SetWindowTextW(ozAlan[0], L"ayse");
+    SetWindowTextW(ozAlan[1], L"50");
+    isVer(0, "send", 0, {L"ayse", L"50"});
+    odaBitti(odaNo, "send", "HATA: belki gitti", 1, simdikiKasa());
+    odaSekmeSec(2);
+    oldu = odaListeTur == "history" && odaDurumYazi.find(L"belki gitti") == std::wstring::npos;
+    odaSekmeSec(0);
+    bak("a look at the payments, as the sentence says, and back: it stands there, with the list read again", oldu && odaListeTur == "balance" && odaDurumYazi.rfind(L"HATA: belki gitti", 0) == 0 && alanOku(ozAlan[1]) == "50");
+    kasaPenceresiAc();
+    kasaBittiGoster(L"tamam");
+    DestroyWindow(kasaPencere);
+    bak("and after a new wallet was made", odaDurumYazi.rfind(L"HATA: belki gitti", 0) == 0);
+    SetWindowTextW(ozAlan[0], L"");
+    SetWindowTextW(ozAlan[1], L"");
+    odaIsler[0].clear();
+  }
+  { // the tabs of the names share their fields
+    gir(3);
+    auto yaz = [](std::array<const wchar_t*, 3> a) {
+      for (int i = 0; i < 3; i++) SetWindowTextW(ozAlan[i], a[i]);
+    };
+    auto git = [&] { // to the mails and back
+      odaGec(2);
+      bool k = don(vardi, 20000);
+      odaGec(3);
+      return k && don(vardi, 20000);
+    };
+    auto durur3 = [](const char* a, const char* b, const char* c) { return alanOku(ozAlan[0]) == a && alanOku(ozAlan[1]) == b && alanOku(ozAlan[2]) == c; };
+    auto biter = [](const char* k, int sekme, std::array<std::wstring, 3> a) {
+      isVer(3, k, sekme, a);
+      isBit(3, k, 0, L"");
+    };
+    odaSekmeSec(1);
+    yaz({L"", L"baslik", L"yazi"});
+    biter("#sayfa", 1, {L"", L"baslik", L"yazi"});
+    odaSekmeSec(4); // the new owner stands in the field in which the title was
+    SetWindowTextW(ozAlan[0], L"abcde");
+    SetWindowTextW(ozAlan[1], L"yeni");
+    oldu = yaziBekler();
+    biter("name-transfer", 4, {L"abcde", L"yeni"});
+    oldu &= !yaziBekler();
+    bak("a page, and after it a name that was handed over: nothing waits, and nothing comes back", oldu && git() && !odaTaslak[3].var && durur3("", "", ""));
+    odaIsler[3].clear();
+    odaSekmeSec(1);
+    yaz({L"", L"baslik", L"yazi"}); // not published
+    odaSekmeSec(0);
+    SetWindowTextW(ozAlan[0], L"abcde");
+    biter("name-register", 0, {L"abcde"});
+    bak("a name that was bought goes, and the page that was not published waits", yaziBekler() && git() && durur3("", "baslik", "yazi"));
+    odaIsler[3].clear();
+    yaz({L"abcde", L"", L""});
+    biter("name-register", 0, {L"abcde"});
+    odaSekmeSec(4);
+    SetWindowTextW(ozAlan[1], L"yeni"); // it is to be handed over: the name belongs to that
+    bak("a name that was bought stays where another text needs it", yaziBekler() && git() && odaSekme == 4 && durur3("abcde", "yeni", ""));
+    odaIsler[3].clear();
+    odaSekmeSec(1);
+    yaz({L"", L"baslik", L"yazi"});
+    biter("#sayfa", 1, {L"", L"baslik", L"yazi"});
+    SetWindowTextW(ozAlan[1], L"baska"); // the same page once more, with another title
+    bak("the title of a page that was published is changed: all of it is a new text", yaziBekler() && git() && durur3("", "baska", "yazi"));
+    yaz({L"", L"", L""});
+    odaIsler[3].clear();
+    odaTaslak[3] = OdaTaslak{};
+  }
+  gir(2);
+  SetWindowTextW(ozAlan[0], L"ayse");
   verildi(2, "mail-send", {L"ayse"}, true); // sent from a room that was closed after that
   if (sahne) DestroyWindow(sahne);
   oldu = gir(2);

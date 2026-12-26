@@ -19,10 +19,10 @@ static OdaTaslak odaTaslak[4];
 static int odaKutuIste = -1; // a notice leads to the received ones of this room
 static void taslakVerilen(int renk) { // what was given to a job, and is done, does not wait
   OdaTaslak& t = odaTaslak[renk];
-  if (!isVerildi(renk, t.alan)) return;
+  const std::array<int, 3> y = isAlanlari(renk, t.alan, t.sekme);
   t.var = false;
   for (int i = 0; i < 3; i++) {
-    if (!t.alan[i].empty() && isAlani(renk, i, t.alan[i], true)) t.alan[i].clear();
+    if (y[i] == IS_BITTI) t.alan[i].clear();
     t.var |= !t.alan[i].empty(); // of one that still runs: it may come back
   }
   if (!t.var) t = OdaTaslak{};
@@ -48,14 +48,14 @@ static bool taslakKoy() { // a room is made: what waited there stands in it agai
   const OdaTaslak t = std::exchange(odaTaslak[ozRenk], OdaTaslak{});
   const bool kutu = std::exchange(odaKutuIste, -1) == ozRenk;
   for (int i = 0; i < 3; i++)
-    isAlan(ozRenk, i, t.alan[i]); // where the field is empty by now, what is written there is a new text, also when it is the same one
+    isAlan(ozRenk, i, t.alan[i], -1); // where the field is empty by now, what is written there is a new text, also when it is the same one
   if (kutu && odaSekme != 1) odaSekmeSec(1); // also when they were counted as read meanwhile
   if (!t.var) return false;
   if (const int once = hesapNo(); t.hesap != once) { // the text was written for this account. It is that of this room only
     SetWindowTextW(ozHesap, std::to_wstring(t.hesap).c_str());
     seciliHesap = t.hesap;
     hesapOnce = once;
-    odaHesapSoz = yerKoy(D(L"Bu yazı {1} ile yazılmıştı."), hesapSoz(t.hesap));
+    odaHesapSoz = yerKoy(D(L"Bu yazı {1} ile yazılmıştı; oda o hesaba geçti."), hesapSoz(t.hesap));
     if (kutu) odaAnaKutu = true; // and the received ones that the notice meant are in the box of the first one: that is said
   }
   for (int i = 0; i < 3; i++)
@@ -72,7 +72,7 @@ static bool odadaBekler(int r) { // something was written in this room and not s
   std::array<std::wstring, 3> a;
   if (ozPencere && ozRenk == r)
     for (int i = 0; i < 3; i++) a[i] = alanHam(ozAlan[i]);
-  return !isVerildi(r, a) || !isVerildi(r, odaTaslak[r].alan);
+  return isBekler(r, a, ozPencere && ozRenk == r ? odaSekme : 0) || isBekler(r, odaTaslak[r].alan, odaTaslak[r].sekme);
 }
 static bool yaziBekler() { // and would be gone with the program
   for (int r = 0; r < 4; r++)
@@ -109,6 +109,7 @@ struct OdaAkis {
 };
 static std::shared_ptr<OdaAkis> akis;
 static double akisSabir = 10000; // ms: so long the view waits for a colour that is not drawn yet
+static bool denemeOrtuk = false; // check build: as if a taskbar or a panel lay over the edge, while the room is in front
 static int denemeHiz = 1; // check build: so many times faster
 static bool akisVar() { return akis != nullptr; }
 static bool akisYolda() { return akis && akis->basladi; }
@@ -541,7 +542,7 @@ static void kenarSifir() { // a room is made
 }
 static void kenarSaat() { // with each frame of the open room
   POINT f = denemeFare;
-  bool basili = denemeBasili, bizde = !denemeArkada && IsWindowEnabled(ozPencere); // check build: as Windows says it, which names neither a covered window nor a disabled one
+  bool basili = denemeBasili, bizde = !denemeArkada && !denemeOrtuk && IsWindowEnabled(ozPencere); // check build: as Windows says it, which names neither a covered window nor a disabled one
   if (!denemeKay) {
     GetCursorPos(&f);
     const HWND h = WindowFromPoint(f);
