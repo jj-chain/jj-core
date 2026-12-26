@@ -262,8 +262,9 @@ def on_screen(x=0, y=0, width=None, height=None):
 
 def plain(t):
     """letters and digits alone, without their marks, and one for those that look the same to a reader who does not know the language: the runners' knows English only, and
-    reads "için kayıt" as "isin kaytt". On both sides the same"""
-    t = re.sub('[^a-z0-9]', '', ''.join(x for x in unicodedata.normalize('NFKD', t.lower().replace('ı', 'i')) if not unicodedata.combining(x)))
+    reads "için kayıt" as "isin kaytt", "trial-two" as "trial-üo" and "şu" as ";u". On both sides the same"""
+    t = ''.join(x for x in unicodedata.normalize('NFKD', t.lower().replace('ı', 'i')) if not unicodedata.combining(x))
+    t = re.sub('[^a-z0-9]', '', t.replace(';', 's').replace('tw', 'u'))
     return t.translate(str.maketrans('l1tcg5', 'iiisss'))
 
 
@@ -1159,7 +1160,7 @@ def shows_notices(p):
     """whether this Windows shows any notice: "Do not disturb" is turned off as a user does it, and one of our own must come. Otherwise nothing is known about those of the program"""
     state = ctypes.c_int()
     ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
-    print(f'    Windows says {state.value} (5: notices are shown)', flush=True)
+    print(f'    Windows says {state.value} (5: nothing is held back, 6: the first hour of a user; Server 2022 shows notices then too)', flush=True)
     if sys.getwindowsversion().build >= 22000:
         for up in (0, 2):
             for vk in ((0x5B, 0x4E) if not up else (0x4E, 0x5B)):  # Windows and N
