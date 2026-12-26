@@ -910,6 +910,14 @@ def closing():
         code, log = go(steps.format(address), '--dil', language, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', slow, '--onay-dene', 'dogru', seconds=40)
         check(what, code == 0 and (log.count(asked) or log.count('asked first')) == times and (work / 'jobs.txt').read_text().split()[-1] == 'send', f'{code} {log[-600:]}')
         check('and no password is missing meanwhile', 'takas-dene: odeme, eksik: .' in log, log[-600:])
+    # a message is no money, but it can be cut off too
+    slow = wallet_that_says('ERROR: x', wait=50, slow=('msg-send',))
+    for language, steps, times, what in [
+            ('tr', 'mesaj:{};kapat;bekle:700;kapan:473;bekle:700;kapan:0;kapat;bekle:700;enter:474', 2, 'closed while a message is sent: asked, stays after a no, closes after a yes'),
+            ('en', 'mesaj:{};aggec;bekle:700;kapan:473;kapat;bekle:700;enter:474', 2, 'another network while a message is sent: asked')]:
+        (work / 'jobs.txt').unlink(missing_ok=True)
+        code, log = go(steps.format(address), '--dil', language, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', slow, seconds=40)
+        check(what, code == 0 and (log.count('is suruyor (8): ' + asked) or log.count('(8): asked first')) == times and (work / 'jobs.txt').read_text().split()[-1] == 'msg-send', f'{code} {log[-600:]}')
     # the room is left while the payment is sent: beside the clock stands which room says what became of it, and that one says it once
     sending = ('--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--onay-dene', 'dogru')
     code, log = go(f'gonder:{address};birak;sonra;bekle:500;oda:0;oda:0', *sending, '--cuzdan-programi', wallet_that_says('ERROR: x', wait=7), seconds=90)
@@ -973,6 +981,15 @@ def closing():
         line = ([x for x in log.splitlines() if 'dene: yine, ' in x] or [''])[-1]
         check(f'a payment that {"may have gone" if ended else "was sent"}, the same once more and a no: ' + ('that it may have gone still stands there' if ended else 'its text does not wait as one that was not sent'),
               code == 0 and done().count('send') == 1 and f'bekler {waits}, soz: Vazge\u00e7ildi' in line and ('|HATA: ' in line and 'bilinmiyor' in line) == stands, f'{code} {done()} {line} {log[-900:]}')
+    # and with a yes, but the wallet refuses it: that nobody knows it of the first one stands below that
+    program = wallet_that_says('ERROR: NOT KNOWN: x', wait=1)
+    py = work / 'wallet.py'
+    py.write_text(py.read_text().replace("        print('ERROR: NOT KNOWN: x')", f"        print('ERROR: wrong password' if open({str(work / 'jobs.txt')!r}).read().split().count('send') > 1 else 'ERROR: NOT KNOWN: x')"))
+    for steps, what in (('yine:evet;odasoz', ''), ('yine:birak;bekle:3000;oda:0', ', while its room is left')):
+        (work / 'jobs.txt').unlink(missing_ok=True)
+        code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', f'ode:{address};{steps}', *sending, '--dil', 'tr', '--cuzdan-programi', program, seconds=60)
+        end = log.split('oda soz: ')[-1] if 'oda soz: ' in log else ''
+        check(f'a payment that may have gone, and the same refused by the wallet{what}: both are said, each once', code == 0 and done().count('send') == 2 and end.count('Parola yanl') == end.count('bilinmiyor') == 1 and end.index('Parola yanl') < end.index('bilinmiyor'), f'{code} {done()} {end} {log[-900:]}')
     # another window waits inside the last check: every question keeps its own answer
     def nested(steps, node=names.port, seconds=90):
         for x in ('jobs.txt', 'whole.txt'):

@@ -122,6 +122,7 @@ static bool acikEsc = false, acikFare = false; // they were down at the last loo
 static UINT_PTR acikSaat = 0;
 #ifdef JJ_DENETIM
 static const AcikGirdi* denemeAcik = nullptr; // check build: what is seen there; it never looks at the keys of whoever sits here
+static bool denemeVar = false;                // a notice is on the screen
 static int denemeIstendi = 0;                 // how often the keyboard was asked for
 #endif
 static bool bildirimMi(HWND h) {
@@ -135,6 +136,37 @@ static bool bildirimMi(HWND h) {
   }
   const wchar_t* const ad = wcsrchr(yol, L'\\');
   return ad && !_wcsicmp(ad + 1, L"ShellExperienceHost.exe");
+}
+static bool bildirimVar() { // a notice is on the screen, ours or another one. Its title is in the language of Windows, so it is known by its program and its size: the list of all notices is as high as the screen
+#ifdef JJ_DENETIM
+  if (denemeKay) return denemeVar;
+#endif
+  using Sor = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+  static const HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  static const Sor sor = dwm ? (Sor)(void*)GetProcAddress(dwm, "DwmGetWindowAttribute") : nullptr;
+  for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"Windows.UI.Core.CoreWindow", nullptr)) != nullptr;) {
+    DWORD gizli = 0;
+    RECT r{};
+    if (!IsWindowVisible(h) || !sor || sor(h, 14 /* DWMWA_CLOAKED: there, but not on the screen */, &gizli, sizeof gizli) || gizli || !GetWindowRect(h, &r)) continue;
+    if (r.right - r.left >= 50 && r.bottom - r.top >= 50 && r.bottom - r.top < GetSystemMetrics(SM_CYSCREEN) / 2 && bildirimMi(h)) return true;
+  }
+  return false;
+}
+// On Windows 10 and its servers a notice that was taken back stays now and then, and saying it again does nothing: for Windows it has gone. It goes with its icon. Once for each opening, and only if one stands there
+static void haberKaldir(ULONGLONG simdi) {
+  const ULONGLONG ms = simdi - haberCekAn;
+  if (!haberDurur || !haberBakis || ms < 300) return; // it needs a moment to go, and one that was just given to come
+  if (haberBakis == 2) {
+    haberBakis = 0;
+    kayit("bildirim: simge yenilendikten sonra ekranda %d", (int)bildirimVar());
+  } else if (ms > 3000) haberBakis = 0;
+  else if (bildirimVar()) {
+    haberBakis = 2;
+    haberCekAn = simdi;
+    haberSimge = true;
+    tepsiKoy();
+    kayit("bildirim ekranda kaldi: simge kaldirildi ve yeniden kondu, kabul %d", (int)tepsiVar);
+  }
 }
 static AcikGirdi acikOku() {
 #ifdef JJ_DENETIM
@@ -195,7 +227,7 @@ static void acikBasla(HWND pencere) {
   acikFare = g.fare;
   acikOnde = (HWND)INVALID_HANDLE_VALUE; // whoever has the keyboard now is new
   if (!acikSaat) acikSaat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR, DWORD) {
-    haberTekrar(GetTickCount64());
+    haberKaldir(GetTickCount64());
     acikBak();
   }); // it goes on in the loop of a menu too
 }
@@ -312,8 +344,8 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
 }
 // What must not be cut off without a question, besides a locked swap: a name that is being bought (1) and money that is on its way (2)
 static int surenIs() { return (isimSuruyor || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
-// Closing the program also takes what was written in a room and not sent (4). So does another network: the program begins anew there
-static int birakilan() { return surenIs() | (yaziBekler() ? 4 : 0); }
+// Closing the program also cuts off a message, a mail or a page (8), and takes what was written in a room and not sent (4). So does another network: the program begins anew there
+static int birakilan() { return surenIs() | (paraYolda[4] ? 8 : 0) | (yaziBekler() ? 4 : 0); }
 static std::wstring kapanYazi; // the texts of which it was said that they may go
 static int kapanKalan() {        // and is not agreed to yet. The yes for the texts was for those: one that was written after it is asked about like any other
   if ((kapanEvet & 4) && yaziHepsi() != kapanYazi) kapanEvet &= ~4;
@@ -343,6 +375,11 @@ static void kapanCizim(Panel& P, Gdiplus::Graphics& g) {
     panelBaslik(P, g, D(L"İŞ SÜRÜYOR"), kapanDevir ? D(L"Bir isim devrediliyor") : D(L"Bir ödeme gönderiliyor"));
     g.DrawString(D(L"İşlem başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse işlem geri alınmış olmaz, sonucu da burada gösterilmez. Yeniden denemeden önce Hareketler'e bak."), -1,
                  &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
+    return;
+  }
+  if (kapanIs == 8) {
+    panelBaslik(P, g, D(L"İŞ SÜRÜYOR"), D(L"Yazdığın gönderiliyor"));
+    g.DrawString(D(L"Gönderme başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse gidip gitmediği burada gösterilmez, yazı da burada kalmaz."), -1, &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
     return;
   }
   if (kapanIs == 4) {
@@ -514,7 +551,7 @@ static bool isDurdurur(const AgSecenek* ag) {
   const KapanSoz soz;
   if (kapanPencere) DestroyWindow(kapanPencere);
   soz.geri();
-  kapanIs = kalan & 1 ? 1 : kalan & 2 ? 2 : 4;
+  kapanIs = kalan & 1 ? 1 : kalan & 2 ? 2 : kalan & 8 ? 8 : 4;
   kapanDevir = !paraYolda[1];
   if (kapanIs == 4) kapanAd = yaziYeri();
   else {
