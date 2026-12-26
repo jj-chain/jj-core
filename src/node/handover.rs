@@ -1,4 +1,4 @@
-//! A peer answers a pushed block with "unknown-parent": it has missed one before it. It then asks this node for the gap (`sync_chain`), which works only if
+//! A peer answers a pushed block with "unknown-parent": it has missed one before it. It then asks this node for the gap (`fetch_pushed`), which works only if
 //! it can reach this node. A miner at home behind a router cannot be reached. So this node hands over the missing blocks itself; otherwise the peer would
 //! take no block from it any more, and it would go on alone. The same if the answer is lost, or if no further block comes: so this node also compares the
 //! peers' tips with its own chain (`Behind`). PROTOCOL.md, "Handing over missing blocks".

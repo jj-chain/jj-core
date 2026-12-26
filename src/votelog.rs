@@ -361,7 +361,7 @@ impl VoteLog {
     /// Before voting on a tip. `recent`: the tip's time is about now, so the node is not catching up. After a start with a log that looks
     /// continued: nothing until a recent tip (older ones were voted on before the stop, or somebody else has gone past them); if the
     /// tip is then more than 2E above the one in the marker, the files are an old copy, or the node was off so long that it left the
-    /// set anyway: quarantine. Otherwise the marker follows the tip, in steps of E/8 or with the next vote.
+    /// set anyway: quarantine. The same after a quarantine that ended although blocks that a peer had named were missing. Otherwise the marker follows the tip, in steps of E/8 or with the next vote.
     pub fn at_tip(&mut self, height: i64, recent: bool, epoch_blocks: i64) -> AtTip {
         if self.broken.is_some() || self.is_waiting() { return AtTip::Go; }
         if self.unchecked {
@@ -394,6 +394,9 @@ impl VoteLog {
         let mut why = match &self.guard { Guard::Waiting(w) if self.broken.is_none() => w.clone(), _ => return None };
         if single_peer && !why.contains(SINGLE_PEER) { why = format!("{} ({})", why, SINGLE_PEER); }
         self.seen = Some(stored);
+        // a peer named blocks above ours that never came. If they do come, this floor is too low: no vote before a recent tip, and then `at_tip` compares again
+        // This never ends a comparison that is still due: `at_tip` does, at a recent tip
+        self.unchecked |= reported > stored;
         let own = self.votes.iter().map(|l| l.target.height).max().unwrap_or(0);
         let floor = floor_of(stored, reported, own, epoch_blocks);
         let none = floor < first_target;

@@ -360,7 +360,8 @@ impl Turns {
             Some(Some("unknown-parent")) => self.about.entry(peer.into()).or_default().awaited = Some(tip.into()),
             // This node ends, or its clock is behind the one of the miner, or the block came from somebody else in the meantime (then only the hash in the
             // answer was looked at, and anybody can write that): it says nothing about the peer
-            Some(Some("closed" | "time-ahead" | "exists")) => {}
+            // It has its turn now, or waits for it: what came of that is told at the end of the turn
+            Some(Some("closed" | "time-ahead" | "exists" | "in-turn")) => {}
             _ => {
                 let a = self.about.entry(peer.into()).or_default();
                 if a.last_miss.map_or(true, |t| now.saturating_duration_since(t) >= Self::FORGOTTEN) { a.missed = 0; }
@@ -391,6 +392,8 @@ const MARGIN: i64 = 1000;
 /// Is our newest block so old that the node had better not mine on it yet (`Node::hold`)? A block made now is new, and the ceiling is then hardly more than `MARGIN`
 /// above it: if the network is further ahead than that, this node never follows it again. Half of `MARGIN`, because a network can be quicker than planned
 fn is_old(passed: i64, block_time: f64) -> bool { passed as f64 > (MARGIN / 2) as f64 * block_time.max(1.0) }
+/// `block_of` gives an answer twice its 3 seconds: if it took so long and did not come, something came all the time, or the line is slow
+const SLOW_BLOCK: Duration = Duration::from_secs(6);
 /// A block by its hash from a peer; None if the peer does not give it, or gives something else
 fn block_of(peer: &str, hash_: &str) -> Option<Value> { peer_json(&format!("{}/block/{}", peer, hash_), 3000).filter(|b| b["hash"].as_str() == Some(hash_)) }
 
@@ -446,6 +449,7 @@ fn parse_parts(v: &[u8]) -> Option<Vec<u8>> {
 }
 // node-to-node requests: node/peer_http.rs is the only way out (the plain socket code is private to it)
 mod balance;
+mod fetching;
 mod handover;
 mod locks;
 mod miners;
@@ -539,6 +543,9 @@ enum Event {
     VoteSync { tips: Vec<(String, String, i64)>, votes: Vec<Value> },
     /// a peer's /tip answer: its highest v2 final as it claims it (None: no claim) and its pinned identity (final_claims.rs)
     FinalClaim { peer: String, id: Option<String>, claim: Option<fin::Checkpoint> },
+    /// a peer named a block of this hash and height, and its line is too slow to give it within a few seconds: it has a turn for it (fetching.rs)
+    /// `response`: what the node says to it, as if the block had come (`Node::fetch_named`)
+    Fetch { peer: String, hash: String, height: i64, response: mpsc::Sender<&'static str> },
     /// entry checkpoint (pin.rs): what the peer's blocks say about it: the checkpoint block and its ancestors, or None if its chain has another block there
     Path { peer: String, path: Option<Vec<String>> },
     /// name bridge: verified bind record (signature and name owner checked in the calling thread)
@@ -625,70 +632,37 @@ fn apply_unbind(main_: &mpsc::Sender<Event>, bridge: &BridgeConfig, log: &Value,
 /// So many blocks are fetched one by one before whole runs are asked for
 const SINGLES: usize = 10;
 const RETRIES: usize = 4;
-/// Downloads missing ancestors from a peer and hands them to the node in order (however long the chain is)
-/// Downloads missing blocks from a peer going backwards; once a known state is reached, hands them all to the node in order. Limits against attacks:
+/// The blocks before one that somebody pushed to the public port, from the address that came with it: one by one, for at most 10 minutes, and all of them go to the
+/// node at the end. Our own fetching (`fetching`) does not wait for it. Limits:
 ///  - every downloaded block must have the requested hash (the hash must match its content) and a height exactly one below the previous one
 ///  - floor: never goes below the pruned state or finality (if no known state is reached by then, this chain cannot be accepted anyway)
-///  - a sync started by a block pushed from outside uses a separate slot and lasts at most 10 minutes: internal syncing (peer polling) does not wait for it
-/// A few blocks are fetched one by one. More of them, from a peer that this node chose itself, in runs (`GET /blocks/<hash>`, up to 500 in one answer): over a
-/// line with 90 ms one block takes about 0.4 s, and a node that was off for a weekend lacks thousands. A request without an answer is repeated a few times,
-/// because everything is handed over only at the end, and one broken connection must not throw all of it away.
-fn sync_chain(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, peer: String, b: Value, b_fetched: bool, floor_: i64, from_public: bool, pin: Option<(i64, String, bool)>) {
+fn fetch_pushed(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, peer: String, b: Value, floor_: i64, pin: Option<(i64, String, bool)>) {
     if busy.swap(true, Ordering::SeqCst) { return; }
     let started = Instant::now();
-    // the peer's chain does not contain the entry checkpoint: the peer is dropped, but only if this node asked it for that chain (a block
-    // pushed by somebody else names any address it likes)
-    let other_chain = || { if b_fetched { let _ = main_.send(Event::Path { peer: peer.clone(), path: None }); } };
-    // the two limits, asked after every block, also inside a run: a run must not carry the search past them down to the root that all chains share
-    let below_pin = |last_height: i64| pin.as_ref().map_or(false, |(height, _, reached)| *reached && last_height <= height + 1);
-    let below_floor = |last_height: i64| last_height - 1 <= floor_;
     let mut heap = vec![b];
-    // a peer may have no runs to give, or the connection broke: then the next block comes alone, and after a few times all of them
-    let (mut said, mut no_runs) = (false, 0);
-    loop {
+    let whole = loop {
         let last_ = heap.last().unwrap();
         let (prev, last_height) = (last_["onceki"].as_str().unwrap_or("").to_string(), height_of(last_).unwrap_or(-1));
-        if ask(&main_, Query::StateKnown(prev.clone())) { break; }
-        let drop_it = |m: &Arc<AtomicBool>| m.store(false, Ordering::SeqCst);
+        if ask(&main_, Query::StateKnown(prev.clone())) { break true; }
         // our chain has the entry checkpoint and this one leaves it below: nothing of it could be taken
-        if below_pin(last_height) { other_chain(); drop_it(&busy); return; }
+        if pin.as_ref().map_or(false, |(height, _, reached)| *reached && last_height <= height + 1) { break false; }
         // the fork lies below what this way can load: only now is a deep resync worth it (node/resync_run.rs)
-        if below_floor(last_height) { let _ = main_.send(Event::SyncFloor(peer.clone())); drop_it(&busy); return; }
-        if !lower_hex(&prev, 64) || heap.len() > 5_000_000 || (from_public && started.elapsed() > Duration::from_secs(600)) { drop_it(&busy); return; }
-        let mut run = None;
-        if !from_public && heap.len() > SINGLES && no_runs < 3 {
-            match peer_json(&format!("{}/blocks/{}", peer, prev), 20_000) { Some(Value::Array(l)) if !l.is_empty() => { no_runs = 0; run = Some(l); } _ => no_runs += 1 }
-        }
-        for i in 0..=if from_public { 0 } else { RETRIES } {
-            if run.is_some() { break; }
-            if i > 0 { std::thread::sleep(Duration::from_secs(1)); }
-            run = peer_json(&format!("{}/block/{}", peer, prev), 3000).map(|x| vec![x]);
-        }
-        let run = match run { Some(l) => l, _ => { if said { let _ = main_.send(Event::Say(format!("fetching from {} broke off after {} blocks; it begins again by itself", peer, heap.len()))); } drop_it(&busy); return; } };
-        let (mut want, mut height) = (prev, last_height - 1);
-        let had = heap.len();
-        for x in run {
-            // a run goes further down than needed: what is known already is not looked at
-            if heap.len() > had && (below_pin(height + 1) || below_floor(height + 1) || ask(&main_, Query::StateKnown(want.clone()))) { break; }
-            // the hash with a finality records field (v2) or without it (as before); add_block decides which one the height needs
-            if x["hash"].as_str() != Some(want.as_str()) || (crate::chain::block_hash(&x) != want && block_hash_legacy(&x) != want) || height_of(&x) != Some(height) { drop_it(&busy); return; }
-            (want, height) = (x["onceki"].as_str().unwrap_or("").to_string(), height - 1);
-            heap.push(x);
-        }
-        if heap.len() == had { drop_it(&busy); return; }
-        if heap.len() > SINGLES && !from_public && !said { said = true; let _ = main_.send(Event::Say(format!("this node is behind {} by more than {} blocks: fetching them", peer, SINGLES))); }
-    }
+        if last_height - 1 <= floor_ { let _ = main_.send(Event::SyncFloor(peer.clone())); break false; }
+        if !lower_hex(&prev, 64) || started.elapsed() > Duration::from_secs(600) { break false; }
+        let Some(x) = peer_json(&format!("{}/block/{}", peer, prev), 3000) else { break false };
+        // the hash with a finality records field (v2) or without it (as before); add_block decides which one the height needs
+        if x["hash"].as_str() != Some(prev.as_str()) || (crate::chain::block_hash(&x) != prev && block_hash_legacy(&x) != prev) || height_of(&x) != Some(last_height - 1) { break false; }
+        heap.push(x);
+    };
     // the entry checkpoint is not in our chain yet: nothing of this chain is taken before it is known to contain that block
-    if let Some((height, hash, false)) = pin {
-        match crate::pin::path_to(&heap, height, &hash) {
-            None => { other_chain(); busy.store(false, Ordering::SeqCst); return; }
-            path => { let _ = main_.send(Event::Path { peer: peer.clone(), path }); }
+    let path = match pin { Some((height, hash, false)) if whole => crate::pin::path_to(&heap, height, &hash).map(Some), _ => whole.then_some(None) };
+    if let Some(path) = path {
+        if path.is_some() { let _ = main_.send(Event::Path { peer: peer.clone(), path }); }
+        let last = heap.len() - 1;
+        for (i, y) in heap.into_iter().rev().enumerate() {
+            let fetched_from = (i < last).then(|| peer.clone());
+            let _ = main_.send(Event::Block { block: y, sender: None, fetched_from, propagate: false, response: None });
         }
-    }
-    if said { let _ = main_.send(Event::Say(format!("{} blocks from {} are here; checking them", heap.len(), peer))); }
-    for (i, y) in heap.into_iter().enumerate().rev() {
-        let fetched_from = (i > 0 || b_fetched).then(|| peer.clone());
-        let _ = main_.send(Event::Block { block: y, sender: None, fetched_from, propagate: false, response: None });
     }
     busy.store(false, Ordering::SeqCst);
 }
@@ -834,7 +808,7 @@ struct Node {
     gateway_requests: Vec<GatewayRequest>, gateway_key: String, gateway_wait: i64,
     /// miner endpoint: issued jobs (no -> candidate block, for which tip, job sent to the miner) and the last job of each reward address
     mining_jobs: HashMap<u64, (Value, String, Value)>, mining_last: HashMap<String, (u64, (usize, usize), Instant)>, mining_counter: u64,
-    main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>,
+    main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, fetching: Arc<Mutex<fetching::Fetching>>,
     /// slot for syncs started by a block pushed from outside (internal syncing does not wait for it) and the RandomX budget (window start, count)
     busy_public: Arc<AtomicBool>, rx_window: (Instant, u32),
     /// public-port address of the request being handled now; under RandomX, senders of fake proof of work (penalty expiry) and senders of valid blocks
@@ -1102,6 +1076,29 @@ impl Node {
         if self.rx_penalty.len() > 100_000 { self.rx_penalty.retain(|_, t| *t > now_); }
         self.rx_penalty.insert(who, now_ + Duration::from_secs(600));
     }
+    fn limits(&self) -> fetching::Limits {
+        let config = self.z.config.clone();
+        fetching::Limits {
+            floor: (self.height() - config.state_depth.unwrap_or(300)).max(self.z.finalized_height),
+            pin: self.z.pin.as_ref().map(|p| (p.height, p.hash.clone(), !self.z.awaits_pin())),
+            size: Box::new(move |h| largest_block(&config, h)),
+        }
+    }
+    fn fetch(&self, peer: String, b: Result<Value, (String, i64)>, named: bool) {
+        let (main_, busy, all, limits) = (self.main_.clone(), self.busy.clone(), self.fetching.clone(), self.limits());
+        std::thread::spawn(move || fetching::start(main_, busy, all, peer, b, named, limits));
+    }
+    /// The turn of a peer whose newest block did not come in a few seconds. What it claims as its height has the same limit as a block that came
+    fn fetch_named(&mut self, peer: String, hash: String, height: i64) -> &'static str {
+        let ceiling = ceiling(self.height(), self.tip_age(), self.block_time());
+        if height > ceiling {
+            if let Some(l) = self.too_high(height, ceiling, &peer) { self.write_(&l); }
+            return "height";
+        }
+        let good = fetching::key(&hash).is_some();
+        self.fetch(peer, Err((hash, height)), true);
+        if good { "in-turn" } else { "format" }
+    }
     fn block_arrived(&mut self, b: &Value, sender: Option<&str>, propagate: bool) -> Option<String> { self.block_arrived_inner(b, sender, propagate, false, false) }
     fn block_arrived_inner(&mut self, b: &Value, sender: Option<&str>, propagate: bool, from_public: bool, fetched: bool) -> Option<String> {
         let rx_from = if from_public && self.rx_needed(b) { self.request_from } else { None };
@@ -1128,10 +1125,9 @@ impl Node {
             }
             Err("unknown-parent") if sender.is_some() => {
                 if from_public || !fetched { self.orphans.seen(height_of(b).unwrap_or(0), Instant::now()); }
-                let floor_ = (self.height() - self.z.config.state_depth.unwrap_or(300)).max(self.z.finalized_height);
-                let (main_, busy, peer, b) = (self.main_.clone(), if from_public { self.busy_public.clone() } else { self.busy.clone() }, sender.unwrap().to_string(), b.clone());
-                let pin = self.z.pin.as_ref().map(|p| (p.height, p.hash.clone(), !self.z.awaits_pin()));
-                std::thread::spawn(move || sync_chain(main_, busy, peer, b, fetched, floor_, from_public, pin));
+                let (main_, peer, b) = (self.main_.clone(), sender.unwrap().to_string(), b.clone());
+                if from_public { let (busy, fetching::Limits { floor, pin, .. }) = (self.busy_public.clone(), self.limits()); std::thread::spawn(move || fetch_pushed(main_, busy, peer, b, floor, pin)); }
+                else { self.fetch(peer, Ok(b), fetched); }
                 Some("unknown-parent".into())
             }
             // A clock that is a little behind refuses a good block for a while. That explains the limit once more, and no block that is dated years ahead
@@ -1934,15 +1930,16 @@ impl Node {
     }
 
     // ---- endpoints
-    /// `/block/<hash>`, `/blocks/<hash>` (a run of blocks from this one downward, highest first: at most 500 and about 4 MB, at least one; deep resync) and
+    /// `/block/<hash>`, `/blocks/<hash>` (a run of blocks from this one downward, highest first: at most 500 and about 4 MB, at least one; `?most=<n>`: at most so many) and
     /// `/chain`; None for every other path. Which blocks to send is decided here, from the headers. They are read by whoever asks `Answer::reply`:
     /// the thread of the connection, so that the node goes on meanwhile. Only a chain without a file answers from memory at once.
     fn stored_blocks(&self, full_path: &str) -> Option<Answer> {
         const RUN: usize = 4 * 1024 * 1024;
         let path_ = full_path.split('?').next().unwrap_or("");
+        let most = full_path.split_once("?most=").and_then(|x| x.1.parse().ok()).unwrap_or(500).clamp(1, 500);
         let part = |pre: &str| path_.strip_prefix(pre).filter(|x| lower_hex(x, 64));
         let run = |from: &str, most: usize| { let (mut l, mut x) = (Vec::new(), from.to_string()); while let Some(b) = self.z.blocks.get(&x).filter(|_| l.len() < most) { l.push(x); x = b.prev.text(); } l };
-        let (hashes, one, limit) = if let Some(h) = part("/blocks/") { (run(h, 500), false, RUN) } else if let Some(h) = part("/block/") { (run(h, 1), true, RUN) }
+        let (hashes, one, limit) = if let Some(h) = part("/blocks/") { (run(h, most), false, RUN) } else if let Some(h) = part("/block/") { (run(h, 1), true, RUN) }
             else if path_ == "/chain" { let mut l = self.z.path_(&self.z.tip); l.reverse(); (l, false, usize::MAX) } else { return None };
         if hashes.first().map_or(path_ != "/chain", |h| path_ != "/chain" && self.z.is_ignored(h)) { return Some(Answer::Now(none())); }
         Some(match self.store.clone() {
@@ -2217,7 +2214,7 @@ impl Node {
             }
             _ => {
                 let part = |pre: &str, height: usize| path_.strip_prefix(pre).filter(|x| lower_hex(x, height));
-                if let Some(a) = self.stored_blocks(path_) { return a.reply(); }
+                if let Some(a) = self.stored_blocks(full_path) { return a.reply(); }
                 if let Some(name_) = path_.strip_prefix("/bind/").filter(|i| is_bridge_name(i)) {
                     // durum: dogrulandi / dogrulanamiyor (re-check failing; still resolved) / askida (suspended) / denetlenmedi (unchecked: from the
                     // disk, not verified since the node started). The last two are answered 503 without the address, and sends are refused.
@@ -2449,6 +2446,7 @@ fn connection_(b: TcpStream, main_: mpsc::Sender<Event>, gateway: bool, public: 
 }
 /// Nobody who asks waits this long for an answer (the longest wait is twice 20 s), so none is sent for longer
 const ANSWER_MOST: Duration = Duration::from_secs(120);
+fn time_for_answer(bytes: usize, step: Duration) -> Duration { crate::p2p::time_to_send(bytes, step).min(ANSWER_MOST) }
 /// The node-to-node side of the /p2p upgrade (p2p.rs): 101, the Noise XX handshake as responder, then one tunnelled HTTP request
 /// handled exactly like a plain one, and its response, encrypted.
 /// Each part has one end for all of it (`p2p::Timed`): the handshake, the request, and the answer, whose time grows with its size up to ANSWER_MOST. A caller
@@ -2465,7 +2463,7 @@ fn serve_noise(b: TcpStream, main_: &mpsc::Sender<Event>, public: bool, clock_of
     let mut d = crate::p2p::Duplex::new(inner);
     serve_http(&mut d, main_, false, public, clock_offset, ready, bridge, who, false, false);
     let step = Duration::from_secs(if public { 10 } else { 60 });      // as for a plain answer (`connection`)
-    b.limit(step, Instant::now() + crate::p2p::time_to_send(d.output.len(), step).min(ANSWER_MOST));
+    b.limit(step, Instant::now() + time_for_answer(d.output.len(), step));
     if ch.send_message(&mut b, &d.output).is_ok() { ctx.encrypted.fetch_add(1, Ordering::Relaxed); }
 }
 /// Reads one HTTP request from `b` and writes the response. Returns true, having written nothing, when the request is a
@@ -2483,6 +2481,11 @@ fn push_limit(config: &Config) -> usize {
     let Some(from) = config.block_limit_height else { return BODY };
     let most = config.params.iter().map(|(h, _)| *h).filter(|h| *h > from).chain(std::iter::once(from)).map(|h| config.param("blockMaxBytes", h)).max().unwrap_or(0);
     (most.max(0) as usize).saturating_add(4096).clamp(BODY, 9 * 1024 * 1024)
+}
+/// The largest block that is fetched for this height. Where the rules know none, 9 MB, like the limit for a pushed one
+fn largest_block(config: &Config, height: i64) -> usize {
+    if config.block_limit_height.map_or(true, |h| height < h) { return 9 * 1024 * 1024; }
+    config.param("blockMaxBytes", height).max(0) as usize
 }
 /// What the log says about a pushed block over the limit: at most one line in 10 minutes, with the number of those in between
 #[derive(Default)]
@@ -2790,7 +2793,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         peer_set: peer_set.clone(), tip_seen: (String::new(), Instant::now()), stall_warn_ms, peer_warnings: Vec::new(), rule_notes: Arc::new(Mutex::new(crate::rules::Notes::default())), final_claims: crate::final_claims::Claims::new(((5.0 * block_time_ms) as i64).max(10_000)), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(), finality_on: o.get("finality").map(|k| k != "0").unwrap_or(true), finality_min, identity, reward, faucet: o.get("faucet").map(|k| k != "0").unwrap_or(false),
         sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock, clock_offset, mined: 0,
         envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
-        sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: number("file-hold", 900) * 1000, binds: BTreeMap::new(), bridge_on: bridge.open_(), bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: (number("bind-fail-limit", BIND_FAIL_LIMIT as i64).max(1)) as u32, bind_max_age: if o.contains_key("bind-max-age") { number("bind-max-age", 0).max(0) * 86_400_000 } else { BIND_MAX_AGE_MS }, gateway_requests: Vec::new(), gateway_key: gateway_key.clone(), gateway_wait: number("gateway-wait", 120) * 1000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_: main_.clone(), busy: Arc::new(AtomicBool::new(false)), busy_public: Arc::new(AtomicBool::new(false)), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
+        sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: number("file-hold", 900) * 1000, binds: BTreeMap::new(), bridge_on: bridge.open_(), bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: (number("bind-fail-limit", BIND_FAIL_LIMIT as i64).max(1)) as u32, bind_max_age: if o.contains_key("bind-max-age") { number("bind-max-age", 0).max(0) * 86_400_000 } else { BIND_MAX_AGE_MS }, gateway_requests: Vec::new(), gateway_key: gateway_key.clone(), gateway_wait: number("gateway-wait", 120) * 1000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_: main_.clone(), busy: Arc::new(AtomicBool::new(false)), fetching: Default::default(), busy_public: Arc::new(AtomicBool::new(false)), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
         vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() };
     d.open_store();
 
@@ -2935,7 +2938,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     tip_height.store(d.height(), Ordering::Relaxed);
     // threads polling peers: tip (catches missed broadcasts and late joining), finality votes, clock, missing sites and mailboxes, discovery
     {
-        let (main1, peers1, busy1, root1, set1) = (main_.clone(), common_peers.clone(), d.busy.clone(), d.z.root.clone(), peer_set.clone());
+        let (main1, peers1, busy1, root1, set1, fetching1) = (main_.clone(), common_peers.clone(), d.busy.clone(), d.z.root.clone(), peer_set.clone(), d.fetching.clone());
         let (self_addr1, name1, heights1) = (self_addr.clone(), d.name.clone(), d.peer_heights.clone());
         let v2_set = d.z.config.finality_v2_height.is_some();
         if v2_set { resync_run::start(main_.clone(), peer_set.clone(), d.busy.clone(), chain_file.clone(), d.store.clone()); }
@@ -2983,12 +2986,15 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 std::thread::sleep(Duration::from_millis(2500));
                 let list = peers1.lock().unwrap().clone();
                 turns.arrived(|h| ask(&main1, Query::BlockKnown(h.into())), Instant::now());
-                let peer = match turns.next_(&list, &mut r, Instant::now()) { Some(e) => e, None => continue };
+                let gave = { let mut a = fetching1.lock().unwrap(); a.clear(Instant::now()); std::mem::take(&mut a.lane.gave) };
+                for (p, h, came) in gave { turns.asked(&p, &h, came.then_some(Some("unknown-parent")), Instant::now()); }
+                let next = fetching1.lock().unwrap().next_(busy1.load(Ordering::SeqCst), &list, Instant::now(), || turns.next_(&list, &mut r, Instant::now()));
+                let Some(peer) = next else { continue };
                 let asked = Instant::now();
                 let (answer, slow) = peer_tip(&peer, turns.all_mute).map_or((None, false), |(t, slow)| (Some(t), slow));
                 let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); if slow { turns.slow(&peer, Instant::now()); } else { turns.spoke(&peer); } t } None => { turns.silent(&peer, Instant::now()); let _ = main1.send(Event::TipNamed(peer, None, asked)); continue } };
-                // while blocks are being downloaded our own final is expected to be behind: no comparison
-                if v2_set && !busy1.load(Ordering::SeqCst) {
+                // while blocks are being downloaded our own final is expected to be behind: no comparison. So also with one that waits for its turn
+                if v2_set && !busy1.load(Ordering::SeqCst) && !fetching1.lock().unwrap().lane.is_waiting(&peer, Instant::now()) {
                     let id = crate::p2p::context().and_then(|c| c.pins.lock().unwrap().pinned_id(&peer).map(String::from));
                     let _ = main1.send(Event::FinalClaim { peer: peer.clone(), id, claim: answer.as_ref().and_then(crate::final_claims::parse) });
                 }
@@ -3005,10 +3011,22 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 if crate::p2p::context().map_or(false, |c| c.pins.lock().unwrap().pinned_id(&peer) == Some(c.local.id.as_str())) { let _ = main1.send(Event::Itself(vec![peer])); continue; }
                 let _ = main1.send(Event::TipNamed(peer.clone(), Some(tip.clone()), asked));
                 if tip == root1 { continue; }
-                if busy1.load(Ordering::SeqCst) { continue; }
                 if ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
-                if !turns.may_fetch(&list, &peer, Instant::now()) { continue; }
-                let came = block_of(&peer, &tip).map(|b| serve_block(&main1, b, Some(peer.clone())));
+                if !turns.may_fetch(&list, &peer, Instant::now()) || fetching1.lock().unwrap().lane.rests(&peer, Instant::now()) { continue; }
+                if busy1.load(Ordering::SeqCst) { fetching1.lock().unwrap().lane.waits(&peer, Instant::now()); continue; }
+                // This thread waits a few seconds for the block. If something came all that time, or the block is here already, the peer has its turn: that has a
+                // thread of its own, and as much time as the line needs
+                let begin = Instant::now();
+                let came = if fetching1.lock().unwrap().has(&tip) { None } else { Some(block_of(&peer, &tip)) };
+                if let (None, _) | (Some(None), true) = (&came, begin.elapsed() >= SLOW_BLOCK) {
+                    if let Some(height) = answer.as_ref().and_then(height_of) {
+                        let (g, a) = mpsc::channel();
+                        let _ = main1.send(Event::Fetch { peer: peer.clone(), hash: tip.clone(), height, response: g });
+                        turns.asked(&peer, &tip, Some(Some(a.recv().unwrap_or("closed"))), Instant::now());
+                        continue;
+                    }
+                }
+                let came = came.flatten().map(|b| serve_block(&main1, b, Some(peer.clone())));
                 turns.asked(&peer, &tip, came.as_ref().map(|w| w.as_deref()), Instant::now());
             }
         });
@@ -3294,6 +3312,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 None => { let why = format!("its chain does not contain the checkpoint block {} {}", p.height, &p.hash[..12]); d.refuse_peer(&peer, &why); }
             } },
             Ok(Event::Read(f)) => f(&d.z),
+            Ok(Event::Fetch { peer, hash, height, response }) => { let _ = response.send(d.fetch_named(peer, hash, height)); }
             Ok(Event::ResyncWant(g)) => { let _ = g.send(d.resync_want()); }
             Ok(Event::Say(t)) => d.write_(&t),
             Ok(Event::ResyncNote(t)) => d.resync_note(&t),
@@ -3389,7 +3408,7 @@ mod tests {
             finality_on: true, finality_min: 3, identity: Identity::new_(), reward: "0".repeat(88), faucet: false, sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock: ClockGuard::new(0), clock_offset: 0, mined: 0,
             envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
             sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: 900_000, binds: BTreeMap::new(), bridge_on: false, bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: 6, bind_max_age: 0,
-            gateway_requests: Vec::new(), gateway_key: "k".into(), gateway_wait: 120_000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_, busy: Default::default(), busy_public: Default::default(), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
+            gateway_requests: Vec::new(), gateway_key: "k".into(), gateway_wait: 120_000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_, busy: Default::default(), fetching: Default::default(), busy_public: Default::default(), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
             vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
     }
     const SEC: fn(u64) -> Duration = Duration::from_secs;
@@ -3583,6 +3602,7 @@ mod tests {
         says(&mut d, "a", &tip);
         assert!(!d.hold(true) && !sleep(&mut d, 300) && sleep(&mut d, 201));
         let before = Instant::now();
+        std::thread::sleep(Duration::from_millis(1));        // or both could be the same tick of the clock
         assert!(sleep(&mut d, 10));
         d.tip_named("http://a:1".into(), Some(tip.clone()), before);
         assert!(d.hold(true), "asked before the sleep");
@@ -3616,6 +3636,19 @@ mod tests {
         d.height_logged = Instant::now().checked_sub(Duration::from_secs(601));
         let line = d.too_high(5000, 1001, "http://a:1").unwrap();
         assert!(line.contains("is at 1") && !line.contains("start"), "{line}");
+    }
+    /// A tip whose block came too slowly has the same limit: a height above it begins no turn
+    #[test]
+    fn a_slow_tip_that_is_too_high_has_no_turn() {
+        let mut d = test_node(mpsc::channel().0);
+        d.start_time = Some(d.now_());
+        // somebody else has the turn, so who may have one is seen waiting for it
+        d.busy.store(true, Ordering::SeqCst);
+        let waits = |d: &Node, p: &str| { for _ in 0..100 { if d.fetching.lock().unwrap().lane.is_waiting(p, Instant::now()) { return true; } std::thread::sleep(Duration::from_millis(20)); } false };
+        assert_eq!((d.fetch_named("http://a:1".into(), "ab".repeat(32), 9_000_000_000), d.height_logged.is_some()), ("height", true));
+        assert_eq!(d.fetch_named("http://b:1".into(), "cd".repeat(32), 900), "in-turn");
+        assert_eq!(d.fetch_named("http://c:1".into(), "no hash".into(), 900), "format");
+        assert!(waits(&d, "http://b:1") && !waits(&d, "http://a:1"));
     }
     /// One network sends more announcements than are taken; another one is heard all the same
     #[test]
@@ -3686,7 +3719,7 @@ mod tests {
         assert_eq!(paused(None), (true, 2), "it did not come");
         for why in ["hash", "bad-pow", "settled", "time-far-ahead"] { assert_eq!(paused(Some(Some(why))), (true, 2), "refused: {why}"); }
         assert_eq!(paused(Some(None)), (false, 0), "a good one starts anew");
-        for why in ["time-ahead", "closed", "exists", "unknown-parent"] { assert_eq!(paused(Some(Some(why))), (false, 1), "{why} says nothing about the peer"); }
+        for why in ["time-ahead", "closed", "exists", "unknown-parent", "in-turn"] { assert_eq!(paused(Some(Some(why))), (false, 1), "{why} says nothing about the peer"); }
         // the chain below it is fetched: its block is remembered, and when it is here, the peer has served it
         let mut t = Turns::new(600_000);
         t.asked("x", "h", None, now);
@@ -3696,6 +3729,11 @@ mod tests {
         assert!(t.about["x"].awaited.is_some());
         t.arrived(|h| h == "tip", now);
         assert_eq!((&t.about["x"].awaited, t.about["x"].missed), (&None, 0));
+        // its turn has begun and it has given nothing: when somebody else brings the block, that is not its merit
+        let mut t = Turns::new(600_000);
+        t.served("good", now);
+        for _ in 0..2 { t.asked("x", "tip", Some(Some("in-turn")), now); t.arrived(|h| h == "tip", now); t.asked("x", "tip", None, now); t.arrived(|h| h == "tip", now); }
+        assert!(!t.may_fetch(&l, "x", now) && !t.about["x"].of_use(now));
     }
     /// Slow is not mute: the only peer that gives good blocks is asked in every round, and a quick one that lies does not lose its pause for it
     #[test]
@@ -3897,6 +3935,10 @@ mod tests {
         assert_eq!(of(json!({ "blockLimitHeight": 5, "params": params(&[(0, 10_000)]) })), BODY, "never below 256 KB");
         assert_eq!(of(json!({ "blockLimitHeight": 50, "params": params(&[(0, 3_000_000), (40, 2_000_000), (60, 2_500_000)]) })), 2_504_096, "what was before blockLimitHeight does not count, what comes later does");
         assert_eq!(of(json!({ "blockLimitHeight": 1, "params": params(&[(9, 100_000_000)]) })), 9 * 1024 * 1024);
+        let fetched = |k: Value, h| largest_block(&Config::from_rules(&k, 1), h);
+        let k = json!({ "blockLimitHeight": 50, "params": params(&[(0, 3_000_000), (60, 2_500_000)]) });
+        assert_eq!([49, 50, 60].map(|h| fetched(k.clone(), h)), [9 * 1024 * 1024, 3_000_000, 2_500_000]);
+        assert_eq!(fetched(json!({}), 5), 9 * 1024 * 1024);
         // the largest block of the rules fits into the request that carries it
         let text = json!({ "blok": "b".repeat(1_000_000), "kimden": format!("http://{}:65535", "n".repeat(253)) }).to_string();
         BLOCK_BODY.store(of(json!({ "blockLimitHeight": 1 })), Ordering::Relaxed);
@@ -4368,6 +4410,8 @@ mod tests {
             if let Some(y) = d.stored_blocks(&path_) { let known = !path_.contains("0000"); assert_eq!(matches!(y, Answer::Later(_)), known, "{path_}"); }
         }
         assert_eq!(d.request("GET", &format!("/blocks/{}", h(&l[9])), b"").body, json!(l[..10].iter().rev().collect::<Vec<_>>()).to_string().into_bytes());
+        // so many as were asked for: at least one, and an unreadable number says nothing
+        for (more, n) in [("?most=3", 3), ("?most=0", 1), ("?most=501", 10), ("?most=x", 10), ("?most=-1", 10), ("?least=3", 10)] { assert_eq!(serde_json::from_slice::<Value>(&d.request("GET", &format!("/blocks/{}{}", h(&l[9]), more), b"").body).unwrap().as_array().unwrap().len(), n, "{more}"); }
         // a block that cannot be read back: not served, in /status, and the run ends above it
         let text = std::fs::read_to_string(dir.join("zincir.jsonl")).unwrap();
         std::fs::write(dir.join("zincir.jsonl"), text.replacen("\"yukseklik\":5,", "\"yukseklik\":6,", 1)).unwrap();

@@ -372,12 +372,14 @@ pub enum Outcome { Response(Vec<u8>), Plain, Refused }
 /// A socket with one end for everything that is read from it and written to it. The socket's own timeout bounds a single read only: a peer that sends one
 /// byte just before each of them runs out would hold an exchange open for hours, and with it the thread that waits. Here the timeout of every read and
 /// write is cut to the time that is left, and at the end nothing more is read or written.
-pub struct Timed { s: TcpStream, step: Duration, until: Instant, read: Option<Duration>, write: Option<Duration> }
+pub struct Timed { s: TcpStream, step: Duration, until: Instant, most: Option<Instant>, read: Option<Duration>, write: Option<Duration> }
 impl Timed {
     /// at most `step` for one read or write, and all of them over by `until`
-    pub fn new(s: TcpStream, step: Duration, until: Instant) -> Timed { Timed { s, step, until, read: None, write: None } }
+    pub fn new(s: TcpStream, step: Duration, until: Instant) -> Timed { Timed { s, step, until, most: None, read: None, write: None } }
     /// the next part of the exchange, with a step and an end of its own
-    pub fn limit(&mut self, step: Duration, until: Instant) { self.step = step; self.until = until; }
+    pub fn limit(&mut self, step: Duration, until: Instant) { (self.step, self.until, self.most) = (step, until, None); }
+    /// The end moves on with what is read, at the rate of the slowest line, but not beyond `most`: a large answer over a slow line comes to its end, and one that trickles does not
+    pub fn grow(&mut self, most: Instant) { self.most = Some(most); }
     /// the socket, with the timeouts of its last read and write
     pub fn into_inner(self) -> TcpStream { self.s }
     fn left(&self) -> io::Result<Duration> {
@@ -388,8 +390,39 @@ impl Read for Timed {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         let l = self.left()?;
         if self.read != Some(l) { self.s.set_read_timeout(Some(l))?; self.read = Some(l); }
-        self.s.read(b)
+        let n = self.s.read(b)?;
+        if let Some(most) = self.most {
+            self.until = (self.until + Duration::from_secs_f64(n as f64 / SLOWEST_LINE as f64)).min(most);
+            // it has begun: a line that loses packets may stand still for a while, as long as what came makes up for it
+            self.step = self.step.max(PAUSE);
+        }
+        Ok(n)
     }
+}
+/// A pause in the middle of a large answer
+const PAUSE: Duration = Duration::from_secs(20);
+/// How long an exchange may take, and how large its answer may be
+#[derive(Clone, Copy)]
+pub enum Span {
+    /// each part has its own end
+    Parts,
+    /// the end of everything together
+    Whole(Instant),
+    /// The end of the answer moves on as long as something comes (`Timed::grow`), up to the time that `block` bytes need. `limit`: no more bytes than this
+    Grows { block: usize, limit: usize },
+}
+impl Span {
+    pub fn within(&self, d: Duration) -> Instant { let end = Instant::now() + d; if let Span::Whole(w) = self { end.min(*w) } else { end } }
+    /// the end of an answer that has `d` if it is small; also set on `s`
+    pub fn answer(&self, s: &mut Timed, step: Duration, d: Duration) -> Instant {
+        let end = self.within(d);
+        s.limit(step, end);
+        let Span::Grows { block, .. } = self else { return end };
+        let most = Instant::now() + time_to_send(*block, d);
+        s.grow(most);
+        most
+    }
+    pub fn bytes(&self, usual: usize) -> usize { if let Span::Grows { limit, .. } = self { usual.min(limit + 65_536) } else { usual } }
 }
 /// So much is given to the system at once: what the slowest line takes in one second. Windows takes a write of any size as a whole, whether the other side
 /// reads or not: the answer would lie in the memory of the system for as long as a slow reader likes, and no end would apply to it. And once its buffer is
@@ -428,10 +461,10 @@ pub fn classify_upgrade_answer(head: &str) -> Answer {
 /// (the caller then sends it in plain); Refused: nothing may be sent to it now (logged and counted).
 /// Time: `duration` to connect; the upgrade answer HANDSHAKE_TIMEOUT and then the handshake HANDSHAKE_TIMEOUT; sending twice `duration` (more for a large
 /// request); the answer twice `duration`. Each is an end for the whole part (`Timed`), not for one read; one read has `duration`, 5 s at most before the request.
-pub fn request(ctx: &Context, address: &SocketAddr, host: &str, url: &str, request_: &[u8], duration: Duration) -> Outcome { request_until(ctx, address, host, url, request_, duration, None) }
-/// `whole`: the end of everything together. Without one each part has its own, and a peer that needs most of each takes far longer than `duration`
-pub fn request_until(ctx: &Context, address: &SocketAddr, host: &str, url: &str, request_: &[u8], duration: Duration, whole: Option<Instant>) -> Outcome {
-    let within = |d: Duration| { let end = Instant::now() + d; whole.map_or(end, |w| w.min(end)) };
+pub fn request(ctx: &Context, address: &SocketAddr, host: &str, url: &str, request_: &[u8], duration: Duration) -> Outcome { request_until(ctx, address, host, url, request_, duration, Span::Parts) }
+/// Where each part has its own end, a peer that needs most of each takes far longer than `duration`
+pub fn request_until(ctx: &Context, address: &SocketAddr, host: &str, url: &str, request_: &[u8], duration: Duration, span: Span) -> Outcome {
+    let within = |d: Duration| span.within(d);
     let refuse = |why: &str| { ctx.refused.fetch_add(1, Ordering::Relaxed); ctx.log(&format!("P2P REFUSED {} ({})", url, why)); Outcome::Refused };
     let Ok(s) = TcpStream::connect_timeout(address, within(duration).saturating_duration_since(Instant::now())) else { return Outcome::Refused };
     let mut s = Timed::new(s, duration.min(HANDSHAKE_TIMEOUT), within(HANDSHAKE_TIMEOUT));
@@ -464,9 +497,8 @@ pub fn request_until(ctx: &Context, address: &SocketAddr, host: &str, url: &str,
             }
             s.limit(duration, within(time_to_send(request_.len(), duration * 2)));
             if ch.send_message(&mut s, request_).is_err() { return Outcome::Refused; }
-            let end = within(duration * 2);
-            s.limit(duration, end);
-            match ch.recv_message(&mut s, RESPONSE_LIMIT, end) {
+            let end = span.answer(&mut s, duration, duration * 2);
+            match ch.recv_message(&mut s, span.bytes(RESPONSE_LIMIT), end) {
                 Ok(r) => { ctx.encrypted.fetch_add(1, Ordering::Relaxed); Outcome::Response(r) }
                 Err(_) => Outcome::Refused,
             }
