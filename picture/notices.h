@@ -20,7 +20,7 @@ static bool kartCizili = false;
 static float kartKoyu = 0;            // how much of the card is there now (0..1)
 static const double KART_TUT = 30000; // the longest time that the mouse holds a card
 static double kartTutulan = 0;
-static POINT kartFare{0, 0};          // where the mouse was when the card came: one that only lies there holds nothing
+static bool kartDisi = false;         // since the card came the mouse was somewhere else: one that lay there already holds nothing
 static int kartBas = -1, kartBasRenk = -1; // the button went down on this one, and the room it stood for then
 
 // the side: every colour lies in its own corner of the picture
@@ -42,19 +42,29 @@ static int kartAdEni(int renk) { // how wide the name of a room at the edge is
   DeleteDC(dc);
   return (int)ceilf(r.Width);
 }
+static bool kartAcik(const RECT& r) { // nothing that can be clicked lies there. The form and the way out never do (kartYer); the list has rows or not
+  RECT k;
+  for (const OdaSatirYer& s : odaSatirYeri)
+    if (IntersectRect(&k, &r, &s.r)) return false;
+  return !IntersectRect(&k, &r, &odaNotYeri) && (odaAcikSatir < 0 || !IntersectRect(&k, &r, &odaCiktiYeri)); // an open message: its text, and the ways back and to an answer
+}
 static RECT kartYer(int oda, int renk, int w, int h) { // in the room; never over the form, its tabs or the way out
   int dx, dy;
   kartYon(oda, renk, dx, dy);
   const int form = penW - ow(154) - ow(894);
+  const int serit = std::max(0, std::min(ow(12), ow(96) - h)); // above the title; on a small screen the letters are larger than their share
   int x, y;
   if (dx > 0 && dy >= 0) { // right: above the tabs, below the way out
     x = penW - ow(26) - w;
     y = dy ? ow(292) - h : ow(112);
   } else if (dy < 0) {
     x = !dx ? form : dx < 0 ? std::max(ow(26), std::min(ow(400), penW / 2 - kartAdEni(KOMSU[oda][UST]) / 2 - ow(12) - w)) : penW - ow(400) - w;
-    y = dx < 0 ? ow(12) : kenarYaziYeri(UST).bottom + ow(2); // beside the name of the room above, or below it
+    y = dx < 0 ? serit : kenarYaziYeri(UST).bottom + ow(2); // beside the name of the room above, or below it
+  } else if (!dy) { // left: above the title, from the left side
+    x = ow(70); // beside the light in the corner
+    y = serit;
   } else {
-    x = !dy ? ow(26) : dx ? std::min(ow(400), form - ow(12) - w) : form - ow(12) - w;
+    x = dx ? std::min(ow(400), form - ow(12) - w) : form - ow(12) - w;
     y = penH - ow(76) - h; // above the state of the network and the name of the room below
   }
   return RECT{x, y, x + w, y + h};
@@ -80,6 +90,7 @@ static Gdiplus::Color kartZemin(int renk) {
 }
 static void kartSaat();
 static bool kartGit(int renk);
+static void kartSil(int odalar, bool isikDa);
 static bool kartMi(HWND h) { return h && std::find(std::begin(kartPen), std::end(kartPen), h) != std::end(kartPen); }
 static LRESULT CALLBACK kartIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   const int i = (int)GetWindowLongPtrW(h, GWLP_USERDATA) - 1;
@@ -249,13 +260,15 @@ static void kartSaat() { // every 33 ms while a room is there (odaSaat), and eve
     }
     if (kartT < 0 && onde) {
       kartT = kartTutulan = 0;
-      kartFare = f;
+      kartDisi = false;
     }
     if (kartT >= 0 && (kartCizili || kartCiz())) {
       const RECT r = kartYer(ozRenk, kartSira[0].renk, kartBoy[4].cx, kartBoy[4].cy);
-      const bool ustunde = kartT >= KART_GELIS && kartT < KART_SURE && PtInRect(&r, f) && (f.x != kartFare.x || f.y != kartFare.y) && kartTutulan < KART_TUT;
+      kartDisi |= !PtInRect(&r, f);
+      const bool ustunde = kartT >= KART_GELIS && kartT < KART_SURE && PtInRect(&r, f) && kartDisi && kartTutulan < KART_TUT;
       if (onde) (ustunde ? kartTutulan : kartT) += gecen; // nobody sees it behind another program; under a mouse that was moved there it does not run away, for a while
-      if (kartT >= KART_SURE + KART_GIDIS) {
+      if (!kartAcik(r)) kartSil(1 << kartSira[0].renk, false); // only its light
+      else if (kartT >= KART_SURE + KART_GIDIS) {
         kartGizle(4);
         kartSira.erase(kartSira.begin());
         kartT = -1;
@@ -305,9 +318,10 @@ static bool kartVer(int renk, long long para = 0, const std::vector<std::string>
   if (ozPencere && ozRenk == renk && odaOnde()) return true; // there already
   kartIsik[renk] = true;
   if (!haberAcik) return true; // notices are off: only the light
-  if (!odaOnde()) return false;
-  gunluk("kart: %d", renk);
+  const bool onde = odaOnde();
   auto s = std::find_if(kartSira.begin(), kartSira.end(), [&](const Kart& k) { return k.renk == renk; });
+  if (s == kartSira.end() && !onde) return false;
+  gunluk("kart: %d", renk);
   if (s == kartSira.end()) s = kartSira.insert(s, Kart{renk, L"", kenarAdi(renk)});
   else if (s == kartSira.begin()) { // it stands there: its text changes, and its time begins anew
     kartCizili = false;
@@ -317,7 +331,7 @@ static bool kartVer(int renk, long long para = 0, const std::vector<std::string>
   for (const std::string& i : isim)
     if (std::find(s->isim.begin(), s->isim.end(), i) == s->isim.end()) s->isim.push_back(i);
   s->ust = kartYazi(renk, s->para, s->isim);
-  return true;
+  return onde;
 }
 static bool kartGit(int renk) { // a click on the card or on the light: the same way as from a notice of Windows. What is written here waits; where that way is closed the room stays and says it. True: it leads there
   if (!ozPencere || !odaHazir || !IsWindowEnabled(ozPencere) || renk == ozRenk) return false; // while a job is waited for the room says where the news is (haberAc)
@@ -338,8 +352,8 @@ struct ZincirHaber {
 };
 static std::mutex zincirKilit;
 static ZincirHaber zincirGelen; // written by kayitDongu, read by the window thread
-// benimdi: the names that were ours before; to extend one of them is no news
-static void blokHaberi(const std::string& b, const std::vector<std::string>& ben, const std::vector<std::string>& benimdi, std::map<std::string, bool>& gorulen, ZincirHaber& h) {
+// benimdi: the names that were ours before; to extend one of them is no news. nullptr: not known yet; then only the second step of a purchase counts, which has a salt
+static void blokHaberi(const std::string& b, const std::vector<std::string>& ben, const std::vector<std::string>* benimdi, std::map<std::string, bool>& gorulen, ZincirHaber& h) {
   auto var = [](const std::vector<std::string>& l, const std::string& a) { return std::find(l.begin(), l.end(), a) != l.end(); };
   for (const std::string& t : jsonDizi(jsonAlan(b, 0, "txler"))) {
     if (t.empty() || t[0] != '{') continue;
@@ -351,17 +365,20 @@ static void blokHaberi(const std::string& b, const std::vector<std::string>& ben
     if (tur == "para") {
       const long long m = jsonTam(jsonAlan(t, 0, "miktar"));
       if (m > 0 && m < 9000000000000000000LL - h.para) h.para += m;
-    } else if (const std::string ad = jsonCoz(jsonAlan(t, 0, "isim")); isimMi(ad) && !var(benimdi, ad) && !var(h.isim, ad)) h.isim.push_back(ad);
+    } else if (const std::string ad = jsonCoz(jsonAlan(t, 0, "isim")); isimMi(ad) && (benimdi ? !var(*benimdi, ad) : tur == "devir" || !jsonAlan(t, 0, "tuz").empty()) && !var(h.isim, ad)) h.isim.push_back(ad);
   }
 }
-static const int ZINCIR_TUR = 200, ZINCIR_ILK = 20, ZINCIR_ZAMANSIZ = 5000; // blocks in one round; remembered at the first look; the most where blocks do not say their time
+static const int ZINCIR_TUR = 200, ZINCIR_ILK = 20, ZINCIR_SAKIN = 5; // blocks in one round; remembered at the first look; rounds without a new block, then the node is not catching up
 struct ZincirYol {                 // what is known, and a walk back from the newest block that can take several rounds: after a long sleep, or when the node was away
   std::string kim;                 // the network and the wallet
-  long long basla = 0;             // older blocks were there before we looked
+  long long basla = 0;             // older blocks were there before we looked; and
+  long long ilkBoy = 0;            // so were those up to this height, where blocks do not say their time
   std::map<std::string, bool> bloklar, gorulen; // blocks that have been looked at, transactions that have been said
   std::vector<std::string> isimler;             // the names that were ours at the last look
+  bool isimVar = false;            // they are known
   std::string uc, sira;            // this walk: the block it began at, and the next one
-  long long ucZaman = 0;
+  long long ucZaman = 0, ucBoy = 0;
+  int tur = 0, sakin = 0;          // rounds of this walk; rounds without a new block
   std::vector<std::string> yeni;
   std::map<std::string, bool> g;
   ZincirHaber h;
@@ -369,7 +386,7 @@ struct ZincirYol {                 // what is known, and a walk back from the ne
 };
 static bool isimlerimiz(const std::vector<std::string>& ben, const std::string& uc, std::vector<std::string>& l) { // the names that are ours at this block; false: not known
   std::vector<std::string> y;
-  for (size_t i = 0; i < ben.size() && i < 50; i++) {
+  for (size_t i = 0; i < ben.size(); i++) {
     const std::string biri = ben[i], c = agIstek(L"GET", L"/names/" + yolu(ham(biri)), "");
     if (c.empty() || c[0] != '[') return false;
     for (const std::string& a : jsonDizi(c)) y.push_back(jsonCoz(a));
@@ -406,14 +423,24 @@ static void zincirHaber() { // thread of kayitDongu, every four seconds
     }
     z = ZincirYol{};
     z.kim = bu;
-    z.basla = agSaat - 600000;
+    z.basla = agSaat;
   }
+  z.basla = std::min(z.basla, agSaat - 600000); // also when the clock is put back later
+  auto sakin = [&] { // what comes after this block is new, whatever the clock of this computer says. One that is more than a day old: the node has yet to catch up
+    if (z.ucZaman > 0 && agSaat - z.ucZaman < 86400000) z.basla = std::min(z.basla, z.ucZaman);
+  };
   const bool ilk = z.bloklar.empty();
   if (z.uc.empty()) {
     const std::string oz = jsonCoz(jsonAlan(agIstek(L"GET", L"/tip", ""), 0, "tepe"));
-    if (!ozetMi(oz) || z.bloklar.count(oz)) return;
+    if (!ozetMi(oz)) return;
+    if (z.bloklar.count(oz)) { // nothing new
+      if (++z.sakin == ZINCIR_SAKIN) sakin();
+      if (!z.isimVar) z.isimVar = isimlerimiz(ben, oz, z.isimler);
+      return;
+    }
     z.uc = z.sira = oz;
-    z.ucZaman = 0;
+    z.ucZaman = z.ucBoy = 0;
+    z.tur = z.sakin = 0;
     z.yeni.clear();
     z.g = z.gorulen;
     z.h = ZincirHaber{};
@@ -423,23 +450,35 @@ static void zincirHaber() { // thread of kayitDongu, every four seconds
     z.olmadi = 0;
     z.uc.clear();
   };
+  z.tur++;
   for (int n = 0; !z.sira.empty() && !z.bloklar.count(z.sira); n++) {
     if (n >= ZINCIR_TUR || !calisiyor) return; // goes on in the next round
     const std::string bak = z.sira, b = agIstek(L"GET", L"/block/" + yolu(ham(bak)), "");
     if (b.empty() || b[0] != '{' || jsonCoz(jsonAlan(b, 0, "hash")) != z.sira) return sonra();
     z.olmadi = 0;
-    const long long zaman = jsonTam(jsonAlan(b, 0, "zaman"));
-    if (z.yeni.empty()) z.ucZaman = zaman;
-    if (!ilk && zaman > 0 && zaman < z.basla) break;
-    blokHaberi(b, ben, z.isimler, z.g, z.h);
+    const long long zaman = jsonTam(jsonAlan(b, 0, "zaman")), boy = jsonTam(jsonAlan(b, 0, "yukseklik"));
+    if (z.yeni.empty()) {
+      z.ucZaman = zaman;
+      z.ucBoy = boy;
+    }
     z.yeni.push_back(z.sira);
+    if (!ilk && (zaman > 0 ? zaman < z.basla : z.ucZaman > 0 || boy <= z.ilkBoy)) break;
+    blokHaberi(b, ben, z.isimVar ? &z.isimler : nullptr, z.g, z.h);
     z.sira = jsonCoz(jsonAlan(b, 0, "onceki"));
-    if (!ozetMi(z.sira) || jsonTam(jsonAlan(b, 0, "yukseklik")) <= 1 || z.yeni.size() >= (size_t)(ilk ? ZINCIR_ILK : zaman > 0 ? INT_MAX : ZINCIR_ZAMANSIZ)) z.sira.clear(); // the first block of all, or far enough
+    if (!ozetMi(z.sira) || boy <= 1 || (ilk && z.yeni.size() >= (size_t)ZINCIR_ILK)) z.sira.clear(); // the first block of all, or far enough
   }
   z.sira.clear();
-  if (ilk && !isimlerimiz(ben, z.uc, z.isimler)) {
-    z.uc.clear();
-    return;
+  if (z.tur > 1 && (z.h.para || !z.h.isim.empty())) { // a walk of several rounds: the chain can have changed its end meanwhile, and what we read is on a branch that was left
+    std::string t = jsonCoz(jsonAlan(agIstek(L"GET", L"/tip", ""), 0, "tepe"));
+    for (int n = 0; t != z.uc && n < ZINCIR_TUR; n++) {
+      const std::string bak = t, b = ozetMi(t) ? agIstek(L"GET", L"/block/" + yolu(ham(bak)), "") : "";
+      if (b.empty() || b[0] != '{') return sonra();
+      if (jsonTam(jsonAlan(b, 0, "yukseklik")) <= z.ucBoy) { // another block stands in its place: read again from the new end
+        z.uc.clear();
+        return;
+      }
+      t = jsonCoz(jsonAlan(b, 0, "onceki"));
+    }
   }
   if (z.h.isim.size() > 50) z.h.isim.resize(50);
   for (size_t i = 0; !ilk && i < z.h.isim.size();) { // a name is ours only when the node names our address as its owner
@@ -455,7 +494,12 @@ static void zincirHaber() { // thread of kayitDongu, every four seconds
     z.basla = std::max(z.basla, z.ucZaman - 86400000);
   }
   for (const std::string& y : z.yeni) z.bloklar[y] = true;
-  if (!ilk && !isimlerimiz(ben, z.uc, z.isimler)) z.isimler.insert(z.isimler.end(), z.h.isim.begin(), z.h.isim.end());
+  if (isimlerimiz(ben, z.uc, z.isimler)) z.isimVar = true;
+  else if (!ilk && z.isimVar) z.isimler.insert(z.isimler.end(), z.h.isim.begin(), z.h.isim.end());
+  if (ilk) {
+    z.ilkBoy = z.ucBoy;
+    if (!agYetisiyor) sakin();
+  }
   z.uc.clear();
   if (ilk || (!z.h.para && z.h.isim.empty())) return;
   {

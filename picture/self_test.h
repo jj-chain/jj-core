@@ -2354,7 +2354,8 @@ static int kendiniDene(const std::wstring& yol) {
       kartTutulan = KART_TUT;
       bak("card: nor is it held for ever", gecer() > 5);
       kartTutulan = 0;
-      kartFare = ust;
+      kartDisi = false;
+      denemeFare.x++;
       bak("card: a mouse that lay there before it came holds nothing", gecer() > 5);
       denemeFare = fare;
       kartT = 1000;
@@ -2483,10 +2484,17 @@ static int kendiniDene(const std::wstring& yol) {
                                tx("para", Y, "\"al\":\"" + B + "\",\"miktar\":-5", "8") + "]}";
       std::map<std::string, bool> g;
       ZincirHaber h;
-      blokHaberi(blok, {B, C}, {"eski"}, g, h);
+      const std::vector<std::string> benimdi{"eski"};
+      blokHaberi(blok, {B, C}, &benimdi, g, h);
       bak("blocks: only what came from others, and no name that is extended", h.para == 200000000 && h.isim == std::vector<std::string>({"defne", "deniz"}));
-      blokHaberi(blok, {B, C}, {"eski"}, g, h);
+      blokHaberi(blok, {B, C}, &benimdi, g, h);
       bak("blocks: nothing is said twice", h.para == 200000000 && h.isim.size() == 2);
+      {
+        std::map<std::string, bool> g2;
+        ZincirHaber h2;
+        blokHaberi("{\"txler\":[" + tx("isim", C, "\"isim\":\"defne\",\"tuz\":\"ab\"", "1") + "," + tx("isim", C, "\"isim\":\"eski\"", "2") + "," + tx("devir", Y, "\"al\":\"" + B + "\",\"isim\":\"deniz\"", "3") + "]}", {B, C}, nullptr, g2, h2);
+        bak("blocks: our names are not known yet: only a purchase and a hand-over count", h2.isim == std::vector<std::string>({"defne", "deniz"}));
+      }
       zincirGelen = ZincirHaber{h.para, {"defne"}};
       anaIslem(nullptr, WM_APP + 15, 0, 0);
       kartSaat();
@@ -2527,7 +2535,7 @@ static int kendiniDene(const std::wstring& yol) {
     { // places: every room, every colour, several screens
       const int w0 = penW, h0 = penH;
       const float s0 = penS;
-      bool form = true, icinde = true, adlar = true, yer = true, sigar = true, isik = true, zit = true;
+      bool liste = true, form = true, icinde = true, adlar = true, yer = true, sigar = true, isik = true, zit = true;
       auto kes = [](const RECT& a, const RECT& b) {
         RECT c;
         return IntersectRect(&c, &a, &b) != 0;
@@ -2550,6 +2558,7 @@ static int kendiniDene(const std::wstring& yol) {
               const RECT r = kartYer(oda, renk, o.w, o.h);
               RECT u;
               form &= !kes(r, f) && !kes(r, c);
+              if (oda == 0 || oda == 1 || renk == (oda == 2 ? 3 : 2)) liste &= !kes(r, RECT{ow(154), ow(398), ow(754), penH - ow(112)}); // below there are only rooms from the two upper ones
               adlar &= !kes(r, RECT{ow(154), penH - ow(72), penW - ow(154), penH - ow(40)}); // the state of the network
               int dx, dy;
               kartYon(oda, renk, dx, dy);
@@ -2582,6 +2591,7 @@ static int kendiniDene(const std::wstring& yol) {
       bak("card: never over the form or the way out", form);
       bak("card: nor over the name of a room at an edge or the state of the network", adlar);
       bak("card: on the side of its room", yer);
+      bak("card: nor over the list, but for one from below", liste);
       bak("card: on the screen", icinde);
       bak("card: its text stands there to its end", sigar);
       bak("card: the light neither", isik);
@@ -2593,6 +2603,28 @@ static int kendiniDene(const std::wstring& yol) {
     }
     kapa();
     kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    gir(3);
+    odaListeSil();
+    kartVer(0, 100000000);
+    kartSaat();
+    bak("card: from below, where the list has no rows", gorunur(4) && kartSira.size() == 1);
+    denemeArkada = true;
+    const bool arkada = kartVer(0, 200000000), yeni = kartVer(1);
+    denemeArkada = false;
+    bak("card: what comes while another program is in front is added to the one that waits", !arkada && !yeni && kartSira.size() == 1 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(300000000)));
+    {
+      const RECT r = kartYer(3, 0, kartBoy[4].cx, kartBoy[4].cy);
+      odaSatirYeri.push_back({RECT{ow(154), r.top + 5, r.left + 5, r.top + 40}, 0});
+      kartSaat();
+      bak("card: a row of the list comes there: only the light", !gorunur(4) && kartSira.empty() && kartIsik[0]);
+      kartVer(0, 100000000);
+      kartSaat();
+      kartSaat();
+      bak("card: nor does one come over a row", !gorunur(4) && kartSira.empty() && gorunur(0));
+      odaSatirYeri.clear();
+    }
+    kapa();
     std::fill(kartIsik, kartIsik + 4, false);
     gir(0);
     kartVer(2);

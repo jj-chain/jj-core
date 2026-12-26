@@ -1905,6 +1905,43 @@ def income():
     check('and nothing for another wallet that is looked at later', first[0] > 0 and len(said) == 1, f'{first} {said}')
     check('no name and no amount stands in the log', not [w for w in ('defne', 'baska', '734512345678', '7.345,12', '7,345.12') if w in log], log[-900:])
 
+    keys.write_text(json.dumps({'adresler': [ours]}))
+
+    def watch(chain, tip, clock=now, names=None, seconds=30):
+        """what is said while the end of this chain is tip(how many blocks were asked for, how often the end was asked for)"""
+        blocks, asked, ends = {'/block/' + b['hash']: b for b in chain}, [0], [0]
+
+        def answers(h, path, body):
+            if path == '/tip':
+                ends[0] += 1
+                return {'tepe': tip(asked[0], ends[0])}
+            if path in blocks:
+                asked[0] += 1
+                return blocks[path]
+            if path.startswith('/names/'):
+                return names(ends[0]) if names else []
+            return {'/rules': {'network': NET}, '/status': status(kural={'network': NET}, agSaati=clock)}.get(path, {})
+
+        code, log = picture(Node(answers).port, '--takas-tam', 1, '--takas-dene', f'bekle:{seconds}000', '--kasa-yolu', keys, seconds=seconds + 60)
+        return [line.split('zincir haberi: ')[1].strip() for line in log.splitlines() if 'zincir haberi: ' in line], asked[0], f'{code} {asked} {ends} {log[-700:]}'
+
+    three = [block(0, [], now - 90000), block(1, [], now - 60000), block(2, [pays('new')], now)]
+    said, read, more = watch(three, lambda _, n: digest(1 if n < 4 else 2), clock=now + 3 * 3600000)
+    check('income: the clock of this computer is three hours fast: said all the same', said == ['JJ 1, isim 0'], f'{said} {more}')
+    said, read, more = watch(three, lambda _, n: digest(1 if n < 4 else 2), names=lambda n: b'')
+    check('income: the names of this wallet are never given: JJ is said all the same', said == ['JJ 1, isim 0'], f'{said} {more}')
+    # a wallet looks at a node that has yet to catch up: what it gets then is years old. The last blocks say their time, the old ones do not
+    old = [block(0, [], now - 10 ** 11)] + [block(i, [pays(f'old {i}')], 0) for i in range(1, 30)] + [block(30, [], now - 5000)]
+    for b in old[1:30]:
+        del b['zaman']
+    said, read, more = watch(old, lambda _, n: digest(0 if n < 4 else 30))
+    check('income: old blocks that say no time are no news', said == [] and read > 1, f'{said} {more}')
+    # while the blocks of a long gap are read, the chain changes its end: what we were paid is on the branch that was left
+    gap = [block(0, [], now - 60000)] + [block(i, [pays('left')] if i == 440 else [], now) for i in range(1, 451)]
+    gap += [block(451, [], now, 300)] + [block(i, [], now) for i in range(452, 602)]
+    said, read, more = watch(gap, lambda n, ends: digest(0 if ends < 4 else 450 if n < 260 else 601))
+    check('income: nothing from a branch that was left while it was read', said == [] and read > 800, f'{said} {more}')
+
 
 def planted_libraries():
     """a download folder can hold a library that is no library of ours"""
