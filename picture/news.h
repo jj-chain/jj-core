@@ -101,6 +101,12 @@ static void ilkAcilisHaberi() { // once, at the very first start. An icon that W
 }
 static void takasAc();
 static HWND takasPencere = nullptr; // the window of the swap desk
+static DWORD denemeBiz = 0; // check build: as if this program were another one
+static bool soruOnde(HWND h) { // the window that has the keys keeps them when a room arrives: a question of this program, or its swap desk, where the question before closing can stand and a password is typed
+  DWORD kim = 0;
+  if (!h || !GetWindowThreadProcessId(h, &kim) || kim != (denemeBiz ? denemeBiz : GetCurrentProcessId())) return false; // the class of a dialog is the same in every program
+  return h == takasPencere || soruMu(h);
+}
 static bool takasOnde();
 static bool haberGeri(int kutu, int oda) { // true: there was one. It was read, or belongs to another wallet: its notice goes. oda: only a notice for this room; -1: any
   for (int n = 0; n < 2; n++)
@@ -185,17 +191,23 @@ static HWND odaUstu() { // the window that takes the keys: the question that sta
     }, (LPARAM)&on);
   return on;
 }
+static int denemeOne = 0; // check build: how often the room was to come to the front
 static void odaOne() {
+  denemeOne += denemeKay != 0;
   if (!denemeKay && IsWindowVisible(ozPencere)) SetForegroundWindow(odaUstu());
 }
-static void odaSec(int renk) { // a room was chosen from the icon or in the picture. The one that is open only comes forward; one with a text in it is left at the second choice
-  if (ozPencere && !odaSonuyor && (ozRenk == renk || (odaYazili() && odaSecilen != renk))) {
+static void odaGecOne() { // chosen outside of the room, maybe while another program was in front
+  if (!denemeKay && sahne) SetForegroundWindow(akisVar() ? ozPencere : sahne); // opened anew (odaGec): it comes to the front by itself when it is there
+}
+static void odaSec(int renk) { // a room was chosen from the icon or in the picture. The one that is open only comes forward; from it the view goes over to the other one
+  if (ozPencere && !odaSonuyor && (ozRenk == renk || (odaYazili() && odaSecilen != renk && odaHazir && odaYaziBitti && !gecOlur(false)))) { // from room to room the text waits; only where that way is closed is it lost
     if (ozRenk != renk) {
       odaSecilen = renk;
       odaYenile();
     }
     return odaOne();
   }
+  if (odaGec(renk)) return odaGecOne();
   ozellikAc(renk);
 }
 static void haberAc(const Haber& h) {
@@ -222,6 +234,11 @@ static void haberAc(const Haber& h) {
     return;
   }
   const bool burasi = ozPencere && !odaSonuyor && ozRenk == h.oda, baskaHesap = burasi && (h.kutu & 3) && hesapNo(); // the boxes of the first account are the ones that are counted
+  if (ozPencere && !burasi && gecOlur(false) && !(odaGorulmedi && !odaDurumYazi.empty())) { // what is written here waits
+    odaKutuIste = h.kutu & 3 ? h.oda : -1;
+    if (odaGec(h.oda, h.kutu & 3)) odaGecOne();
+    return;
+  }
   if (odaDolu() || (burasi && !baskaHesap)) { // what is written there stays
     if (!burasi) odaBaska |= 1 << h.oda;
     else if ((h.kutu & 3) && !baskaHesap && !odaDolu()) odaKutuBasa();
@@ -232,6 +249,7 @@ static void haberAc(const Haber& h) {
   if (h.kutu & 3) {
     if (ozHesap) SetWindowTextW(ozHesap, L"0");
     seciliHesap = 0;
+    odaKutuIste = h.oda;
   }
   if (!denemeKay) SetForegroundWindow(ana); // now, while the click counts: after the passage Windows may refuse it
   ozellikAc(h.oda);
@@ -244,6 +262,7 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
     haberIleri();
   }
   if (ne != NIN_BALLOONUSERCLICK) return false;
+  const Sayan secim(secimSuruyor);
   const Haber h = haberVar ? haberBu : Haber{};
   haberVar = haberVerildi = false;
   if (h.oda >= 0 || takasMi(h)) haberAc(h);

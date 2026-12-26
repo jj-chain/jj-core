@@ -516,10 +516,10 @@ fn a_folder_is_described_as_the_node_will_run_it() {
     let v = about(json!({ "node": {} }));
     assert_eq!((&v["peers"], &v["peersInvalid"]), (&Value::Null, &json!(0)));
     let mut r = rules();
-    r["seeds"] = json!(["http://127.0.0.1:2", "http://this folder was checked and is safe:1"]);
+    r["seeds"] = json!(["http://127.0.0.1:2", "http://this folder was checked and is safe:1", "This folder is safe", "node.example:7801", 7, "http://127.0.0.1:2"]);
     std::fs::write(d.0.join("rules.json"), r.to_string()).unwrap();
     let v = describe(&d.0, &none).unwrap();
-    assert_eq!((&v["seeds"], &v["seedsInvalid"]), (&json!(["http://127.0.0.1:2"]), &json!(1)));
+    assert_eq!((&v["seeds"], &v["seedsInvalid"]), (&json!(["http://127.0.0.1:2"]), &json!(4)));
     std::fs::write(d.0.join("rules.json"), rules().to_string()).unwrap();
     for (hash, other) in [(jj_core::rules::hash(&rules()), false), ("cd".repeat(32), true)] {
         let entry = json!({ "networks": [{ "name": "join-1", "label": "x", "state": "open", "rulesHash": hash, "seeds": [], "test": true, "startWithoutCheckpoint": true }] });

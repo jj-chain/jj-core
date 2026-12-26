@@ -46,6 +46,7 @@ static std::wstring sistemKlasoru() {
   return n && n < MAX_PATH ? y : L"C:\\Windows\\System32";
 }
 static DWORD anaIs = 0; // the thread of the windows
+static bool odaTusu(const MSG& m);    // a key for a room (edges.h): true: it goes no further
 static bool beklerkenIletisi(MSG& m); // a key or the mouse while a job is waited for (tray.h): true: done, false: not now
 // while the wallet works the window does not freeze: drawing and timers go on. Of keyboard and mouse only what begins no job is taken meanwhile (no second job on top of half a one),
 // and over everything else the pointer says that something is under way.
