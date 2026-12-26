@@ -1188,11 +1188,16 @@ def notices_on_the_screen(sentence, others):
         others.append(readings[0])
 
 
-def list_of_notices(letter=0x4E):
-    for up in (0, 2):
-        for vk in ((0x5B, letter) if not up else (letter, 0x5B)):  # Windows and N
+def together(*keys):
+    """held down one after the other, let go in reverse"""
+    for up, all_ in ((0, keys), (2, keys[::-1])):
+        for vk in all_:
             user.keybd_event(vk, 0, up, 0)
             time.sleep(0.05)
+
+
+def list_of_notices(letter=0x4E):
+    together(0x5B, letter)  # Windows and N
     time.sleep(3)
 
 
@@ -1392,6 +1397,35 @@ def beside_a_notice(p, node, mine, sender, name):
     if not back:
         raise Red  # it is taken off the screen before the next trial
     read(room(p, 1))
+
+
+def keyboard_with_a_notice(p, by_key):
+    """a notice of another program stands there and has the keyboard; then a right click on the picture. The menu must have the keyboard, for Esc closes it. Two ways to that state:
+    a room in front is left while the notice stands there, and Windows gives the keyboard on; or by_key, with Windows' own keys for it (Windows, Shift and V)"""
+    if NOT_TRIED:  # this Windows shows none
+        return
+    there = lambda: [h for h, t in core_windows() if t in NOTICE]  # noqa: E731
+    step(p, 'no notice is on the screen', lambda: not there(), 40)
+    o = None if by_key else room(p, 0)
+    own = subprocess.Popen(['powershell', '-NoProfile', '-Command', OWN.replace('SECONDS', '60')], creationflags=NO_WINDOW)
+    try:
+        step(p, 'a notice of the trial itself has come', there, 24)
+        with Keyboard() as k:
+            if by_key:
+                together(0x5B, 0x10, 0x56)
+            else:
+                leave(p, o)
+            has = c.until(p, lambda: user.GetForegroundWindow() in there(), 3)
+        print(f'    {"the keys were pressed" if by_key else "the room was left"}; the keyboard at each change: {k.seen}; notices: {[whose(h) for h in there()]}', flush=True)
+        if not has:  # then this is only the menu as in every other trial
+            print(f'::warning title=not tried::the menu while a notice has the keyboard, {"with the keys" if by_key else "after a room was left"}: this Windows did not give it to the notice', flush=True)
+        menu_once(p)
+        c.said(True, f'Esc closes the menu, {"although a notice had the keyboard" if has else "but no notice had the keyboard"}')
+    finally:
+        own.kill()
+        own.wait(10)
+    if there():
+        clear_the_screen()
 
 
 def the_icon(p):
@@ -2085,6 +2119,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('green', letters, node, 2, mine, 'mailSayisi', ['subject', 'one\ntwo']), ('a message comes in', comes_in, node, mine, sender),
                                ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'),
+                               ('the menu after a notice got the keyboard from a room', keyboard_with_a_notice, False), ('the menu after a notice got the keyboard by keys', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
                                ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
