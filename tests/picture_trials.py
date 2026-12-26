@@ -1182,6 +1182,31 @@ $end = (Get-Date).AddSeconds(SECONDS); while ((Get-Date) -lt $end) { [Windows.Fo
 $i.Dispose()"""
 
 
+def notices_there():
+    """the notices that are to be seen. After one was taken back its window can go on being there with nothing in it (Server 2022): on three photos of a red trial no notice stood on the screen"""
+    out, r = [], w.RECT()
+    for h, title in core_windows():
+        user.GetWindowRect(h, ctypes.byref(r))
+        if title in NOTICE and min(min(r.right, user.GetSystemMetrics(0)) - max(r.left, 0), min(r.bottom, user.GetSystemMetrics(1)) - max(r.top, 0)) >= 50:
+            out.append(h)
+    return out
+
+
+def stands():
+    """whether a notice of the program stands on the screen: by its window, or by what can be read where notices are. Asked twice, for a window alone has been wrong"""
+    windows = [h for h, t in core_windows() if t in NOTICE]
+    if not windows:
+        return False
+    sentence = {'tr': 'Yeni mesaj var.', 'en': 'There is a new message.'}[language]
+    width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+    seen = bool(notices_there())
+    read = max(alike(sentence, x) for x in on_screen(width - 396, height - 250, 396, 250)) >= 0.85  # right of the lines of the menu, one of which begins with the same words
+    print(f'    a window for notices: {[whose(h) for h in windows]}; {"big enough to be seen" if seen else "too small to be seen"}, and its sentence can {"" if read else "NOT "}be read', flush=True)
+    if seen != read:
+        shot()
+    return seen or read
+
+
 def notices_on_the_screen(sentence, others):
     for h, title in core_windows():
         r = w.RECT()
@@ -1363,7 +1388,7 @@ def while_it_is_open(p, node, mine, sender):
     """a message that comes while the window of the icon is open: its row says so, and no notice lies over the window. The notice comes when it is closed"""
     if NOT_TRIED:  # this Windows shows none
         return
-    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    there = notices_there
     step(p, 'no notice is on the screen', lambda: not there(), 40)
     click_the_icon(p)
     t = window(p, 'JJTepsi')
@@ -1402,14 +1427,14 @@ def beside_a_notice(p, node, mine, sender, name, age=0):
     """who opens the menu or the window of the icon while a notice of the program stands there: the program takes the notice back, nothing covers a row, the keyboard is there"""
     if NOT_TRIED:  # this Windows shows none
         return
-    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    there = notices_there
 
     def comes():
         step(p, 'no notice is on the screen', lambda: not there(), 40)
         from_outside(sender, node, mine, name)
         step(p, 'a notice has come', there, 90)
         now = time.time()
-        print(f'    {[whose(h) for h, t in core_windows() if t in NOTICE]}; the keyboard is with {whose(user.GetForegroundWindow())}', flush=True)
+        print(f'    {[whose(h) for h in there()]}; the keyboard is with {whose(user.GetForegroundWindow())}', flush=True)
         time.sleep(age)
         return now
 
@@ -1457,7 +1482,7 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0, 0.02, 0.05, 0.15, 0.3
     """the menu is opened as early as it can be, and a little later each time: while Windows is still putting the notice there. None may stay beside the open menu"""
     if NOT_TRIED:  # this Windows shows none
         return
-    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    there = notices_there
     stayed, tried = [], 0
     for after in moments:
         step(p, 'no notice is on the screen', lambda: not there(), 40)
@@ -1491,8 +1516,9 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0, 0.02, 0.05, 0.15, 0.3
             now = round(time.time() - t, 3)
             if opened_ is None and c.MENU in c.windows(p.pid):
                 opened_ = now
-            if not seen or seen[-1][1] != there():
-                seen.append((now, there()))
+            is_ = bool(there())
+            if not seen or seen[-1][1] != is_:
+                seen.append((now, is_))
             time.sleep(0.01)
         lines = ' / '.join(written()[begun:].splitlines())
         print(f'    the menu was open after {opened_} s; a notice was there: {seen}; its log: {lines}', flush=True)
@@ -1500,7 +1526,7 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0, 0.02, 0.05, 0.15, 0.3
             print('    the click found no pixel of the picture', flush=True)
         else:
             tried += 1
-            if not c.said(not there(), f'no notice stays beside the menu that opened {after} s after the message', f'the program wrote: {lines}'):
+            if not c.said(not stands(), f'no notice stays beside the menu that opened {after} s after the message', f'the program wrote: {lines}'):
                 shot()
                 stayed.append(after)
             esc_held()
@@ -1522,7 +1548,7 @@ def keyboard_with_a_notice(p, click=False):
     and so does a click beside it"""
     if NOT_TRIED:  # this Windows shows none
         return
-    there = lambda: [h for h, t in core_windows() if t in NOTICE]  # noqa: E731
+    there = notices_there
     step(p, 'no notice is on the screen', lambda: not there(), 40)
     # a room fills the screen, and Windows shows no notice over it. One that was asked for within half a second after a room had closed never came (Server 2025, twice); 0.6 s after, one came
     state = ctypes.c_int()
@@ -2153,7 +2179,7 @@ def esc_held():
 
 def menu_watched(p):
     """the menu, and who had the keyboard: right before the click, once the menu is seen, and at each change between. Said when it is not as it should be or a notice stands there"""
-    notices = [whose(h) for h, t in core_windows() if t in NOTICE]
+    notices = [whose(h) for h in notices_there()]
     with Keyboard() as k:
         before = whose(user.GetForegroundWindow())
         lines = menu(p)[1]  # a real click with the right button (clicks.py, click with --mouse)
@@ -2256,7 +2282,7 @@ def how_often(p, node, mine, sender, times=20):
     """the menu opened half a second after a notice has come, again and again: beside how many of them the notice stays. One red run in a few says nothing about how often"""
     if NOT_TRIED:  # this Windows shows none
         return
-    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    there = notices_there
     stayed, late, missed = [], [], 0
     for n in range(1, times + 1):
         step(p, 'no notice is on the screen', lambda: not there(), 40)
@@ -2279,7 +2305,7 @@ def how_often(p, node, mine, sender, times=20):
         else:
             opened_, seen, at_two = time.time(), [], None
             while (now := time.time() - opened_) < 4:
-                is_ = there()
+                is_ = bool(there())
                 if not seen or seen[-1][1] != is_:
                     seen.append((round(now, 2), is_))
                 if at_two is None and now >= 2:
@@ -2289,7 +2315,7 @@ def how_often(p, node, mine, sender, times=20):
                 time.sleep(0.02)
             if at_two:
                 stayed.append(n)
-            if there():
+            if stands():
                 late.append(n)
             print(f'    {n}: the menu opened {opened_ - came:.2f} s after the notice; a notice was there: {seen}; after 2 s: {"IT STANDS THERE" if at_two else "gone"}; '
                   f'its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
@@ -2351,7 +2377,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
 def windows_own_notice(p):
     """Windows says by itself that a program will start with it, some seconds later, over the menu. That one is not the program's: it is taken away. One of the program stays"""
     others = []
-    if not c.until(p, lambda: any(t in NOTICE for _, t in core_windows()), 40 if sys.getwindowsversion().build < 22000 else 5):  # Server 2022 took more than 10 s; on 2025 it was not seen
+    if not c.until(p, notices_there, 40 if sys.getwindowsversion().build < 22000 else 5):  # Server 2022 took more than 10 s; on 2025 it was not seen
         print('    Windows said nothing about it', flush=True)
     elif notices_on_the_screen('jjnet is now configured to run when you log in.', others):
         clear_the_screen()
@@ -2361,12 +2387,12 @@ def windows_own_notice(p):
 
 def clear_the_screen():
     """a notice of a program that a red trial left goes on standing there, over the windows of the next one. As a user takes it away: the list of notices, opened and closed"""
-    if not any(t in NOTICE for _, t in core_windows()):
+    if not notices_there():
         return
     list_of_notices(0x4E if sys.getwindowsversion().build >= 22000 else 0x41)  # before Windows 11 it opens with A
     key(0x1B)
     time.sleep(2)
-    print('    a notice was on the screen;', 'it is still there' if any(t in NOTICE for _, t in core_windows()) else 'it is gone', flush=True)
+    print('    a notice was on the screen;', 'it is still there' if notices_there() else 'it is gone', flush=True)
 
 
 def close_all():
