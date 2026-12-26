@@ -387,7 +387,7 @@ static bool ucretSor(HWND sahip, int renk, const std::wstring& ucret, const std:
         PostQuitMessage(0);
         break;
       }
-      if (!pencereIletisi(ucretPencere, m)) {
+      if (!odaTusu(m) && !pencereIletisi(ucretPencere, m)) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
       }
@@ -791,7 +791,7 @@ static bool onaySor(HWND sahip, int renk, const Onay& o, std::optional<ParaYolda
         PostQuitMessage(0);
         break;
       }
-      if (!pencereIletisi(onayPencere, m)) {
+      if (!odaTusu(m) && !pencereIletisi(onayPencere, m)) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
       }

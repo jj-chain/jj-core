@@ -40,6 +40,8 @@ static const wchar_t* odaAlanEtiketi(int i) {
   return o.alan[i] ? o.alan[i] : L"";
 }
 // image of the desktop: made smaller, three box blurs, made larger again while mixed with the tint; fine grain on top
+static std::shared_ptr<const std::vector<float>> odaBulanik; // the desktop, small and blurred: every room that is entered before the view goes out again has it as its ground
+static std::vector<uint32_t> odaBoya(int renk, const std::vector<float>& a, int penW, int penH);
 static void odaEkranAl() {
   double t0 = simdiMs();
   const int K = 8, kw = (penW + K - 1) / K, kh = (penH + K - 1) / K;
@@ -94,16 +96,22 @@ static void odaEkranAl() {
         }
       }
   }
+  odaBulanik = std::make_shared<const std::vector<float>>(std::move(a));
+  odaEkran = odaBoya(ozRenk, *odaBulanik, penW, penH);
+  gunluk("oda zemini: %dx%d, %.0f ms", penW, penH, simdiMs() - t0);
+}
+static std::vector<uint32_t> odaBoya(int renk, const std::vector<float>& a, int penW, int penH) { // also in a thread: only what it is given
+  const int K = 8, kw = (penW + K - 1) / K, kh = (penH + K - 1) / K;
   // tint: the bright form of the colour at the upper right, the dark one in the middle, near-black purple at the edges. Amber is less saturated (easier on the eyes)
-  const float* c = R4[ozRenk];
-  float doy = ozRenk == 0 ? 0.72f : 1.f, gri = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2], zemin[3] = {14, 7, 30}, parlak[3], orta[3], koyu[3];
+  const float* c = R4[renk];
+  float doy = renk == 0 ? 0.72f : 1.f, gri = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2], zemin[3] = {14, 7, 30}, parlak[3], orta[3], koyu[3];
   for (int k = 0; k < 3; k++) {
     float t = gri + (c[k] - gri) * doy;
     parlak[k] = t * 0.84f + 12;
     orta[k] = t * 0.42f + zemin[k] * 0.9f;
     koyu[k] = t * 0.06f + zemin[k] * 0.95f;
   }
-  odaEkran.resize((size_t)penW * penH);
+  std::vector<uint32_t> ekran((size_t)penW * penH);
   float mx = penW * 0.80f, my = penH * 0.28f, enUz = hypotf((float)penW, (float)penH) * 0.95f;
   uint32_t tohum = 2463534242u;
   for (int y = 0; y < penH; y++) {
@@ -128,11 +136,36 @@ static void odaEkranAl() {
         t += (koyu[k] - t) * g2;
         o |= (uint32_t)std::clamp((int)(v * 0.40f * (1 - alfa) + t * alfa + kum), 0, 255) << (16 - 8 * k);
       }
-      odaEkran[(size_t)y * penW + x] = o;
+      ekran[(size_t)y * penW + x] = o;
     }
   }
-  gunluk("oda zemini: %dx%d, %.0f ms", penW, penH, simdiMs() - t0);
+  return ekran;
 }
+// from room to room (edges.h)
+static bool akisVar();
+static bool akisYolda();
+static void akisSil();
+static void akisSaat();
+static void akisKes();
+static void akisBasla();
+static void taslakAl();
+static bool taslakKoy();
+static bool soruMu(HWND h);
+static bool odaSoruVar();
+static HWND denemeOdak = nullptr; // check build: its rooms never get the keys; this is the field that would have
+static void odakVer(HWND h) {
+  if (denemeKay) denemeOdak = h;
+  else SetFocus(h);
+}
+static bool odaTusBekle = false; // a key that was held down when the room came does nothing in it (odaTusu)
+static int hesapOnce = -1; // the account that was chosen before the room went to that of its text (taslakKoy)
+static int taslakOdak = -1; // the field that gets the keys when the room is there
+static void kenarSifir();
+static void kenarSaat();
+static void kenarSabit(Gdiplus::Graphics& g);
+static int kenarda(POINT p);
+static bool kenarTikla(POINT p);
+static std::vector<RECT> kenarYazilari();
 // The places where texts stand, a little wider. The moving lights stay outside, and there the web is brighter
 struct YaziYeri {
   float x0, y0, x1, y1;
@@ -148,6 +181,7 @@ static std::vector<YaziYeri> odaYaziYerleri() {
                         RECT{sol, penH - ow(72), sag, penH - ow(40)},        // state of the network
                         odaIpucuYeri, odaBaskaYeri})
     if (r.right > r.left) y.push_back({(float)(r.left - bosluk), (float)(r.top - bosluk), (float)(r.right + bosluk), (float)(r.bottom + bosluk)});
+  for (const RECT& r : kenarYazilari()) y.push_back({(float)r.left, (float)r.top, (float)r.right, (float)r.bottom});
   return y;
 }
 static float odaYaziUzakligi(const std::vector<YaziYeri>& yer, float x, float y) { // how far a point is from the nearest one (below 0: inside)
@@ -458,6 +492,7 @@ static void kapanBitti();     // tray.h: no question stands any more, so the wis
 static int denemeEvet = -1; // check build: the answer to the questions about a folder (klasorIzni, kendiSor)
 #ifdef JJ_DENETIM
 static std::function<void()> denemeSoruda; // check build: what happens while the question about a folder stands there
+static bool denemeKendi = false; // check build: the self-trial runs (kendiniDene)
 static int denemeIzin = 0; // check build: how often it was asked whether the node of a folder may start
 static int denemeMesgul = 0; // check build: a job of this many ms is waited for when the question at the start is due
 #endif
@@ -632,6 +667,9 @@ static void agGec(const AgSecenek& a) {
     if (isDurdurur(&a)) return; // it began while that question stood there
   }
   if (takasDurdurur(&a)) return;
+#ifdef JJ_DENETIM
+  if (denemeKendi) return; // it starts no other program: that one would write its own results over these
+#endif
   const std::wstring benim = baslattigim();
   std::wstring birakilan;
   AgSecenek eski{};
@@ -1013,7 +1051,7 @@ static std::wstring odaEksikBul() {
   if (komut.empty() || kazmaSekmesi(o.komut[odaSekme])) return L"";
   if (komut == "#ac") return kasaYok() && alanOku(ozAlan[0]).empty() ? D(L"Cüzdan") : L""; // the name may be left out: then it is the site of the wallet
   if (kasaYok()) return ozRenk ? D(L"Cüzdan") : L"";                                 // in the wallet's own room the button makes one
-  if (isimSuruyor && komut == "name-register") return isimSuruyorSozu();             // no second one
+  if (komut == "name-register" && isimDolu()) return isimSuruyorSozu();             // no second one
   if (odaIste_()) return L"";                                                       // the work has what it needs
   for (const char* a = o.alanlar[odaSekme]; a && *a; a++)
     if (ozAlan[*a - '0'] && alanOku(ozAlan[*a - '0']).empty()) {
@@ -1347,6 +1385,7 @@ static void odaStatikCiz() {
     Gdiplus::Font f(&aile, (float)oyazi(17), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     g.DrawString(baska.c_str(), -1, &f, Gdiplus::RectF((float)sx, (float)ow(108), (float)(sag - sx), (float)ow(178)), &alta, &beyaz);
   }
+  kenarSabit(g);
   odaIpucuYeri = RECT{0, 0, 0, 0};
   if (!odaIpucu.empty()) { // the tip under the mouse: a ring around it, what it is next to it
     Gdiplus::Font fI(&aile, (float)oyazi(15), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
@@ -1745,8 +1784,45 @@ static bool odaOnde();
 static void isHaberi(int renk);
 static void isHaberVer(int renk);
 static bool haberDuruyor(int kutu, int oda);
+static std::wstring isHaberYazi(int renk);
+static std::wstring odaHesapSoz; // the room has gone to the account under which its text was written
+static void odaSatirEkle(const std::wstring& y) { // below what stands there
+  if (y.empty() || odaDurumYazi.find(y) != std::wstring::npos) return;
+  odaDurum(odaDurumYazi + (odaDurumYazi.empty() ? L"" : L"\n") + y);
+}
+static void odaKalanSatiri(int renk) { odaSatirEkle(isHaberYazi(renk)); } // the open room says that there is news in another one. It stays there
+static void odaGorulmeyen() { // the room goes, and nobody has seen the result: it is said when it is opened again. The two lines above are only true now and are no part of it
+  if (!odaGorulmedi) return;
+  std::wstring y;
+  for (size_t a = 0; a < odaDurumYazi.size();) {
+    const size_t j = std::min(odaDurumYazi.find(L'\n', a), odaDurumYazi.size());
+    const std::wstring s = odaDurumYazi.substr(a, j - a);
+    a = j + 1;
+    bool simdilik = s == odaHesapSoz;
+    for (int r = 0; r < 4; r++) simdilik |= s == isHaberYazi(r);
+    if (!simdilik) y += (y.empty() ? L"" : L"\n") + s;
+  }
+  if (!y.empty()) odaKalan.push_back({ozRenk, y});
+  odaGorulmedi = false; // once: the window can stand there a little longer
+}
+static void odaIsSozuAlta(int sekme) {
+  if (sekme == odaSekme) odaSatirEkle(isSozu(ozRenk, sekme));
+} // below what the last press was answered with: what became of this text before
+static void odaKalanSoz() { // the sentence below the button was replaced: that something waits in another room is still true
+  for (const OdaKalan& k : odaKalan)
+    if (k.oda != ozRenk && !k.buraya) return odaKalanSatiri(k.oda);
+}
+static void odaIsSozu() { // what became of the text that stands in this tab, above the warnings of the list. It has been seen before: no notice
+  const std::wstring soz = isSozu(ozRenk, odaSekme);
+  if (soz.empty() || odaDurumYazi.find(soz) != std::wstring::npos) return;
+  const std::wstring uyari = std::exchange(odaDurumYazi, std::wstring());
+  odaSonucYaz(soz);
+  odaSatirEkle(uyari);
+  odaYenile();
+}
 static void odaKalanGoster() { // called again when the room has been entered and its list was read (WM_APP + 2)
-  if (odaKalan.empty() || !ozPencere || odaSonuyor || odaAciliyor) return;
+  if (!ozPencere || odaSonuyor || odaAciliyor) return;
+  const std::wstring soz = isSozu(ozRenk, odaSekme);
   std::wstring y;
   for (auto k = odaKalan.begin(); k != odaKalan.end();)
     if (k->oda == ozRenk || k->buraya) {
@@ -1754,9 +1830,11 @@ static void odaKalanGoster() { // called again when the room has been entered an
       k = odaKalan.erase(k);
     } else ++k;
   if (y.empty()) {
-    if (odaDurumYazi.empty()) odaDurum(yerKoy(D(L"Cüzdandan haber var: {1} odası."), OZELLIK[odaKalan[0].oda].baslik)); // it stays there
+    odaIsSozu();
+    if (!odaKalan.empty() && (odaDurumYazi.empty() || !soz.empty())) odaKalanSatiri(odaKalan[0].oda);
     return;
   }
+  if (!soz.empty() && y.find(soz) == std::wstring::npos && odaDurumYazi.find(soz) == std::wstring::npos) y += L"\n" + soz;
   odaSonucYaz(y);
   odaYenile();
   odaGorulmedi = !odaOnde();
@@ -1769,18 +1847,6 @@ static void odaKalanVer(int renk, const std::wstring& y) { // work of a room (re
   if (acik) odaKalanGoster();
   else isHaberi(renk);
 }
-static void isimHaber() { // the name's result waits for the violet room, whatever room is open or being entered: said once
-  {
-    std::lock_guard<std::mutex> k(isimKilit);
-    if (isimSonuc.empty()) return;
-  }
-  if (std::exchange(isimDendi, false) && haberDuruyor(HB_SONUC, 3)) return; // said while it waited behind a question, and still there to click
-  isHaberVer(3);
-}
-static void isimBitti() { // the violet room shows the result (WM_APP + 5), or says when it goes that it could not (WM_DESTROY); if it is not open, the icon says where it is
-  if (ozPencere && ozRenk == 3) PostMessageW(ozPencere, WM_APP + 5, 0, 0);
-  else isimHaber();
-}
 static std::wstring odaSozu(const std::string& c, DWORD kod) {
   std::wstring y = genisMetin(c); // our own sentence, but a name or a path in it can come from elsewhere
   while (!y.empty() && (y.back() == L'\n' || y.back() == L'\r' || y.back() == L' ')) y.pop_back();
@@ -1788,10 +1854,10 @@ static std::wstring odaSozu(const std::string& c, DWORD kod) {
 }
 static std::vector<std::wstring> odaYazilan; // what was done, while its room still reads its list again: nobody has seen the sentence yet
 static std::wstring odaKalanAl() { // how work ended that nobody has seen: of rooms that were left, below the button of a room that is behind another program, and of a name
+  if (ozPencere) odaGorulmeyen();
   std::wstring y;
   for (const OdaKalan& k : odaKalan) y += (y.empty() ? L"" : L"\n") + k.yazi;
   odaKalan.clear();
-  if (ozPencere && odaGorulmedi && !odaDurumYazi.empty()) y += (y.empty() ? L"" : L"\n") + odaDurumYazi;
   odaGorulmedi = false;
   for (const std::wstring& bu : odaYazilan)
     if (y.find(bu) == std::wstring::npos) y += (y.empty() ? L"" : L"\n") + bu;
@@ -1910,6 +1976,7 @@ static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, 
 }
 static int isRengi(const std::string& komut) { return komut == "send" ? 0 : komut == "msg-send" ? 1 : komut == "mail-send" ? 2 : 3; } // the room in which that work is done
 static void odaBitti(int no, const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer) { // no: the room in which the work began
+  isBit(isRengi(komut), komut, kod, odaSozu(c, kod));
   if (no == odaNo) odaSonuc(komut, c, kod, yer);
   else if (!odaListeIsi(komut)) odaKalanVer(isRengi(komut), odaSozu(c, kod));
 }
@@ -1984,14 +2051,18 @@ static void odaSekmeSec(int i) {
     if (odaListeTur != liste) odaListeGetir(liste);
     if (no != odaNo) return;
   } // the list on the left follows the tab
+  if (odaHazir) { // and only now, for the reading takes the line for itself: the text in this tab was given to a job already; it was written for another account
+    odaIsSozu();
+    if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
+    odaKalanSoz();
+  }
   odaYenile();
   if (odaCizgiBas >= 0) SetTimer(ozPencere, 2, 15, nullptr);
-  if (!denemeKay) {
-    HWND odak = ozAna;
-    for (int k = 2; k >= 0; k--)
-      if (odaAlanAcik[k]) odak = ozAlan[k];
-    SetFocus(odak);
-  }
+  if (!odaHazir) return; // nobody sees this room yet: no key goes there (odaVar)
+  HWND odak = ozAna;
+  for (int k = 2; k >= 0; k--)
+    if (odaAlanAcik[k]) odak = ozAlan[k];
+  odakVer(odak);
 }
 // answer to the open message or mail: goes to the "write" tab and puts in the sender's FULL ADDRESS (the name may have changed hands since; the answer
 // has to go to whoever wrote), for mail the subject becomes "Yanıt: ...". The open record stays on the left: it can be read while writing.
@@ -2356,18 +2427,23 @@ static void odaVar() { // arrived inside: the fields appear
   odaAciliyor = false;
   odaHazir = true;
   odaYaziBitti = false;
+  odaTusBekle = true;
   odaVaris = simdiMs();
   if (ozPencere) {
     SetLayeredWindowAttributes(ozPencere, 0, 0, LWA_ALPHA);
+    const HWND onde = GetForegroundWindow();
+    const bool soru = denemeKay ? odaSoruVar() : onde && soruMu(onde); // one that has opened on the way has the keys, and what is typed is the answer to it
     if (denemeKay) ShowWindow(ozPencere, SW_SHOWNA);
     else {
-      ShowWindow(ozPencere, SW_SHOW);
-      SetForegroundWindow(ozPencere);
-      HWND odak = ozAna;
-      for (int k = 2; k >= 0; k--)
-        if (odaAlanAcik[k]) odak = ozAlan[k];
-      SetFocus(odak);
+      ShowWindow(ozPencere, soru ? SW_SHOWNA : SW_SHOW);
+      if (!soru) SetForegroundWindow(ozPencere);
     }
+    HWND odak = ozAna;
+    for (int k = 2; k >= 0; k--)
+      if (odaAlanAcik[k]) odak = ozAlan[k];
+    if (taslakOdak >= 0 && odaAlanAcik[taslakOdak]) odak = ozAlan[taslakOdak]; // where it was when the room was left
+    if (soru) odaOdakTut = odak; // when it gets them (odakGeri)
+    else odakVer(odak);
   }
   odaUstte(false); // after the room has come to the front, so that the taskbar does not show in between
   odaPanelAl();
@@ -2376,30 +2452,39 @@ static void odaVar() { // arrived inside: the fields appear
     FlashWindow(ozPencere, TRUE);
   }
 }
+static void taslakAl();
+static void taslakKal() { // a room that is still being entered goes again: nobody has seen yet that the text stands there, so it waits on
+  if (ozPencere && (odaAciliyor || (odaHazir && !odaYaziBitti))) taslakAl();
+}
+static void odaSondur() { // the fields go
+  odaSonuyor = true; // before the password goes: the room is not drawn again because of that
+  if (ozParola) SetWindowTextW(ozParola, L"");
+  EnableWindow(ozPencere, FALSE);
+  KillTimer(ozPencere, 2);
+  odaIsiklar.clear();
+  odaHazir = false;
+  odaSonBas = simdiMs();
+  SetTimer(sahne, ODA_SAAT, 15, nullptr);
+}
 static void odaKapat() { // leave: the fields vanish, the view draws back
   if (!sahne || odaKapaniyor || odaSonuyor) return;
   const bool geride = odaHazir && !odaOnde();
+  taslakKal();
   odaNo++;
   odaCikisBas = simdiMs();
   if (!geride) odaUstte(true); // before the panels are let go: they come to lie above it
   odaPanelBirak();
   if (geride) { // closed from the taskbar while another program is in front: no passage over that program
-    if (odaGorulmedi && !odaDurumYazi.empty()) odaKalan.push_back({ozRenk, odaDurumYazi}); // said when it is opened again
+    odaGorulmeyen();
     gunluk("oda kapandi: onde degildi");
     DestroyWindow(sahne);
     return;
   }
   if (ozPencere && odaHazir && odaYaziBitti) { // first the fields fade out softly (240 ms), then the view draws back
-    odaSonuyor = true; // before the password goes: the room is not drawn again because of that
-    if (ozParola) SetWindowTextW(ozParola, L"");
-    EnableWindow(ozPencere, FALSE);
-    KillTimer(ozPencere, 2);
-    odaIsiklar.clear();
-    odaHazir = false;
-    odaSonBas = simdiMs();
-    SetTimer(sahne, ODA_SAAT, 15, nullptr);
+    odaSondur();
     return;
   }
+  akisKes();
   if (ozPencere) DestroyWindow(ozPencere);
   odaIsiklar.clear();
   odaAciliyor = false;
@@ -2434,6 +2519,7 @@ static void odaBosBak() { // the network or the wallet is another one: the sente
 }
 static void odaSaat() {
   double simdi = simdiMs();
+  if (akisYolda()) return akisSaat();
   if (odaAciliyor) {
     float t = (float)((simdi - odaBas) / 1500);
     bool kat;
@@ -2459,6 +2545,7 @@ static void odaSaat() {
     float a = std::clamp((float)((simdi - odaSonBas) / 240), 0.f, 1.f);
     if (ozPencere) SetLayeredWindowAttributes(ozPencere, 0, (BYTE)(255 * (1 - yumusak(a))), LWA_ALPHA);
     if (a >= 1) {
+      if (akisVar()) return akisBasla();
       odaSonuyor = false;
       if (ozPencere) DestroyWindow(ozPencere);
       odaAciliyor = false;
@@ -2497,8 +2584,15 @@ static void odaSaat() {
   odaIsikCiz(0.033f);
   if (odaSustu && (!agSessiz() || odaSusSon != odaSusYazi())) { // the node answers again, or something else is the matter now: the sentence is no longer true
     odaSustu = false;
-    if (odaDurumYazi == odaSusSon) odaDurum(L"");
+    const size_t n = odaSusSon.size();
+    if (!odaDurumYazi.compare(0, n, odaSusSon) && (odaDurumYazi.size() == n || odaDurumYazi[n] == L'\n')) { // news from another room may stand below it, and stays
+      odaDurum(odaDurumYazi.size() == n ? L"" : odaDurumYazi.substr(n + 1));
+      odaIsSozu(); // it had taken the place of what became of the text that stands there
+      if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
+    }
   }
+  kenarSaat();
+  if (!odaHazir) return; // it led on
   {
     static int sb = -1, sk = -1, sv = -1, sbk = -1, sm = -2, sn = -1;
     int m = agMaden < 0 ? -1
@@ -2527,8 +2621,17 @@ static LRESULT CALLBACK sahneIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (w == ODA_SAAT) odaSaat();
     return 0;
   case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+  case WM_KEYDOWN: // from room to room the keys are here
+    if (w == VK_ESCAPE) odaKapat();
+    return 0;
+  case WM_CLOSE: odaKapat(); return 0;
+  case WM_SYSCOMMAND:
+    if ((w & 0xFFF0) == SC_KEYMENU) return 0; // Alt is let go after Alt+arrow
+    break;
   case WM_DESTROY:
     KillTimer(h, ODA_SAAT);
+    akisSil();
+    odaBulanik.reset();
     sahne = nullptr;
     if (ozPencere) DestroyWindow(ozPencere);
     odaAciliyor = odaKapaniyor = odaHazir = odaSonuyor = false;
@@ -2586,6 +2689,55 @@ static bool odakGeri(HWND h, UINT m, WPARAM w, HWND& tut) { // tut: where it was
 }
 static bool isimErteli = false; // the result of a name waits for other work (ISIM_SAAT)
 static bool odaOkuyor = false; // the room reads the list it opens with: what is typed meanwhile is for the next press
+// The purchase of a name has ended. Its result belongs to the room of the names and is never lost: that room shows it, or it waits there, and the room that is open says so, or a notice does
+static bool isimVar() {
+  std::lock_guard<std::mutex> kl(isimKilit);
+  return !isimSonuc.empty();
+}
+// How work of this room ended waits to be read: the room was left, or stands behind another program, or a name was bought meanwhile
+static bool odaHaberi(int renk) {
+  if (std::any_of(odaKalan.begin(), odaKalan.end(), [&](const OdaKalan& k) { return k.oda == renk; })) return true;
+  if (ozPencere && ozRenk == renk && odaGorulmedi && !odaDurumYazi.empty()) return true;
+  return renk == 3 && isimVar();
+}
+static std::wstring odaYeni(int renk, const wchar_t* ara) { // on the right of its row: how many are unread, and that there is news from the wallet
+  const int k = renk == 1 || renk == 2 ? yeniKutu[renk - 1].load() : 0;
+  std::wstring y = k > 0 ? std::to_wstring(k) + D(L" yeni") : std::wstring();
+  if (odaHaberi(renk)) y += (y.empty() ? L"" : L" \u00B7 ") + std::wstring(D(L"haber var"));
+  return y.empty() ? y : ara + y;
+}
+static void taslakVerilen(int renk);
+static bool isimSonucAl(std::string& c, DWORD& k) {
+  OdaYine biten;
+  {
+    std::lock_guard<std::mutex> kl(isimKilit);
+    c.swap(isimSonuc);
+    k = isimKod;
+    std::swap(biten, isimBiten);
+  }
+  if (c.empty()) return false;
+  isBit(3, "name-register", k, odaSozu(c, k)); // not bought: the name waits in its field again
+  if (!k) {
+    if (!biten.ad.empty()) odaYineEkle(biten);
+    taslakVerilen(3);
+  }
+  return true;
+}
+static void isimKalsin(const std::string& c, DWORD k, bool dendi) {
+  odaKalan.push_back({3, odaSozu(c, k)});
+  if (ozPencere) odaKalanSatiri(3);
+  if ((!ozPencere || !odaOnde()) && (!dendi || !haberDuruyor(HB_SONUC, 3))) isHaberi(3);
+}
+static void isimBitti() { // WM_APP + 13
+  if (!isimVar()) return;
+  if (ozPencere) { // one that is being entered asks for it when it is there; one that goes sends it here again
+    if (odaHazir && odaYaziBitti && !odaSonuyor) SendMessageW(ozPencere, WM_APP + 5, 0, 0);
+    return;
+  }
+  std::string c;
+  DWORD k;
+  if (isimSonucAl(c, k)) isimKalsin(c, k, std::exchange(isimDendi, false));
+}
 static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == WM_ACTIVATE && LOWORD(w) != WA_INACTIVE && odaGorulmedi) {
     odaGorulmedi = false;
@@ -2634,6 +2786,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       durumPenceresiAc();
       return 0;
     }
+    if (kenarTikla(p)) return 0;
     if (odaAcikSatir >= 0) {
       if (PtInRect(&odaGeriYeri, p)) odaSatirAc(-1);
       else if (PtInRect(&odaCevapYeri, p)) odaCevapYaz();
@@ -2661,7 +2814,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       POINT p;
       GetCursorPos(&p);
       ScreenToClient(h, &p);
-      bool el = PtInRect(&odaNotYeri, p) || (odaAcikSatir >= 0 && (PtInRect(&odaGeriYeri, p) || PtInRect(&odaCevapYeri, p)));
+      bool el = PtInRect(&odaNotYeri, p) || kenarda(p) >= 0 || (odaAcikSatir >= 0 && (PtInRect(&odaGeriYeri, p) || PtInRect(&odaCevapYeri, p)));
       if (odaAcikSatir < 0)
         for (const OdaSatirYer& sy : odaSatirYeri)
           if (PtInRect(&sy.r, p) && odaSatirlar[sy.i].tur != 0 &&
@@ -2674,9 +2827,9 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     break;
   case DM_GETDEFID: return MAKELONG(O_SEC, DC_HASDEFID);
-  case WM_APP + 5: { // the name bought in the background is done. Only the room of the names takes the result: until it is open, and not on its way out, the result waits
-    if (ozRenk != 3 || odaSonuyor || odaKapaniyor || odaAciliyor) return 0; // asked for again when the room is there (WM_APP + 2)
-    if (beklenen > 0 || odaIste || !IsWindowEnabled(h)) { // work or a question is open, and its next sentence would replace this one: asked again when that is over
+  case WM_APP + 5: { // the name bought in the background is done (isimBitti)
+    if (odaSonuyor || odaKapaniyor || odaAciliyor) return 0; // asked for again when the room is there (WM_APP + 2)
+    if (beklenen > 0 || odaIste_() || !IsWindowEnabled(h)) { // work or a question of this room is open, and its next sentence would replace this one: asked again when that is over
       isimErteli = true;
       SetTimer(h, ISIM_SAAT, 300, nullptr);
       if (!odaOnde() && !isimDendi) { // a question can stand there for hours: whoever is in another program hears of it now
@@ -2688,18 +2841,14 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
       return 0;
     }
-    const bool dendi = std::exchange(isimDendi, false), bekledi = std::exchange(isimErteli, false) && odaDurumYazi != isimSurerYazi();
+    const bool dendi = std::exchange(isimDendi, false), bekledi = std::exchange(isimErteli, false) && odaDurumYazi != isimSurerYazi() && odaDurumYazi.rfind(isimSuruyorSozu(), 0) != 0;
     std::string c;
     DWORD k;
-    OdaYine biten;
-    {
-      std::lock_guard<std::mutex> kl(isimKilit);
-      c.swap(isimSonuc);
-      k = isimKod;
-      std::swap(biten, isimBiten);
+    if (!isimSonucAl(c, k)) return 0;
+    if (ozRenk != 3) {
+      isimKalsin(c, k, dendi);
+      return 0;
     }
-    if (c.empty()) return 0;
-    if (!k && !biten.ad.empty()) odaYineEkle(biten);
     if (bekledi) odaSonucSoz = odaDurumYazi; // what the job it waited for has left there stays, like another result
     odaSonuc("name-register", c, k, simdikiKasa(), true, dendi);
     return 0;
@@ -2736,9 +2885,10 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       odaDurumYazi.clear();
     }
     odaKalanGoster();
+    odaSatirEkle(odaHesapSoz);
     if (odaHaberBekler && odaGorulmedi && !odaOnde()) isHaberi(ozRenk);
     odaHaberBekler = false;
-    if (ozRenk == 3) PostMessageW(h, WM_APP + 5, 0, 0); // buying a name that ended while the window was closed
+    PostMessageW(h, WM_APP + 5, 0, 0); // buying a name that ended while no room was there
     return 0;
   }
   case WM_COMMAND: {
@@ -2769,11 +2919,13 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
     } else if (kim >= O_ALAN && kim < O_ALAN + 3) {
       if (ne == EN_CHANGE) {
+        isAlan(ozRenk, kim - O_ALAN, alanHam(ozAlan[kim - O_ALAN]), odaSekme); // changed: it is not the one that was sent
         odaSecimSil();
         odaEksikBak();
       }
     } else if (kim == O_HESAP) {
       if (ne == EN_CHANGE && ozHesap) {
+        hesapOnce = -1; // the user's choice: it stays
         parolaYer.hesap = hesapNo(); // chosen in this window, next to the password
         if (!parolaYer.hesap) odaAnaKutu = false;
         odaYenile(); // its name stands above the number
@@ -2782,15 +2934,19 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     return 0;
   }
   case WM_CLOSE: odaKapat(); return 0;
+  case WM_SYSCOMMAND:
+    if ((w & 0xFFF0) == SC_KEYMENU) return 0; // Alt is let go after Alt+arrow
+    break;
   case WM_DESTROY:
     isimErteli = false; // its timer goes with the window
-    if (ozRenk == 3) isimHaber(); // it was left before it could say it
     odaBaska = 0;
     odaSecilen = -1;
     odaAnaKutu = false;
     if (ozParola) SetWindowTextW(ozParola, L"");
     hesapNo();
     ozHesap = ozParola = ozCikti = ozCik = ozAna = nullptr;
+    if (hesapOnce >= 0) parolaYer.hesap = seciliHesap = std::exchange(hesapOnce, -1); // the account of the text that waited was that of this room only
+    odaHesapSoz.clear();
     for (auto& a : ozAyar) a = nullptr;
     kazmaAcik = false;
     for (auto& a : ozAlan) a = nullptr;
@@ -2833,6 +2989,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     odaDurumYazi.clear();
     odaSonucSoz.clear();
     odaGorulmedi = false;
+    if (ana && isimVar()) PostMessageW(ana, WM_APP + 13, 0, 0); // the room goes before it could say it
     odaHaberBekler = false;
     odaAciliyor = false;
     for (OdaKalan& k : odaKalan)
@@ -2849,8 +3006,34 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   return DefWindowProcW(h, m, w, l);
 }
+static void odaOrta(int renk, float& x, float& y) { // the middle of the web of a colour, in units from the JJ
+  x = y = 0;
+  float yari = 0;
+  for (int i : renkUclari[renk]) {
+    const float ux = uclar[i].x - (float)GX, uy = uclar[i].y - (float)GY;
+    x += ux;
+    y += uy;
+    yari += hypotf(ux, uy);
+  }
+  const float boy = hypotf(x, y);
+  if (boy <= 1) return;
+  yari /= (float)renkUclari[renk].size();
+  x = x / boy * yari * 0.92f;
+  y = y / boy * yari * 0.92f;
+}
+static void odaHedefKur(int renk) { // where the view stands inside this colour
+  float hx, hy;
+  odaOrta(renk, hx, hy);
+  const float K = oS1 / oS0;
+  oJ1x = penW / 2.f - hx * oS1;
+  oJ1y = penH / 2.f - hy * oS1;
+  oFx = (oJ1x - oJ0x * K) / (1 - K);
+  oFy = (oJ1y - oJ0y * K) / (1 - K);
+}
+static void odaPencereKur();
 static void ozellikAc(int renk) {
-  if (ozPencere && odaGorulmedi && !odaDurumYazi.empty()) odaKalan.push_back({ozRenk, odaDurumYazi}); // whoever opens another room: a result nobody has seen is said when this one is opened again
+  if (ozPencere) odaGorulmeyen(); // whoever opens another room: a result nobody has seen is said when this one is opened again
+  taslakKal();
   odaPanelBirak();
   if (sahne) DestroyWindow(sahne);
   if (ozPencere) DestroyWindow(ozPencere);
@@ -2872,7 +3055,6 @@ static void ozellikAc(int renk) {
   }
   ozRenk = renk;
   odaNo++;
-  const Ozellik& o = OZELLIK[renk];
   odaW = olc(ODA_G);
   odaH = olc(ODA_Y);
   odaRW = PW;
@@ -2911,28 +3093,37 @@ static void ozellikAc(int renk) {
     K = K < 1 ? 0.94f : 1.06f;
     oS1 = oS0 * K;
   }
-  float hx = 0, hy = 0, yari = 0;
-  for (int i : renkUclari[renk]) {
-    float ux = uclar[i].x - (float)GX, uy = uclar[i].y - (float)GY;
-    hx += ux;
-    hy += uy;
-    yari += hypotf(ux, uy);
-  }
-  {
-    float n = (float)std::max<size_t>(1, renkUclari[renk].size()), boy = hypotf(hx, hy);
-    yari /= n;
-    if (boy > 1) {
-      hx = hx / boy * yari * 0.92f;
-      hy = hy / boy * yari * 0.92f;
-    }
-  } // target: the middle of the web
-  oJ1x = penW / 2.f - hx * oS1;
-  oJ1y = penH / 2.f - hy * oS1;
-  oFx = (oJ1x - oJ0x * K) / (1 - K);
-  oFy = (oJ1y - oJ0y * K) / (1 - K);
+  odaHedefKur(renk);
   sahneBmp = odaYuzey(sahneDC, sahneW, sahneH, &sahnePx);
   sahne = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"JJSahne", L"JJ", WS_POPUP,
                           sahneX + denemeKay, sahneY, sahneW, sahneH, nullptr, nullptr, ornek, nullptr);
+  odaPencereKur();
+  int nesil;
+  {
+    std::lock_guard<std::mutex> k(odaKilit);
+    odaKatVar = false;
+    nesil = ++odaNesil;
+  }
+  isci("oda", [renk, s = sabit, w = PW, h = PH, o = oS1, nesil] {
+    OdaCizim c = odaHazirla(renk, s, w, h, o);
+    std::lock_guard<std::mutex> k(odaKilit);
+    if (nesil == odaNesil) odaCizimAl(c);
+  });
+  odaAciliyor = true;
+  odaKapaniyor = false;
+  odaHazir = false;
+  odaKareSayisi = 0;
+  odaIsiklar.clear();
+  odaBas = simdiMs();
+  sahneKare(0);
+  sahneSun();
+  ShowWindow(sahne, SW_SHOWNOACTIVATE);
+  SetTimer(sahne, ODA_SAAT, 15, nullptr);
+}
+static void odaPencereKur() { // the window of the room ozRenk; unseen until the view is there
+  const int renk = ozRenk;
+  const Ozellik& o = OZELLIK[renk];
+  kenarSifir();
   // window of the fields: the whole screen; appears when the passage is over. Texts and lines are drawn into the window's image (odaStatikCiz), the fields stand on it.
   odaBmp = odaYuzey(odaDC, penW, penH, &odaPx);
   odaYazi = CreateFontW(-ow(23), 0, 0, 0, FW_LIGHT, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Light");
@@ -3001,29 +3192,11 @@ static void ozellikAc(int renk) {
   odaCizgiBas = odaOdakBas = -1;
   odaOdak = -1;
   odaOdakEski = RECT{0, 0, 0, 0};
-  if (renk > 0 && renk < 3 && yeniKutu[renk - 1] > 0) {
-    odaSekmeSec(1);
-    odaCizgiX0 = odaCizgiX = (float)odaSekmeYeri[1].left;
-    odaCizgiG0 = odaCizgiG = (float)(odaSekmeYeri[1].right - odaSekmeYeri[1].left - ow(6));
-    odaCizgiBas = -1;
-  } // if something is unread the received ones open
-  int nesil;
-  {
-    std::lock_guard<std::mutex> k(odaKilit);
-    odaKatVar = false;
-    nesil = ++odaNesil;
-  }
-  isci("oda", [renk, s = sabit, w = PW, h = PH, o = oS1, nesil] { odaHazirla(renk, s, w, h, o, nesil); });
-  odaAciliyor = true;
-  odaKapaniyor = false;
-  odaHazir = false;
-  odaKareSayisi = 0;
-  odaIsiklar.clear();
-  odaBas = simdiMs();
-  sahneKare(0);
-  sahneSun();
-  ShowWindow(sahne, SW_SHOWNOACTIVATE);
-  SetTimer(sahne, ODA_SAAT, 15, nullptr);
+  if (renk > 0 && renk < 3 && yeniKutu[renk - 1] > 0) odaSekmeSec(1); // if something is unread the received ones open
+  taslakKoy();
+  odaCizgiX0 = odaCizgiX = (float)odaSekmeYeri[odaSekme].left;
+  odaCizgiG0 = odaCizgiG = (float)(odaSekmeYeri[odaSekme].right - odaSekmeYeri[odaSekme].left - ow(6));
+  odaCizgiBas = -1;
 }
 static void varsayilanYer();
 static void boyutHesapla();
