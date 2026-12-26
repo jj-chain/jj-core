@@ -362,61 +362,67 @@ mod tests {
     /// It gives a little all the time, so that no single read waits for long: in the answer to the upgrade, and in the one to the question itself
     #[test]
     fn a_tip_that_comes_slowly_has_one_end_for_everything() {
-        let trickle = |pause: u64| {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}", l.local_addr().unwrap());
-            std::thread::spawn(move || for c in l.incoming().flatten() { std::thread::spawn(move || {
-                let mut c = c;
-                let (mut head, mut one) = (Vec::new(), [0u8; 1]);
-                while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { return; } head.push(one[0]); }
-                // an old node: only the question itself is answered slowly
-                if pause > 0 && head.starts_with(b"GET /p2p ") { std::thread::sleep(Duration::from_millis(2500)); let _ = c.write_all(b"HTTP/1.1 404 Status\r\ncontent-length: 2\r\n\r\n{}"); return; }
-                for b in b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"tepe\":\"x\"}" { if c.write_all(&[*b]).is_err() { return; } std::thread::sleep(Duration::from_millis(pause)); }
-            }); });
-            url
-        };
-        let ask = |mode: Mode, pause: u64| { let (c, url, t) = (ctx(mode), trickle(pause), Instant::now()); (tip_of(&c, &url, TIP_MOST).map(|x| x.1), t.elapsed()) };
-        assert_eq!(ask(Mode::Off, 0).0, Some(false));
-        let (slow, took) = ask(Mode::Off, 70);
-        assert!(slow == Some(true) && took > SLOW_TIP, "{took:?}");
-        // 2.5 s for the upgrade, and then the answer would take its own 6 s
-        let (none, took) = ask(Mode::Prefer, 200);
-        assert!(none.is_none() && took > Duration::from_secs(5) && took < Duration::from_millis(7500), "{took:?}");
-        // 4.5 s for the upgrade, and then nothing: the handshake would wait 3 s for it
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let (mut c, _) = l.accept().unwrap();
-            let (first, rest) = p2p::UPGRADE_RESPONSE.as_bytes().split_at(9);
-            for part in [first, rest] { std::thread::sleep(Duration::from_millis(2250)); let _ = c.write_all(part); }
-            std::thread::sleep(Duration::from_secs(20));
-        });
-        let (c, t) = (ctx(Mode::Require), Instant::now());
-        assert!(tip_of(&c, &url, TIP_MOST).is_none());
-        assert!(t.elapsed() > Duration::from_secs(5) && t.elapsed() < Duration::from_millis(7000), "{:?}", t.elapsed());
-        // 2.5 s for the upgrade, a quick handshake, and then the encrypted answer byte by byte, 6 s in all. With the longer end it counts, as slow
-        struct Drip(TcpStream);
-        impl Write for Drip {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { std::thread::sleep(Duration::from_millis(60)); self.0.write(&b[..1]) }
+        // Nothing here asks how fast this computer is. A pause is never shorter than it says, so what must not come before an end cannot come, and that an answer
+        // can come at all is asked more than once
+        const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"tepe\":\"x\"}";
+        /// Waits before the first piece that it writes
+        struct Late(TcpStream, u64);
+        impl Read for Late { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { self.0.read(b) } }
+        impl Write for Late {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { std::thread::sleep(Duration::from_millis(std::mem::take(&mut self.1))); self.0.write(b) }
             fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
         }
+        #[derive(Clone, Copy, PartialEq)]
+        enum Kind { Plain, Old, Noise }
+        // In twelve pieces or a few more, with `pause` ms before each. The answer to the upgrade comes after 4 of them, that to the handshake after 5. The channel tells of each connection whether its
+        // handshake was brought to its end
+        let node = |kind: Kind, pause: u64| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let (tell, told) = std::sync::mpsc::channel();
+            let local = Arc::new(Local::new(&Identity::new_(), [2; 32], "0"));
+            std::thread::spawn(move || for mut c in l.incoming().flatten() { let (tell, local) = (tell.clone(), local.clone()); std::thread::spawn(move || {
+                let drip = |c: &mut TcpStream, b: &[u8]| for p in b.chunks(b.len() / 12) { std::thread::sleep(Duration::from_millis(pause)); if c.write_all(p).is_err() { return; } };
+                let (mut head, mut one) = (Vec::new(), [0u8; 1]);
+                while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { return; } head.push(one[0]); }
+                if !head.starts_with(b"GET /p2p ") { return drip(&mut c, ANSWER); }
+                std::thread::sleep(Duration::from_millis(4 * pause));
+                if kind == Kind::Old { let _ = c.write_all(b"HTTP/1.1 404 Status\r\ncontent-length: 2\r\n\r\n{}"); return; }
+                let _ = c.write_all(p2p::UPGRADE_RESPONSE.as_bytes());
+                let mut late = Late(c, 5 * pause);
+                let done = p2p::respond(&mut late, &local);
+                let _ = tell.send(done.is_ok());
+                let Ok((mut ch, _)) = done else { return };
+                if ch.recv_message(&mut late, 1 << 16, Instant::now() + Duration::from_secs(60)).is_err() { return; }
+                let mut sealed = Vec::new();
+                ch.send_message(&mut sealed, ANSWER).unwrap();
+                drip(&mut late.0, &sealed);
+            }); });
+            (url, told)
+        };
+        let mode = |kind| match kind { Kind::Plain => Mode::Off, Kind::Old => Mode::Prefer, Kind::Noise => Mode::Require };
+        let ask = |kind: Kind, url: &str, most: Duration| tip_of(&ctx(mode(kind)), url, most).map(|x| x.1);
+        let far = Duration::from_secs(60);
+        // with a far end it counts, as slow (3 s for the pieces alone); a quick one is not slow
+        for kind in [Kind::Plain, Kind::Old, Kind::Noise] {
+            let (slow, quick) = (node(kind, 250), node(kind, 0));
+            assert!((0..10).any(|_| { let x = ask(kind, &slow.0, far); assert_ne!(x, Some(false)); x.is_some() }), "a slow answer never came");
+            assert!((0..10).any(|_| ask(kind, &quick.0, far) == Some(false)), "a quick answer was always slow");
+        }
+        // the end falls into the answer, into the one after an old node's word (1 s), into the wait for the upgrade (1 s), for the handshake (1.25 s more), and into the encrypted answer
+        for (kind, most, shaken) in [(Kind::Plain, 2000, None), (Kind::Old, 2500, None), (Kind::Noise, 500, Some(false)), (Kind::Noise, 1600, Some(false)), (Kind::Noise, 4000, None)] {
+            let (url, told) = node(kind, 250);
+            assert_eq!(ask(kind, &url, Duration::from_millis(most)), None, "{most}");
+            // whoever has stopped does not go on with the handshake
+            if shaken.is_some() { assert_eq!(told.recv().ok(), shaken, "{most}"); }
+        }
+        // the answer to the upgrade has 5 s of its own. A byte of it now and then does not hold whoever has to be done sooner
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let local = Local::new(&Identity::new_(), [2; 32], "0");
-        std::thread::spawn(move || for mut c in l.incoming().flatten() {
-            let (mut head, mut one) = (Vec::new(), [0u8; 1]);
-            while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { break; } head.push(one[0]); }
-            std::thread::sleep(Duration::from_millis(2500));
-            let _ = c.write_all(p2p::UPGRADE_RESPONSE.as_bytes());
-            let Ok((mut ch, _)) = p2p::respond(&mut c, &local) else { continue };
-            if ch.recv_message(&mut c, 1 << 16, Instant::now() + Duration::from_secs(5)).is_ok() { let _ = ch.send_message(&mut Drip(c), b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"tepe\":\"x\"}"); }
-        });
-        for (most, counts) in [(TIP_MOST, false), (TIP_ALONE, true)] {
-            let t = Instant::now();
-            let tip = tip_of(&c, &url, most);
-            assert_eq!(tip.map(|x| x.1), counts.then_some(true), "{:?}", t.elapsed());
-            assert!(t.elapsed() > Duration::from_millis(5500) && t.elapsed() < Duration::from_secs(if counts { 12 } else { 8 }), "{:?}", t.elapsed());
-        }
+        std::thread::spawn(move || for mut c in l.incoming().flatten() { std::thread::spawn(move || while c.write_all(b"x").is_ok() { std::thread::sleep(Duration::from_millis(250)); }); });
+        assert!((0..10).any(|_| { let t = Instant::now(); assert!(ask(Kind::Noise, &url, Duration::from_millis(500)).is_none()); t.elapsed() < Duration::from_secs(4) }));
+        // the end that the loop over all peers uses, and the longer one for when all are slow
+        assert!(SLOW_TIP < TIP_MOST && TIP_MOST < TIP_ALONE);
     }
     /// Somebody asks for something large and takes it as slowly as each single write allows
     #[test]
