@@ -186,7 +186,7 @@ fn open(a: &mut Fetching, peer: &str, named: &mut Named, limits: &Limits, now: I
     a.lane.turns.insert(peer.into(), now);
     a.lane.waiting.remove(peer);
     a.lane.on = Some(peer.into());
-    a.lane.bare = (named.block.is_none() && !a.store.has(&named.hash)).then_some(named.hash);
+    a.lane.bare = named.block.is_none().then_some(named.hash);
     let Some((prev, text)) = named.block.take() else { return true };
     let good = text.len() <= (limits.size)(named.height);
     if good { a.store.put(named.hash, named.height, prev, text, peer, limits.pin.as_ref().filter(|p| !p.2).map(|p| p.0)); }
@@ -278,7 +278,7 @@ fn turn(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, tip: (Hash, i64), limits
             { let s = store(); while !s.store.has(&want) { let Some(h) = path.pop() else { (want, height) = tip; break }; if let Some(x) = s.store.step(&h) { (want, height) = (h, x.0); } } }
             if many && !*said { *said = true; w.say(format!("this node is behind {} by more than {} blocks: fetching them", peer, SINGLES)); }
             w.holds(path.len());
-            if path.len() > 10 * RUN { let s = store(); if path.len() > s.store.bodies.len() + s.store.marks.len() + RUN { path.retain(|h| s.store.has(h)); path.shrink_to(path.len() + 2 * RUN); } }
+            if path.len() > 10 * RUN { let s = store(); if path.len() > s.store.bodies.len() + s.store.marks.len() + RUN { path = Vec::new(); } }
         };
         // the entry checkpoint is not in our chain yet: nothing of this chain is taken before it is known to contain that block
         // unless it has come from somebody else meanwhile: then this chain, which follows on ours, was not followed down to it
