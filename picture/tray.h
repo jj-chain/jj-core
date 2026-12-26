@@ -118,6 +118,7 @@ struct AcikGirdi {
 };
 static HWND acikPencere = nullptr, acikOnde = nullptr;
 static int acikMenu = 0, acikKac = 0; // acikKac: for how many looks acikOnde has had the keyboard
+static const int ACIK_BILDIRIM = 2, ACIK_KIMSE = 15; // so many looks later the keyboard is asked for: a notice has it · nobody has it, which is also so on the way to a program that is busy (0.3 s)
 static bool acikEsc = false, acikFare = false; // they were down at the last look
 static UINT_PTR acikSaat = 0;
 #ifdef JJ_DENETIM
@@ -125,9 +126,10 @@ static const AcikGirdi* denemeAcik = nullptr; // check build: what is seen there
 static bool denemeVar = false;                // a notice is on the screen
 static int denemeIstendi = 0;                 // how often the keyboard was asked for
 #endif
-static bool bildirimMi(HWND h) {
+static bool bildirimMi(HWND h) { // a notice of Windows, ours or another one. Its title is in the language of Windows, so it is known by its program and its size: the list of all notices is as high as the screen
   DWORD kim = 0;
-  if (!h || !GetWindowThreadProcessId(h, &kim)) return true;
+  RECT r{};
+  if (!h || !GetWindowRect(h, &r) || r.right - r.left < 50 || r.bottom - r.top < 50 || r.bottom - r.top >= GetSystemMetrics(SM_CYSCREEN) / 2 || !GetWindowThreadProcessId(h, &kim)) return false;
   wchar_t yol[MAX_PATH] = L"";
   DWORD n = MAX_PATH;
   if (const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, kim)) {
@@ -137,7 +139,7 @@ static bool bildirimMi(HWND h) {
   const wchar_t* const ad = wcsrchr(yol, L'\\');
   return ad && !_wcsicmp(ad + 1, L"ShellExperienceHost.exe");
 }
-static bool bildirimVar() { // a notice is on the screen, ours or another one. Its title is in the language of Windows, so it is known by its program and its size: the list of all notices is as high as the screen
+static bool bildirimVar() { // one is on the screen
 #ifdef JJ_DENETIM
   if (denemeKay) return denemeVar;
 #endif
@@ -146,9 +148,8 @@ static bool bildirimVar() { // a notice is on the screen, ours or another one. I
   static const Sor sor = dwm ? (Sor)(void*)GetProcAddress(dwm, "DwmGetWindowAttribute") : nullptr;
   for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"Windows.UI.Core.CoreWindow", nullptr)) != nullptr;) {
     DWORD gizli = 0;
-    RECT r{};
-    if (!IsWindowVisible(h) || !sor || sor(h, 14 /* DWMWA_CLOAKED: there, but not on the screen */, &gizli, sizeof gizli) || gizli || !GetWindowRect(h, &r)) continue;
-    if (r.right - r.left >= 50 && r.bottom - r.top >= 50 && r.bottom - r.top < GetSystemMetrics(SM_CYSCREEN) / 2 && bildirimMi(h)) return true;
+    if (!IsWindowVisible(h) || !sor || sor(h, 14 /* DWMWA_CLOAKED: there, but not on the screen */, &gizli, sizeof gizli) || gizli) continue;
+    if (bildirimMi(h)) return true;
   }
   return false;
 }
@@ -177,7 +178,7 @@ static AcikGirdi acikOku() {
   DWORD kim = 0;
   g.onde = GetForegroundWindow();
   g.bizde = g.onde && GetWindowThreadProcessId(g.onde, &kim) && kim == GetCurrentProcessId();
-  g.bildirim = !g.bizde && g.onde == acikOnde && acikKac == 1 && bildirimMi(g.onde); // asked only when it counts (acikBak)
+  g.bildirim = !g.onde || (!g.bizde && g.onde == acikOnde && acikKac == ACIK_BILDIRIM - 1 && bildirimMi(g.onde)); // asked only when it counts (acikBak)
   const SHORT e = GetAsyncKeyState(VK_ESCAPE);
   g.esc = e < 0;
   g.escArada = e & 1;
@@ -210,7 +211,7 @@ static bool acikBak() { // true: it is closed by this
     PostMessageW(acikPencere, WM_CLOSE, 0, 0);
     return true;
   }
-  if (acikKac == 2 && g.bildirim) { // once each time, for a taskbar button would flash with every one that is refused; and not at once, for between two programs nobody has it for a moment
+  if (g.bildirim && acikKac == (g.onde ? ACIK_BILDIRIM : ACIK_KIMSE)) { // once each time, for a taskbar button would flash with every one that is refused; and not at once, for between two programs nobody has it for a moment
 #ifdef JJ_DENETIM
     denemeIstendi++;
 #endif
@@ -218,8 +219,8 @@ static bool acikBak() { // true: it is closed by this
   }
   return false;
 }
-static void acikBasla(HWND pencere) {
-  haberCek();
+static void acikBasla(HWND pencere, bool resimde) {
+  haberCek(resimde);
   if (pencere) acikPencere = pencere;
   else acikMenu++;
   const AcikGirdi g = acikOku();
@@ -231,9 +232,9 @@ static void acikBasla(HWND pencere) {
     acikBak();
   }); // it goes on in the loop of a menu too
 }
-static void acikBitti() {
-  if (acikMenu) acikMenu--;
-  else acikPencere = nullptr;
+static void acikBitti(HWND pencere) { // the window can go while a menu is open: which of them it was has to be said
+  if (pencere) acikPencere = nullptr;
+  else acikMenu--;
   haberSal();
   if (acikMenu || acikPencere) return;
   if (acikSaat) KillTimer(nullptr, acikSaat);
@@ -302,7 +303,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   case WM_CLOSE: DestroyWindow(h); return 0;
   case WM_DESTROY:
-    if (tepsiPencere) acikBitti();
+    if (tepsiPencere) acikBitti(h);
     tepsiPencere = nullptr;
     tepsiUzerinde = nullptr;
     panelKapat(tepsiPan);

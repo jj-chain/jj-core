@@ -5,6 +5,7 @@ struct Haber {
   int oda = -1;  // the room that a click opens; -1: the window of the icon
   int kutu = 0;  // what it is about: HB_MESAJ, HB_MAIL, HB_SONUC, HB_SORU, HB_TAKAS; 0: it is not taken back
   std::wstring ust, yazi;
+  bool bekledi = false; // it could not be given at once: before it is given, it is looked where it belongs now
 };
 static std::vector<Haber> haberSira; // these wait
 static Haber haberBu;                // Windows has this one
@@ -35,8 +36,16 @@ static bool haberGonder(const std::wstring& ust, const std::wstring& y) {
   once = oldu;
   return oldu;
 }
+static bool odaOnde();
+static void kutuKart(int& ne);
 static void haberIleri() { // the next one, if none is on the screen
-  if (haberDurur || haberVerildi || haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
+  if (haberDurur || haberVerildi) return;
+  while (!haberSira.empty() && haberSira[0].bekledi && (haberSira[0].kutu & (HB_MESAJ | HB_MAIL)) && odaOnde()) { // a room is in front by now: a message or a mail is said there, as if it had just come. Its own room needs nothing more
+    int ne = haberSira[0].kutu;
+    haberSira.erase(haberSira.begin());
+    kutuKart(ne);
+  }
+  if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
   haberBu = haberSira[0];
   haberSira.erase(haberSira.begin());
   haberAn = GetTickCount64();
@@ -77,11 +86,15 @@ static void haberBosalt() {
   const bool oldu = haberGonder(L"", L"");
   kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
 }
-static void haberCek() {
+static bool bildirimVar();
+static void haberCek(bool resimde) { // resimde: the menu on the picture. Whoever opens the icon's own window or menu has found what the notice of the first start is about
   haberDurur++;
+  auto ilk = [](const Haber& h) { return !h.kutu && h.oda < 0; };
+  if (!resimde) haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), ilk), haberSira.end());
   if (!haberVar) return;
   const Haber h = haberBu;
-  if (haberVerildi && takasMi(h)) haberSira.insert(haberSira.begin(), h); // the desk says it only once: given again after that, if it still holds (haberGeri)
+  if (takasMi(h) && haberGoruldu && !haberVerildi && !bildirimVar()) return; // it was seen and has left the screen: it stays in the list of Windows, where a click still leads to the desk
+  if (takasMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
   haberVar = haberVerildi = false;
   haberGec = !haberGoruldu;
@@ -92,11 +105,16 @@ static void haberSal() {
   if (haberGec) haberBosalt();
   haberBakis = 0;
 } // the next one comes with haberBak: what was just chosen may take it back
+static void haberKapan() { // the program closes: its last words stand in a box, and no notice comes up beside it
+  haberDurur++;
+  haberSira.clear();
+}
 static void haberKoy(const Haber& h) {
   auto ayni = [&](const Haber& o) { return o.kutu == h.kutu && o.oda == h.oda && o.ust == h.ust && o.yazi == h.yazi; };
   if (takasMi(h) && ((haberVerildi && haberVar && ayni(haberBu)) || std::any_of(haberSira.begin(), haberSira.end(), ayni))) return; // two swaps ask: one sentence, not the same one twice in a row
   haberSira.insert(takasMi(h) ? std::find_if_not(haberSira.begin(), haberSira.end(), takasMi) : haberSira.end(), h); // money that waits for its user comes before a message of a stranger
   haberIleri();
+  for (Haber& s : haberSira) s.bekledi = true;
   static UINT_PTR saat = 0; // a timer of its own: nobody else has to know about it
   if (!saat) saat = SetTimer(nullptr, 0, 5000, [](HWND, UINT, UINT_PTR, DWORD) { haberBak(GetTickCount64()); });
 }
@@ -172,7 +190,6 @@ static bool kutuOnde(int n) {
   const HWND on = GetForegroundWindow();
   return on && GetAncestor(on, GA_ROOTOWNER) == GetAncestor(ozPencere, GA_ROOTOWNER);
 }
-static void kutuKart(int& ne);
 static void kutuHaber(int ne) { // thread of the windows (WM_APP + 12)
   const ULONGLONG simdi = GetTickCount64();
   if (!haberAcik) ne = 0;

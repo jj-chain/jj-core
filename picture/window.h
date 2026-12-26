@@ -399,7 +399,7 @@ static void kutuHaber(int ne);
 enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk
 static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
 static bool haberGeri(int kutu, int oda = -1);
-static void acikBasla(HWND pencere), acikBitti(); // tray.h: a menu (nullptr) or the window of the icon opens · it is closed
+static void acikBasla(HWND pencere, bool resimde = false), acikBitti(HWND pencere); // tray.h: a menu (nullptr; resimde: the one on the picture) or the window of the icon opens · it is closed
 static std::wstring odaYeni(int renk, const wchar_t* ara = L"\t"); // room.h: what a row that leads to this room says of it; in a menu a tab is no more than a space (menuYazi)
 static void haberGeldi();
 static void odaSec(int renk);
@@ -442,6 +442,7 @@ static void dilKur();
 static bool pencereAcik();
 static void isimBitti();
 static void kalanSoyle();
+static void haberKapan();
 static bool izleniyor();
 static void izleBirak();
 static void izleYeniden();
@@ -542,10 +543,10 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
 #endif
   const Sayan secim(secimSuruyor); // while it stands open too
   const HMENU m = menuKur();
-  acikBasla(nullptr);
+  acikBasla(nullptr, !simge);
   SetForegroundWindow(ana); // refused while a notice of Windows has the keyboard: the menu opens without it then (acikBak)
   int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, ana, nullptr);
-  acikBitti();
+  acikBitti(nullptr);
   DestroyMenu(m);
   if (simge) p = POINT{merkezX, merkezY}; // the mouse is beside the clock: the picture grows where it stands and does not wander towards that corner
   menuYap(c, p);
@@ -764,6 +765,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     }
     return 0;
   case WM_DESTROY:
+    haberKapan();
     kalanSoyle();
     if (tepsiVar) {
       tepsiGonder(NIM_DELETE, &tepsi);
