@@ -1523,6 +1523,16 @@ def keyboard_with_a_notice(p, click=False):
         return
     there = lambda: [h for h, t in core_windows() if t in NOTICE]  # noqa: E731
     step(p, 'no notice is on the screen', lambda: not there(), 40)
+    # a room fills the screen, and Windows shows no notice over it. One that was asked for within half a second after a room had closed never came (Server 2025, twice); 0.6 s after, one came
+    state = ctypes.c_int()
+
+    def says():
+        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        return state.value
+    first = says()
+    step(p, 'Windows holds no notice back', lambda: says() in (5, 6), 20)
+    print(f'    Windows said {first} at first, now {state.value} (2, 3: something fills the screen, 5: nothing is held back)', flush=True)
+    time.sleep(2)
     own = subprocess.Popen(['powershell', '-NoProfile', '-Command', OWN.replace('SECONDS', '60')], creationflags=NO_WINDOW)
     try:
         step(p, 'a notice of the trial itself has come', there, 24)
