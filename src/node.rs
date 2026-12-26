@@ -391,6 +391,8 @@ const MARGIN: i64 = 1000;
 /// Is our newest block so old that the node had better not mine on it yet (`Node::hold`)? A block made now is new, and the ceiling is then hardly more than `MARGIN`
 /// above it: if the network is further ahead than that, this node never follows it again. Half of `MARGIN`, because a network can be quicker than planned
 fn is_old(passed: i64, block_time: f64) -> bool { passed as f64 > (MARGIN / 2) as f64 * block_time.max(1.0) }
+/// `block_of` gives an answer twice its 3 seconds: if it took so long and did not come, something came all the time, or the line is slow
+const SLOW_BLOCK: Duration = Duration::from_secs(6);
 /// A block by its hash from a peer; None if the peer does not give it, or gives something else
 fn block_of(peer: &str, hash_: &str) -> Option<Value> { peer_json(&format!("{}/block/{}", peer, hash_), 3000).filter(|b| b["hash"].as_str() == Some(hash_)) }
 
@@ -540,6 +542,8 @@ enum Event {
     VoteSync { tips: Vec<(String, String, i64)>, votes: Vec<Value> },
     /// a peer's /tip answer: its highest v2 final as it claims it (None: no claim) and its pinned identity (final_claims.rs)
     FinalClaim { peer: String, id: Option<String>, claim: Option<fin::Checkpoint> },
+    /// a peer named a block of this hash and height, and its line is too slow to give it within a few seconds: it has a turn for it (fetching.rs)
+    Fetch { peer: String, hash: String, height: i64 },
     /// entry checkpoint (pin.rs): what the peer's blocks say about it: the checkpoint block and its ancestors, or None if its chain has another block there
     Path { peer: String, path: Option<Vec<String>> },
     /// name bridge: verified bind record (signature and name owner checked in the calling thread)
@@ -1070,6 +1074,18 @@ impl Node {
         if self.rx_penalty.len() > 100_000 { self.rx_penalty.retain(|_, t| *t > now_); }
         self.rx_penalty.insert(who, now_ + Duration::from_secs(600));
     }
+    fn limits(&self) -> fetching::Limits {
+        let config = self.z.config.clone();
+        fetching::Limits {
+            floor: (self.height() - config.state_depth.unwrap_or(300)).max(self.z.finalized_height),
+            pin: self.z.pin.as_ref().map(|p| (p.height, p.hash.clone(), !self.z.awaits_pin())),
+            size: Box::new(move |h| largest_block(&config, h)),
+        }
+    }
+    fn fetch(&self, peer: String, b: Result<Value, (String, i64)>, named: bool) {
+        let (main_, busy, all, limits) = (self.main_.clone(), self.busy.clone(), self.fetching.clone(), self.limits());
+        std::thread::spawn(move || fetching::start(main_, busy, all, peer, b, named, limits));
+    }
     fn block_arrived(&mut self, b: &Value, sender: Option<&str>, propagate: bool) -> Option<String> { self.block_arrived_inner(b, sender, propagate, false, false) }
     fn block_arrived_inner(&mut self, b: &Value, sender: Option<&str>, propagate: bool, from_public: bool, fetched: bool) -> Option<String> {
         let rx_from = if from_public && self.rx_needed(b) { self.request_from } else { None };
@@ -1096,15 +1112,9 @@ impl Node {
             }
             Err("unknown-parent") if sender.is_some() => {
                 if from_public || !fetched { self.orphans.seen(height_of(b).unwrap_or(0), Instant::now()); }
-                let floor_ = (self.height() - self.z.config.state_depth.unwrap_or(300)).max(self.z.finalized_height);
                 let (main_, peer, b) = (self.main_.clone(), sender.unwrap().to_string(), b.clone());
-                let pin = self.z.pin.as_ref().map(|p| (p.height, p.hash.clone(), !self.z.awaits_pin()));
-                if from_public { let busy = self.busy_public.clone(); std::thread::spawn(move || fetch_pushed(main_, busy, peer, b, floor_, pin)); }
-                else {
-                    let (busy, all, config) = (self.busy.clone(), self.fetching.clone(), self.z.config.clone());
-                    let limits = fetching::Limits { floor: floor_, pin, size: Box::new(move |h| largest_block(&config, h)) };
-                    std::thread::spawn(move || fetching::start(main_, busy, all, peer, b, fetched, limits));
-                }
+                if from_public { let (busy, fetching::Limits { floor, pin, .. }) = (self.busy_public.clone(), self.limits()); std::thread::spawn(move || fetch_pushed(main_, busy, peer, b, floor, pin)); }
+                else { self.fetch(peer, Ok(b), fetched); }
                 Some("unknown-parent".into())
             }
             // A clock that is a little behind refuses a good block for a while. That explains the limit once more, and no block that is dated years ahead
@@ -2416,6 +2426,7 @@ fn connection_(b: TcpStream, main_: mpsc::Sender<Event>, gateway: bool, public: 
 }
 /// Nobody who asks waits this long for an answer (the longest wait is twice 20 s), so none is sent for longer
 const ANSWER_MOST: Duration = Duration::from_secs(120);
+fn time_for_answer(bytes: usize, step: Duration) -> Duration { crate::p2p::time_to_send(bytes, step).min(ANSWER_MOST) }
 /// The node-to-node side of the /p2p upgrade (p2p.rs): 101, the Noise XX handshake as responder, then one tunnelled HTTP request
 /// handled exactly like a plain one, and its response, encrypted.
 /// Each part has one end for all of it (`p2p::Timed`): the handshake, the request, and the answer, whose time grows with its size up to ANSWER_MOST. A caller
@@ -2432,7 +2443,7 @@ fn serve_noise(b: TcpStream, main_: &mpsc::Sender<Event>, public: bool, clock_of
     let mut d = crate::p2p::Duplex::new(inner);
     serve_http(&mut d, main_, false, public, clock_offset, ready, bridge, who, false, false);
     let step = Duration::from_secs(if public { 10 } else { 60 });      // as for a plain answer (`connection`)
-    b.limit(step, Instant::now() + crate::p2p::time_to_send(d.output.len(), step).min(ANSWER_MOST));
+    b.limit(step, Instant::now() + time_for_answer(d.output.len(), step));
     if ch.send_message(&mut b, &d.output).is_ok() { ctx.encrypted.fetch_add(1, Ordering::Relaxed); }
 }
 /// Reads one HTTP request from `b` and writes the response. Returns true, having written nothing, when the request is a
@@ -2955,14 +2966,15 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 std::thread::sleep(Duration::from_millis(2500));
                 let list = peers1.lock().unwrap().clone();
                 turns.arrived(|h| ask(&main1, Query::BlockKnown(h.into())), Instant::now());
+                fetching1.lock().unwrap().clear(Instant::now());
                 // who waits for its turn to give us its chain comes first
                 let waits = (!busy1.load(Ordering::SeqCst)).then(|| fetching1.lock().unwrap().lane.next_(&list, Instant::now())).flatten();
                 let peer = match waits.or_else(|| turns.next_(&list, &mut r, Instant::now())) { Some(e) => e, None => continue };
                 let asked = Instant::now();
                 let (answer, slow) = peer_tip(&peer, turns.all_mute).map_or((None, false), |(t, slow)| (Some(t), slow));
                 let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); if slow { turns.slow(&peer, Instant::now()); } else { turns.spoke(&peer); } t } None => { turns.silent(&peer, Instant::now()); let _ = main1.send(Event::TipNamed(peer, None, asked)); continue } };
-                // while blocks are being downloaded our own final is expected to be behind: no comparison
-                if v2_set && !busy1.load(Ordering::SeqCst) {
+                // while blocks are being downloaded our own final is expected to be behind: no comparison. So also with one that waits for its turn
+                if v2_set && !busy1.load(Ordering::SeqCst) && !fetching1.lock().unwrap().lane.is_waiting(&peer, Instant::now()) {
                     let id = crate::p2p::context().and_then(|c| c.pins.lock().unwrap().pinned_id(&peer).map(String::from));
                     let _ = main1.send(Event::FinalClaim { peer: peer.clone(), id, claim: answer.as_ref().and_then(crate::final_claims::parse) });
                 }
@@ -2982,7 +2994,18 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 if ask(&main1, Query::BlockKnown(tip.clone())) { continue; }
                 if !turns.may_fetch(&list, &peer, Instant::now()) || fetching1.lock().unwrap().lane.rests(&peer, Instant::now()) { continue; }
                 if busy1.load(Ordering::SeqCst) { fetching1.lock().unwrap().lane.waits(&peer, Instant::now()); continue; }
-                let came = block_of(&peer, &tip).map(|b| serve_block(&main1, b, Some(peer.clone())));
+                // This thread waits a few seconds for the block. If something came all that time, or the block is here already, the peer has its turn: that has a
+                // thread of its own, and as much time as the line needs
+                let begin = Instant::now();
+                let came = if fetching1.lock().unwrap().has(&tip) { None } else { Some(block_of(&peer, &tip)) };
+                if let (None, _) | (Some(None), true) = (&came, begin.elapsed() >= SLOW_BLOCK) {
+                    if let Some(height) = answer.as_ref().and_then(height_of) {
+                        let _ = main1.send(Event::Fetch { peer: peer.clone(), hash: tip.clone(), height });
+                        turns.asked(&peer, &tip, Some(Some("unknown-parent")), Instant::now());
+                        continue;
+                    }
+                }
+                let came = came.flatten().map(|b| serve_block(&main1, b, Some(peer.clone())));
                 turns.asked(&peer, &tip, came.as_ref().map(|w| w.as_deref()), Instant::now());
             }
         });
@@ -3268,6 +3291,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 None => { let why = format!("its chain does not contain the checkpoint block {} {}", p.height, &p.hash[..12]); d.refuse_peer(&peer, &why); }
             } },
             Ok(Event::Read(f)) => f(&d.z),
+            Ok(Event::Fetch { peer, hash, height }) => d.fetch(peer, Err((hash, height)), true),
             Ok(Event::ResyncWant(g)) => { let _ = g.send(d.resync_want()); }
             Ok(Event::Say(t)) => d.write_(&t),
             Ok(Event::ResyncNote(t)) => d.resync_note(&t),
@@ -3876,6 +3900,10 @@ mod tests {
         assert_eq!(of(json!({ "blockLimitHeight": 5, "params": params(&[(0, 10_000)]) })), BODY, "never below 256 KB");
         assert_eq!(of(json!({ "blockLimitHeight": 50, "params": params(&[(0, 3_000_000), (40, 2_000_000), (60, 2_500_000)]) })), 2_504_096, "what was before blockLimitHeight does not count, what comes later does");
         assert_eq!(of(json!({ "blockLimitHeight": 1, "params": params(&[(9, 100_000_000)]) })), 9 * 1024 * 1024);
+        let fetched = |k: Value, h| largest_block(&Config::from_rules(&k, 1), h);
+        let k = json!({ "blockLimitHeight": 50, "params": params(&[(0, 3_000_000), (60, 2_500_000)]) });
+        assert_eq!([49, 50, 60].map(|h| fetched(k.clone(), h)), [9 * 1024 * 1024, 3_000_000, 2_500_000]);
+        assert_eq!(fetched(json!({}), 5), 9 * 1024 * 1024);
         // the largest block of the rules fits into the request that carries it
         let text = json!({ "blok": "b".repeat(1_000_000), "kimden": format!("http://{}:65535", "n".repeat(253)) }).to_string();
         BLOCK_BODY.store(of(json!({ "blockLimitHeight": 1 })), Ordering::Relaxed);

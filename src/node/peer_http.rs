@@ -53,13 +53,15 @@ fn exchange_within(address: &SocketAddr, request: &str, duration: Duration, send
     INCOMING.fetch_add(response.len() as u64, Ordering::Relaxed);
     parse_response(&response)
 }
-/// status and body of a raw HTTP response
+/// status and body of a raw HTTP response. None if it was cut off: the connection of a plain answer can end anywhere
 fn parse_response(response: &[u8]) -> Option<(u16, Vec<u8>)> {
     let separator = response.windows(4).position(|w| w == b"\r\n\r\n")?;
     let start = String::from_utf8_lossy(&response[..separator]).to_string();
     let code_: u16 = start.split_whitespace().nth(1)?.parse().ok()?;
     let mut body = response[separator + 4..].to_vec();
-    if start.to_ascii_lowercase().contains("transfer-encoding: chunked") { body = parse_parts(&body)?; }
+    let start = start.to_ascii_lowercase();
+    if start.contains("transfer-encoding: chunked") { body = parse_parts(&body)?; }
+    else if start.lines().filter_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).any(|n| body.len() < n) { return None; }
     Some((code_, body))
 }
 fn json_of(reply: Option<(u16, Vec<u8>)>) -> Option<Value> {
@@ -171,7 +173,7 @@ mod tests {
     use crate::p2p::{Local, Mode, PinStore};
     use crate::services::Identity;
     use std::net::TcpListener;
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
     use std::sync::{Arc, Mutex};
 
     fn ctx(mode: Mode) -> Context {
@@ -308,34 +310,51 @@ mod tests {
     fn an_answer_with_blocks_goes_on_as_long_as_it_comes() {
         for mode in [Mode::Require, Mode::Off] {
             let c = ctx(mode);
-            let other = Local::new(&Identity::new_(), [2; 32], "0");
+            let other = Arc::new(Local::new(&Identity::new_(), [2; 32], "0"));
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}/block/x", l.local_addr().unwrap());
-            // `x` pieces of `size` bytes, one each 200 ms
-            let (put, take) = std::sync::mpsc::channel::<(usize, usize)>();
-            std::thread::spawn(move || for (s, (x, size)) in l.incoming().flatten().zip(take) {
-                let mut s = s;
+            // `x` pieces of `size` bytes, one each 200 ms, each connection in a thread of its own; `still`: before the third one it stands still for so long
+            let (put, take) = std::sync::mpsc::channel::<(usize, usize, u64, Arc<AtomicBool>)>();
+            std::thread::spawn(move || for (mut s, (x, size, still, begun)) in l.incoming().flatten().zip(take) { let other = other.clone(); std::thread::spawn(move || {
                 let head = |s: &mut TcpStream| { let (mut h, mut one) = (Vec::new(), [0u8; 1]); while !h.ends_with(b"\r\n\r\n") { if s.read(&mut one).unwrap_or(0) == 0 { return; } h.push(one[0]); } };
                 head(&mut s);
                 let mut answer = [&b"HTTP/1.1 200 OK\r\n\r\n"[..], &vec![b'x'; x * size]].concat();
                 if mode == Mode::Require {
                     let _ = s.write_all(p2p::UPGRADE_RESPONSE.as_bytes());
-                    let Ok((mut ch, _)) = p2p::respond(&mut s, &other) else { continue };
-                    if ch.recv_message(&mut s, 1 << 16, Instant::now() + Duration::from_secs(5)).is_err() { continue; }
+                    let Ok((mut ch, _)) = p2p::respond(&mut s, &other) else { return };
+                    if ch.recv_message(&mut s, 1 << 16, Instant::now() + Duration::from_secs(5)).is_err() { return; }
                     let mut sealed = Vec::new();
                     ch.send_message(&mut sealed, &answer).unwrap();
                     answer = sealed;
                 }
-                for p in answer.chunks(size) { if s.write_all(p).is_err() { break; } std::thread::sleep(Duration::from_millis(200)); }
-            });
-            let ask = |x, size, span| { put.send((x, size)).unwrap(); bytes_of(&c, &url, Duration::from_millis(300), span).map(|b| b.len()) };
-            assert_eq!(ask(10, 4_000, Span::Grows { block: 40_000, limit: 40_000 }), Some(40_000), "{}", mode.as_str());
-            assert_eq!(ask(10, 4_000, Span::Parts), None);
+                begun.store(true, Ordering::SeqCst);
+                for (i, p) in answer.chunks(size).enumerate() { if i == 2 { std::thread::sleep(Duration::from_millis(still)); } if s.write_all(p).is_err() { break; } std::thread::sleep(Duration::from_millis(200)); }
+            }); });
+            let c = &c;
+            let ask = |x, size, still, step, span| {
+                let begun = Arc::new(AtomicBool::new(false));
+                put.send((x, size, still, begun.clone())).unwrap();
+                let b = bytes_of(c, &url, Duration::from_millis(step), span).map(|b| b.len());
+                assert!(begun.load(Ordering::SeqCst), "the question did not arrive");
+                b
+            };
+            // a small answer has 2 s
+            assert_eq!(ask(20, 4_000, 0, 1000, Span::Grows { block: 80_000, limit: 80_000 }), Some(80_000), "{}", mode.as_str());
+            assert_eq!(ask(20, 4_000, 0, 1000, Span::Parts), None);
+            // it stands still for longer than one read may take, but what came before makes up for it
+            assert_eq!(ask(4, 40_000, 2000, 1000, Span::Grows { block: 160_000, limit: 160_000 }), Some(160_000));
+            assert_eq!(ask(4, 40_000, 2000, 1000, Span::Parts), None);
             // not beyond the time that a block of that size needs; not if it only trickles; and not more than allowed
-            assert_eq!(ask(20, 4_000, Span::Grows { block: 8_000, limit: 80_000 }), None);
-            assert_eq!(ask(20, 100, Span::Grows { block: 1 << 20, limit: 1 << 20 }), None);
-            assert_eq!(ask(1, 100_000, Span::Grows { block: 1 << 20, limit: 1000 }), None);
+            assert_eq!(ask(40, 4_000, 0, 1000, Span::Grows { block: 8_000, limit: 160_000 }), None);
+            assert_eq!(ask(20, 100, 0, 1000, Span::Grows { block: 1 << 20, limit: 1 << 20 }), None);
+            assert_eq!(ask(1, 100_000, 0, 1000, Span::Grows { block: 1 << 20, limit: 1000 }), None);
         }
+    }
+    /// The connection of an answer without encryption can end anywhere: half an answer is none
+    #[test]
+    fn half_an_answer_is_none() {
+        let with = |head: &str| parse_response(format!("HTTP/1.1 200 OK\r\n{head}\r\n12345").as_bytes()).map(|r| r.1.len());
+        assert_eq!(["Content-Length: 5\r\n", "content-length:4\r\n", "content-length: 6\r\n", "Content-Length: 500\r\n", ""].map(with), [Some(5), Some(5), None, None, Some(5)]);
     }
     /// It gives a little all the time, so that no single read waits for long: in the answer to the upgrade, and in the one to the question itself
     #[test]

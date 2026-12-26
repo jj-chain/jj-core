@@ -333,14 +333,15 @@ fn far(to: &str, one_way: Duration, rate: usize, open: Arc<AtomicBool>, requests
         let _ = there.join();
     })
 }
-/// A chain of `n` blocks, one a second until now, under the rules of the folder `rules_of`, as the folder of a node that does not run yet
-fn long_chain(net: &Net, rules_of: &str, name: &str, n: usize) {
+/// A chain of `n` blocks, one a second until now, the last one with `txs` transactions (about 380 bytes each), under the rules of the folder `rules_of`, as the folder of a node that does not run yet
+fn long_chain(net: &Net, rules_of: &str, name: &str, n: usize, txs: usize) {
     let rules: Value = serde_json::from_slice(&std::fs::read(net.dir.join(rules_of).join("rules.json")).unwrap()).unwrap();
     let mut z = jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules, 8));
-    let (miner, now) = (jj_core::services::Identity::new_().address, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
-    let mut lines = String::new();
+    let (miner, now) = (jj_core::wallet::account_from_seed([7; 32]), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
+    let (other, mut lines) = (jj_core::services::Identity::new_().address, String::new());
     for i in 0..n {
-        let b = z.decode_(&miner, 0, now - (n - i) as i64 * 1000);
+        if i + 1 == n { for s in 0..txs { assert_eq!(z.add_tx(&jj_core::wallet::transfer_tx_(&miner, &other, 1, jj_core::chain::MIN_FEE, s as i64, z.config.network.as_deref())), None); } }
+        let b = z.decode_(&miner.address, txs, now - (n - i) as i64 * 1000);
         z.add_block(&b, now).unwrap();
         lines += &format!("{b}\n");
     }
@@ -357,7 +358,7 @@ fn an_invented_chain_does_not_keep_a_node_from_the_honest_one() {
     let mut n = Net::new("invented");
     let first = n.start("r", &["--discovery", "0", "--block-time", "1"]);
     until("the rules are there", 60, || height(&first) >= Some(1));
-    long_chain(&n, "r", "h", 40);
+    long_chain(&n, "r", "h", 40, 0);
     let honest = n.start("h", &["--discovery", "0", "--mine", "0"]);
     until("the honest node opens", 60, || height(&honest) == Some(40));
     let (mut below, mut chain) = ("0".repeat(64), std::collections::HashMap::new());
@@ -388,7 +389,9 @@ fn an_invented_chain_does_not_keep_a_node_from_the_honest_one() {
     until("it has the honest chain", 240, || height(&node) == Some(40));
     println!("after {:?}, {} invented blocks", t.elapsed(), given.load(Ordering::SeqCst));
     let log = std::fs::read_to_string(n.dir.join("v.out")).unwrap();
-    assert!(log.contains(&format!("fetching from {liar} pauses after 12")) && log.contains("because another peer waits for its turn; "), "{log}");
+    let after: u64 = log.split(&format!("fetching from {liar} pauses after ")).nth(1).and_then(|l| l.split(' ').next()?.parse().ok()).unwrap_or(0);
+    // 120 s, and the answer under way, with its repetitions if the machine is slow
+    assert!((120..180).contains(&after) && log.contains("because another peer waits for its turn; "), "{log}");
 }
 
 /// 300 ms each way and 9 kB a second: a long chain comes in runs of about 20 s each
@@ -397,7 +400,7 @@ fn a_node_on_a_slow_line_catches_up() {
     let mut n = Net::new("far");
     let first = n.start("r", &["--discovery", "0", "--block-time", "1"]);
     until("the rules are there", 60, || height(&first) >= Some(1));
-    long_chain(&n, "r", "h", 1000);
+    long_chain(&n, "r", "h", 1000, 0);
     let noise = ["--p2p-encryption", "require"];
     let honest = n.start("h", &[&["--discovery", "0", "--mine", "0"][..], &noise[..]].concat());
     until("the honest node opens", 60, || height(&honest) == Some(1000));
@@ -413,4 +416,27 @@ fn a_node_on_a_slow_line_catches_up() {
     println!("{:?}", t.elapsed());
     let log = std::fs::read_to_string(n.dir.join("v.out")).unwrap();
     assert!(log.contains("by more than 10 blocks: fetching them") && log.contains("follows on a block that this node has") && !log.contains("broke off"), "{log}");
+}
+
+/// The newest block has 75 kB, and 300 ms each way and 9 kB a second bring 50 kB in the 6 seconds that a small answer has
+#[test]
+fn a_large_newest_block_comes_over_a_slow_line() {
+    let mut n = Net::new("large");
+    let first = n.start("r", &["--discovery", "0", "--block-time", "1"]);
+    until("the rules are there", 60, || height(&first) >= Some(1));
+    long_chain(&n, "r", "h", 8, 200);
+    let noise = ["--p2p-encryption", "require"];
+    let honest = n.start("h", &[&["--discovery", "0", "--mine", "0"][..], &noise[..]].concat());
+    until("the honest node opens", 60, || height(&honest) == Some(8));
+    let tip = get_json(&format!("{honest}/tip")).unwrap()["tepe"].as_str().unwrap().to_string();
+    let size = get_json(&format!("{honest}/block/{tip}")).unwrap().to_string().len();
+    assert!(size > 70_000, "{size}");
+    let line = far(&honest, Duration::from_millis(300), 9_000, Arc::new(AtomicBool::new(true)), Default::default());
+    std::fs::create_dir_all(n.dir.join("v")).unwrap();
+    std::fs::copy(n.dir.join("r").join("rules.json"), n.dir.join("v").join("rules.json")).unwrap();
+    let node = n.start("v", &[&["--discovery", "0", "--mine", "0", "--peers", &line][..], &noise[..]].concat());
+    until("the node opens", 60, || height(&node).is_some());
+    let t = Instant::now();
+    until("it has the chain", 240, || height(&node) == Some(8));
+    println!("{:?}", t.elapsed());
 }

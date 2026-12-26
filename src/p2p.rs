@@ -391,10 +391,16 @@ impl Read for Timed {
         let l = self.left()?;
         if self.read != Some(l) { self.s.set_read_timeout(Some(l))?; self.read = Some(l); }
         let n = self.s.read(b)?;
-        if let Some(most) = self.most { self.until = (self.until + Duration::from_secs_f64(n as f64 / SLOWEST_LINE as f64)).min(most); }
+        if let Some(most) = self.most {
+            self.until = (self.until + Duration::from_secs_f64(n as f64 / SLOWEST_LINE as f64)).min(most);
+            // it has begun: a line that loses packets may stand still for a while, as long as what came makes up for it
+            self.step = self.step.max(PAUSE);
+        }
         Ok(n)
     }
 }
+/// A pause in the middle of a large answer
+const PAUSE: Duration = Duration::from_secs(20);
 /// How long an exchange may take, and how large its answer may be
 #[derive(Clone, Copy)]
 pub enum Span {
