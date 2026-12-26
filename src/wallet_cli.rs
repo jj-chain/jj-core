@@ -34,6 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod names;
 mod net;
+mod post;
 mod shown;
 mod room;
 mod takes;
@@ -264,25 +265,36 @@ const NO_SENDER: &str = "(invalid sender)";
 fn first_name(node_: &str, address: &str) -> Option<String> {
     get_json(&format!("{}/names/{}", node_, address)).and_then(|l| l.as_array().and_then(|l| l.first().and_then(|x| x.as_str().filter(|n| is_name(n)).map(String::from))))
 }
+/// The .jj name of an address, else another network's name bound to it. The node is not believed: what is no name is not shown as one
+fn known_name(node_: &str, address: &str) -> Option<String> {
+    let first_ = |path_: &str| get_json(&format!("{}/{}/{}", node_, path_, address)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
+    first_("names").filter(|n| is_name(n)).map(|n| format!("{}.jj", n)).or_else(|| first_("binds-by-address").filter(|d| is_bridge_name(d)))
+}
 /// sender's display name: the .jj name if any, else another network's name bound to JJ, else the short address
 fn sender_name(node_: &str, address: &str, memory: &mut HashMap<String, String>) -> String {
     if !is_address(address) { return NO_SENDER.into(); }      // written by whoever sent it, so never printed: it could look like a line of the wallet
     if let Some(a) = memory.get(address) { return a.clone(); }
-    let first_ = |path_: &str| get_json(&format!("{}/{}/{}", node_, path_, address)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
-    // the node is not believed: what is no name is not shown as one
-    let name = match first_("names").filter(|n| is_name(n)) { Some(i) => format!("{}.jj ({})", i, short(address)), None => match first_("binds-by-address").filter(|d| is_bridge_name(d)) { Some(d) => format!("{} ({})", d, short(address)), None => short(address) } };
+    let name = match known_name(node_, address) { Some(n) => format!("{} ({})", n, short(address)), None => short(address) };
     memory.insert(address.to_string(), name.clone());
     name
 }
-/// the recipient's encrypted mailbox (public key)
 /// the recipient's mailbox as its signed manifest announces it (key and capabilities)
 fn recipient_mailbox(node_: &str, recipient: &str) -> Outcome<RecipientBox> {
-    get_json(&format!("{}/mailbox-of/{}", node_, recipient)).and_then(|b| RecipientBox::from_manifest(&b, recipient))
+    post::published(node_, recipient)?.map(|x| x.0)
         .ok_or_else(|| "the recipient has no mailbox yet (registering a name or reading mail / messages once is enough)".to_string())
 }
 /// A mail or message as data: for the site gateway, and for a program that asks with `as: json`
 fn letter_data(node_: &str, m: &MailItem, memory: &mut HashMap<String, String>) -> Value {
     json!({ "kimden": m.sender, "kimdenJj": write_address(&m.sender), "kimdenAd": sender_name(node_, &m.sender, memory), "konu": m.subject, "metin": m.text, "zaman": m.time_, "imzaTamam": m.sig_ok })
+}
+/// A mail or message for people. Incoming text must not be able to fake a header line: name and subject are folded into one line, every text line starts with two
+/// spaces, and a header line ("time  from name") never starts with a space. The full address stands there too: answers go to it, a name may have changed hands since
+fn letter_text(time_: i64, way: &str, name: &str, address: &str, sig_ok: bool, subject: Option<&str>, text: &str) {
+    let single = |s: &str| s.replace('\r', "").replace('\n', " ");
+    let full = write_address(address).map(|a| format!("  address {}", a)).unwrap_or_default();
+    println!("{}  {} {}{}{}", date_text(time_), way, single(name), full, if sig_ok { "" } else { "  (SIGNATURE INVALID)" });
+    if let Some(s) = subject { println!("  subject: {}", single(s)); }
+    println!("  {}\n", text.replace('\r', "").replace('\n', "\n  "));
 }
 /// Every mail for this account: the daily and constant tags of each held epoch key, and the constant tag of the old mailbox key.
 fn read_mail(node_: &str, ring: &EpochKeyring, old: &(x25519_dalek::StaticSecret, String)) -> Outcome<Vec<MailItem>> {
@@ -586,6 +598,13 @@ fn html_escape(m: &str) -> String {
 
 /// Runs a wallet command. `a`: the command line (after the program name).
 pub fn run(a: Vec<String>) -> Outcome<()> {
+    let data = post::Data::default();
+    let r = run_for(a, &data);
+    if let Err(e) = &r { data.failed(e); }
+    r
+}
+/// `as_data`: whether the caller is a program that wants an answer it can read, also when it goes wrong
+fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     // options: --name value; the rest in order. With JJ_INPUT=json everything (password included) is piped in as one record (the desktop app calls it this way)
     let (mut pick, mut remaining): (HashMap<String, String>, Vec<String>) = (HashMap::new(), Vec::new());
     let mut bare: Option<String> = None;            // an option without its value: it has taken the next option for it
@@ -605,6 +624,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
         while i < a.len() { if let Some(flag) = ["finish", "new-deposit"].into_iter().find(|f| a[i].strip_prefix("--") == Some(f)) { pick.insert(flag.into(), "1".into()); } else if let Some(name) = a[i].strip_prefix("--") { if a.get(i + 1).map_or(true, |x| x.starts_with("--")) { bare = Some(name.to_string()); } pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
     }
     let command = remaining.first().cloned().unwrap_or_default();
+    if as_data.expect(&command, pick.get("as").map(|x| x.as_str())) { input.quiet = true; }
     // A purchase pays, so nothing is guessed: a lost value could have taken `--finish` with it, and only a true value is a yes
     if command == "name-register" {
         // an option that is not known could have been meant to keep this command from paying
@@ -635,12 +655,12 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
     };
     let unreachable_ = || format!("cannot reach node: {}", node_);
     // opens the keystore with the password: (seed, account). The derived address must match the one in the keystore.
-    let unlock = |input: &mut Input| -> Outcome<([u8; 64], Account)> {
+    let unlock = |input: &mut Input| -> Outcome<(zeroize::Zeroizing<[u8; 64]>, Account)> {
         let k = read_keystore()?;
         let password = input.ask("Keystore password: ", true);
         let mnemonic = zeroize::Zeroizing::new(open_keystore(&k, &password).map_err(String::from)?);
-        let t = seed(&mnemonic, "");
-        let h = account(&t, no);
+        let t = zeroize::Zeroizing::new(seed(&mnemonic, ""));
+        let h = account(&t[..], no);
         if k["adresler"][no as usize].as_str() != Some(h.address.as_str()) { return Err("the derived address does not match the keystore (no such account in the keystore, or the keystore is broken)".into()); }
         Ok((t, h))
     };
@@ -652,16 +672,8 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
         net.identity()?;
         Ok(account_from_seed(crate::services::Identity::from_file(&p)?.seed()))
     };
-    // announces our own encrypted mailbox on the network if it is not announced yet
-    // announces our current epoch mailbox (with its capabilities) if it is not announced yet; returns the epoch keys still within
-    // retention and the old mailbox key (both derived from the seed, see the honest note in wallet.rs)
-    let prepare_mailbox = |t: &[u8], h: &Account| -> (EpochKeyring, (x25519_dalek::StaticSecret, String)) {
-        let ring = EpochKeyring::from_seed(t, h.no, now_(), EPOCH_MS, KEY_RETENTION_MS);
-        let current = ring.current(now_()).map(|c| c.2).expect("the current epoch key is always derived");
-        let up_to_date = get_json(&format!("{}/mailbox-of/{}", node_, h.address)).and_then(|b| RecipientBox::from_manifest(&b, &h.address)).map(|r| r.mailbox == current && OWN_CAPS.iter().all(|c| r.caps.iter().any(|x| x == c))).unwrap_or(false);
-        if !up_to_date { let manifest = mailbox_manifest_caps(h, &current, now_(), &OWN_CAPS); let stamp = prepare_stamp(&format!("kutu|{}", sha(&manifest.to_string())), MAILBOX_BITS); send_to(&format!("{}/mailbox-of", node_), &json!({ "beyan": manifest, "damga": stamp })); }
-        (ring, derive_mailbox(t, h.no))
-    };
+    // announces our current epoch mailbox if the network does not have it yet, and gives the keys to read with
+    let prepare_mailbox = |t: &[u8], h: &Account| post::open_mailbox(&node_, t, h);
 
     match command.as_str() {
         // 24 new words for a window that shows them, has some typed back and then makes the keystore (`create` with these words). They belong to no
@@ -1145,7 +1157,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                         _ => { say!("the second step of your purchase of {}.jj is sent: your deposit comes back in the next block if the other registration came after your commitment", name_); belongs(&owner, expiry, free_from) }
                     });
                 }
-                prepare_mailbox(&t, &h);
+                prepare_mailbox(&t[..], &h);
                 say!("step 2/2: {}.jj revealed ({} JJ burned, processed in the next block; if another reveal for it enters a block first, your deposit comes back instead, as long as that registration came after your commitment). Your page: {}/s/{}", name_, jj(name_price(&name_)), node_, name_);
                 return Ok(());
             }
@@ -1158,64 +1170,85 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 Given::NotSent => return Err(unreachable_()),
                 Given::NotKnown => return Err(NOT_KNOWN.into()),
             }
-            prepare_mailbox(&t, &h);                       // so the name owner can receive mail and messages right away
+            prepare_mailbox(&t[..], &h);                       // so the name owner can receive mail and messages right away
             say!("{}.jj {} ({} JJ burned; processed in the next block). Your page: {}/s/{}", name_, if k["sahip"].is_string() { "extended by one year" } else { "is yours" }, jj(name_price(&name_)), node_, name_);
         }
-        "mailbox-open" => { let (t, h) = unlock(&mut input)?; prepare_mailbox(&t, &h); println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
-        "msg-send" | "mail-send" => {
-            let mail = command == "mail-send";
-            let (subject, text) = if mail { (remaining.get(2).cloned().unwrap_or_default(), remaining.get(3..).map(|l| l.join(" ")).unwrap_or_default()) } else { (String::new(), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default()) };
-            if remaining.get(1).is_none() || text.is_empty() { return Err(if mail { "usage: mail-send <name or jj1... address> \"<subject>\" \"<text>\"".into() } else { "usage: msg-send <name or jj1... address> \"<message>\"".into() }); }
+        "mailbox-open" => { let (t, h) = unlock(&mut input)?; if prepare_mailbox(&t[..], &h).state != "yeni" { return Err(format!("{}: it is not open. Try again later.", post::NOT_OPEN)); } println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
+        "msg-send" => {
+            let (whom, text) = (remaining.get(1).map(|x| x.trim()).unwrap_or(""), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default());
+            if whom.is_empty() || text.is_empty() { return Err(as_data.code("adres", "usage: msg-send <name or jj1... address> \"<message>\"".into())); }
+            if !crate::messages::fits(&text) { return Err(as_data.code("uzun", post::send_error("uzun", &node_, ""))); }
+            read_keystore()?;
+            let recipient = if input.quiet {        // a program has shown the address to its user: a name could be another one's by now
+                read_address(&whom.to_lowercase()).or_else(|| Some(whom.to_string()).filter(|a| is_address(a))).ok_or_else(|| as_data.code("adres", "the recipient must be a full address here. Nothing was sent.".into()))?
+            } else {
+                let a = find_address(whom, &node_)?;
+                // a name is only what the node says it is: the address is shown in full before the password
+                if !whom.to_lowercase().starts_with("jj1") { println!("{} is {}", whom.to_lowercase(), write_address(&a).ok_or("the node gave an address that is none. Nothing was sent.")?); }
+                a
+            };
+            let to = recipient_mailbox(&node_, &recipient).map_err(|e| if e.starts_with("cannot reach") { e } else { as_data.code("kutu-yok", e) })?;
+            let (t, h) = unlock(&mut input)?;
+            // the copy is sealed to the own mailbox, and whoever writes can be answered
+            let own = prepare_mailbox(&t[..], &h);
+            let secret = own.ring.current(now_()).map(|c| c.1).ok_or_else(|| as_data.code("saat", post::send_error("saat", &node_, "")))?;
+            drop(t);
+            // padding: always when the recipient announces "pad1"; otherwise off (older wallets cannot open it), --pad 1 turns it on
+            let pads = to.pads() || PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on"));
+            let web = post::Web::new(&node_);
+            let sent = crate::messages::send(&web, &h, &secret, &crate::messages::To { address: &recipient, mailbox: &to.mailbox, pads }, &text, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, &web.refused.borrow())))?;
+            if input.quiet { println!("{}", post::sent_data(&recipient, &sent, own.state)); return Ok(()); }
+            println!("message sent -> {}", short(&recipient));
+            if sent.copy.is_none() && recipient != h.address { eprintln!("note: no copy could be kept for you: msg-read will not show this message"); }
+        }
+        "msg-read" => {
+            let (t, h) = unlock(&mut input)?;
+            let own = prepare_mailbox(&t[..], &h);
+            drop(t);
+            let r = crate::messages::read(&post::Web::new(&node_), &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0) }, now_(), post::READ_AT_MOST).ok_or_else(unreachable_)?;
+            if input.quiet { for l in post::reading_lines(&node_, r, &h.address, own.state) { println!("{}", l); } return Ok(()); }
+            let mut memory = HashMap::new();
+            if pick.get("as").map(String::as_str) == Some("json") {      // one line with what came in, for the window of today; `lines` has all
+                println!("{}", Value::Array(r.messages.iter().rev().filter(|m| !m.copy).map(|m| letter_data(&node_, &MailItem { sender: m.who.clone(), subject: m.subject.clone(), text: m.text.clone(), time_: m.time, sig_ok: m.valid, to_me: m.valid }, &mut memory)).collect()));
+                return Ok(());
+            }
+            post::mailbox_note(own.state);
+            if r.copies_missing { eprintln!("note: the node did not answer for the messages that you sent: some or all of them are missing here"); }
+            if r.more { println!("(there are more messages than are shown: these are the newest)"); }
+            if r.messages.is_empty() { println!("no messages"); }
+            for m in r.messages.iter().rev() { letter_text(m.time, if m.copy { "to" } else { "from" }, &sender_name(&node_, &m.who, &mut memory), &m.who, m.valid, None, &post::whole_text(m)); }
+        }
+        "mail-send" => {
+            let (subject, text) = (remaining.get(2).cloned().unwrap_or_default(), remaining.get(3..).map(|l| l.join(" ")).unwrap_or_default());
+            if remaining.get(1).is_none() || text.is_empty() { return Err("usage: mail-send <name or jj1... address> \"<subject>\" \"<text>\"".into()); }
             read_keystore()?;
             let recipient = find_address(&remaining[1], &node_)?;
             // a name is only what the node says it is: the address is shown in full before the password
             if !input.quiet && !remaining[1].trim().to_lowercase().starts_with("jj1") { println!("{} is {}", remaining[1].trim().to_lowercase(), write_address(&recipient).ok_or("the node gave an address that is none. Nothing was sent.")?); }
             let to = recipient_mailbox(&node_, &recipient)?;
-            let mailbox = to.mailbox.clone();
             let (_, h) = unlock(&mut input)?;
             // padding: always when the recipient announces "pad1"; otherwise off by default until the clients are migrated (older
             // wallets cannot open it), --pad 1 turns it on
-            let kind = if mail { Padding::mail() } else { Padding::message() };      // a message envelope has a lower node limit
-            let padding = to.padding(kind, PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on")));
-            let envelope = write_mail_padded(&h, &mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
+            let padding = to.padding(Padding::mail(), PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on")));
+            let envelope = write_mail_padded(&h, &to.mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
+            let tag = to.mail_tag(today());
             // work stamp: a short computation against spam
-            let r = if mail { let tag = to.mail_tag(today()); give(&node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS) })) }
-                    else { let tag = message_tag(&mailbox, today()); give(&node_, "/envelope", &json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&message_stamp_text(&tag, &envelope), MESSAGE_BITS) })) };
-            match r? { v if v["tamam"] == true => println!("{} -> {}", if mail { "mail delivered" } else { "message sent" }, short(&recipient)), v => return Err(format!("node rejected the {}: {}", if mail { "mail" } else { "message" }, v["hata"])) }
+            match give(&node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS) }))? { v if v["tamam"] == true => println!("mail delivered -> {}", short(&recipient)), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
         }
-        "msg-read" | "mail-read" => {
-            let mail = command == "mail-read";
+        "mail-read" => {
             let (t, h) = unlock(&mut input)?;
-            let (ring, old) = prepare_mailbox(&t, &h);
-            let mut opened: Vec<MailItem> = Vec::new();
-            if mail {
-                opened = read_mail(&node_, &ring, &old)?;
-            } else {
-                let keys: Vec<x25519_dalek::StaticSecret> = ring.secrets().into_iter().map(|(_, s)| s).chain([old.0.clone()]).collect();
-                for g in (today() - 7..=today()).rev() {            // the last week's messages, under each key still held
-                    for secret in &keys {
-                        for z in get_json(&format!("{}/envelope/{}", node_, message_tag(&mailbox_public_of(secret), g))).ok_or_else(unreachable_)?.as_array().cloned().unwrap_or_default() { if let Some(m) = open_mail(&z, secret) { opened.push(m); } }
-                    }
-                }
-            }
+            let own = prepare_mailbox(&t[..], &h);
+            drop(t);
+            let mut opened = read_mail(&node_, &own.ring, &own.old)?;
             opened.sort_by_key(|m| m.time_);
+            let mut memory = HashMap::new();
             if pick.get("as").map(String::as_str) == Some("json") {      // one line, for a program: nothing in a text can be taken for something else
-                let mut memory = HashMap::new();
                 println!("{}", Value::Array(opened.iter().map(|m| letter_data(&node_, m, &mut memory)).collect()));
                 return Ok(());
             }
-            if opened.is_empty() { println!("{}", if mail { "no mail in the mailbox" } else { "no messages" }); }
-            let mut memory = HashMap::new();
-            for m in opened {
-                let clock = date_text(m.time_);
-                // Incoming text must not be able to fake a header line: sender and subject are folded into one line, every text line starts with two spaces.
-                // A header line ("time  from name") never starts with a space; the reader (the desktop app) splits records this way.
-                let single = |s: &str| s.replace('\r', "").replace('\n', " ");
-                let full = write_address(&m.sender).map(|a| format!("  address {}", a)).unwrap_or_default();      // the sender's full address: replies go to it (the name may have changed hands since)
-                println!("{}  from {}{}{}", clock, single(&sender_name(&node_, &m.sender, &mut memory)), full, if m.sig_ok { "" } else { "  (SIGNATURE INVALID)" });
-                if mail { println!("  subject: {}", single(&m.subject)); }
-                println!("  {}\n", m.text.replace('\r', "").replace('\n', "\n  "));
-            }
+            post::mailbox_note(own.state);
+            if opened.is_empty() { println!("no mail in the mailbox"); }
+            for m in opened { letter_text(m.time_, "from", &sender_name(&node_, &m.sender, &mut memory), &m.sender, m.sig_ok, Some(&m.subject), &m.text); }
         }
         // SITE JOB: a job a site requests through the wallet gateway. The wallet window (desktop app) calls this after the user approves:
         // remaining[1] = request (JSON text), password piped in as usual. Output: one line of JSON. The key never leaves this program.
@@ -1241,7 +1274,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 }
                 "mail-oku" => {
                     let (t, h) = unlock(&mut input)?;
-                    let (ring, old) = prepare_mailbox(&t, &h);
+                    let post::Own { ring, old, .. } = prepare_mailbox(&t[..], &h);
                     let mut opened: Vec<MailItem> = read_mail(&node_, &ring, &old)?;
                     opened.sort_by_key(|m| -m.time_);
                     let mut memory = HashMap::new();

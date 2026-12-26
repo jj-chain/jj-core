@@ -169,6 +169,8 @@ fn decode_mailbox_public(h: &str) -> Option<MailboxPublic> {
     let b: [u8; 32] = hex::decode(h.strip_prefix(SPKI_X)?).ok()?.try_into().ok()?;
     Some(MailboxPublic::from(b))
 }
+/// The one form of a mailbox key in which a signed record names it. None: it is no key
+pub fn mailbox_key(h: &str) -> Option<String> { decode_mailbox_public(h).map(|k| format!("{}{}", SPKI_X, hex::encode(k.as_bytes()))) }
 /// Lower-case hex only (what every wallet writes): one envelope has exactly one spelling, so a node or a reader that tells
 /// records apart by their text cannot be fed a re-spelled copy of the same envelope.
 fn canonical_hex(h: &str) -> Option<Vec<u8>> {
@@ -216,7 +218,7 @@ pub const MESSAGE_ENVELOPE_MAX: usize = 10_000;
 pub const PADDING_DEFAULT_ON: bool = false;
 const PAD_MARK: u8 = 0xFF;
 const PAD_FORMAT: u8 = 1;
-const PAD_HEADER: usize = 6;
+pub const PAD_HEADER: usize = 6;
 /// Padding settings of a wallet: the defaults above, or an override (all fields public).
 #[derive(Clone, Debug)]
 pub struct Padding { pub buckets: Vec<usize>, pub step: usize, pub max: usize }
@@ -232,13 +234,15 @@ impl Padding {
     }
 }
 /// The padded plaintext of `text` (format 1). None if the text is longer than a u32 length can say.
-pub fn pad_text(text: &str, padding: &Padding) -> Option<Vec<u8>> {
-    let n = u32::try_from(text.len()).ok()?;
-    let mut p = Vec::with_capacity(padding.padded_size(text.len()));
+pub fn pad_text(text: &str, padding: &Padding) -> Option<Vec<u8>> { pad_to(text, padding.padded_size(text.len())) }
+/// The same with a size that the caller has chosen. None if the text does not fit
+fn pad_to(text: &str, size: usize) -> Option<Vec<u8>> {
+    let n = u32::try_from(text.len()).ok().filter(|_| PAD_HEADER + text.len() <= size)?;
+    let mut p = Vec::with_capacity(size);
     p.extend_from_slice(&[PAD_MARK, PAD_FORMAT]);
     p.extend_from_slice(&n.to_be_bytes());
     p.extend_from_slice(text.as_bytes());
-    p.resize(padding.padded_size(text.len()), 0);
+    p.resize(size, 0);
     Some(p)
 }
 /// The text of a decrypted envelope: format 1 (padded) or the older form (the UTF-8 text itself). Padded form: the format
@@ -262,6 +266,8 @@ pub fn seal_envelope(text: &str, mailbox_public: &str) -> Option<Value> {
 pub fn seal_envelope_with(text: &str, mailbox_public: &str, padding: &Padding) -> Option<Value> {
     seal_bytes(&pad_text(text, padding)?, mailbox_public)
 }
+/// Encrypts text to a mailbox, padded to exactly this many bytes. None if it does not fit
+pub fn seal_to_size(text: &str, mailbox_public: &str, size: usize) -> Option<Value> { seal_bytes(&pad_to(text, size)?, mailbox_public) }
 /// Seals the given plaintext bytes as they are (no padding). Public for tests of the older form and of malformed padding.
 pub fn seal_bytes(plain: &[u8], mailbox_public: &str) -> Option<Value> {
     let (r1, r2) = (random32(), random32());
@@ -274,8 +280,10 @@ pub fn seal_bytes(plain: &[u8], mailbox_public: &str) -> Option<Value> {
 }
 /// Opens an envelope written by seal_envelope, or an older unpadded one (the original JavaScript wallet and older Rust wallets).
 /// Every field must be in its canonical form (envelope_fields) and the ephemeral key must not be of low order (all-zero shared secret).
+/// X25519 ignores the top bit of a key: with it set, the same envelope would have a second spelling. No wallet writes one.
 pub fn open_envelope(z: &Value, secret: &StaticSecret) -> Option<String> {
     let (ephemeral, iv, mut data, tag) = envelope_fields(z)?;
+    if ephemeral.as_bytes()[31] & 0x80 != 0 { return None; }
     let common = secret.diffie_hellman(&ephemeral);
     if !common.was_contributory() { return None; }
     data.extend_from_slice(&tag);
@@ -368,9 +376,9 @@ impl RecipientBox {
 /// retention; an epoch key is deleted by `retire` once its mail has been fetched and the retention period has passed. Only a
 /// seed restore (derive_epoch_mailbox) brings it back (see the honest note above). A caller that stores it must encrypt it.
 #[derive(Clone, Debug)]
-pub struct EpochKeyring { pub no: u32, pub epoch_ms: i64, pub retention_ms: i64, keys: std::collections::BTreeMap<i64, [u8; 32]>, pub fetched_until: i64 }
+pub struct EpochKeyring { pub no: u32, pub epoch_ms: i64, pub retention_ms: i64, keys: std::collections::BTreeMap<i64, [u8; 32]>, pub fetched_until: i64, late: Option<i64> }
 impl EpochKeyring {
-    pub fn empty(no: u32, epoch_ms: i64, retention_ms: i64) -> Self { EpochKeyring { no, epoch_ms: epoch_ms.max(1), retention_ms: retention_ms.max(0), keys: Default::default(), fetched_until: i64::MIN } }
+    pub fn empty(no: u32, epoch_ms: i64, retention_ms: i64) -> Self { EpochKeyring { no, epoch_ms: epoch_ms.max(1), retention_ms: retention_ms.max(0), keys: Default::default(), fetched_until: i64::MIN, late: None } }
     /// the keys a device needs at `now`: the current epoch and every earlier one whose retention has not passed
     pub fn from_seed(seed: &[u8], no: u32, now: i64, epoch_ms: i64, retention_ms: i64) -> Self {
         let mut k = Self::empty(no, epoch_ms, retention_ms);
@@ -382,6 +390,16 @@ impl EpochKeyring {
     pub fn add_from_seed(&mut self, seed: &[u8], epoch: i64) {
         let g: [u8; 32] = hmac512(EPOCH_LABEL, &[seed, format!("{}|{}", self.no, epoch).as_bytes()])[..32].try_into().unwrap();
         self.keys.insert(epoch, g);
+    }
+    /// The key that the published manifest names. Others go on writing to it, however long ago its epoch ended, so it is held too. false: it is none of the last
+    /// ten years' keys of this seed
+    pub fn add_published(&mut self, seed: &[u8], mailbox_public: &str, now: i64) -> bool {
+        if self.keys.keys().any(|e| self.public(*e).as_deref() == Some(mailbox_public)) { return true; }
+        let current = epoch_of(now, self.epoch_ms);
+        let Some(e) = (current - 122..=current + 1).rev().find(|e| derive_epoch_mailbox(seed, self.no, *e).1 == mailbox_public) else { return false };
+        self.add_from_seed(seed, e);
+        self.late = Some(e);
+        true
     }
     pub fn epoch_start(&self, e: i64) -> i64 { e * self.epoch_ms }
     pub fn epoch_end(&self, e: i64) -> i64 { (e + 1) * self.epoch_ms }
@@ -403,6 +421,7 @@ impl EpochKeyring {
             let public = self.public(e).unwrap();
             let first = (self.epoch_start(e).div_euclid(DAY_MS) - 1).max(today - keep_days);
             let last = (self.epoch_end(e) + self.retention_ms).div_euclid(DAY_MS).min(today);
+            let (first, last) = if self.late == Some(e) { (today - keep_days, today) } else { (first, last) };
             for day in first..=last { out.push((mail_tag_day(&public, day), e)); }
             out.push((mail_tag(&public), e));
         }
@@ -442,7 +461,7 @@ pub fn write_mail_padded(h: &Account, mailbox_public: &str, subject: &str, text:
     match padding {
         Some(p) => write_mail_with(h, mailbox_public, subject, text, time_, p),
         None => {
-            let to = format!("{}{}", SPKI_X, hex::encode(decode_mailbox_public(mailbox_public)?.as_bytes()));
+            let to = mailbox_key(mailbox_public)?;
             let inner = json!({ "kimden": h.address, "kime": to, "konu": subject, "metin": text, "zaman": time_ }).to_string();
             seal_bytes(json!({ "ic": inner, "imza": h.sign_(inner.as_bytes()) }).to_string().as_bytes(), mailbox_public)
         }
@@ -450,7 +469,7 @@ pub fn write_mail_padded(h: &Account, mailbox_public: &str, subject: &str, text:
 }
 /// write_mail with the given padding settings (a message uses Padding::message(): its node limit is lower).
 pub fn write_mail_with(h: &Account, mailbox_public: &str, subject: &str, text: &str, time_: i64, padding: &Padding) -> Option<Value> {
-    let to = format!("{}{}", SPKI_X, hex::encode(decode_mailbox_public(mailbox_public)?.as_bytes()));      // canonical form, as the recipient computes it
+    let to = mailbox_key(mailbox_public)?;      // canonical form, as the recipient computes it
     let inner = json!({ "kimden": h.address, "kime": to, "konu": subject, "metin": text, "zaman": time_ }).to_string();
     seal_envelope_with(&json!({ "ic": inner, "imza": h.sign_(inner.as_bytes()) }).to_string(), mailbox_public, padding)
 }
