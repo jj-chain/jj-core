@@ -92,16 +92,19 @@ struct Waits { name: String, take: Take, item: Option<Value>, gone: Option<Insta
 impl Waits {
     /// Why a take that the node does not hold is given up now; None: not yet. `declined`: the maker has declined this address for the offer. Only what was seen
     /// is said: that a take is gone does not tell why
-    fn end(&self, now: i64, declined: bool) -> Option<&'static str> {
+    /// (state for a program, sentence for a person)
+    fn end(&self, now: i64, declined: bool) -> Option<(&'static str, &'static str)> {
         let t = &self.take;
-        if declined && !t.answered() { return Some("The maker of the offer has declined. Nothing of yours is locked."); }
-        if t.until() <= now { return Some("The time for this is over. Nothing of yours is locked."); }
+        if declined && !t.answered() { return Some(("declined", "The maker of the offer has declined. Nothing of yours is locked.")); }
+        if t.until() <= now { return Some(("over", "The time for this is over. Nothing of yours is locked.")); }
         if self.gone.map_or(true, |g| g.elapsed() < GONE) { return None; }
-        Some(if t.answered() { "Your node does not hold this any more. Nothing of yours is locked. If it comes back, this finds it: swaps --watch 1" }
-            else if t.offer.offer.until <= now { "The offer has run out, and no answer came. Nothing of yours is locked." }
-            else { "Your node does not hold this any more, and no answer came. Nothing of yours is locked. If a yes still comes, this finds it: swaps --watch 1" })
+        Some(if t.answered() { ("take-gone", "Your node does not hold this any more. Nothing of yours is locked. If it comes back, this finds it: swaps --watch 1") }
+            else if t.offer.offer.until <= now { ("over", "The offer has run out, and no answer came. Nothing of yours is locked.") }
+            else { ("take-gone", "Your node does not hold this any more, and no answer came. Nothing of yours is locked. If a yes still comes, this finds it: swaps --watch 1") })
     }
 }
+/// A take that was gone and is held again has not ended
+fn came_back(ended: &mut Vec<Value>, held: &HashSet<String>) { ended.retain(|x| x["state"] != "take-gone" || !held.contains(x["id"].as_str().unwrap_or(""))); }
 /// A take that the maker has not answered leaves a node together with its offer, and the maker's yes changes the offer: a node that hears of the new offer
 /// before the yes has neither for a while. It asks its peers for the yes every few seconds, and the wallet looks every 15 s.
 const GONE: Duration = Duration::from_secs(60);
@@ -204,12 +207,18 @@ impl Desk<'_> {
         talk.waits.retain(|_, w| !locked(&w.take));
         // one that the node does not hold may come back, with the answer
         let held: HashSet<String> = list.iter().map(|t| t.id()).collect();
+        came_back(&mut talk.ended, &held);
         // a decline names one take and ends all that this address has said to the offer
         let ended: HashSet<String> = talk.waits.iter().filter(|(id, w)| nos.iter().any(|v| declined(v, id, w.take.maker()))).map(|(_, w)| w.take.offer.offer.id()).collect();
         for (id, mut w) in std::mem::take(&mut talk.waits) {
             if !held.contains(&id) {
                 w.gone = if silent { None } else { w.gone.or_else(|| Some(Instant::now())) };
-                if let Some(why) = w.end(now, ended.contains(&w.take.offer.offer.id())) { talk.say(&id, &w.name, why); continue; }
+                if let Some((state, why)) = w.end(now, ended.contains(&w.take.offer.offer.id())) {
+                    let t = &w.take;
+                    if self.data { talk.ended.push(item(&id, t.buyer() == me, t.jj(), t.other(), &t.offer.offer.coin, state, t.until())?); }
+                    talk.say(&id, &w.name, why);
+                    continue;
+                }
                 open += 1;
                 talk.open.extend(w.item.clone());
             }
@@ -484,7 +493,7 @@ mod tests {
         let p = Offer { network: "t".into(), maker: maker.address.clone(), slot: 0, sells: false, jj: UNIT, least: UNIT, coin: "NIM-test".into(), other: 70, made: now, until: now + 60_000 }.post(&maker, OFFER_BITS);
         let take = Take::new(&p, UNIT, String::new(), String::new(), &taker, now).unwrap();
         let mut w = Waits { name: String::new(), take: take.clone(), item: None, gone: None };
-        let says = |w: &Waits, at: i64, no: bool, x: &str| assert!(w.end(now + at, no).map_or(x.is_empty(), |s| !x.is_empty() && s.contains(x)), "{:?}, not {:?}", w.end(now + at, no), x);
+        let says = |w: &Waits, at: i64, no: bool, x: &str| assert!(w.end(now + at, no).map_or(x.is_empty(), |(state, s)| !x.is_empty() && s.contains(x) && state == if no && !w.take.answered() { "declined" } else if x.contains("time") || x.contains("run out") { "over" } else { "take-gone" }), "{:?}, not {:?}", w.end(now + at, no), x);
         says(&w, 1, false, "");
         says(&w, 1, true, "has declined");
         // a node that says nothing: only the time ends it
@@ -497,5 +506,13 @@ mod tests {
         says(&w, 60_000, false, "The offer has run out");
         w.take = take.answer(String::new(), String::new(), &maker, now);
         says(&w, 1, true, "If it comes back");
+    }
+
+    #[test]
+    fn a_take_that_comes_back_has_not_ended() {
+        let mut ended: Vec<Value> = [("a", "take-gone"), ("b", "take-gone"), ("a", "over"), ("a", "declined")].iter().map(|(id, state)| serde_json::json!({ "id": id, "state": state })).collect();
+        came_back(&mut ended, &HashSet::from(["a".to_string()]));
+        let left: Vec<_> = ended.iter().map(|x| (x["id"].as_str().unwrap(), x["state"].as_str().unwrap())).collect();
+        assert_eq!(left, [("b", "take-gone"), ("a", "over"), ("a", "declined")]);
     }
 }

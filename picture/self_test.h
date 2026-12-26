@@ -257,6 +257,41 @@ static int kendiniDene(const std::wstring& yol) {
     bak("environment", say(a, L"JJ_INPUT=json") == 1 && say(a, L"JJ_INPUT=") == 1 && say(b, L"JJ_INPUT=") == 0);
     SetEnvironmentVariableW(L"JJ_INPUT", nullptr);
   }
+  // what is put into a sentence is not searched for the place again: a file can be called {1}
+  bak("a name with the mark of a place in it", yerKoy(L"a {1} b {1}", L"x{1}y") == L"a x{1}y b x{1}y" && yerKoy(L"{1}", L"") == L"");
+  // money on its way is counted, and not while the user is only asked about the fee
+  {
+    const ParaYolda a(1);
+    {
+      const ParaYolda b(1), c(2);
+      bak("two payments and a name that is handed over", paraYolda[1] == 2 && paraYolda[2] == 1);
+    }
+    bak("the first payment is still on its way when the second is done", surenIs() == 2 && paraYolda[1] == 1 && !paraYolda[2]);
+  }
+  {
+    const std::wstring once = denemeCuzdan, program = yol + L".cmd";
+    if (FILE* p = _wfopen(program.c_str(), L"wb")) {
+      fputs("@ping -n 2 127.0.0.1 >nul\r\n@echo ERROR: the node asks for a network fee of 0.05 JJ, to accept it add --fee 0.05\r\n@exit /b 1\r\n", p);
+      fclose(p);
+    }
+    denemeCuzdan = program;
+    std::atomic<bool> bitti{false}, yolda{false};
+    std::thread bakan([&] {
+      for (; !bitti; Sleep(5)) yolda = yolda || paraGidiyor();
+    });
+    int soruldu = 0, sorarken = 0;
+    DWORD kod = 0;
+    cuzdanUcretli("{\"kalan\":[\"send\"],\"sec\":{\"a\":\"b\"}}", kod, 1, [&](const std::wstring&) {
+      soruldu++;
+      sorarken = surenIs();
+      return false;
+    });
+    bitti = true;
+    bakan.join();
+    bak("money is on its way while the wallet works, not while the fee is asked about", yolda && soruldu == 1 && sorarken == 0 && surenIs() == 0);
+    denemeCuzdan = once;
+    DeleteFileW(program.c_str());
+  }
   { // a new message or mail: when it is said, and what a click opens
     denemeKay = 30000;
     if (sabit.empty()) {
@@ -487,6 +522,66 @@ static int kendiniDene(const std::wstring& yol) {
     tikla();
     bak("a click on another notice opens the window of the icon", !ozPencere && tepsiPencere);
     kapa();
+    temiz();
+    ileti(WM_APP + 12, 1, 0);
+    beklenen++;
+    tikla();
+    for (const ULONGLONG son = GetTickCount64() + 600; GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    const bool bekledi = !ozPencere && !sahne;
+    beklenen--;
+    for (const ULONGLONG son = GetTickCount64() + 15000; !ozPencere && GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    bak("a click while a job is waited for and no room is open: its room opens after that", bekledi && ozPencere && ozRenk == 1);
+    kapa();
+    temiz();
+    auto don = [&](int ms, const std::function<bool()>& yeter) {
+      for (const ULONGLONG son = GetTickCount64() + ms; !yeter() && GetTickCount64() < son; Sleep(2))
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    };
+    haberVer(-1, L"desk", L"x", HB_TAKAS);
+    beklenen++;
+    tikla();
+    don(600, [] { return false; });
+    const bool masaYok = !takasPencere;
+    beklenen--;
+    for (const ULONGLONG son = GetTickCount64() + 5000; !takasPencere && GetTickCount64() < son; Sleep(2))
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    bak("the same with a notice of the swap desk", masaYok && takasPencere && !ozPencere);
+    ShowWindow(takasPencere, SW_HIDE); // "Gizle, masa açık kalsın": a question comes only to a desk that is hidden
+    temiz();
+    haberVer(-1, L"question", L"x", HB_SORU);
+    beklenen++;
+    tikla();
+    don(600, [] { return false; });
+    const bool gizli = takasPencere && !IsWindowVisible(takasPencere);
+    beklenen--;
+    don(5000, [] { return IsWindowVisible(takasPencere) != 0; });
+    bak("the same with a desk that is hidden", gizli && IsWindowVisible(takasPencere));
+    temiz();
+    haberVer(-1, L"question", L"x", HB_SORU);
+    takasG = TG_ILANLAR;
+    takasSoru.push_back(TakasSart{});
+    beklenen++;
+    tikla();
+    bak("a desk that can be seen shows its question at once", takasG == TG_TAKASLAR);
+    beklenen--;
+    takasSoru.clear();
+    if (takasPencere) DestroyWindow(takasPencere);
+    takasKapat();
+    temiz();
+    haberVer(-1, L"desk", L"x", HB_TAKAS);
+    ileti(WM_APP + 12, 1, 0);
+    beklenen++;
+    tikla();
+    tikla();
+    const bool ikisi = !takasPencere && !ozPencere;
+    beklenen--;
+    don(15000, [] { return takasPencere && ozPencere; });
+    bak("two clicks while a job is waited for: the desk and the room both open after it", ikisi && takasPencere && ozPencere && ozRenk == 1);
+    kapa();
+    if (takasPencere) DestroyWindow(takasPencere);
+    takasKapat();
     for (const bool once : {true, false}) { // a click while others wait, in both orders
       temiz();
       ileti(WM_APP + 12, once ? 1 : 2, 0);
@@ -612,7 +707,7 @@ static int kendiniDene(const std::wstring& yol) {
     bak("both were read, or another wallet: the notice is taken back", !haberVar && haberSon.uFlags == NIF_INFO && !*haberSon.szInfo && !*haberSon.szInfoTitle);
     ileti(WM_APP + 12, 3, 0);
     const bool once14 = haberVar;
-    tepsiPenceresiAc(POINT{0, 0});
+    tepsiPenceresiAc(POINT{0, 0}, false);
     auto bas14 = [&] { SendMessageW(tepsiPencere, WM_COMMAND, KT_BAS + 14, 0); };
     if (tepsiPencere) bas14();
     bak("switched off in the window of the icon: it stays open, and the notice goes", once14 && tepsiPencere && !haberAcik && !haberVar);
@@ -635,6 +730,48 @@ static int kendiniDene(const std::wstring& yol) {
           sigar &= o.Width < 276 * 0.94f;
         }
       bak("the names of the switches fit on a small screen", sigar);
+    }
+    {
+      const std::string once = std::exchange(izleAdres, "jj1x"); // so that every row is there: that one, the desk, the log of the node, and the setup of a wallet or not
+      const bool masa = takasAcikMasa.exchange(true);
+      const std::wstring dugum = yol + L".node";
+      CreateDirectoryW(dugum.c_str(), nullptr);
+      if (FILE* p = _wfopen((dugum + L"\\dugum.txt").c_str(), L"wb")) fclose(p);
+      std::vector<AgSecenek> liste{AgSecenek{agKapi, Ham(dugum), "", false, false, -1}};
+      {
+        std::lock_guard<std::mutex> l(agListeKilit);
+        agListe.swap(liste);
+      }
+      std::vector<int> pencere, menu;
+      std::map<int, std::wstring> yazi;
+      bool ayni = true;
+      for (const TepsiSatir& s : tepsiSatirlari()) {
+        pencere.push_back(s.is);
+        yazi[s.is] = s.yazi.substr(0, s.yazi.find(L'\t'));
+      }
+      const HMENU m2 = menuKur();
+      for (int i = 0; i < GetMenuItemCount(m2); i++)
+        if (const int is = (int)GetMenuItemID(m2, i); is > 0) {
+          wchar_t t[200] = L"";
+          GetMenuStringW(m2, i, t, 200, MF_BYPOSITION);
+          menu.push_back(is);
+          if (is < 20 && is != 13) ayni &= !wcsncmp(t, yazi[is].c_str(), yazi[is].size()) && !yazi[is].empty(); // the rooms and the language are named in another way there
+        }
+      DestroyMenu(m2);
+      izleAdres = once;
+      takasAcikMasa = masa;
+      {
+        std::lock_guard<std::mutex> l(agListeKilit);
+        agListe.swap(liste);
+      }
+      DeleteFileW((dugum + L"\\dugum.txt").c_str());
+      RemoveDirectoryW(dugum.c_str());
+      auto tek = [](std::vector<int> l, std::initializer_list<int> olmali) {
+        std::sort(l.begin(), l.end());
+        return std::adjacent_find(l.begin(), l.end()) == l.end() && std::all_of(olmali.begin(), olmali.end(), [&](int i) { return std::binary_search(l.begin(), l.end(), i); });
+      };
+      bak("no two rows of the icon do each other's work", tek(pencere, {2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23, 24}));
+      bak("nor of the menu, and a row does the same in both", ayni && tek(menu, {2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23}));
     }
     bak("the row that switches it off", [] {
       for (const TepsiSatir& s : tepsiSatirlari())
@@ -847,6 +984,37 @@ static int kendiniDene(const std::wstring& yol) {
     tepsiKoy();
     bak("the icon is put there anew while the old one still stands", tepsiVar);
     bak("a name was bought: a notice only if its room is behind another program", isim(3, true) == 3 && isim(3, false) == -1 && isim(0, true) == -1);
+    { // it waits for the violet room: another one does not take it, and the violet one says it when it is left before it is there
+      auto bekler = [] {
+        std::lock_guard<std::mutex> kl(isimKilit);
+        return !isimSonuc.empty();
+      };
+      auto geldi = [] {
+        std::lock_guard<std::mutex> kl(isimKilit);
+        isimSonuc = "HATA: x";
+        isimKod = 1;
+      };
+      bak("the wallet, while a name is bought", gir(0));
+      temiz();
+      geldi();
+      isimBitti();
+      isimBitti();
+      SendMessageW(ozPencere, WM_APP + 5, 0, 0);
+      bak("the name is bought while another room is open: it waits, and one notice names the violet room", bekler() && hedef() == 3 && haberSira.empty() && haberBu.kutu == HB_SONUC && odaDurumYazi.empty());
+      kapa();
+      temiz();
+      ozellikAc(3);
+      const bool yolda = odaAciliyor && ozPencere;
+      isimBitti();
+      if (ozPencere) SendMessageW(ozPencere, WM_APP + 5, 0, 0);
+      bak("the violet room is being entered: it does not take it yet, and no notice", yolda && bekler() && !haberVar);
+      kapa();
+      bak("left during the passage: it still waits, and a notice says so", bekler() && hedef() == 3 && haberSira.empty());
+      bak("the violet room opened again", gir(3));
+      bak("it says it there, and the notice goes", !bekler() && odaDurumYazi == L"HATA: x" && !haberVar);
+      kapa();
+      temiz();
+    }
     // the result of a name comes a moment after another one was shown there
     kapa();
     temiz();
@@ -875,7 +1043,9 @@ static int kendiniDene(const std::wstring& yol) {
       };
       const std::wstring p0 = denemeCuzdan;
       denemeCuzdan = L"C:\\Windows\\System32\\timeout.exe";
+      const bool cevap = agCevapli.exchange(true); // a node that is silent would hold up the press
       ozCalistir(s);
+      agCevapli = cevap;
       denemeCuzdan = p0;
       denemeKlasor = nullptr;
       const std::wstring site = odaDurumYazi;
@@ -1204,6 +1374,21 @@ static int kendiniDene(const std::wstring& yol) {
     }
     SetTimer(nullptr, 0, 60, evetle);
     bak("a question over a word is asked, and its yes comes back", !sorAcik() && sorSor(nullptr, kisa, L"x", ac.c_str()) == Yanit::evet && !sorPencere && sorYazi == kisa);
+    {
+      static Yanit ikinci;
+      static std::wstring y0, e0;
+      static TIMERPROC evetle0;
+      y0 = kisa, e0 = ac, evetle0 = evetle, ikinci = Yanit::hayir;
+      SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR no, DWORD) {
+        if (!sorPencere) return;
+        KillTimer(nullptr, no);
+        SendMessageW(sorPencere, WM_CLOSE, 0, 0); // a no, and before it comes back another one is asked
+        SetTimer(nullptr, 0, 60, evetle0);
+        ikinci = sorSor(nullptr, y0, L"x", e0.c_str());
+      });
+      const Yanit ilk = sorSor(nullptr, kisa, L"x", ac.c_str());
+      bak("a question that was refused does not get the yes of the next one", ilk == Yanit::hayir && ikinci == Yanit::evet);
+    }
     const HWND sahip = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 30000, 0, 9, 9, nullptr, nullptr, ornek, nullptr);
     static HWND kimin;
     static bool kapaliydi;
@@ -1266,9 +1451,157 @@ static int kendiniDene(const std::wstring& yol) {
     bak("a locked swap: Windows is asked not to end", kapanmaz() != nullptr && takasDurdurur() && takasG == TG_KAPAT && takasCikis);
     takasKur(TG_TAKASLAR);
     bak("the wish to close goes with the question", !takasCikis);
+    AgSecenek baska{};
+    baska.kapi = 5;
+    takasDurdurur(&baska);
+    bak("a locked swap, another network: the question remembers which", takasCikis && takasCikisGec && takasCikisAg.kapi == 5);
+    takasKur(TG_TAKASLAR);
+    // the terms of an offer are being read, which can take a minute: the window can be hidden, and the question before closing can be answered
+    auto acik = [&](int d) { return GetDlgItem(takasPencere, d) && IsWindowEnabled(GetDlgItem(takasPencere, d)); };
+    auto iste = [&] {
+      takasBekler = 0;
+      takasIstendi = false;
+      takasSecili = TakasIlan();
+      takasSecili.jj = takasSecili.en = {150000000, 8, "JJ"};
+      takasKur(TG_ISTEK);
+      takasKomut(TK_ANA);
+      return takasBekler > 0 && takasIstendi;
+    };
+    auto cevap = [&](int no) { takasGeldi("{\"type\":\"answer\",\"to\":" + std::to_string(no) + ",\"ok\":true}"); };
+    bak("the terms are asked for, and the window can be hidden", iste() && acik(TK_GIZLE));
+    takasKomut(TK_GIZLE);
+    bak("hidden, it still waits for the terms", takasG == TG_ISTEK && takasBekler);
+    takasDurdurur();
+    int no = takasBekler;
+    cevap(no);
+    bak("terms that come under the question before closing: nothing was sent, and nothing says so", takasG == TG_KAPAT && takasSoz.empty() && !takasBekler);
+    bak("asked for again", iste());
+    takasDurdurur();
+    no = takasBekler;
+    takasKomut(TK_GERI);
+    cevap(no);
+    bak("back from the question before closing while the terms are read", takasG == TG_TAKASLAR && !takasBekler && takasSoz.empty());
+    bak("asked for once more", iste());
+    takasDurdurur();
+    takasKomut(TK_GIZLE);
+    bak("hidden from the question before closing: the question is gone with its wish", takasG == TG_TAKASLAR && !takasCikis);
+    takasDurdurur();
+    SendMessageW(takasPencere, WM_CLOSE, 0, 0);
+    bak("and so with the cross of the window", takasG == TG_TAKASLAR && !takasCikis);
+    takasBekler = 0;
+    takasSartAc(s);
+    bak("the last check can be hidden too", acik(TK_GIZLE));
+    // while a job is waited for the pointer says so, and a press that would begin something is dropped
+    takasKur(TG_TAKASLAR);
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    PostMessageW(takasPencere, WM_MOUSEMOVE, 0, 0);
+    PostMessageW(GetDlgItem(takasPencere, TK_ILANLAR), WM_KEYDOWN, VK_SPACE, 0);
+    PostMessageW(GetDlgItem(takasPencere, TK_ILANLAR), WM_KEYUP, VK_SPACE, 0);
+    beklerkenCiz();
+    bak("while a job is waited for", GetCursor() == LoadCursorW(nullptr, IDC_WAIT) && takasG == TG_TAKASLAR);
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    PostMessageW(takasPencere, WM_NCMOUSEMOVE, HTCAPTION, 0);
+    beklerkenCiz();
+    bak("the same on the surface of a window, which counts as its title bar", GetCursor() == LoadCursorW(nullptr, IDC_WAIT));
+    SetCapture(takasPencere);
+    PostMessageW(takasPencere, WM_LBUTTONUP, 0, 0);
+    beklerkenCiz();
+    bak("a button that was pressed before the job began does not keep the mouse", GetCapture() != takasPencere);
     takasAcik.clear();
     bak("no swap: it may", !kapanmaz());
     takasYaz = nullptr;
+    // an offer is posted without the desk: Esc would end the window that has to say how it went
+    auto esc = [&] {
+      MSG k{};
+      k.hwnd = takasPencere;
+      k.message = WM_KEYDOWN;
+      k.wParam = VK_ESCAPE;
+      return beklerkenIletisi(k);
+    };
+    takasBekler = -1;
+    esc();
+    bak("Esc while an offer is posted: the window stays", takasPencere != nullptr);
+    SendMessageW(takasPencere, WM_CLOSE, 0, 0);
+    bak("nor does it go when it is closed from the taskbar", takasPencere != nullptr);
+    bak("nor when the program is to close, which can still be answered with no", !takasDurdurur() && takasPencere != nullptr);
+    takasBekler = 0;
+    durumPencere = takasPencere;
+    agGeciyor = true;
+    bak("Esc in the window of the network while it is changed: the window stays", !esc() && takasPencere != nullptr);
+    agGeciyor = false;
+    durumPencere = nullptr;
+    // a node that is silent for a while, and one whose network is known only later
+    const HWND pencere = takasPencere;
+    auto ag = [](const char* ad, bool var, bool cevap) {
+      std::lock_guard<std::mutex> k(agKilit);
+      agAgi = ad;
+      agAgiVar = var;
+      agCevapli = cevap;
+    };
+    ag("attack-test-1", true, true);
+    takasYerim = simdikiKasa();
+    ag("", false, false);
+    parolaYer = takasYerim;
+    parolaDolu = false;
+    parolaYeriYazi();
+    bak("a silent node does not make a known place unknown", parolaYer == takasYerim && yerSusuyor(parolaYer) && !baskaYer(parolaYer) && !takasYerEski());
+    ag("", false, true);
+    bak("a node that answers and names no network we know is another place", !yerSusuyor(parolaYer) && baskaYer(parolaYer));
+    takasYerim = parolaYer = simdikiKasa();
+    parolaDolu = true;
+    takasKur(TG_ILANLAR);
+    SetWindowTextW(takasA[0], L"attack-pass-1");
+    masaBekci.ayrildi = true;
+    ag("attack-test-1", true, true);
+    bak("the network becomes known: the desk does nothing, keeps the password and does not speak of a change",
+        takasYerDegisti() && takasPencere == pencere && takasYerim.belli && GetWindowTextLengthW(takasA[0]) == 13 && takasSoz == D(L"Ağ şimdi belli oldu. Hiçbir şey yapılmadı. Üstteki satıra bak, sonra düğmeye bir daha bas.") && !takasYerDegisti());
+    bak("and still knows that its user has left the computer", masaBekci.ayrildi);
+    masaBekci.ayrildi = false;
+    bak("the same in a room", parolaYerDegisti() && parolaDolu && parolaYer.belli && !parolaYerDegisti());
+    ag("", false, true);
+    takasYerim = simdikiKasa();
+    takasKur(TG_TAKASLAR);
+    SetWindowTextW(takasA[0], L"attack-pass-1");
+    ag("attack-test-1", true, true);
+    bak("the same in the view with the swaps, which stays", takasYerDegisti() && takasG == TG_TAKASLAR && takasYerim.belli && GetWindowTextLengthW(takasA[0]) == 13);
+    ag("", false, true);
+    takasYerim = parolaYer = simdikiKasa();
+    takasYerim.hesap++;
+    parolaYer.hesap++;
+    takasKur(TG_ILANLAR);
+    takasSoz.clear();
+    odaDurumYazi.clear();
+    SetWindowTextW(takasA[0], L"attack-pass-1");
+    bak("only the account is another one, and the network still not known: the press stops, and the sentence is about the account",
+        takasYerDegisti() && GetWindowTextLengthW(takasA[0]) == 13 && takasSoz == D(L"Bu sırada ağ ya da hesap değişti. Üstteki yeni haline bak, sonra yeniden dene.") && parolaYerDegisti() && odaDurumYazi == D(L"HATA: Bu sırada ağ ya da hesap değişti. Hiçbir şey yapılmadı. Parolanın altındaki yeni haline bak, sonra yeniden dene."));
+    parolaDolu = false;
+    ag("", false, false);
+    {
+      const std::wstring susuyor = odaSusYazi();
+      agAciliyor = true;
+      const std::wstring aciliyor = odaSusYazi();
+      agAciliyor = false;
+      agAcilamadi = true;
+      const std::wstring acilamadi = odaSusYazi();
+      agAcilamadi = false;
+      bak("a node that opens its chain, or could not start, is not called silent", susuyor != aciliyor && susuyor != acilamadi && aciliyor != acilamadi && susuyor == odaSusYazi());
+    }
+    {
+      const std::string kim = "jj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqlnm62e";
+      izleAdres = kim;
+      const bool baskasi = !izlenen().empty();
+      agOdul = jj1Hex(kim);
+      bak("a watched address that is this node's own is not another computer", baskasi && izlenen().empty());
+      agOdul.clear();
+      izleAdres.clear();
+    }
+    // work whose room was left: no sentence goes under, and its fee is not asked about in another room
+    odaKalan.clear();
+    odaBitti(odaNo - 1, "send", "a", 0, simdikiKasa());
+    odaBitti(odaNo - 1, "send", "b", 1, simdikiKasa());
+    bak("two results of rooms that were left are both kept", odaKalanAl() == L"a\nb" && odaKalan.empty());
+    odaNo++;
+    bak("the room in which the work began is gone", odaDuruyor(odaNo, ozPencere) && !odaDuruyor(odaNo - 1, ozPencere));
     DestroyWindow(takasPencere);
     CloseHandle(yaz);
     CloseHandle(oku);
@@ -1355,6 +1688,13 @@ static int kendiniDene(const std::wstring& yol) {
     odaKapat();
     bak("a room: closed from behind, its result is kept", !sahne && odaKalan.size() == 1 && odaKalan[0].oda == 3 && odaKalan[0].yazi == L"done one");
     denemeArkada = false;
+    hazir = gir(1);
+    denemeArkada = true;
+    odaKalan.assign(1, {1, L"done one"}); // the room has shown the one before
+    odaSonuc("msg-send", "done three", 1, simdikiKasa());
+    bak("the program closes while a room is behind another program: what waits and what stands there are both said, once", hazir && odaKalanAl() == L"done one\ndone three" && odaKalanAl().empty());
+    odaKalan.assign(1, {3, L"done one"});
+    denemeArkada = false;
     hazir = gir(3);
     odaKalanGoster();
     bak("it says it when it is opened again", hazir && odaDurumYazi == L"done one" && odaKalan.empty());
@@ -1440,6 +1780,21 @@ static int kendiniDene(const std::wstring& yol) {
     }
     ucretTur.clear();
     bak("the room is on again before the question about the fee goes", hepsi);
+    {
+      static bool ikinci;
+      ikinci = false;
+      ucretTur = L"-";
+      SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR no, DWORD) {
+        if (!ucretPencere) return;
+        KillTimer(nullptr, no);
+        SendMessageW(ucretPencere, WM_CLOSE, 0, 0);
+        ucretTur = L"dugme";
+        ikinci = ucretSor(ozPencere, 0, L"0.05", L"x");
+      });
+      const bool ilk = ucretSor(ozPencere, 0, L"0.05", L"x");
+      ucretTur.clear();
+      bak("a fee that was refused does not get the yes of the next question", !ilk && ikinci);
+    }
     if (kanca) UnhookWindowsHookEx(kanca);
     if (sahne) DestroyWindow(sahne);
     // enlarged and above everything: the curtain goes with the picture, and comes back with it
@@ -1719,7 +2074,12 @@ static int kendiniDene(const std::wstring& yol) {
         bak("the reason, with a name whose address was not asked yet", !dolu() && eksik(L"") && notlar() != isimle);
         SetWindowTextW(ozAlan[0], genis(kendi).c_str());
       }
+      auto cevapli = [](bool c) {
+        std::lock_guard<std::mutex> k(agKilit);
+        agCevapli = c;
+      };
       { // the dialog of the folder: the password is in use
+        cevapli(true); // of a silent node the press asks nothing (parolaYerDegisti)
         ac(3);
         int s = 0;
         while (s < 5 && !(OZELLIK[3].komut[s] && !strcmp(OZELLIK[3].komut[s], "#klasor"))) s++;
@@ -1747,6 +2107,7 @@ static int kendiniDene(const std::wstring& yol) {
         odaEksikBak();
         const bool sakin = eksik(isimSuruyorSozu());
         ozCalistir(0);
+        cevapli(false);
         bak("no second name at the same time: the button is quiet and says so", OZELLIK[3].komut[0] && !strcmp(OZELLIK[3].komut[0], "name-register") && sakin && odaDurumYazi == isimSuruyorSozu());
         isimSuruyor = false;
         ac(1);
