@@ -267,7 +267,12 @@ fn a_program_is_told_why_not() {
     assert_eq!((&r["kutu"], &r["dahaVar"], &r["gosterilmeyen"]), (&json!("yok"), &json!(true), &json!([])));
     let o = n.with(&a, &["msg-read"], &[("as", "json")], PASSWORD);
     assert!(!o.0 && !o.1.iter().any(|l| l.starts_with('[')) && o.2.contains("the clock of this computer"), "{o:?}");
-    (n.fake().peers, n.fake().older) = (None, false);
+    // a node of an older version with nothing to say about the clock: everything goes on
+    n.fake().peers = None;
+    assert!(n.send(&a, &a.address, "beside an older node")["tamam"] == true);
+    n.fake().older = false;
+    n.fake().boxes.remove(&a.address);
+    n.fake().posted = 0;
     n.fake().boxes.insert(a.address.clone(), own);
     assert_eq!(n.fake().posted, 0);
     // a record that cannot be read gets a code too

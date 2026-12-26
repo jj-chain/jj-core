@@ -1202,8 +1202,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let web = post::Web::new(&node_);
             let sent = crate::messages::send(&web, &h, &secret, &crate::messages::To { address: &recipient, mailbox: &to.mailbox, pads }, &text, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, &web.refused.borrow())))?;
             if input.quiet { println!("{}", post::sent_data(&recipient, &sent, own.state)); return Ok(()); }
-            println!("message sent -> {}", short(&recipient));
-            if !sent.copy && recipient != h.address { eprintln!("note: {}", if sent.id.is_some() { "the node did not say whether it keeps your copy: msg-read may not show this message" } else { "no copy could be kept for you: msg-read will not show this message" }); }
+            say!("message sent -> {}", short(&recipient));
+            if !sent.copy && recipient != h.address { post::note(if sent.id.is_some() { "note: the node did not say whether it keeps your copy: msg-read may not show this message" } else { "note: no copy could be kept for you: msg-read will not show this message" }); }
             post::mailbox_note(&own);
         }
         "msg-read" => {

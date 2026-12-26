@@ -110,12 +110,14 @@ pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
 }
 pub(super) const NOT_OPEN: &str = "the node did not take the announcement of your mailbox";
 pub(super) const NOT_SAID: &str = "the node did not say whether it has your mailbox";
+/// A note for people on stderr. Whoever started this program may be gone: `eprintln!` would end it as a failure, though the name is bought or the message is sent
+pub(super) fn note(text: &str) { use std::io::Write; let _ = writeln!(std::io::stderr(), "{}", text); }
 pub(super) const CLOCK: &str = "the clock of this computer is not the one of the node or of its peers";
 /// For people: who can write to this account
 pub(super) fn mailbox_note(own: &Own) {
     let state = own.state;
-    if own.clock_off { eprintln!("WARNING: {}. By such a clock no mailbox is announced, and what came in may not be found", CLOCK); return; }
-    match state { "yeni" => {} "bilinmiyor" => eprintln!("WARNING: {}", NOT_SAID), _ => eprintln!("WARNING: {}. {}", NOT_OPEN, if state == "eski" { "An earlier one is there, so messages still reach you" } else { "Nobody can write to you until it does" }) }
+    if own.clock_off { return note(&format!("WARNING: {}. By such a clock no mailbox is announced, and what came in may not be found", CLOCK)); }
+    match state { "yeni" => {} "bilinmiyor" => note(&format!("WARNING: {}", NOT_SAID)), _ => note(&format!("WARNING: {}. {}", NOT_OPEN, if state == "eski" { "An earlier one is there, so messages still reach you" } else { "Nobody can write to you until it does" })) }
 }
 
 // ---------------------------------------------------------------- for a program
