@@ -126,9 +126,10 @@ impl Pace {
 }
 /// `waiting`: peers that named a block we do not have while another one was asked for its chain, and when. `turns`: when each had its last one, or
 /// first waited for one: whoever comes under a new name stands behind all who wait already. So also one that left the list and comes back, and its place need not be
-/// remembered. `chosen`: the one that `next_` named, and since when it waited. `on`: the one that has its turn
+/// remembered. `chosen`: the one that `next_` named, and since when it waited. `on`: the one that has its turn.
+/// `bare`: the block that it named and has not given yet. `missed`: who had a turn and did not give it, and which block; the thread that asks for the tips counts it (`Turns::asked`)
 #[derive(Default)]
-pub(super) struct Lane { chosen: Option<(String, Instant)>, on: Option<String>, waiting: HashMap<String, Instant>, turns: HashMap<String, Instant>, resting: HashMap<String, Instant>, paces: HashMap<String, Pace> }
+pub(super) struct Lane { chosen: Option<(String, Instant)>, on: Option<String>, bare: Option<Hash>, pub(super) missed: Vec<(String, String)>, waiting: HashMap<String, Instant>, turns: HashMap<String, Instant>, resting: HashMap<String, Instant>, paces: HashMap<String, Pace> }
 impl Lane {
     /// So long a name counts. The tips of all peers are asked for in this time
     const NAMED: Duration = Duration::from_secs(300);
@@ -171,6 +172,10 @@ impl Default for Fetching { fn default() -> Fetching { Fetching { store: Store::
 impl Fetching {
     /// Every few seconds, whether somebody has a turn or not
     pub(super) fn clear(&mut self, now: Instant) { let Fetching { store, lane } = self; store.clear(now, |p| lane.on.as_deref() == Some(p) || lane.is_waiting(p, now)); }
+    /// Whom to ask for its tip now: who waits for its turn to give us its chain comes first, unless somebody has one. `usual`: whose turn it is in the usual round
+    pub(super) fn next_(&mut self, busy: bool, peers: &[String], now: Instant, usual: impl FnOnce() -> Option<String>) -> Option<String> {
+        (!busy).then(|| self.lane.next_(peers, now)).flatten().or_else(usual)
+    }
     /// Is this block here already? Then its peer need not be asked for it again
     pub(super) fn has(&self, hash: &str) -> bool { key(hash).map_or(false, |h| self.store.has(&h)) }
 }
@@ -181,6 +186,7 @@ fn open(a: &mut Fetching, peer: &str, named: &mut Named, limits: &Limits, now: I
     a.lane.turns.insert(peer.into(), now);
     a.lane.waiting.remove(peer);
     a.lane.on = Some(peer.into());
+    a.lane.bare = (named.block.is_none() && !a.store.has(&named.hash)).then_some(named.hash);
     let Some((prev, text)) = named.block.take() else { return true };
     let good = text.len() <= (limits.size)(named.height);
     if good { a.store.put(named.hash, named.height, prev, text, peer, limits.pin.as_ref().filter(|p| !p.2).map(|p| p.0)); }
@@ -214,6 +220,8 @@ trait Way {
     /// hands a block to the node; None: taken
     fn add(&self, block: Value, tip: bool) -> Option<String>;
     fn say(&self, text: String);
+    /// so many hashes are in the list now. For the tests
+    fn holds(&self, _hashes: usize) {}
 }
 #[derive(Debug, PartialEq)]
 enum End {
@@ -269,6 +277,7 @@ fn turn(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, tip: (Hash, i64), limits
             // what just came may be part of a mark by now, which begins further up
             { let s = store(); while !s.store.has(&want) { let Some(h) = path.pop() else { (want, height) = tip; break }; if let Some(x) = s.store.step(&h) { (want, height) = (h, x.0); } } }
             if many && !*said { *said = true; w.say(format!("this node is behind {} by more than {} blocks: fetching them", peer, SINGLES)); }
+            w.holds(path.len());
             if path.len() > 10 * RUN { let s = store(); if path.len() > s.store.bodies.len() + s.store.marks.len() + RUN { path.retain(|h| s.store.has(h)); path.shrink_to(path.len() + 2 * RUN); } }
         };
         // the entry checkpoint is not in our chain yet: nothing of this chain is taken before it is known to contain that block
@@ -314,52 +323,54 @@ fn fetch(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, begin: Instant, (want, 
     if over() { return Some(End::Over); }
     let block = (limits.size)(height);
     let most = { let mut a = all.lock().unwrap(); let p = a.lane.paces.entry(peer.into()).or_default(); (many && p.runs()).then_some(p.n.min((height - ground).max(1) as usize)) };
+    // Puts the blocks of an answer into the store. Some(Ok(n)): so many; Some(Err(())): one is wrong. None: no block in it, but no wrong one either. It was cut off, or
+    // it is no such list at all, because something on the way answered instead of the peer (both only without encryption): it counts as no answer, and nobody lied
+    let read = |answer: Vec<u8>, run: bool| -> Option<Result<usize, ()>> {
+        let (mut next, mut y, mut n, mut bad) = (want, height, 0, false);
+        let whole = each_block(&answer, run, |b| {
+            // a run goes further down than needed: what is known already is not looked at
+            if n > 0 && y <= ground { return true; }
+            // the hash with a finality records field (v2) or without it (as before); add_block decides which one the height needs
+            let hash = hex::encode(next);
+            let good = b["hash"].as_str() == Some(&hash) && height_of(&b) == Some(y) && (crate::chain::block_hash(&b) == hash || block_hash_legacy(&b) == hash);
+            let text = if good { b.to_string() } else { String::new() };
+            let Some(prev) = before(&b).filter(|_| good && text.len() <= (limits.size)(y)) else { bad = true; return false };
+            all.lock().unwrap().store.put(next, y, prev, text, peer, alone);
+            (next, y, n) = (prev, y - 1, n + 1);
+            true
+        });
+        // a list without a block is an answer, and a wrong one
+        if bad || whole && n == 0 { Some(Err(())) } else { (n > 0).then_some(Ok(n)) }
+    };
     let mut asked = now;
-    let mut answer = most.and_then(|n| w.ask(&want, Some(n), block));
-    let run = answer.is_some();
+    let mut came = most.and_then(|n| w.ask(&want, Some(n), block)).and_then(|a| read(a, true));
+    let run = came.is_some();
     if most.is_some() && !run { all.lock().unwrap().lane.paces.entry(peer.into()).or_default().lost(); }
     for i in 0..=RETRIES {
-        if answer.is_some() { break; }
+        if came.is_some() { break; }
         if i > 0 { w.pause(Duration::from_secs(1)); }
         if over() { return Some(End::Over); }
         asked = w.now();
-        answer = w.ask(&want, None, block);
+        came = w.ask(&want, None, block).and_then(|a| read(a, false));
     }
-    let Some(answer) = answer else { return Some(End::Broke) };
     let took = w.now().saturating_duration_since(asked);
-    let (mut next, mut y, mut n, mut bad) = (want, height, 0, false);
-    let whole = each_block(&answer, run, |b| {
-        // a run goes further down than needed: what is known already is not looked at
-        if n > 0 && y <= ground { return true; }
-        // the hash with a finality records field (v2) or without it (as before); add_block decides which one the height needs
-        let hash = hex::encode(next);
-        let good = b["hash"].as_str() == Some(&hash) && height_of(&b) == Some(y) && (crate::chain::block_hash(&b) == hash || block_hash_legacy(&b) == hash);
-        let text = if good { b.to_string() } else { String::new() };
-        let Some(prev) = before(&b).filter(|_| good && text.len() <= (limits.size)(y)) else { bad = true; return false };
-        all.lock().unwrap().store.put(next, y, prev, text, peer, alone);
-        (next, y, n) = (prev, y - 1, n + 1);
-        true
-    });
-    // cut off in the middle, by a line without encryption: what came before the cut is good, and nobody lied
-    if !bad && whole == Read::Cut && n == 0 { return Some(End::Broke); }
-    if bad || whole == Read::Bad || n == 0 { all.lock().unwrap().store.forget(peer); return Some(End::Refused("a block it sent is not the one it was asked for, or too large".into())); }
-    all.lock().unwrap().lane.paces.entry(peer.into()).or_default().came(run, n, took);
-    None
+    match came {
+        None => Some(End::Broke),
+        Some(Err(())) => { all.lock().unwrap().store.forget(peer); Some(End::Refused("a block it sent is not the one it was asked for, or too large".into())) }
+        Some(Ok(n)) => { all.lock().unwrap().lane.paces.entry(peer.into()).or_default().came(run, n, took); None }
+    }
 }
-/// Whole, or it ends in the middle, or it is no such answer
-#[derive(PartialEq)]
-enum Read { Whole, Cut, Bad }
-/// Reads the blocks of an answer one after the other, so that never more than one is there in its parsed form. `list`: they stand in a list
-fn each_block(answer: &[u8], list: bool, mut take: impl FnMut(Value) -> bool) -> Read {
-    fn what(e: serde_json::Error) -> Read { if e.is_eof() { Read::Cut } else { Read::Bad } }
+/// Reads the blocks of an answer one after the other, so that never more than one is there in its parsed form. `list`: they stand in a list. True: to its end, and each
+/// one was taken
+fn each_block(answer: &[u8], list: bool, mut take: impl FnMut(Value) -> bool) -> bool {
     struct Each<F>(F);
     impl<'de, F: FnMut(Value) -> bool> serde_core::de::Visitor<'de> for Each<F> {
         type Value = ();
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a list of blocks") }
         fn visit_seq<A: serde_core::de::SeqAccess<'de>>(mut self, mut l: A) -> Result<(), A::Error> { while let Some(b) = l.next_element::<Value>()? { if !(self.0)(b) { return Err(serde_core::de::Error::custom("refused")); } } Ok(()) }
     }
-    if list { return serde_core::Deserializer::deserialize_seq(&mut serde_json::Deserializer::from_slice(answer), Each(take)).map_or_else(what, |()| Read::Whole); }
-    serde_json::from_slice(answer).map_or_else(what, |b| if take(b) { Read::Whole } else { Read::Bad })
+    if list { return serde_core::Deserializer::deserialize_seq(&mut serde_json::Deserializer::from_slice(answer), Each(take)).is_ok(); }
+    serde_json::from_slice(answer).map_or(false, |b| take(b))
 }
 
 // ---------------------------------------------------------------- in the node
@@ -375,7 +386,7 @@ impl Way for Peer<'_> {
     fn awaits_pin(&self) -> bool { read(self.main_, |z| z.awaits_pin()).unwrap_or(true) }
     fn ask(&self, hash: &Hash, most: Option<usize>, block: usize) -> Option<Vec<u8>> {
         let (hash, (step, limit)) = (hex::encode(hash), measure(most.is_some(), block));
-        peer_bytes(&match most { Some(n) => format!("{}/blocks/{}?most={}", self.peer, hash, n), None => format!("{}/block/{}", self.peer, hash) }, step, block, limit)
+        peer_bytes(&address(self.peer, &hash, most), step, block, limit)
     }
     fn leads_to_pin(&self, hash: &Hash) { let _ = self.main_.send(Event::Path { peer: self.peer.into(), path: Some(vec![hex::encode(hash)]) }); }
     fn add(&self, block: Value, tip: bool) -> Option<String> {
@@ -386,6 +397,8 @@ impl Way for Peer<'_> {
     }
     fn say(&self, text: String) { let _ = self.main_.send(Event::Say(text)); }
 }
+/// Where a peer has this block, or with `most` so many from this one down
+fn address(peer: &str, hash: &str, most: Option<usize>) -> String { match most { Some(n) => format!("{}/blocks/{}?most={}", peer, hash, n), None => format!("{}/block/{}", peer, hash) } }
 /// Asks the node for something about its chain
 fn read<T: Send + 'static>(main_: &mpsc::Sender<Event>, f: impl FnOnce(&Chain) -> T + Send + 'static) -> Option<T> {
     let (g, a) = mpsc::channel();
@@ -400,22 +413,30 @@ pub(super) fn start(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, all: Arc<
         Err((h, y)) => key(h).map(|hash| Named { hash, height: *y, block: None }),
     };
     drop(b);
-    let Some(mut block) = block else { return };
+    // no turn can begin with this. Without a rest it would be asked before all others again and again. Not if the block was pushed: anybody can write any address
+    let Some(mut block) = block else { if named { let t = unusable(&mut all.lock().unwrap(), &peer, Instant::now()); let _ = main_.send(Event::Say(t)); } return };
     // another one was quicker: this one has its turn after it. Not if the block was pushed: anybody can write any address, and a peer names its tip soon anyway
     if busy.swap(true, Ordering::SeqCst) { if named { all.lock().unwrap().lane.waits(&peer, Instant::now()); } return; }
     let begin = Instant::now();
     let good = { let mut a = all.lock().unwrap(); if !a.lane.may(&peer, begin) { busy.store(false, Ordering::SeqCst); return; } open(&mut a, &peer, &mut block, &limits, begin) };
     let (w, mut said) = (Peer { main_: &main_, peer: &peer, named }, false);
     let end = if good { turn(&w, &all, &peer, (block.hash, block.height), &limits, &mut said) } else { End::Refused("too-large".into()) };
-    if let End::OtherChain = end { all.lock().unwrap().store.forget(&peer); if named { let _ = main_.send(Event::Path { peer: peer.clone(), path: None }); } }
+    if let (End::OtherChain, true) = (&end, named) { let _ = main_.send(Event::Path { peer: peer.clone(), path: None }); }
     if let End::Floor = end { let _ = main_.send(Event::SyncFloor(peer.clone())); }
     if let Some(t) = close(&mut all.lock().unwrap(), &peer, &end, begin.elapsed(), Instant::now(), said) { w.say(t); }
     busy.store(false, Ordering::SeqCst);
+}
+/// `peer` named a block that is none: with 64 zeros before it, or a hash that is no hash
+fn unusable(a: &mut Fetching, peer: &str, now: Instant) -> String {
+    a.lane.turns.insert(peer.into(), now);
+    format!("the block that {} names is refused (format): it is not asked for blocks for {} s", peer, a.lane.rest(peer, None, false, now).as_secs())
 }
 /// What follows from the end of a turn, and the line about it. `said`: the log has the beginning
 fn close(a: &mut Fetching, peer: &str, end: &End, took: Duration, now: Instant, said: bool) -> Option<String> {
     a.lane.turns.insert(peer.into(), now);
     a.lane.on = None;
+    if let Some(h) = a.lane.bare.take().filter(|h| matches!(end, End::Broke | End::Over) && !a.store.has(h)) { a.lane.missed.push((peer.into(), hex::encode(h))); }
+    if let End::OtherChain = end { a.store.forget(peer); }
     let kept = a.store.count();
     match end {
         End::Over => { a.lane.waits(peer, now); Some(format!("fetching from {} pauses after {} s, because another peer waits for its turn; {} blocks are kept", peer, took.as_secs(), kept)) }
@@ -446,27 +467,28 @@ mod tests {
         l
     }
     /// A peer behind a line. `late`: one way; `rate`: bytes a second; `runs`: gives lists; `old`: does not know `most`; `lost`: which requests get no answer, `cut`:
-    /// which get half of one; `endless`: each answer trickles and has no end. `carried`: bytes that came over the line, also those of answers that were lost later
-    struct Line { blocks: HashMap<Hash, Value>, tip: (Hash, i64), late: Duration, rate: f64, runs: bool, old: bool, lost: Box<dyn Fn(usize) -> bool>, cut: Box<dyn Fn(usize) -> bool>, endless: bool, asked: Cell<usize>, given: Cell<usize>, carried: Cell<usize> }
+    /// which get half of one; `endless`: each answer trickles and has no end. `page`: which get a page of something on the way instead. `carried`: bytes that came over the line, also those of answers that were lost later
+    struct Line { blocks: HashMap<Hash, Value>, tip: (Hash, i64), late: Duration, rate: f64, runs: bool, old: bool, lost: Box<dyn Fn(usize) -> bool>, cut: Box<dyn Fn(usize) -> bool>, page: Box<dyn Fn(usize) -> bool>, endless: bool, asked: Cell<usize>, given: Cell<usize>, carried: Cell<usize> }
     fn line(c: &[(Hash, Value)], late_ms: u64, rate: usize) -> Line {
-        Line { blocks: c.iter().cloned().collect(), tip: (c.last().unwrap().0, c.len() as i64), late: Duration::from_millis(late_ms), rate: rate as f64, runs: true, old: false, lost: Box::new(|_| false), cut: Box::new(|_| false), endless: false, asked: Cell::new(0), given: Cell::new(0), carried: Cell::new(0) }
+        Line { blocks: c.iter().cloned().collect(), tip: (c.last().unwrap().0, c.len() as i64), late: Duration::from_millis(late_ms), rate: rate as f64, runs: true, old: false, lost: Box::new(|_| false), cut: Box::new(|_| false), page: Box::new(|_| false), endless: false, asked: Cell::new(0), given: Cell::new(0), carried: Cell::new(0) }
     }
     /// The node, its clock, and its peers by name. `limit`: no trial takes longer. `comes`: blocks that somebody else brings at the n-th request
-    struct World { start: Instant, now: Cell<Duration>, limit: Cell<Duration>, comes: RefCell<Option<(usize, Vec<Hash>)>>, chain: RefCell<HashMap<Hash, i64>>, path: RefCell<Vec<Hash>>, why: RefCell<HashMap<Hash, String>>, peers: BTreeMap<String, Line>, all: Mutex<Fetching>, said: RefCell<Vec<String>>, size: usize, floor: i64, pin: Option<(i64, String, bool)>, most_held: Cell<usize> }
+    struct World { start: Instant, now: Cell<Duration>, limit: Cell<Duration>, comes: RefCell<Option<(usize, Vec<Hash>)>>, chain: RefCell<HashMap<Hash, i64>>, path: RefCell<Vec<Hash>>, why: RefCell<HashMap<Hash, String>>, peers: BTreeMap<String, Line>, all: Mutex<Fetching>, said: RefCell<Vec<String>>, size: usize, floor: i64, pin: Option<(i64, String, bool)>, most_held: Cell<usize>, most_path: Cell<usize>, looked: Cell<usize> }
     fn world(peers: Vec<(&str, Line)>) -> World {
-        World { start: Instant::now(), now: Cell::new(S(10_000)), limit: Cell::new(S(30_000)), comes: Default::default(), chain: RefCell::new(HashMap::from([(ZERO, 0)])), path: Default::default(), why: Default::default(), peers: peers.into_iter().map(|(n, l)| (n.to_string(), l)).collect(), all: Default::default(), said: Default::default(), size: 1_000_000, floor: 0, pin: None, most_held: Cell::new(0) }
+        World { start: Instant::now(), now: Cell::new(S(10_000)), limit: Cell::new(S(30_000)), comes: Default::default(), chain: RefCell::new(HashMap::from([(ZERO, 0)])), path: Default::default(), why: Default::default(), peers: peers.into_iter().map(|(n, l)| (n.to_string(), l)).collect(), all: Default::default(), said: Default::default(), size: 1_000_000, floor: 0, pin: None, most_held: Cell::new(0), most_path: Cell::new(0), looked: Cell::new(0) }
     }
     impl World {
         fn has(&self, h: &Hash) -> bool { self.chain.borrow().contains_key(h) }
         fn passed(&self) -> Duration { self.now.get() - S(10_000) }
         fn clear(&self) { self.all.lock().unwrap().clear(Way::now(&At(self, ""))); }
         fn kept(&self) -> usize { self.all.lock().unwrap().store.count() }
-        /// one turn, as `start` does it
-        fn turn(&self, peer: &str) -> End {
+        /// one turn, as `start` does it. `came`: the named block has come with its name
+        fn turn(&self, peer: &str) -> End { self.turn_with(peer, true) }
+        fn turn_with(&self, peer: &str, came: bool) -> End {
             let (l, now) = (&self.peers[peer], Way::now(&At(self, peer)));
             let limits = Limits { floor: self.floor, pin: self.pin.clone(), size: { let s = self.size; Box::new(move |_| s) } };
             let b = &l.blocks[&l.tip.0];
-            let mut named = Named { hash: l.tip.0, height: l.tip.1, block: Some((before(b).unwrap(), b.to_string())) };
+            let mut named = Named { hash: l.tip.0, height: l.tip.1, block: came.then(|| (before(b).unwrap(), b.to_string())) };
             let (good, mut said) = (open(&mut self.all.lock().unwrap(), peer, &mut named, &limits, now), false);
             let end = if good { turn(&At(self, peer), &self.all, peer, l.tip, &limits, &mut said) } else { End::Refused("too-large".into()) };
             let t = close(&mut self.all.lock().unwrap(), peer, &end, Way::now(&At(self, peer)) - now, Way::now(&At(self, peer)), said);
@@ -482,8 +504,7 @@ mod tests {
                 self.now.set(self.now.get() + Duration::from_millis(2500));
                 self.clear();
                 let now = Way::now(&At(self, peer));
-                let waits = self.all.lock().unwrap().lane.next_(&names, now);
-                let p = waits.unwrap_or_else(|| { i += 1; names[i % names.len()].clone() });
+                let p = self.all.lock().unwrap().next_(false, &names, now, || { i += 1; Some(names[i % names.len()].clone()) }).unwrap();
                 if self.has(&self.peers[&p].tip.0) || !self.all.lock().unwrap().lane.may(&p, now) { continue; }
                 self.turn(&p);
                 turns += 1;
@@ -495,7 +516,13 @@ mod tests {
     impl Way for At<'_> {
         fn now(&self) -> Instant { self.0.start + self.0.now.get() }
         fn pause(&self, t: Duration) { self.0.now.set(self.0.now.get() + t); }
-        fn known(&self, l: &[Hash]) -> Option<(usize, Option<i64>)> { l.iter().enumerate().find_map(|(i, h)| Some((i, Some(*self.0.chain.borrow().get(h)?)))) }
+        fn holds(&self, n: usize) { self.0.most_path.set(self.0.most_path.get().max(n)); }
+        fn known(&self, l: &[Hash]) -> Option<(usize, Option<i64>)> {
+            // a turn that goes round without a request has no other bound here
+            self.0.looked.set(self.0.looked.get() + 1);
+            assert!(self.0.looked.get() < 100_000, "it goes round for ever: {:?}", self.0.said.borrow());
+            l.iter().enumerate().find_map(|(i, h)| Some((i, Some(*self.0.chain.borrow().get(h)?))))
+        }
         fn awaits_pin(&self) -> bool { self.0.pin.as_ref().map_or(false, |p| !self.0.has(&key(&p.1).unwrap())) }
         fn ask(&self, hash: &Hash, most: Option<usize>, block: usize) -> Option<Vec<u8>> {
             let l = &self.0.peers[self.1];
@@ -520,6 +547,7 @@ mod tests {
             self.pause(takes.min(may));
             l.carried.set(l.carried.get() + (takes.min(may).as_secs_f64() * l.rate) as usize);
             if takes > may { return None; }
+            if (l.page)(l.asked.get()) { return Some(b"<html>please sign in</html>".to_vec()); }
             if (l.cut)(l.asked.get()) { let mut t = format!("[{}]", list.join(",")); if most.is_none() { t.remove(0); } t.truncate(t.len() / 2); return Some(t.into_bytes()); }
             l.given.set(l.given.get() + list.len());
             Some(if most.is_some() { format!("[{}]", list.join(",")) } else { list.remove(0) }.into_bytes())
@@ -550,7 +578,38 @@ mod tests {
             println!("{n} blocks of {size}, {late} ms, {rate} B/s: {:?}, the line alone {least:?}; {turns} turns, {given} blocks sent, {} requests, {} of {bytes} bytes", w.passed(), w.peers["a"].asked.get(), w.peers["a"].carried.get());
             assert!(w.peers["a"].carried.get() < bytes + bytes / 4 && given <= n + n / 10 && w.passed() < least * 2 + S(600), "{given}");
             assert_eq!(w.all.lock().unwrap().store.bytes, 0);
+            assert_eq!(w.said.borrow().last().unwrap(), "the blocks of a are here; 0 blocks are kept");
         }
+        // a few blocks are nothing to speak of
+        let w = world(vec![("a", line(&chain("a", 9, 400), 300, 9_000))]);
+        assert_eq!((w.turn("a"), w.said.borrow().len()), (End::Here, 0));
+    }
+    /// What one request says to the peer
+    #[test]
+    fn a_run_is_asked_for_with_its_number() {
+        assert_eq!((address("http://a:1", "ab", Some(40)), address("http://a:1", "ab", None)), ("http://a:1/blocks/ab?most=40".into(), "http://a:1/block/ab".into()));
+    }
+    /// Something on the way answers instead of the peer (a line without encryption): nothing is lost, and the peer is not refused
+    #[test]
+    fn a_page_from_somebody_else_is_no_answer() {
+        let c = chain("a", 3000, 1_000);
+        let w = world(vec![("a", Line { page: Box::new(|i| i % 3 == 0), ..line(&c, 50, 100_000) })]);
+        assert_eq!((w.turn("a"), w.peers["a"].given.get() <= 3000), (End::Here, true));
+        let w = world(vec![("a", Line { page: Box::new(|i| i >= 14), ..line(&c, 50, 100_000) })]);
+        assert_eq!(w.turn("a"), End::Broke);
+        assert!(w.kept() > 1000 && w.said.borrow().last().unwrap().contains("broke off"), "{:?}", w.said.borrow());
+    }
+    /// It names a block and does not give it in its turn either: that is a miss (`Turns::asked`). Not if the block came, or is here from before
+    #[test]
+    fn a_turn_without_the_named_block_is_a_miss() {
+        let c = chain("a", 30, 500);
+        let missed = |w: &World| std::mem::take(&mut w.all.lock().unwrap().lane.missed);
+        let w = world(vec![("a", Line { lost: Box::new(|_| true), ..line(&c, 50, 100_000) })]);
+        assert_eq!((w.turn_with("a", false), missed(&w)), (End::Broke, vec![("a".to_string(), hex::encode(c[29].0))]));
+        assert_eq!((w.turn("a"), missed(&w)), (End::Broke, vec![]));
+        assert_eq!((w.turn_with("a", false), missed(&w)), (End::Broke, vec![]), "it is here");
+        let w = world(vec![("a", Line { lost: Box::new(|i| i > 1), ..line(&c, 50, 100_000) })]);
+        assert_eq!((w.turn_with("a", false), missed(&w)), (End::Broke, vec![]), "it came in the turn");
     }
     /// A peer of before sends its 500 blocks whatever it is asked for
     #[test]
@@ -609,11 +668,14 @@ mod tests {
     #[test]
     fn a_chain_larger_than_the_store_comes_in_pieces() {
         let c = chain("a", 4000, 1_000);
-        for (old, most, sent) in [(false, 300_000, 8_000), (true, 1_000_000, 12_000)] {
-            let w = world(vec![("a", Line { old, ..line(&c, 50, 1_000_000) })]);
+        // 12,000 of them: the list of hashes is cut down to what is still here
+        let long = chain("a", 12_000, 250);
+        for (c, old, most, sent) in [(&c, false, 300_000, 8_000), (&c, true, 1_000_000, 12_000), (&long, false, 300_000, 26_000)] {
+            let w = world(vec![("a", Line { old, ..line(c, 50, 1_000_000) })]);
             w.all.lock().unwrap().store = Store::with(most, 1000);
             w.until("a", S(600));
-            println!("{} blocks sent, {} bytes held", w.peers["a"].given.get(), w.most_held.get());
+            println!("{} blocks sent, {} bytes held, {} hashes in the list", w.peers["a"].given.get(), w.most_held.get(), w.most_path.get());
+            assert!(w.most_path.get() <= 11 * RUN, "{}", w.most_path.get());
             assert!(w.peers["a"].given.get() <= sent && w.most_held.get() <= most && w.most_held.get() > most / 2);
             let a = w.all.lock().unwrap();
             assert_eq!((a.store.bytes, a.store.bodies.len(), a.store.marks.len(), a.store.owners.len()), (0, 0, 0, 0));
@@ -622,6 +684,9 @@ mod tests {
     /// Whoever brings most loses his own, and the marks have a bound too
     #[test]
     fn nobody_pushes_out_what_another_one_brought() {
+        // what PROTOCOL.md promises
+        let s = Store::new();
+        assert!(s.most == 64 << 20 && s.marks_most * Store::MARK <= 4 << 20 && s.marks_most > 10_000);
         let (honest, liar) = (chain("h", 40, 1_000), chain("l", 3000, 1_000));
         let mut s = Store::with(100_000, 3);
         let put = |s: &mut Store, c: &[(Hash, Value)], by: &str| for (h, b) in c.iter().rev() { s.put(*h, height_of(b).unwrap(), before(b).unwrap(), b.to_string(), by, None); };
@@ -848,7 +913,7 @@ mod tests {
             w.all.lock().unwrap().store = Store::with(most, 1000);
             assert_eq!(w.turn("b"), End::OtherChain);
             assert!(w.chain.borrow().len() == 1 && w.peers["b"].given.get() < 1000 - 1, "{}, {}", w.chain.borrow().len(), w.peers["b"].given.get());
-            w.all.lock().unwrap().store.forget("b");
+            assert_eq!(w.kept(), 0);
             assert_eq!(w.turn("a"), End::Here);
             assert_eq!(w.path.borrow().len(), 601);
         }
@@ -889,6 +954,11 @@ mod tests {
         assert!(matches!(w.turn("a"), End::Refused(_)));
         let took = w.passed().as_secs();
         assert!(took > 10 && rests(&w, took - 1) && !rests(&w, took + 1), "{took}");
+        // our clock is behind: that says nothing about the peer
+        let w = world(vec![("a", line(&c, 50, 40_000)), ("b", line(&d, 50, 100_000))]);
+        w.why.borrow_mut().insert(c[2990].0, "time-ahead".into());
+        assert_eq!(w.turn("a"), End::Later("time-ahead".into()));
+        assert!(w.passed() > S(20) && rests(&w, 4) && !rests(&w, 5), "{:?}", w.passed());
     }
     /// A mark never covers the height of the entry checkpoint: only its first block can be compared
     #[test]
@@ -914,6 +984,15 @@ mod tests {
         assert_eq!(l.rest("a", Some(S(900)), false, now), SHORT);
         l.waits("b", now);
         assert_eq!((l.rest("a", Some(S(900)), false, now), l.rest("a", Some(S(100)), false, now), l.rest("a", None, false, now)), (LONG, S(100), SHORT));
+        // who waits is asked before the usual round, unless somebody has a turn; and a block that is none costs the place in front
+        let mut f = Fetching::default();
+        let peers = ["a", "b"].map(String::from);
+        for (i, p) in peers.iter().enumerate() { f.lane.waits(p, now + S(i as u64)); }
+        let next = |f: &mut Fetching, busy| f.next_(busy, &peers, now + S(2), || Some("usual".into())).unwrap();
+        assert_eq!((next(&mut f, true).as_str(), next(&mut f, false).as_str()), ("usual", "a"));
+        assert_eq!(unusable(&mut f, "a", now + S(2)), "the block that a names is refused (format): it is not asked for blocks for 5 s");
+        f.lane.waits("b", now + S(3));
+        assert!(f.lane.rests("a", now + S(6)) && !f.lane.may("a", now + S(8)) && f.lane.may("b", now + S(8)));
         l.waits("a", now);
         assert!(!l.may("a", now) && !l.waiting.contains_key("a") && l.rests("a", now + S(4)) && !l.rests("a", now + S(5)));
     }

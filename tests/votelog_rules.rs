@@ -219,6 +219,16 @@ fn an_old_disk_image_is_noticed_by_the_tip() {
     assert_eq!((l.at_tip(425, false, E), l.at_tip(440, false, E)), (AtTip::CatchingUp, AtTip::CatchingUp));
     assert!(matches!(l.at_tip(441, false, E), AtTip::Restored(_)) && l.is_waiting());
     assert!(open(&d).is_waiting());
+    // a quarantine that ended although named blocks were missing: they come, and the chain is far above. The floor was too low, so all begins again. A peer that made its
+    // block up holds nobody: at a recent tip the node goes on
+    let missing = |name: &str| { let d = Dir::new(name); drop(node_with(&d, 5)); fs::remove_file(d.join(MARKER_FILE)).unwrap(); let mut l = open(&d); assert!(l.is_waiting()); l.synced(100, 5000, E, false, 1); assert!(l.may_vote_from(141 + 2 * E)); (d, l) };
+    let (_d, mut l) = missing("image4");
+    assert_eq!((l.at_tip(110, false, E), l.at_tip(100 + 2 * E, false, E)), (AtTip::CatchingUp, AtTip::CatchingUp));
+    assert!(matches!(l.at_tip(101 + 2 * E, false, E), AtTip::Restored(_)) && l.is_waiting());
+    l.synced(5000, 0, E, false, 1);
+    assert!(!l.may_vote_from(5000 + 2 * E) && l.may_vote_from(5001 + 2 * E) && l.at_tip(5001, false, E) == AtTip::Go);
+    let (_d, mut l) = missing("image5");
+    assert_eq!((l.at_tip(101, true, E), l.at_tip(5000, false, E)), (AtTip::Go, AtTip::Go));
     // the operator override skips this too; a new identity has nothing to compare with, also while it downloads the chain
     let f = Dir::new("image2");
     let mut l = node_with(&f, 2);

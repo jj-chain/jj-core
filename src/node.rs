@@ -543,7 +543,8 @@ enum Event {
     /// a peer's /tip answer: its highest v2 final as it claims it (None: no claim) and its pinned identity (final_claims.rs)
     FinalClaim { peer: String, id: Option<String>, claim: Option<fin::Checkpoint> },
     /// a peer named a block of this hash and height, and its line is too slow to give it within a few seconds: it has a turn for it (fetching.rs)
-    Fetch { peer: String, hash: String, height: i64 },
+    /// `response`: what the node says to it, as if the block had come (`Node::fetch_named`)
+    Fetch { peer: String, hash: String, height: i64, response: mpsc::Sender<&'static str> },
     /// entry checkpoint (pin.rs): what the peer's blocks say about it: the checkpoint block and its ancestors, or None if its chain has another block there
     Path { peer: String, path: Option<Vec<String>> },
     /// name bridge: verified bind record (signature and name owner checked in the calling thread)
@@ -1085,6 +1086,16 @@ impl Node {
     fn fetch(&self, peer: String, b: Result<Value, (String, i64)>, named: bool) {
         let (main_, busy, all, limits) = (self.main_.clone(), self.busy.clone(), self.fetching.clone(), self.limits());
         std::thread::spawn(move || fetching::start(main_, busy, all, peer, b, named, limits));
+    }
+    /// The turn of a peer whose newest block did not come in a few seconds. What it claims as its height has the same limit as a block that came
+    fn fetch_named(&mut self, peer: String, hash: String, height: i64) -> &'static str {
+        let ceiling = ceiling(self.height(), self.tip_age(), self.block_time());
+        if height > ceiling {
+            if let Some(l) = self.too_high(height, ceiling, &peer) { self.write_(&l); }
+            return "height";
+        }
+        self.fetch(peer, Err((hash, height)), true);
+        "unknown-parent"
     }
     fn block_arrived(&mut self, b: &Value, sender: Option<&str>, propagate: bool) -> Option<String> { self.block_arrived_inner(b, sender, propagate, false, false) }
     fn block_arrived_inner(&mut self, b: &Value, sender: Option<&str>, propagate: bool, from_public: bool, fetched: bool) -> Option<String> {
@@ -2973,10 +2984,10 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 std::thread::sleep(Duration::from_millis(2500));
                 let list = peers1.lock().unwrap().clone();
                 turns.arrived(|h| ask(&main1, Query::BlockKnown(h.into())), Instant::now());
-                fetching1.lock().unwrap().clear(Instant::now());
-                // who waits for its turn to give us its chain comes first
-                let waits = (!busy1.load(Ordering::SeqCst)).then(|| fetching1.lock().unwrap().lane.next_(&list, Instant::now())).flatten();
-                let peer = match waits.or_else(|| turns.next_(&list, &mut r, Instant::now())) { Some(e) => e, None => continue };
+                let missed = { let mut a = fetching1.lock().unwrap(); a.clear(Instant::now()); std::mem::take(&mut a.lane.missed) };
+                for (p, h) in missed { turns.asked(&p, &h, None, Instant::now()); }
+                let next = fetching1.lock().unwrap().next_(busy1.load(Ordering::SeqCst), &list, Instant::now(), || turns.next_(&list, &mut r, Instant::now()));
+                let Some(peer) = next else { continue };
                 let asked = Instant::now();
                 let (answer, slow) = peer_tip(&peer, turns.all_mute).map_or((None, false), |(t, slow)| (Some(t), slow));
                 let tip = match answer.as_ref().and_then(|t| t["tepe"].as_str().map(String::from)) { Some(t) => { set1.lock().unwrap().mark_ok(&peer, local_time()); if slow { turns.slow(&peer, Instant::now()); } else { turns.spoke(&peer); } t } None => { turns.silent(&peer, Instant::now()); let _ = main1.send(Event::TipNamed(peer, None, asked)); continue } };
@@ -3007,8 +3018,9 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 let came = if fetching1.lock().unwrap().has(&tip) { None } else { Some(block_of(&peer, &tip)) };
                 if let (None, _) | (Some(None), true) = (&came, begin.elapsed() >= SLOW_BLOCK) {
                     if let Some(height) = answer.as_ref().and_then(height_of) {
-                        let _ = main1.send(Event::Fetch { peer: peer.clone(), hash: tip.clone(), height });
-                        turns.asked(&peer, &tip, Some(Some("unknown-parent")), Instant::now());
+                        let (g, a) = mpsc::channel();
+                        let _ = main1.send(Event::Fetch { peer: peer.clone(), hash: tip.clone(), height, response: g });
+                        turns.asked(&peer, &tip, Some(Some(a.recv().unwrap_or("closed"))), Instant::now());
                         continue;
                     }
                 }
@@ -3298,7 +3310,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 None => { let why = format!("its chain does not contain the checkpoint block {} {}", p.height, &p.hash[..12]); d.refuse_peer(&peer, &why); }
             } },
             Ok(Event::Read(f)) => f(&d.z),
-            Ok(Event::Fetch { peer, hash, height }) => d.fetch(peer, Err((hash, height)), true),
+            Ok(Event::Fetch { peer, hash, height, response }) => { let _ = response.send(d.fetch_named(peer, hash, height)); }
             Ok(Event::ResyncWant(g)) => { let _ = g.send(d.resync_want()); }
             Ok(Event::Say(t)) => d.write_(&t),
             Ok(Event::ResyncNote(t)) => d.resync_note(&t),
@@ -3588,6 +3600,7 @@ mod tests {
         says(&mut d, "a", &tip);
         assert!(!d.hold(true) && !sleep(&mut d, 300) && sleep(&mut d, 201));
         let before = Instant::now();
+        std::thread::sleep(Duration::from_millis(1));        // or both could be the same tick of the clock
         assert!(sleep(&mut d, 10));
         d.tip_named("http://a:1".into(), Some(tip.clone()), before);
         assert!(d.hold(true), "asked before the sleep");
@@ -3621,6 +3634,18 @@ mod tests {
         d.height_logged = Instant::now().checked_sub(Duration::from_secs(601));
         let line = d.too_high(5000, 1001, "http://a:1").unwrap();
         assert!(line.contains("is at 1") && !line.contains("start"), "{line}");
+    }
+    /// A tip whose block came too slowly has the same limit: a height above it begins no turn
+    #[test]
+    fn a_slow_tip_that_is_too_high_has_no_turn() {
+        let mut d = test_node(mpsc::channel().0);
+        d.start_time = Some(d.now_());
+        // somebody else has the turn, so who may have one is seen waiting for it
+        d.busy.store(true, Ordering::SeqCst);
+        let waits = |d: &Node, p: &str| { for _ in 0..100 { if d.fetching.lock().unwrap().lane.is_waiting(p, Instant::now()) { return true; } std::thread::sleep(Duration::from_millis(20)); } false };
+        assert_eq!((d.fetch_named("http://a:1".into(), "ab".repeat(32), 9_000_000_000), d.height_logged.is_some()), ("height", true));
+        assert_eq!(d.fetch_named("http://b:1".into(), "cd".repeat(32), 900), "unknown-parent");
+        assert!(waits(&d, "http://b:1") && !waits(&d, "http://a:1"));
     }
     /// One network sends more announcements than are taken; another one is heard all the same
     #[test]

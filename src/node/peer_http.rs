@@ -61,7 +61,10 @@ fn parse_response(response: &[u8]) -> Option<(u16, Vec<u8>)> {
     let mut body = response[separator + 4..].to_vec();
     let start = start.to_ascii_lowercase();
     if start.contains("transfer-encoding: chunked") { body = parse_parts(&body)?; }
-    else if start.lines().filter_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).any(|n| body.len() < n) { return None; }
+    else if let Some(n) = start.lines().filter_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).max() {
+        if body.len() < n { return None; }
+        body.truncate(n);
+    }
     Some((code_, body))
 }
 fn json_of(reply: Option<(u16, Vec<u8>)>) -> Option<Value> {
@@ -350,11 +353,11 @@ mod tests {
             assert_eq!(ask(1, 100_000, 0, 1000, Span::Grows { block: 1 << 20, limit: 1000 }), None);
         }
     }
-    /// The connection of an answer without encryption can end anywhere: half an answer is none
+    /// The connection of an answer without encryption can end anywhere: half an answer is none. What comes after its end is no part of it
     #[test]
     fn half_an_answer_is_none() {
         let with = |head: &str| parse_response(format!("HTTP/1.1 200 OK\r\n{head}\r\n12345").as_bytes()).map(|r| r.1.len());
-        assert_eq!(["Content-Length: 5\r\n", "content-length:4\r\n", "content-length: 6\r\n", "Content-Length: 500\r\n", ""].map(with), [Some(5), Some(5), None, None, Some(5)]);
+        assert_eq!(["Content-Length: 5\r\n", "content-length:4\r\n", "content-length: 6\r\n", "Content-Length: 500\r\n", ""].map(with), [Some(5), Some(4), None, None, Some(5)]);
     }
     /// It gives a little all the time, so that no single read waits for long: in the answer to the upgrade, and in the one to the question itself
     #[test]
