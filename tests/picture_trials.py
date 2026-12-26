@@ -1620,7 +1620,7 @@ def shown_and_taken_back(lines):
     return int(shown[-1]) if shown else None, int(back[-1]) if back else None
 
 
-def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)):
+def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0, 0, 0, 0, 0, 0, 0.05, 0.1, 0.2)):
     """the menu is opened while Windows is still putting the notice there, and a little later. None may stay beside the open menu.
     There is one known defect, which is counted and not red: a notice that is taken back within about 0.06 s of being shown can stay (Server 2025, 2 of 4 runs, and there a new icon did not help). Which round
     that is, the program's own log says, not the moment that was wanted. They can all be strict again when the program takes a notice back only once it is really on the screen"""
@@ -1662,7 +1662,7 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)
         if opened_ is not None:
             stood = stands()
             counts = shown is not None or stood  # the menu can be there before the program has asked for the notice: then none comes, and nothing was tried
-            is_known = shown is None or (back is not None and back - shown < 100)
+            is_known = False  # the program waits for the screen now: every round is strict
             if not counts:
                 print('    Windows showed no notice in this round: it does not count', flush=True)
             elif is_known:
@@ -2433,7 +2433,7 @@ def trial(what, f, *args):
         print(f'    {time.time() - t:.0f} s', flush=True)
 
 
-def how_often(p, node, mine, sender, times=3):
+def how_often(p, node, mine, sender, times=10):
     """the menu opened half a second after a notice has come, again and again: beside how many of them the notice stays. With twenty it was 7 on Server 2022 before the program looked after it, and none since"""
     if NOT_TRIED:  # this Windows shows none
         return
@@ -2476,6 +2476,44 @@ def how_often(p, node, mine, sender, times=3):
 FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
 
 
+def photos_of_notices():
+    """throwaway: a photo of each notice that stands there for 0.8 s, to look at its icon. 40 at most"""
+    since, r, n = {}, w.RECT(), 0
+    while n < 40:
+        time.sleep(0.2)
+        there = notices_there()
+        since = {h: since.get(h, time.time()) for h in there}
+        for h, t in list(since.items()):
+            if t is None or time.time() - t < 0.8:
+                continue
+            since[h] = None  # once, until it has gone
+            user.GetWindowRect(h, ctypes.byref(r))
+            x, y = max(r.left, 0), max(r.top, 0)
+            width, height = min(r.right, user.GetSystemMetrics(0)) - x, min(r.bottom, user.GetSystemMetrics(1)) - y
+            n += 1
+            out = shots() / f'{language}-notice-{n:02}-{re.sub("[^a-z0-9]+", "-", getattr(trial, "now", "x").lower())}.png'
+            try:
+                subprocess.run(['powershell', '-NoProfile', '-Command', f"Add-Type -A System.Drawing;$b=New-Object Drawing.Bitmap {width},{height};[Drawing.Graphics]::FromImage($b).CopyFromScreen({x},{y},0,0,$b.Size);$b.Save('{out}')"],
+                               capture_output=True, timeout=60, creationflags=NO_WINDOW)
+                print(f'    photo {out.name}', flush=True)
+            except (OSError, subprocess.SubprocessError) as e:
+                print('    no photo of a notice:', repr(e)[:200], flush=True)
+
+
+def mail_notice(p, node, mine, sender):
+    """throwaway: a mail while no room is open, for the colour of its notice"""
+    if NOT_TRIED:
+        return
+    step(p, 'no notice is on the screen', lambda: not notices_there(), 40)
+    jjnet(record={'parola': PASSWORD, 'kalan': ['mail-send', mine, 'colour', 'of the notice'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}'}})
+    step(p, 'a notice about a mail has come', notices_there, 90)
+    time.sleep(3)
+    clear_the_screen()
+    o = room(p, 2)
+    read_box(p, o)
+    leave(p, o)
+
+
 def rooms(node, words, keystore, mine, other, sender, watched):
     """one picture for all of it, while blocks come: what an earlier window leaves behind meets the next one"""
     p = picture('--ag', node.port, '--izle-adres', watched)
@@ -2487,7 +2525,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
                                ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
-                               ('the menu beside three notices', how_often, node, mine, sender),
+                               ('ten menus beside a notice', how_often, node, mine, sender), ('a notice about a mail', mail_notice, node, mine, sender),
                                ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
@@ -2608,6 +2646,7 @@ def tidy():
 
 def all_trials():
     threading.Thread(target=watch, daemon=True).start()
+    threading.Thread(target=photos_of_notices, daemon=True).start()
     windows_says(f"Set-Culture {({'tr': 'en-US', 'en': 'tr-TR'})[language]}")
     mark = windows_says('(Get-Culture).NumberFormat.NumberDecimalSeparator')
     c.said(mark == {'tr': '.', 'en': ','}[language], 'Windows has the number format of the other language', mark)
@@ -2651,6 +2690,8 @@ if __name__ == '__main__':
     try:
         trial('all', all_trials)
         trial('what was logged', nothing_swallowed)
+        others_red = c.bad
+        c.said(False, 'THROWAWAY: this run is always red, so that the photos of the notices are uploaded', f'everything else: {others_red} red')
     finally:
         tidy()
     for x in NOT_TRIED:
