@@ -177,9 +177,9 @@ mod tests {
     use std::cell::{Cell, RefCell};
     const NOON: i64 = 20_800 * DAY_MS + DAY_MS / 2;
     const T: i64 = 20_800;
-    /// A node: the envelopes by tag, how many it keeps under one, and what goes wrong. `asked`: the questions so far
+    /// A node: the envelopes by tag, how many it keeps under one, and what goes wrong. `loses`: tags of which it says that it took something, and has nothing. `asked`: the questions so far
     #[derive(Default)]
-    struct Node { all: RefCell<HashMap<String, Vec<Value>>>, room: Option<usize>, says: Option<Put>, silent_for: RefCell<HashSet<String>>, silent: Cell<bool>, silent_after_put: bool, asked: Cell<usize>, put: RefCell<Vec<String>> }
+    struct Node { all: RefCell<HashMap<String, Vec<Value>>>, room: Option<usize>, says: Option<Put>, silent_for: RefCell<HashSet<String>>, silent: Cell<bool>, silent_after_put: bool, loses: RefCell<HashSet<String>>, asked: Cell<usize>, put: RefCell<Vec<String>> }
     impl Relay for Node {
         fn envelopes(&self, tag: &str) -> Option<Vec<Value>> {
             self.asked.set(self.asked.get() + 1);
@@ -192,7 +192,7 @@ mod tests {
             self.put.borrow_mut().push(tag.into());
             let mut all = self.all.borrow_mut();
             let l = all.entry(tag.into()).or_default();
-            if l.len() < self.room.unwrap_or(200) { l.push(z.clone()); }
+            if l.len() < self.room.unwrap_or(200) && !self.loses.borrow().contains(tag) { l.push(z.clone()); }
             self.says.unwrap_or(Put::Taken)
         }
     }
@@ -245,7 +245,9 @@ mod tests {
     #[test]
     fn the_size_does_not_tell_a_message_from_a_copy() {
         let (a, b) = (person(1, NOON), person(2, NOON));
-        for text in ["", "short", &"x".repeat(500), &"\u{1}\"\n".repeat(90), &"ş".repeat(longest_text() / 2)] {
+        // of many lengths: a size that went by the form itself would differ only just below the next step
+        let lengths: Vec<String> = (0..60).map(|i| "x".repeat(i * 50)).collect();
+        for text in ["", "short", &"\u{1}\"\n".repeat(90), &"ş".repeat(longest_text() / 2)].into_iter().chain(lengths.iter().map(String::as_str)) {
             let node = Node::default();
             a.send(&node, &b, text, NOON).unwrap();
             let sizes: HashSet<usize> = node.everything().iter().map(|z| z["icerik"].as_str().unwrap().len()).collect();
@@ -277,6 +279,9 @@ mod tests {
         let node = Node::default();
         node.silent_for.borrow_mut().insert(copy_tag(&copies_secret(&a.secret), T, 0));
         assert_eq!(send(&node), (Ok(false), 1), "the message is there, the copy is not");
+        let forgets = Node::default();
+        forgets.loses.borrow_mut().insert(copy_tag(&copies_secret(&a.secret), T, 0));
+        assert_eq!(send(&forgets), (Ok(false), 2), "it says that it took the copy, and does not hold it");
         // a broken mailbox key, one of small order, and a clock that jumps
         for bad in ["", &b.mailbox[1..], &format!("{}{}", &b.mailbox[..24], "0".repeat(64))] {
             assert_eq!(super::send(&node, &a.h, &a.secret, &To { address: &b.h.address, mailbox: bad, pads: true }, "x", &|| NOON).err(), Some("kutu-yok"));

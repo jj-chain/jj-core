@@ -146,6 +146,7 @@ mod tests {
             assert_eq!(ids, (0..n).map(|i| format!("{i:016x}")).collect::<Vec<_>>());
             assert_eq!(v.iter().map(|l| l["son"] == true).collect::<Vec<_>>(), (0..v.len()).map(|i| i + 1 == v.len()).collect::<Vec<_>>());
             assert_eq!(v.last().unwrap()["dahaVar"], hidden > HIDDEN);
+            assert_eq!(v.last().unwrap()["gosterilmeyen"].as_array().unwrap().len(), hidden.min(HIDDEN));
         }
     }
     /// Whatever has no code of its own happened before anything went out
