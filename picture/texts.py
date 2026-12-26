@@ -115,7 +115,7 @@ for f in ('kazmaBas', 'kazmaAyar'):
     t = body('jobs.h', f)
     if not 0 <= t.find('= odaNo;') < t.find('kapiAnahtari('):
         bad.append(f'jobs.h: {f}: the number of the room is taken after a wait')
-if 'if (!surer) isimSuruyor = false;\n      isGeriKoy(renk, eski); // nothing was given to the wallet\n      if (no == odaNo) {\n        odaDurum(isimSuruyorSozu());' not in (here / 'jobs.h').read_text(encoding='utf-8'):
+if 'if (!surer) isimSuruyor = false;\n      isGeriKoy(renk, eski, no); // nothing was given to the wallet\n      if (no == odaNo) {\n        odaDurum(isimSuruyorSozu());' not in (here / 'jobs.h').read_text(encoding='utf-8'):
     bad.append('jobs.h: a name that is being bought already: said in whatever room is open')
 if not re.search(r'if \([^\n]*\boda != odaNo\b', body('room.h', 'odaListeKur')):
     bad.append('room.h: odaListeKur: does not look whether the room is still the same')
@@ -155,6 +155,7 @@ ALLOW = {
     'odaTaslak': 'whether something written waits in a room: asked about before the program closes',
     'odaIsler': 'and whether it was sent already',
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
+    'odaHazir denemeOne': 'whether a room stands there: it gets the keys when the question is over',
     'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
     'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi': 'the program: its main window, its language, and the switches of the check build',
 }

@@ -306,6 +306,7 @@ static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const 
   if (!denemeKay) SetFocus(v);
   return true;
 }
+static bool sorOdaya(HWND sahip) { return ozPencere && odaHazir && (!sahip || !IsWindowVisible(sahip)); } // the question was asked by a window that a room covers, or by none: the keys go to the room
 static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik, const wchar_t* evet) {
   if (sorPencere && !evet) {
     sorSonra = yazi;
@@ -319,7 +320,7 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
   const bool kapat = sahip && IsWindowEnabled(sahip);
   if (kapat) EnableWindow(sahip, FALSE);
   sorKapali = kapat ? sahip : nullptr;
-  bool cevap = false;
+  bool cevap = false, onde = false;
   if (sorPenceresi(yazi, baslik, evet, &cevap)) {
     MSG m;
     while (sorPencere) {
@@ -330,6 +331,7 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
         PostQuitMessage(0);
         break;
       }
+      onde = denemeKay || GetForegroundWindow() == sorPencere; // else the user is in another program by now
       if (m.message == WM_KEYDOWN && m.wParam == 'C' && GetKeyState(VK_CONTROL) < 0 && GetAncestor(m.hwnd, GA_ROOT) == sorPencere) panoyaKoy(sorPencere, satirlar(sorYazi)); // a refusal names a command
       else if (!odaTusu(m) && !sorTus(m) && !pencereIletisi(sorPencere, m)) {
         TranslateMessage(&m);
@@ -339,8 +341,9 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
   }
   if (kapat && IsWindow(sahip) && !sorPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
-    if (!denemeKay) SetForegroundWindow(sahip);
+    if (!denemeKay && !(onde && sorOdaya(sahip))) SetForegroundWindow(sahip);
   }
+  if (!sorPencere && onde && sorOdaya(sahip)) odaOne();
   if (!sorSonra.empty()) {
     const std::wstring y = std::exchange(sorSonra, L"");
     sorSor(nullptr, y, D(L"Bilgi"), nullptr);

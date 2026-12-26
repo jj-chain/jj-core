@@ -1700,8 +1700,14 @@ static int takasAdimlar(const std::wstring& adimlar) {
       SetWindowTextW(ozAlan[1], L"1.5");
       SetWindowTextW(ozParola, denemeParola.c_str());
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
-    } else if (ne == L"yine") { // the same payment once more in the room that is open, and a no to its question.
-      onayTur = L"vazgec";
+    } else if (ne == L"yine") { // the same payment once more in the room that is open, and a no to its question; yine:evet: a yes; yine:birak: a yes, and the room is left while it is sent
+      onayTur = v.empty() ? L"vazgec" : L"dogru";
+      if (v == L"birak")
+        SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR no, DWORD) {
+          if (!paraGidiyor() || !beklenen) return;
+          KillTimer(nullptr, no);
+          odaKapat();
+        });
       SetWindowTextW(ozParola, denemeParola.c_str());
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
       std::wstring s = odaDurumYazi;

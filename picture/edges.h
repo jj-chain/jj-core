@@ -27,9 +27,10 @@ static void taslakVerilen(int renk) { // what was given to a job, and is done, d
   }
   if (!t.var) t = OdaTaslak{};
 }
-static void isGeriKoy(int renk, const std::optional<OdaIs>& eski) { // the user said no: it is again as it was, done, if no other one began meanwhile and the text is still the same
+static void isGeriKoy(int renk, const std::optional<OdaIs>& eski, int no) { // the user said no: it is again as it was, done, if no other one began meanwhile and the text is still the same. no: the room of the press
   if (!eski || std::any_of(odaIsler[renk].begin(), odaIsler[renk].end(), [&](const OdaIs& s) { return s.komut == eski->komut; })) return;
   const bool burada = ozPencere && ozRenk == renk;
+  if (burada && no != odaNo) return; // left, and opened again: what stands there was written anew
   for (int i = 0; i < 3; i++)
     if (!eski->alan[i].empty() && !eski->baska[i] && eski->alan[i] != (burada ? alanHam(ozAlan[i]) : odaTaslak[renk].alan[i])) return;
   odaIsler[renk].push_back(*eski);
