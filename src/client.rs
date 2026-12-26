@@ -2,7 +2,7 @@
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What became of something that was handed to a node
 #[derive(Debug, PartialEq, Eq)]
@@ -11,6 +11,28 @@ pub enum Lost { NotSent, Unknown }
 pub fn hand_over(url: &str, body: &Value) -> Result<(u16, Value), Lost> {
     let (mut b, server, path_) = connect(url, 60000).ok_or(Lost::NotSent)?;
     exchange(&mut b, "POST", server, path_, &body.to_string()).and_then(|(code_, x)| Some((code_, serde_json::from_slice(&x).ok()?))).ok_or(Lost::Unknown)
+}
+/// `hand_over` with an end for everything together, and for the size of the answer: a node could send a byte now and then, or bytes without end
+pub fn hand_over_within(url: &str, body: &Value, total: Duration, most: usize) -> Result<(u16, Value), Lost> {
+    let end = Instant::now() + total;
+    let (mut b, server, path_) = connect(url, total.as_millis().max(1) as u64).ok_or(Lost::NotSent)?;
+    ask(&mut b, "POST", server, path_, &body.to_string()).and_then(|()| answer_within(b, end, most)).and_then(|(code_, x)| Some((code_, serde_json::from_slice(&x).ok()?))).ok_or(Lost::Unknown)
+}
+/// `get_json` with these two ends
+pub fn get_within(url: &str, total: Duration, most: usize) -> Option<Value> {
+    let end = Instant::now() + total;
+    let (mut b, server, path_) = connect(url, total.as_millis().max(1) as u64)?;
+    ask(&mut b, "GET", server, path_, "")?;
+    let (code_, body) = answer_within(b, end, most)?;
+    if (200..300).contains(&code_) { serde_json::from_slice(&body).ok() } else { None }
+}
+fn answer_within(mut b: TcpStream, end: Instant, most: usize) -> Option<(u16, Vec<u8>)> {
+    let (mut all, mut part) = (Vec::new(), [0u8; 16384]);
+    loop {
+        b.set_read_timeout(Some(end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?)).ok()?;
+        match b.read(&mut part).ok()? { 0 => return answer(&all), n => all.extend_from_slice(&part[..n]) }
+        if all.len() > most { return None; }
+    }
 }
 fn connect(url: &str, duration_ms: u64) -> Option<(TcpStream, &str, &str)> {
     let remaining = url.strip_prefix("http://")?;
@@ -27,9 +49,15 @@ pub fn request(method: &str, url: &str, body: Option<&str>, duration_ms: u64) ->
     exchange(&mut b, method, server, path_, body.unwrap_or(""))
 }
 fn exchange(b: &mut TcpStream, method: &str, server: &str, path_: &str, g: &str) -> Option<(u16, Vec<u8>)> {
-    b.write_all(format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path_, server, g.len(), g).as_bytes()).ok()?;
+    ask(b, method, server, path_, g)?;
     let mut response = Vec::new();
     b.read_to_end(&mut response).ok()?;
+    answer(&response)
+}
+fn ask(b: &mut TcpStream, method: &str, server: &str, path_: &str, g: &str) -> Option<()> {
+    b.write_all(format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path_, server, g.len(), g).as_bytes()).ok()
+}
+fn answer(response: &[u8]) -> Option<(u16, Vec<u8>)> {
     let separator = response.windows(4).position(|w| w == b"\r\n\r\n")?;
     let code_: u16 = String::from_utf8_lossy(&response[..separator]).split_whitespace().nth(1)?.parse().ok()?;
     Some((code_, response[separator + 4..].to_vec()))

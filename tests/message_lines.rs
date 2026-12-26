@@ -17,7 +17,7 @@ const PASSWORD: &str = "throwaway password";
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
 
 /// `envelope`: what a posted envelope gets for an answer. None: it goes away without a word. `keeps`: whether it is stored
-struct Fake { boxes: HashMap<String, Value>, envelopes: HashMap<String, Vec<Value>>, takes_boxes: bool, keeps: bool, answer: Option<Value>, network: Option<&'static str>, posted: usize }
+struct Fake { boxes: HashMap<String, Value>, envelopes: HashMap<String, Vec<Value>>, takes_boxes: bool, keeps: bool, answer: Option<Value>, status: u16, silent: Vec<String>, clock: Option<i64>, network: Option<&'static str>, posted: usize, name: Option<&'static str> }
 type Shared = Arc<Mutex<Fake>>;
 fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
     let (mut raw, mut part) = (Vec::new(), [0u8; 8192]);
@@ -33,15 +33,19 @@ fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
     let (post, path) = (head.starts_with("POST"), head.split_whitespace().nth(1)?.to_string());
     let b: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let mut f = f.lock().unwrap();
+    // each path in the list goes unanswered once
+    if let Some(i) = f.silent.iter().position(|p| *p == path) { f.silent.remove(i); return None; }
     let (code, reply) = match path.as_str() {
+        "/time" => (200, json!({ "saat": f.clock.unwrap_or_else(now) })),
         "/rules" => (200, match f.network { Some(n) => json!({ "network": n }), None => json!({}) }),
         "/mailbox-of" if post => { if f.takes_boxes { let owner = jj_core::services::verify_mailbox_manifest(&b["beyan"]).unwrap().0; f.boxes.insert(owner, b["beyan"].clone()); } (200, json!({ "tamam": f.takes_boxes })) }
         "/envelope" if post => {
             f.posted += 1;
             if f.keeps { f.envelopes.entry(b["etiket"].as_str()?.into()).or_default().push(b["zarf"].clone()); }
-            (200, f.answer.clone()?)
+            (f.status, f.answer.clone()?)
         }
         "/name/friend" => (200, json!({ "sahip": f.boxes.keys().next() })),
+        p if p.starts_with("/names/") && f.name.is_some() => (200, json!([f.name])),
         p => match (p.strip_prefix("/mailbox-of/"), p.strip_prefix("/envelope/")) {
             (Some(a), _) => f.boxes.get(a).map_or((404, json!({ "hata": "none" })), |m| (200, m.clone())),
             (_, Some(t)) => (200, json!(f.envelopes.get(t).cloned().unwrap_or_default())),
@@ -65,7 +69,7 @@ fn net(name: &str) -> (Net, Wallet, Wallet) {
         Wallet { file, seed: seed(&words, ""), address: account(&seed(&words, ""), 0).address }
     };
     let (a, b) = (wallet("a.json"), wallet("b.json"));
-    let fake: Shared = Arc::new(Mutex::new(Fake { boxes: Default::default(), envelopes: Default::default(), takes_boxes: true, keeps: true, answer: Some(json!({ "tamam": true })), network: None, posted: 0 }));
+    let fake: Shared = Arc::new(Mutex::new(Fake { boxes: Default::default(), envelopes: Default::default(), takes_boxes: true, keeps: true, answer: Some(json!({ "tamam": true })), status: 200, silent: vec![], clock: None, network: None, posted: 0, name: None }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let node = format!("http://{}", listener.local_addr().unwrap());
     let shared = fake.clone();
@@ -100,7 +104,7 @@ fn a_program_sends_and_reads() {
     let (n, a, b) = net("both");
     let r = n.read(&b);
     assert_eq!((&r["mesajlar"], &r["son"], &r["adres"], &r["kutu"], &r["gosterilmeyen"], &r["gidenEksik"], &r["dahaVar"]), (&json!([]), &json!(true), &json!(b.address), &json!("yeni"), &json!([]), &json!(false), &json!(false)));
-    assert!(r["enCok"].as_u64().unwrap() > 8_000);
+    assert_eq!(r["enCok"], 9_215);
     let before = now();
     let sent = n.send(&a, &b.jj(), "hello\nb");
     assert!(sent["tamam"] == true && sent["kopya"] == true && sent["alici"] == b.address.as_str() && sent["kutu"] == "yeni" && (before..=now()).contains(&sent["zaman"].as_i64().unwrap()), "{sent}");
@@ -111,18 +115,86 @@ fn a_program_sends_and_reads() {
     let theirs = n.read(&b)["mesajlar"].clone();
     assert_eq!((theirs.as_array().unwrap().len(), &theirs[0]["yon"], &theirs[0]["kisi"], &theirs[0]["metin"], &theirs[0]["zaman"]), (1, &json!("gelen"), &json!(a.address), &json!("hello\nb"), &sent["zaman"]));
     assert_ne!((&theirs[0]["id"], &theirs[0]["gecici"]), (&own[0]["id"], &own[0]["gecici"]));
+    assert_eq!(theirs[0]["id"].as_str().map(|i| i.len()), Some(32));
     // to the own address: one envelope, no copy (the address also in its other form)
     let posted = n.fake().posted;
     let note = n.send(&a, &a.address, "note");
-    assert_eq!((&note["tamam"], &note["kopya"], &note["id"], n.fake().posted), (&json!(true), &json!(false), &Value::Null, posted + 1));
+    assert_eq!((&note["tamam"], &note["kopya"], n.fake().posted), (&json!(true), &json!(false), posted + 1));
     let l = n.read(&a)["mesajlar"].clone();
-    assert_eq!((&l[0]["metin"], &l[0]["yon"], &l[0]["kisi"]), (&json!("note"), &json!("giden"), &json!(a.address)));
+    assert_eq!((&l[0]["metin"], &l[0]["yon"], &l[0]["kisi"], &l[0]["id"]), (&json!("note"), &json!("giden"), &json!(a.address), &note["id"]));
     // for people, and in the form of the window of today, which knows nothing of copies
     let (ok, out, _) = n.with(&a, &["msg-read"], &[], PASSWORD);
     assert!(ok && out.iter().any(|l| l.contains(&format!("  to {}", &b.jj()[..5])) && l.contains(&b.jj())), "{out:?}");
     let (_, out, _) = n.with(&a, &["msg-read"], &[("as", "json")], PASSWORD);
     let l: Vec<Value> = serde_json::from_str(out.last().unwrap()).unwrap();
     assert_eq!((l.len(), &l[0]["metin"], &l[0]["kimden"], &l[0]["imzaTamam"]), (1, &json!("note"), &json!(a.address), &json!(true)));
+}
+
+/// What others can lay under a tag: the lines say of each what is proved. And whole objects of the form of the window of today
+#[test]
+fn a_program_is_told_what_is_proved() {
+    let (n, a, b) = net("proved");
+    n.read(&b);
+    let (h, t) = (account(&a.seed, 0), now());
+    let key = derive_epoch_mailbox(&b.seed, 0, epoch_of(t, EPOCH_MS)).1;
+    let lay = |kimden: &str, konu: &str, metin: &str, zaman: i64, forged: bool| {
+        let ic = json!({ "kimden": kimden, "kime": key, "konu": konu, "metin": metin, "zaman": zaman }).to_string();
+        let imza = if forged { "00".repeat(64) } else { h.sign_(ic.as_bytes()) };
+        let z = seal_bytes(json!({ "ic": ic, "imza": imza }).to_string().as_bytes(), &key).unwrap();
+        n.fake().envelopes.entry(message_tag(&key, t / DAY_MS)).or_default().push(z.clone());
+        let id = { use sha2::Digest; hex::encode(sha2::Sha256::digest(ic.as_bytes()))[..32].to_string() };
+        (id, z["gecici"].clone())
+    };
+    let (i1, g1) = lay(&a.address, "a subject", "signed", t - 1, false);
+    let (i2, g2) = lay(&a.address, "", "forged", t - 2, true);
+    let (i3, g3) = lay("nobody", "", "from nobody", t - 3, false);
+    n.fake().name = Some("friend");
+    let l = n.read(&b)["mesajlar"].clone();
+    let item = |id: &str, g: &Value, who: &str, jj: &str, name: &str, text: &str, time: i64, ok: bool| json!({ "id": id, "gecici": g, "yon": "gelen", "kisi": who, "kisiJj": jj, "kisiAd": name, "metin": text, "zaman": time, "imzaTamam": ok, "imzaTuru": "hesap" });
+    assert_eq!(l, json!([item(&i1, &g1, &a.address, &a.jj(), "friend.jj", "a subject\nsigned", t - 1, true), item(&i2, &g2, &a.address, &a.jj(), "", "forged", t - 2, false), item(&i3, &g3, "", "", "", "from nobody", t - 3, false)]));
+    let old = |v: Value| -> Vec<Value> { v.as_array().unwrap().clone() };
+    let o = old(serde_json::from_str(n.with(&b, &["msg-read"], &[("as", "json")], PASSWORD).1.last().unwrap()).unwrap());
+    assert_eq!(o.iter().map(|m| (m["kimden"].clone(), m["konu"].clone(), m["metin"].clone(), m["zaman"].clone(), m["imzaTamam"].clone())).collect::<Vec<_>>(), [
+        (json!("nobody"), json!(""), json!("from nobody"), json!(t - 3), json!(false)),
+        (json!(a.address), json!(""), json!("forged"), json!(t - 2), json!(false)),
+        (json!(a.address), json!("a subject"), json!("signed"), json!(t - 1), json!(true))]);
+    // the copies of the own messages are missing: that is said, and the rest is there. The old form does not ask for them
+    let copy = { let k = jj_core::messages::copies_secret(&derive_epoch_mailbox(&b.seed, 0, epoch_of(now(), EPOCH_MS)).0); format!("/envelope/{}", jj_core::messages::copy_tag(&k, now() / DAY_MS, 0)) };
+    n.fake().silent = vec![copy.clone()];
+    assert!(n.with(&b, &["msg-read"], &[("as", "json")], PASSWORD).0);
+    assert_eq!(n.fake().silent, [copy]);
+    let r = n.read(&b);
+    assert_eq!((&r["gidenEksik"], r["mesajlar"].as_array().unwrap().len()), (&json!(true), 3));
+}
+
+/// No answer about the own mailbox is no reason to publish a new one: only the published one knows the earlier keys
+#[test]
+fn a_silent_node_does_not_cost_the_earlier_keys() {
+    let (n, _, b) = net("silent");
+    let epoch = epoch_of(now(), EPOCH_MS);
+    let (h, path) = (account(&b.seed, 0), format!("/mailbox-of/{}", b.address));
+    let last = mailbox_manifest_after(&h, &derive_epoch_mailbox(&b.seed, 0, epoch - 1).1, now() - DAY_MS, &OWN_CAPS, &[epoch - 5]);
+    n.fake().boxes.insert(b.address.clone(), last.clone());
+    n.fake().silent = vec![path.clone(); 2];
+    let r = n.read(&b);
+    assert_eq!((&r["kutu"], &n.fake().boxes[&b.address]), (&json!("bilinmiyor"), &last));
+    // once is asked again
+    n.fake().silent = vec![path.clone()];
+    assert_eq!(n.read(&b)["kutu"], "yeni");
+    let before = |n: &Net| serde_json::from_str::<Value>(n.fake().boxes[&b.address]["govde"].as_str().unwrap()).unwrap();
+    assert_eq!(before(&n)["onceki"], json!([epoch - 1, epoch - 5]));
+    // two computers that do not agree on the epoch: no name stands there twice, and none is pushed out by that
+    n.fake().boxes.insert(b.address.clone(), mailbox_manifest_after(&h, &derive_epoch_mailbox(&b.seed, 0, epoch + 1).1, now() - DAY_MS, &OWN_CAPS, &[epoch, epoch + 1, epoch, epoch - 5]));
+    n.read(&b);
+    assert_eq!(before(&n)["onceki"], json!([epoch + 1, epoch - 5]));
+    // the first one does not say when this account was used, only in which epoch
+    n.fake().boxes.clear();
+    n.read(&b);
+    assert_eq!(before(&n)["surum"], epoch * EPOCH_MS);
+    // and for people
+    n.fake().silent = vec![path; 2];
+    let o = n.with(&b, &["mailbox-open"], &[], PASSWORD);
+    assert!(!o.0 && o.2.contains("the node did not say whether it has your mailbox"), "{o:?}");
 }
 
 /// The codes stand in the contract, and each says whether something can have gone out. The program shows it to its user in those words
@@ -132,10 +204,14 @@ fn a_program_is_told_why_not() {
     let to = b.jj();
     let code = |v: Value| { assert!(v["tamam"] == false, "{v}"); v["hata"].as_str().unwrap().to_string() };
     assert_eq!(code(n.send(&a, &to, "x")), "kutu-yok", "b has none yet");
+    // the own mailbox is opened by the sending itself
+    n.fake().boxes.clear();
+    assert!(n.send(&a, &a.address, "a note before anything else")["tamam"] == true);
+    n.fake().posted = 0;
     n.read(&b);
     for name in ["friend", "friend.jj", "x.eth", "", &to[..to.len() - 1]] { assert_eq!(code(n.send(&a, name, "x")), "adres", "{name}"); }
     let long = n.send(&a, &to, &"x".repeat(12_000));
-    assert!(long["enCok"].as_u64().unwrap() > 8_000);
+    assert_eq!(long["enCok"], 9_215);
     assert_eq!(code(long), "uzun");
     let send = |options: &[(&str, &str)], password: &str| code(n.one(n.with(&a, &["msg-send", &to, "x"], &[options, &[("as", "json")]].concat(), password)));
     assert_eq!(send(&[], "another password"), "parola");
@@ -145,20 +221,37 @@ fn a_program_is_told_why_not() {
     n.fake().network = Some("jj-other");
     assert_eq!(send(&[], PASSWORD), "ag", "the keystore is for the chain without a name");
     n.fake().network = None;
+    n.fake().clock = Some(now() - 2 * 3_600_000);
+    assert_eq!(send(&[], PASSWORD), "saat");
+    n.fake().clock = None;
     assert_eq!(n.fake().posted, 0);
+    // a record that cannot be read gets a code too
+    let mut p = Command::new(env!("CARGO_BIN_EXE_jjnet")).env("JJ_DATA", &n.dir).env("JJ_INPUT", "json").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    p.stdin.take().unwrap().write_all(b"{\"parola\":\"x\",\"parola\":\"y\"}").unwrap();
+    let o = p.wait_with_output().unwrap();
+    assert_eq!((went_well(o.status), serde_json::from_slice::<Value>(&o.stdout).unwrap()), (false, json!({ "tamam": false, "hata": "kayit" })));
     n.fake().keeps = false;
     assert_eq!(send(&[], PASSWORD), "dolu", "it says yes and does not keep it");
     n.fake().answer = Some(json!({ "hata": "full" }));
+    n.fake().status = 400;
     assert_eq!(send(&[], PASSWORD), "ret");
+    // words that are not the node's, or not with its status: something on the way said them, and the node may have the message
+    for (status, word) in [(400, "gateway"), (200, "full"), (502, "full"), (503, "closed")] {
+        (n.fake().status, n.fake().answer) = (status, Some(json!({ "hata": word })));
+        assert_ne!(send(&[], PASSWORD), "ret", "{status} {word}");
+    }
+    n.fake().status = 200;
     n.fake().answer = None;
     assert_eq!(send(&[], PASSWORD), "bilinmiyor");
-    assert_eq!(n.fake().posted, 3, "and no copy of any of them");
+    assert_eq!(n.fake().posted, 7, "and no copy of any of them");
     n.fake().keeps = true;
     assert!(n.send(&a, &to, "the answer was lost, the message was not")["tamam"] == true);
     // for people: the reason of the node, and what is not known is said as today
     n.fake().answer = Some(json!({ "hata": "full" }));
+    n.fake().status = 400;
     assert!(n.with(&a, &["msg-send", &to, "x"], &[], PASSWORD).2.contains("node rejected the message: \"full\""));
     n.fake().answer = Some(json!({ "tamam": true }));
+    n.fake().status = 200;
     n.fake().keeps = false;
     assert!(n.with(&a, &["msg-send", &to, "x"], &[], PASSWORD).2.contains("ERROR: NOT KNOWN: "));
     // a reading that failed is not an empty one
@@ -179,7 +272,8 @@ fn the_published_mailbox_is_read_however_old() {
     let put_back = || n.fake().boxes.insert(b.address.clone(), mailbox_manifest_caps(&h, &old, ahead, &OWN_CAPS));
     put_back();
     assert!(n.send(&a, &b.jj(), "still there?")["tamam"] == true);
-    assert_eq!(n.fake().envelopes[&message_tag(&old, day)].len(), 1);
+    // midnight may have come in between
+    assert_eq!([day, day + 1].iter().filter_map(|d| n.fake().envelopes.get(&message_tag(&old, *d)).map(|l| l.len())).sum::<usize>(), 1);
     // the node does not take the new one: messages still arrive, and that is said
     n.fake().takes_boxes = false;
     let r = n.read(&b);
@@ -196,9 +290,9 @@ fn the_published_mailbox_is_read_however_old() {
     let before = |m: &Value| serde_json::from_str::<Value>(m["govde"].as_str().unwrap()).unwrap()["onceki"].clone();
     assert_eq!(before(&m), json!([epoch - 5]));
     assert!(jj_core::services::verify_mailbox_manifest(&m).unwrap().1 > ahead, "a node takes a later one only");
-    // a renewal soon after that one names both; the nodes keep nothing for longer than 30 days, so then the old one is left out
+    // a renewal in the time after that one names both; `surum` can be 30 days older than the publishing and the nodes keep nothing for longer than 30 days, so then the old one is left out
     let last = derive_epoch_mailbox(&b.seed, 0, epoch - 1).1;
-    for (age, names, count) in [(DAY_MS, json!([epoch - 1, epoch - 5]), 1), (31 * DAY_MS, json!([epoch - 1]), 0)] {
+    for (age, names, count) in [(DAY_MS, json!([epoch - 1, epoch - 5]), 1), (61 * DAY_MS, json!([epoch - 1]), 0)] {
         n.fake().boxes.insert(b.address.clone(), mailbox_manifest_after(&h, &last, now() - age, &OWN_CAPS, &[epoch - 5]));
         assert_eq!(n.read(&b)["mesajlar"].as_array().unwrap().len(), count);
         assert_eq!(before(&n.fake().boxes[&b.address]), names);

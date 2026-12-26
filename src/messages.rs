@@ -5,6 +5,7 @@ use crate::services::is_address;
 use crate::wallet::*;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 use x25519_dalek::StaticSecret;
 
 /// What a node said when it was given an envelope
@@ -15,6 +16,11 @@ pub trait Relay {
     /// what lies under this tag. None: no answer
     fn envelopes(&self, tag: &str) -> Option<Vec<Value>>;
     fn put(&self, tag: &str, envelope: &Value) -> Put;
+    /// the clock of the node, if it says one
+    fn time(&self) -> Option<i64> { None }
+    fn pause(&self, time: Duration) { std::thread::sleep(time); }
+    /// Everything that is asked from now on has this much time together. After that there are no answers
+    fn within(&self, _time: Duration) {}
 }
 
 // ---------------------------------------------------------------- the copies of what was sent
@@ -26,14 +32,14 @@ pub fn copy_tag(secret: &[u8; 32], day: i64, n: u32) -> String { sha(&format!("j
 pub const EMPTY_TAGS: u32 = 4;
 /// No more copies than this are asked for in a day: a node that gives something for every tag would keep a reader for ever
 const DAY_AT_MOST: u32 = 2_000;
-/// The number of the next copy of this day: behind the last one. Asked for in growing steps, so that the hundredth message of a day does not cost a hundred questions
+/// The number of the next copy of this day: one that a reader comes to, which stops after `EMPTY_TAGS` empty ones. So every fourth number is looked at, from 0 on, until
+/// one is empty: below it there are never four empty ones in a row. Then the first empty one behind the last full one. None: no answer, or the day is full
 fn next_copy(relay: &dyn Relay, secret: &[u8; 32], day: i64) -> Option<u32> {
     let empty = |n: u32| relay.envelopes(&copy_tag(secret, day, n)).map(|l| l.is_empty());
-    if empty(0)? { return Some(0); }
-    let (mut full, mut free) = (0u32, 1u32);
-    while !empty(free)? { (full, free) = (free, free * 2); if free > 1 << 20 { return None; } }
-    while free - full > 1 { let n = full + (free - full) / 2; if empty(n)? { free = n } else { full = n } }
-    Some(free)
+    let mut n = 0;
+    while !empty(n)? { n += EMPTY_TAGS; if n >= DAY_AT_MOST + EMPTY_TAGS { return None; } }
+    for x in (n + 1).saturating_sub(EMPTY_TAGS)..n { if empty(x)? { n = x; break; } }
+    Some(n).filter(|n| *n < DAY_AT_MOST)
 }
 
 // ---------------------------------------------------------------- writing
@@ -60,16 +66,34 @@ fn seal(h: &Account, ic: &str, mailbox: &str, text: &str, pads: bool) -> Option<
 }
 /// Where a message goes: the address, and the mailbox key and padding that its manifest names
 pub struct To<'a> { pub address: &'a str, pub mailbox: &'a str, pub pads: bool }
-/// `copy`: the id of the copy, if the node holds one
+/// `copy`: the node holds one. `id`: what a later reading calls the own message: the copy, also one of which the node did not say whether it holds it, or the message
+/// itself if it went to the own address
 #[derive(Debug, PartialEq, Eq)]
-pub struct Sent { pub time: i64, pub copy: Option<String> }
-/// Does the node hold this envelope?
-fn held(relay: &dyn Relay, tag: &str, envelope: &Value) -> Option<bool> { relay.envelopes(tag).map(|l| l.contains(envelope)) }
+pub struct Sent { pub time: i64, pub copy: bool, pub id: Option<String> }
+/// Does the node hold this envelope? Looked at up to three times: without an answer, and if the node did not say what became of the envelope (it may still be at it)
+fn held(relay: &dyn Relay, tag: &str, envelope: &Value, put: Put) -> Option<bool> {
+    let mut said = None;
+    for i in 0..3 {
+        if i > 0 { relay.pause(Duration::from_millis(500)); }
+        match relay.envelopes(tag).map(|l| l.contains(envelope)) {
+            Some(true) => return Some(true),
+            Some(false) if put == Put::Taken => return Some(false),
+            x => said = x.or(said),
+        }
+    }
+    said
+}
+/// So long the looks for a message may take together, and so long all the work for the copy: a message that is held is not kept waiting for its copy
+const LOOKS: Duration = Duration::from_secs(20);
+/// So far the clock of this computer may be from the one of the node
+const CLOCK_OFF: u64 = 3_600_000;
 /// Sends a message and keeps a copy for the sender (`own`: the mailbox secret of the present epoch). Sent is only what the node holds afterwards. The codes of the
 /// errors: `uzun`, `kutu-yok`, `saat`, `dugum`, `ret`: nothing went out. `dolu`, `bilinmiyor`: it may have
 pub fn send(relay: &dyn Relay, h: &Account, own: &StaticSecret, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Sent, &'static str> {
     if !fits(text) { return Err("uzun"); }
     let time = now();
+    // the message would lie under a day that nobody asks for
+    if relay.time().map_or(false, |t| t.abs_diff(time) > CLOCK_OFF) { return Err("saat"); }
     let ic = inner(&h.address, &mailbox_key(to.mailbox).ok_or("kutu-yok")?, None, text, time);
     let envelope = seal(h, &ic, to.mailbox, text, to.pads).ok_or("kutu-yok")?;
     let day = now().div_euclid(DAY_MS);
@@ -77,38 +101,50 @@ pub fn send(relay: &dyn Relay, h: &Account, own: &StaticSecret, to: &To, text: &
     let tag = message_tag(to.mailbox, day);
     let put = relay.put(&tag, &envelope);
     match put { Put::NotSent => return Err("dugum"), Put::Refused => return Err("ret"), Put::Taken | Put::Unknown => {} }
-    match (held(relay, &tag, &envelope), put) { (Some(true), _) => {} (Some(false), Put::Taken) => return Err("dolu"), _ => return Err("bilinmiyor") }
+    relay.within(LOOKS);
+    match (held(relay, &tag, &envelope, put), put) { (Some(true), _) => {} (Some(false), Put::Taken) => return Err("dolu"), _ => return Err("bilinmiyor") }
     // a message to the own address is there already
-    let copy = if to.address == h.address { None } else { keep_copy(relay, h, own, to.address, text, time, now) };
-    Ok(Sent { time, copy })
+    if to.address == h.address { return Ok(Sent { time, copy: false, id: Some(id_of(&ic)) }); }
+    relay.within(LOOKS);
+    let copy = keep_copy(relay, h, own, to.address, text, time, now);
+    Ok(Sent { time, copy: copy.as_ref().map_or(false, |c| c.1), id: copy.map(|c| c.0) })
 }
-fn keep_copy(relay: &dyn Relay, h: &Account, own: &StaticSecret, recipient: &str, text: &str, time: i64, now: &dyn Fn() -> i64) -> Option<String> {
+/// Its id, and whether the node says that it holds it. None: there is no copy
+fn keep_copy(relay: &dyn Relay, h: &Account, own: &StaticSecret, recipient: &str, text: &str, time: i64, now: &dyn Fn() -> i64) -> Option<(String, bool)> {
     let mailbox = mailbox_public_of(own);
     let ic = inner(&h.address, &mailbox, Some(recipient), text, time);
     let envelope = seal(h, &ic, &mailbox, text, true)?;
     let (secret, day) = (copies_secret(own), now().div_euclid(DAY_MS));
     if !day_fits(time, day) { return None; }
     let tag = copy_tag(&secret, day, next_copy(relay, &secret, day)?);
-    if matches!(relay.put(&tag, &envelope), Put::NotSent | Put::Refused) { return None; }
-    (held(relay, &tag, &envelope) == Some(true)).then(|| id_of(&ic))
+    let put = relay.put(&tag, &envelope);
+    if matches!(put, Put::NotSent | Put::Refused) { return None; }
+    let held = held(relay, &tag, &envelope, put);
+    (held != Some(false)).then(|| (id_of(&ic), held == Some(true)))
 }
 
 // ---------------------------------------------------------------- reading
-/// What names a message: its signed text, not its envelope. One text can be sealed, and an envelope posted, more than once
-fn id_of(ic: &str) -> String { sha(ic)[..16].to_string() }
+/// What names a message: its signed text, not its envelope. One text can be sealed, and an envelope posted, more than once. 128 bits: with fewer one sender could sign two
+/// texts with the same id, and exchange one for the other later
+fn id_of(ic: &str) -> String { sha(ic)[..32].to_string() }
 /// A message signed long ago can be posted again under the tag of any day. So its time must fit the tag it lies under: the same day, or the last hour of the day
 /// before (the time is taken before the tag is made)
 fn day_fits(time: i64, day: i64) -> bool { let d = time.div_euclid(DAY_MS); d == day || d == day - 1 && time.rem_euclid(DAY_MS) >= DAY_MS - 3_600_000 }
 /// One message of a reading. `out`: written by this account, and then `who` is the one it went to; otherwise the one it came from, "" if that is no address.
-/// `copy`: read from the sender's copies. `valid`: signed by that sender, for this mailbox, on that day
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Message { pub id: String, pub one_time_key: String, pub out: bool, pub copy: bool, pub who: String, pub subject: String, pub text: String, pub time: i64, pub valid: bool }
+/// `copy`: read from the sender's copies. `valid`: signed by that sender, for this mailbox, on that day. `other_day`: only the day is wrong. `named`: what the record says as its
+/// sender, whatever that is
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Message { pub id: String, pub one_time_key: String, pub out: bool, pub copy: bool, pub who: String, pub named: String, pub other_day: bool, pub subject: String, pub text: String, pub time: i64, pub valid: bool }
+impl Message {
+    /// A message has no subject, but whoever signs one can put it in: nothing that is signed is left out
+    pub fn whole_text(&self) -> String { if self.subject.is_empty() { self.text.clone() } else { format!("{}\n{}", self.subject, self.text) } }
+}
 /// `hidden`: the one-time keys of envelopes under the reader's tags that are not among the messages. `copies_missing`: the node did not answer for the copies.
 /// `more`: there are more than are given
 #[derive(Debug, Default)]
 pub struct Reading { pub messages: Vec<Message>, pub hidden: Vec<String>, pub copies_missing: bool, pub more: bool }
-/// Whose messages are read: the mailbox secrets of the epochs, and other ones that others may still write to
-pub struct Reader<'a> { pub address: &'a str, pub epochs: &'a [(i64, StaticSecret)], pub others: &'a [StaticSecret] }
+/// Whose messages are read: the mailbox secrets of the epochs, and other ones that others may still write to. `copies`: also what this account sent
+pub struct Reader<'a> { pub address: &'a str, pub epochs: &'a [(i64, StaticSecret)], pub others: &'a [StaticSecret], pub copies: bool }
 
 /// None: it does not open, or it does not belong where it lies
 fn message(z: &Value, secret: &StaticSecret, mailbox: &str, own: &str, day: i64, copy: bool) -> Option<Message> {
@@ -118,51 +154,59 @@ fn message(z: &Value, secret: &StaticSecret, mailbox: &str, own: &str, day: i64,
     if g.get("alici").is_some() != copy { return None; }
     let (text, from, time) = (|k: &str| g[k].as_str().unwrap_or("").to_string(), g["kimden"].as_str().unwrap_or(""), crate::chain::full(g.get("zaman")).unwrap_or(0));
     // a permission is not known to this wallet: what is signed with another key than the account's counts as not signed
-    let valid = p.get("izin").is_none() && is_address(from) && g["kime"] == *mailbox && day_fits(time, day) && sig_valid(from, p["imza"].as_str().unwrap_or(""), ic.as_bytes());
+    let signed = p.get("izin").is_none() && is_address(from) && g["kime"] == *mailbox && sig_valid(from, p["imza"].as_str().unwrap_or(""), ic.as_bytes());
+    let valid = signed && day_fits(time, day);
     // anybody can seal something to this mailbox and post it beside a copy: only what this account signed is a copy
     if copy && !(valid && from == own && is_address(&text("alici"))) { return None; }
     let out = valid && from == own;
     let who = if copy { text("alici") } else if is_address(from) { from.to_string() } else { String::new() };
-    Some(Message { id: id_of(ic), one_time_key: z["gecici"].as_str()?.to_string(), out, copy, who, subject: text("konu"), text: text("metin"), time, valid })
+    Some(Message { id: id_of(ic), one_time_key: z["gecici"].as_str()?.to_string(), out, copy, who, named: from.to_string(), other_day: signed && !valid, subject: text("konu"), text: text("metin"), time, valid })
 }
 /// So many days before today are read. The nodes keep messages for a week
 pub const DAYS_BACK: i64 = 7;
-/// Everything the node holds for this reader, the newest day first, and at most about `most` bytes of text. None: the node did not answer
+/// A node keeps so many envelopes under a tag
+const PER_TAG: usize = 200;
+/// Everything the node holds for this reader, the newest first, and at most about `most` bytes of text as JSON. None: the node did not answer
 pub fn read(relay: &dyn Relay, reader: &Reader, now: i64, most: usize) -> Option<Reading> {
     let (mut r, mut at, mut hidden, mut bytes) = (Reading::default(), HashMap::<String, usize>::new(), Vec::new(), 0usize);
-    // nobody can have written to the key of an epoch before it began
-    let first = |e: i64| (e * EPOCH_MS).div_euclid(DAY_MS) - 1;
-    let mailboxes: Vec<(StaticSecret, String, i64)> = reader.epochs.iter().map(|(e, s)| (first(*e), s)).chain(reader.others.iter().map(|s| (i64::MIN, s))).map(|(d, s)| (s.clone(), mailbox_public_of(s), d)).collect();
-    let mut take = |l: Vec<Value>, (secret, mailbox, _): &(StaticSecret, String, i64), day: i64, copy: bool, r: &mut Reading| {
-        for z in l {
+    // each on every day: a computer whose clock was ahead can have published the key of an epoch before it began
+    let mailboxes: Vec<(StaticSecret, String)> = reader.epochs.iter().map(|(_, s)| s).chain(reader.others).map(|s| (s.clone(), mailbox_public_of(s))).collect();
+    let mut take = |l: Vec<Value>, (secret, mailbox): &(StaticSecret, String), day: i64, copy: bool, r: &mut Reading| {
+        r.more |= l.len() > PER_TAG;
+        for z in l.into_iter().take(PER_TAG).rev() {
+            if bytes >= most { return false; }
             let key = z["gecici"].as_str().filter(|g| g.len() == 88 && g.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).unwrap_or("").to_string();
             bytes += 100;
-            let Some(m) = message(&z, secret, mailbox, reader.address, day, copy) else { hidden.push(key); continue };
+            // no node takes one that is larger, and one alone could be larger than all that a reading may be
+            let fits = z["icerik"].as_str().map_or(false, |c| c.len() <= 2 * MESSAGE_ENVELOPE_MAX);
+            let Some(m) = fits.then(|| message(&z, secret, mailbox, reader.address, day, copy)).flatten() else { hidden.push(key); continue };
             match at.get(&m.id) {
-                // the same text again. The one whose signature and day are right is the message
-                Some(&i) if r.messages[i].valid || !m.valid => hidden.push(key),
+                // the same text again. The one whose signature and day are right is the message, and of two such ones the one that lay there first
+                Some(&i) if r.messages[i].valid && !m.valid => hidden.push(key),
                 Some(&i) => { hidden.push(std::mem::replace(&mut r.messages[i], m).one_time_key); }
-                None => { bytes += json!(m.text).to_string().len() + m.subject.len() + 600; at.insert(m.id.clone(), r.messages.len()); r.messages.push(m); }
+                None => { bytes += json!(m.whole_text()).to_string().len() + m.named.len() + 600; at.insert(m.id.clone(), r.messages.len()); r.messages.push(m); }
             }
         }
         bytes < most
     };
     let today = now.div_euclid(DAY_MS);
     'days: for day in (today - DAYS_BACK..=today).rev() {
-        for m in mailboxes.iter().filter(|m| day >= m.2) { if !take(relay.envelopes(&message_tag(&m.1, day))?, m, day, false, &mut r) { r.more = true; break 'days; } }
+        for m in &mailboxes { if !take(relay.envelopes(&message_tag(&m.1, day))?, m, day, false, &mut r) { r.more = true; break 'days; } }
         for (i, (epoch, secret)) in reader.epochs.iter().enumerate() {
             // a copy is sealed to the key of the epoch in which it was written; a session may outlast that by an hour
-            if r.copies_missing || day < (epoch * EPOCH_MS).div_euclid(DAY_MS) || day > ((epoch + 1) * EPOCH_MS + 3_600_000).div_euclid(DAY_MS) { continue; }
+            if !reader.copies || r.copies_missing || day < (epoch * EPOCH_MS).div_euclid(DAY_MS) || day > ((epoch + 1) * EPOCH_MS + 3_600_000).div_euclid(DAY_MS) { continue; }
             let (k, mut n, mut empty) = (copies_secret(secret), 0u32, 0u32);
             while empty < EMPTY_TAGS {
+                if n >= DAY_AT_MOST { r.more = true; break; }
                 let Some(l) = relay.envelopes(&copy_tag(&k, day, n)) else { r.copies_missing = true; break };
                 if l.is_empty() { empty += 1 } else { empty = 0 }
                 n += 1;
-                if n >= DAY_AT_MOST { r.more = true; break; }
                 if !take(l, &mailboxes[i], day, true, &mut r) { r.more = true; break 'days; }
             }
         }
     }
+    // one that somebody posted again under a later day: the right one may lie under a day that was not reached any more
+    if r.more { r.messages.retain(|m| { if m.other_day { hidden.push(m.one_time_key.clone()); } !m.other_day }); }
     let shown: HashSet<&str> = r.messages.iter().map(|m| m.one_time_key.as_str()).collect();
     let mut seen = HashSet::new();
     hidden.retain(|k| !k.is_empty() && !shown.contains(k.as_str()) && seen.insert(k.clone()));
@@ -179,7 +223,7 @@ mod tests {
     const T: i64 = 20_800;
     /// A node: the envelopes by tag, how many it keeps under one, and what goes wrong. `loses`: tags of which it says that it took something, and has nothing. `asked`: the questions so far
     #[derive(Default)]
-    struct Node { all: RefCell<HashMap<String, Vec<Value>>>, room: Option<usize>, says: Option<Put>, silent_for: RefCell<HashSet<String>>, silent: Cell<bool>, silent_after_put: bool, loses: RefCell<HashSet<String>>, asked: Cell<usize>, put: RefCell<Vec<String>> }
+    struct Node { all: RefCell<HashMap<String, Vec<Value>>>, room: Option<usize>, says: Option<Put>, silent_for: RefCell<HashSet<String>>, silent: Cell<bool>, silent_after_put: bool, loses: RefCell<HashSet<String>>, clock: Option<i64>, paused: Cell<u32>, asked: Cell<usize>, put: RefCell<Vec<String>> }
     impl Relay for Node {
         fn envelopes(&self, tag: &str) -> Option<Vec<Value>> {
             self.asked.set(self.asked.get() + 1);
@@ -195,6 +239,8 @@ mod tests {
             if l.len() < self.room.unwrap_or(200) && !self.loses.borrow().contains(tag) { l.push(z.clone()); }
             self.says.unwrap_or(Put::Taken)
         }
+        fn time(&self) -> Option<i64> { self.clock }
+        fn pause(&self, _: Duration) { self.paused.set(self.paused.get() + 1); }
     }
     impl Node {
         fn lay(&self, tag: &str, z: Value) { self.all.borrow_mut().entry(tag.into()).or_default().push(z); }
@@ -209,7 +255,7 @@ mod tests {
     }
     impl Person {
         fn send(&self, node: &Node, to: &Person, text: &str, time: i64) -> Result<Sent, &'static str> { send(node, &self.h, &self.secret, &To { address: &to.h.address, mailbox: &to.mailbox, pads: true }, text, &|| time) }
-        fn read(&self, node: &Node, now: i64) -> Reading { read(node, &Reader { address: &self.h.address, epochs: &[(self.epoch, self.secret.clone())], others: &[] }, now, usize::MAX).unwrap() }
+        fn read(&self, node: &Node, now: i64) -> Reading { read(node, &Reader { address: &self.h.address, epochs: &[(self.epoch, self.secret.clone())], others: &[], copies: true }, now, usize::MAX).unwrap() }
         fn seal_ic(&self, ic: &str, mailbox: &str) -> Value { seal(&self.h, ic, mailbox, "", true).unwrap() }
     }
     fn texts(r: &Reading) -> Vec<(&str, bool, bool)> { r.messages.iter().map(|m| (m.text.as_str(), m.out, m.valid)).collect() }
@@ -223,7 +269,7 @@ mod tests {
         let r = a.read(&node, NOON + 3);
         assert_eq!(texts(&r), [("for c", true, true), ("hello a", false, true), ("hello \"b\"\n", true, true)]);
         assert_eq!(r.messages.iter().map(|m| m.who.as_str()).collect::<Vec<_>>(), [&c.h.address, &b.h.address, &b.h.address]);
-        assert_eq!((sent.time, sent.copy.as_ref()), (NOON, Some(&r.messages[2].id)));
+        assert_eq!((sent.time, sent.copy, sent.id.as_ref()), (NOON, true, Some(&r.messages[2].id)));
         assert_eq!(texts(&b.read(&node, NOON + 3)), [("hello a", true, true), ("hello \"b\"\n", false, true)]);
         assert_eq!(texts(&c.read(&node, NOON + 3)), [("for c", false, true)]);
         assert!(!r.copies_missing && !r.more && r.hidden.is_empty());
@@ -240,7 +286,12 @@ mod tests {
         assert_eq!(copies.len(), 5, "each under a tag of its own");
         assert!(node.all.borrow().iter().filter(|x| copies.contains(x.0)).all(|(_, l)| l.len() == 1 && open_envelope(&l[0], &b.secret).is_none()));
         // the tags are fixed: a wallet on another computer finds them (PROTOCOL.md)
-        assert_eq!(copy_tag(&[7; 32], 20_800, 3), sha(&format!("jj-giden|{}|20800|3", "07".repeat(32)))[..24]);
+        let k = copies_secret(&StaticSecret::from([7; 32]));
+        assert_eq!(hex::encode(k), "357007c83d0bac23e453e282444e720415592a84e480868e3cb3796d8d2351cc");
+        assert_eq!((copy_tag(&k, 20_800, 3).as_str(), id_of("{\"kimden\":\"a\"}").as_str()), ("8ab0e2252a20f1eda73ea87a", "7ce277b53303e56e6488b7b419538be9"));
+        // posted under the mail tag of the sender it is no mail
+        let (own, z) = (&node.all.borrow()[&copy_tag(&copies_secret(&a.secret), T, 0)][0], &node.all.borrow()[&public[1]][0]);
+        assert!(open_mail(own, &a.secret).is_none() && open_mail(z, &b.secret).is_some());
     }
     #[test]
     fn the_size_does_not_tell_a_message_from_a_copy() {
@@ -258,7 +309,7 @@ mod tests {
     #[test]
     fn what_is_too_long_is_refused_before_anything_goes_out() {
         let (node, a, b) = (Node::default(), person(1, NOON), person(2, NOON));
-        assert!(longest_text() > 8_000, "{}", longest_text());
+        assert_eq!(longest_text(), 9_215, "PROTOCOL.md says it");
         assert_eq!(a.send(&node, &b, &"x".repeat(longest_text() + 1), NOON), Err("uzun"));
         assert_eq!(a.send(&node, &b, &"\"".repeat(longest_text() / 2), NOON), Err("uzun"), "a quotation mark takes more room");
         assert_eq!(node.asked.get() + node.put.borrow().len(), 0);
@@ -268,7 +319,7 @@ mod tests {
     #[test]
     fn sent_means_held() {
         let (a, b) = (person(1, NOON), person(2, NOON));
-        let send = |node: &Node| (a.send(node, &b, "x", NOON).map(|s| s.copy.is_some()), node.put.borrow().len());
+        let send = |node: &Node| (a.send(node, &b, "x", NOON).map(|s| s.copy), node.put.borrow().len());
         assert_eq!(send(&Node::default()), (Ok(true), 2));
         assert_eq!(send(&Node { room: Some(0), ..Default::default() }), (Err("dolu"), 1), "and no copy of what is not known to have gone");
         assert_eq!(send(&Node { says: Some(Put::Refused), ..Default::default() }), (Err("ret"), 0));
@@ -276,26 +327,51 @@ mod tests {
         assert_eq!(send(&Node { says: Some(Put::Unknown), ..Default::default() }), (Ok(true), 2), "the answer was lost, the message was not");
         assert_eq!(send(&Node { says: Some(Put::Unknown), room: Some(0), ..Default::default() }), (Err("bilinmiyor"), 1));
         assert_eq!(send(&Node { silent_after_put: true, ..Default::default() }), (Err("bilinmiyor"), 1));
+        // the answers end behind the copy: it may be there, and then a reading shows it under this id
+        let node = Node::default();
+        let first = copy_tag(&copies_secret(&a.secret), T, 0);
+        struct Then<'a>(&'a Node, &'a str);
+        impl Relay for Then<'_> {
+            fn envelopes(&self, tag: &str) -> Option<Vec<Value>> { self.0.envelopes(tag) }
+            fn put(&self, tag: &str, z: &Value) -> Put { let p = self.0.put(tag, z); if tag == self.1 { self.0.silent.set(true); } p }
+            fn pause(&self, _: Duration) {}
+        }
+        let sent = super::send(&Then(&node, &first), &a.h, &a.secret, &To { address: &b.h.address, mailbox: &b.mailbox, pads: true }, "x", &|| NOON).unwrap();
+        node.silent.set(false);
+        assert!(!sent.copy && sent.id.as_deref() == Some(a.read(&node, NOON).messages[0].id.as_str()));
         let node = Node::default();
         node.silent_for.borrow_mut().insert(copy_tag(&copies_secret(&a.secret), T, 0));
         assert_eq!(send(&node), (Ok(false), 1), "the message is there, the copy is not");
         let forgets = Node::default();
         forgets.loses.borrow_mut().insert(copy_tag(&copies_secret(&a.secret), T, 0));
         assert_eq!(send(&forgets), (Ok(false), 2), "it says that it took the copy, and does not hold it");
+        assert_eq!(a.send(&forgets, &b, "x", NOON).unwrap().id, None);
+        // the look is repeated: a node that is silent once is no reason to say that nobody knows
+        let node = Node { says: Some(Put::Unknown), room: Some(0), ..Default::default() };
+        assert_eq!((send(&node).0, node.asked.get(), node.paused.get()), (Err("bilinmiyor"), 3, 2));
+        let node = Node { room: Some(0), ..Default::default() };
+        assert_eq!((send(&node).0, node.asked.get()), (Err("dolu"), 1));
+        // a clock that is simply wrong
+        for (off, sent) in [(0, true), (3_600_000, true), (-3_600_000, true), (3_600_001, false), (-3_600_001, false), (i64::MIN, false)] {
+            let node = Node { clock: Some(NOON.saturating_add(off)), ..Default::default() };
+            assert_eq!(send(&node), if sent { (Ok(true), 2) } else { (Err("saat"), 0) }, "{off}");
+        }
+        let node = Node::default();
         // a broken mailbox key, one of small order, and a clock that jumps
         for bad in ["", &b.mailbox[1..], &format!("{}{}", &b.mailbox[..24], "0".repeat(64))] {
             assert_eq!(super::send(&node, &a.h, &a.secret, &To { address: &b.h.address, mailbox: bad, pads: true }, "x", &|| NOON).err(), Some("kutu-yok"));
         }
         let clock = Cell::new(NOON);
         assert_eq!(super::send(&node, &a.h, &a.secret, &To { address: &b.h.address, mailbox: &b.mailbox, pads: true }, "x", &|| { clock.set(clock.get() + DAY_MS); clock.get() }), Err("saat"));
-        assert_eq!(node.put.borrow().len(), 1);
+        assert_eq!(node.put.borrow().len(), 0);
     }
     /// It is one envelope, not two, and it is an own message
     #[test]
     fn a_message_to_oneself() {
         let (node, a) = (Node::default(), person(1, NOON));
-        assert_eq!(a.send(&node, &a, "note", NOON).unwrap().copy, None);
+        let sent = a.send(&node, &a, "note", NOON).unwrap();
         let r = a.read(&node, NOON);
+        assert_eq!((sent.copy, sent.id.as_ref()), (false, Some(&r.messages[0].id)));
         assert_eq!((node.everything().len(), texts(&r), r.messages[0].who == a.h.address), (1, vec![("note", true, true)], true));
     }
     /// Anybody can take an envelope from a node and post it again under the tag of a later day
@@ -366,7 +442,7 @@ mod tests {
         node.lay(&tag, seal_envelope(&json!({ "ic": ic, "imza": a.h.sign_(ic.as_bytes()), "izin": {} }).to_string(), &b.mailbox).unwrap());
         let r = b.read(&node, now);
         assert!(r.messages.len() == 6 && r.messages.iter().all(|m| !m.valid && !m.out), "{:?}", texts(&r));
-        assert_eq!(r.messages.iter().filter(|m| m.who.is_empty()).count(), 1);
+        assert_eq!(r.messages.iter().filter(|m| m.who.is_empty()).map(|m| m.named.as_str()).collect::<Vec<_>>(), ["nobody"]);
     }
     /// A node that has missed some copies still gives those behind; one that does not answer for them is not taken for one that has none
     #[test]
@@ -381,7 +457,25 @@ mod tests {
         let r = a.read(&node, NOON + 40);
         assert_eq!((r.copies_missing, texts(&r)), (true, vec![("received", false, true), ("0", true, true)]));
         node.silent.set(true);
-        assert!(read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[] }, NOON, usize::MAX).is_none());
+        assert!(read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true }, NOON, usize::MAX).is_none());
+    }
+    /// Whatever is missing: a copy that is said to be kept is read
+    #[test]
+    fn a_copy_that_is_kept_is_found() {
+        let (a, b) = (person(1, NOON), person(2, NOON));
+        let k = copies_secret(&a.secret);
+        for full in [vec![0..9, 13..21], vec![0..4], vec![1..30], vec![0..1, 4..5, 8..9, 12..13], vec![0..4, 5..8], vec![0..1, 5..9], vec![0..1_998]] {
+            let node = Node::default();
+            for n in full.iter().cloned().flatten() { node.lay(&copy_tag(&k, T, n), json!({ "gecici": "" })); }
+            let sent = a.send(&node, &b, "x", NOON).unwrap();
+            assert!(sent.copy && a.read(&node, NOON).messages.iter().any(|m| Some(&m.id) == sent.id.as_ref()), "{full:?}");
+        }
+        // the day is full: no copy, and it is said. The last one that is kept is read
+        let node = Node::default();
+        for n in 0..1_999 { node.lay(&copy_tag(&k, T, n), json!({ "gecici": "" })); }
+        assert!(a.send(&node, &b, "the last one", NOON).unwrap().copy);
+        assert_eq!(texts(&a.read(&node, NOON)), [("the last one", true, true)]);
+        assert_eq!(a.send(&node, &b, "one more", NOON).map(|s| (s.copy, s.id)), Ok((false, None)));
     }
     /// The hundredth copy costs few questions, and a reader finds all of them
     #[test]
@@ -389,7 +483,7 @@ mod tests {
         let (node, a, b) = (Node::default(), person(1, NOON), person(2, NOON));
         let mut most = 0;
         for i in 0..100 { let before = node.asked.get(); a.send(&node, &b, &format!("{i}"), NOON + i).unwrap(); most = most.max(node.asked.get() - before); }
-        assert!(most <= 2 + 1 + 14, "{most}");
+        assert!(most <= 2 + 26 + 3, "{most}");
         node.asked.set(0);
         assert_eq!(a.read(&node, NOON + 200).messages.len(), 100);
         assert_eq!(node.asked.get(), 8 + 100 + 8 * 4);
@@ -406,9 +500,19 @@ mod tests {
         b.send(&node, &before, "to the old key", end + 3_600_000).unwrap();
         let epochs = [(before.epoch, before.secret.clone()), (after.epoch, after.secret.clone())];
         node.asked.set(0);
-        let r = read(&node, &Reader { address: &before.h.address, epochs: &epochs, others: &[derive_mailbox(&[1; 64], 0).0] }, end + 2 * DAY_MS, usize::MAX).unwrap();
+        let r = read(&node, &Reader { address: &before.h.address, epochs: &epochs, others: &[derive_mailbox(&[1; 64], 0).0], copies: true }, end + 2 * DAY_MS, usize::MAX).unwrap();
         assert_eq!(texts(&r), [("to the old key", false, true), ("after", true, true), ("session", true, true), ("before", true, true)]);
-        assert_eq!(node.asked.get(), 8 + 4 + 8 + 9 * 4 + 3);
+        assert_eq!(node.asked.get(), 3 * 8 + 9 * 4 + 3);
+    }
+    /// A computer whose clock was ahead has published the key of the next epoch: others write to it today
+    #[test]
+    fn a_key_that_was_published_too_early() {
+        let (node, a, now) = (Node::default(), person(1, NOON), person(2, NOON));
+        let early = person(2, NOON + EPOCH_MS);
+        a.send(&node, &early, "to the next key", NOON).unwrap();
+        let epochs = [(now.epoch, now.secret.clone()), (early.epoch, early.secret.clone())];
+        let r = read(&node, &Reader { address: &now.h.address, epochs: &epochs, others: &[], copies: true }, NOON, usize::MAX).unwrap();
+        assert_eq!(texts(&r), [("to the next key", false, true)]);
     }
     /// A node can say what it likes. It gets the reader's time for as long as it answers, but not without an end
     #[test]
@@ -419,15 +523,51 @@ mod tests {
             fn put(&self, _: &str, _: &Value) -> Put { Put::Taken }
         }
         let a = person(1, NOON);
-        let r = read(&Liar(json!({ "gecici": "00" }), Cell::new(0)), &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[] }, NOON, usize::MAX).unwrap();
-        assert!(r.messages.is_empty() && r.more);
+        let asked = |most| {
+            let node = Liar(json!({ "gecici": "00" }), Cell::new(0));
+            let r = read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true }, NOON, most).unwrap();
+            assert!(r.messages.is_empty() && r.more);
+            node.1.get()
+        };
+        // what does not open counts too
+        assert_eq!((asked(usize::MAX), asked(10_000)), (8 + 8 * 2_000, 100));
+    }
+    /// One answer has an end too: in the number of envelopes, and in the size of one
+    #[test]
+    fn one_answer_has_a_bound() {
+        let (node, a, b) = (Node::default(), person(1, NOON), person(2, NOON));
+        let (tag, ic) = (message_tag(&b.mailbox, T), inner(&a.h.address, &b.mailbox, None, &"x".repeat(40_000), NOON));
+        node.lay(&tag, seal_bytes(json!({ "ic": ic, "imza": a.h.sign_(ic.as_bytes()) }).to_string().as_bytes(), &b.mailbox).unwrap());
+        a.send(&node, &b, "small", NOON).unwrap();
+        let r = b.read(&node, NOON);
+        assert_eq!((texts(&r), r.hidden.len(), r.more), (vec![("small", false, true)], 1, false));
+        for _ in 0..300 { node.lay(&tag, json!({ "gecici": "ab".repeat(44) })); }
+        assert!(b.read(&node, NOON).more);
+        // a subject of control characters is six times as long when it is printed
+        let node = Node::default();
+        for i in 0..40 { let ic = json!({ "kimden": a.h.address, "kime": b.mailbox, "konu": "\u{1}".repeat(1_200), "metin": "", "zaman": NOON - i }).to_string(); node.lay(&tag, seal_bytes(json!({ "ic": ic, "imza": a.h.sign_(ic.as_bytes()) }).to_string().as_bytes(), &b.mailbox).unwrap()); }
+        let r = read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true }, NOON, 90_000).unwrap();
+        assert!(r.more && (11..=12).contains(&r.messages.len()) && r.messages.iter().map(|m| json!(m.whole_text()).to_string().len()).sum::<usize>() < 100_000, "{}", r.messages.len());
+    }
+    /// The reading ended before the day of the right one: then one that was posted again later is not called a forgery
+    #[test]
+    fn a_short_reading_does_not_accuse() {
+        let (node, a, b) = (Node::default(), person(1, NOON), person(2, NOON));
+        a.send(&node, &b, "genuine", NOON - DAY_MS).unwrap();
+        let z = node.all.borrow()[&message_tag(&b.mailbox, T - 1)][0].clone();
+        node.lay(&message_tag(&b.mailbox, T), z.clone());
+        for i in 0..10 { a.send(&node, &b, &"x".repeat(4_000), NOON + i).unwrap(); }
+        let get = |most| read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true }, NOON, most).unwrap();
+        let (all, some) = (get(usize::MAX), get(48_000));
+        assert!(all.messages.len() == 11 && all.messages.iter().all(|m| m.valid) && all.hidden.is_empty());
+        assert!(some.more && some.messages.len() == 10 && some.messages.iter().all(|m| m.valid) && json!(some.hidden) == json!([z["gecici"]]), "{:?}", some.hidden);
     }
     /// A full box does not take the memory, and it is said that there is more
     #[test]
     fn a_reading_has_an_end() {
         let (node, a, b) = (Node::default(), person(1, NOON), person(2, NOON));
-        for i in 0..50 { a.send(&node, &b, &"x".repeat(4_000), NOON - i * DAY_MS / 10).unwrap(); }
-        let get = |most| read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[] }, NOON, most).unwrap();
+        for i in (0..50).rev() { a.send(&node, &b, &"x".repeat(4_000), NOON - i * DAY_MS / 10).unwrap(); }
+        let get = |most| read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true }, NOON, most).unwrap();
         let (all, some) = (get(usize::MAX), get(40_000));
         assert!(!all.more && some.more && (9..=20).contains(&some.messages.len()), "{}", some.messages.len());
         assert_eq!(some.messages[..], all.messages[..some.messages.len()], "the newest ones");

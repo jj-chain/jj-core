@@ -36,7 +36,7 @@ Finality v2 and bonds have only been active on test networks.
 | Coins and names | Ed25519 signatures, sequence numbers, every node checks every rule | theft of the key, loss of the 24 words |
 | Order and history of blocks | RandomX proof of work, then finality | a majority of the hash power, for blocks that are not final |
 | Text of mail and messages | end-to-end encryption to the recipient's mailbox key; the copy of a sent message, to the sender's | theft of the recipient's seed, also later, and for messages the sender's; the recipient publishing it |
-| Who writes to whom, and when | little: only the sender is hidden, inside the encryption | anyone watching tags, times and sizes; the node you use |
+| Who writes to whom, and when | little: only the sender is hidden, inside the encryption, and not from the node you use | anyone watching tags, times and sizes; the node you use |
 | Site files | a list of file hashes signed by the owner | the owner publishing something harmful |
 | Traffic between nodes | Noise encryption, pinned identities | traffic analysis, blocking, the first contact |
 | Traffic between a wallet or browser and a node | nothing: plain HTTP | anyone on the path |
@@ -258,7 +258,7 @@ itself.
 ## Mail and messages
 
 Each mail is encrypted to the recipient's mailbox key (X25519, HKDF-SHA256, AES-256-GCM), with a new sender key every time. The sender
-signs inside the encryption, so nodes can read neither the text nor the sender.
+signs inside the encryption, so nodes can read neither the text nor the sender in it (what the node you use sees all the same: below).
 
 Not protected:
 
@@ -268,15 +268,21 @@ Not protected:
   if the keystore and its password are stolen.
 - **Metadata.** Nodes store the tag, time and size of each envelope, and give envelopes to anyone who asks for a tag. The tag is computed
   from the public mailbox key and, for messages and newer mailboxes, the day. Anyone who knows an address can compute its tags and count
-  its mail. Older mailboxes have one constant tag.
+  its mail. Older mailboxes have one constant tag. The mailbox manifest is public too: it names the 30-day period in which the account announced its key, and up to four earlier ones.
 - **Copies of sent messages.** The wallet keeps a copy of each message that it sends on the nodes, encrypted to the sender's own mailbox key, for as long as
   they keep messages. So a sent message can be opened with the sender's words too, not only with the recipient's. The copy's tag cannot be computed from
-  anything public. But the node that you read from sees which tags you ask for: it can tell which copies are yours and, by the times, to whom you wrote. And
+  anything public. But the node that you send through or read from sees it: when sending, the wallet asks for its own mailbox, posts the message under the recipient's tag and
+  then the copy; when reading, it asks for the tags of the copies and for the names of the people in them. So that node can tell to whom you wrote. And
   whoever lists the store sees a message and, a moment later, an envelope of the same size under a tag that no public key explains, and can guess that somebody
-  keeps copies, not who.
+  keeps copies.
+- **The first message of a period.** Sending also opens the own mailbox, so that an answer can arrive: if the node has no key of this 30-day period, the wallet publishes one, with your
+  address, just before the message. The manifest says only the period, but whoever watches the network at that moment, or a node that notes when things came, sees that this
+  account appeared and that a message followed, and can guess who wrote it. Reading once before you write (`msg-read`, `mailbox-open`) separates the two.
 - **A message posted again.** Anybody can take an envelope from a node and post it again. The wallet compares the signed time with the day it lies under and shows
-  a message once: within its day a second post changes nothing, on a later day it is shown as "signature invalid". For mail there is no such rule.
-- **A full box.** A node keeps 200 envelopes for a message tag. Whoever does the work 200 times fills somebody's box at that node for that day. The sender's
+  a message once: within its day a second post changes nothing, and one of the last hour of a day counts on the next day too; on a later day it is shown as "signature invalid". For mail there is no such rule.
+- **A message as a mail.** Both are signed in the same form, and nothing in it says which one was meant. Whoever got a signed message from you can lay it into their own mailbox as a mail,
+  and the other way round. Text, sender, recipient and time stay what was signed.
+- **A full box.** A node keeps 200 envelopes for a message tag. Whoever does the work 200 times fills somebody's box for that day, and not at that node only: envelopes go from node to node. The sender's
   wallet looks whether its message is held, and says so if it is not.
 - **The node you use** sees your IP address, whose mailbox key you ask for, what you send and which tags you read.
 - **Size.** Padding to fixed sizes is off by default, because older wallets cannot read it. It is used when the recipient's mailbox

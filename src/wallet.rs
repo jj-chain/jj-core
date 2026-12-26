@@ -487,6 +487,8 @@ pub fn open_mail(envelope: &Value, secret: &StaticSecret) -> Option<MailItem> {
     let p: Value = serde_json::from_str(&open_envelope(envelope, secret)?).ok()?;
     let inner = p["ic"].as_str()?;
     let g: Value = serde_json::from_str(inner).ok()?;
+    // the sender's copy of a message (messages.rs): signed by the owner for the own mailbox, so under a mail tag it would look like a mail from himself
+    if g.get("alici").is_some() { return None; }
     let sender = g["kimden"].as_str().unwrap_or("").to_string();
     let signed = is_address(&sender) && sig_valid(&sender, p["imza"].as_str().unwrap_or(""), inner.as_bytes());
     let (to_me, other_recipient) = match g.get("kime") {

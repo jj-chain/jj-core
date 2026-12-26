@@ -202,53 +202,69 @@ sender can compute:
     K = first 32 bytes of HMAC-SHA512(key "jj giden etiketi", the mailbox secret of the epoch)
     tag(day, n) = first 24 hex digits of sha256("jj-giden|" + hex(K) + "|" + day + "|" + n)          day = UNIX ms / 86,400,000
 
-`n` is the first number of the day with nothing under its tag. A reader asks from 0 on and stops after four empty tags in a row, since a node may have missed a copy. A message to
-the own address has no copy.
+`n` is a number of the day with nothing under its tag and with fewer than four empty ones in a row below it: a reader asks from 0 on and stops after four, since a node may have
+missed a copy. The numbers of a day end at 1999; after that no copy is kept. A message to the own address has no copy.
+
+For the mailbox secret `07` × 32: K = `357007c83d0bac23e453e282444e720415592a84e480868e3cb3796d8d2351cc`, tag(20800, 3) = `8ab0e2252a20f1eda73ea87a`.
 
 **What a reader takes for true.** For every envelope under one of its tags:
 
 1. `zaman` lies on the day of the tag, or in the last hour of the day before. A signed message can be posted again by anybody under a later day's tag.
 2. `kime` is the mailbox key that opened the envelope, and `imza` holds for `kimden`. If 1 or 2 fails the message is shown as "signature invalid".
-3. A record with `alici` counts only under a copy's tag, only if this account signed it, and is not shown at all otherwise; one without it only under a public tag.
-4. A message is known by its `id`, the first 16 hex digits of sha256 of the record. Of two envelopes with the same record one is shown, the one that holds.
+3. A record with `alici` counts only under a copy's tag, only if this account signed it and 1 and 2 hold, and is not shown at all otherwise; one without it only under a public tag.
+   Under a mail tag it is no mail.
+4. A message is known by its `id`: a text of hex digits, at most 64 of them, that others only compare. Today it is the first 32 of sha256 of the record. Of two envelopes with
+   the same record one is shown, the one that holds.
 5. An envelope whose `gecici` has its top bit set (the first bit of the last byte) is not opened: X25519 ignores that bit, so there would be two spellings.
-6. A plaintext with a third field `izin` is shown as "signature invalid": a later wallet may sign with another key and say so there.
+6. An envelope or a record with a key that stands in it twice, and an envelope larger than a node takes, is not opened.
+7. A plaintext with a third field `izin` is shown as "signature invalid": a later wallet may sign with another key and say so there.
+
+A mail and a message are signed in the same form. Nothing that is signed says which of the two it is, so the recipient of one can lay it under the tag of the other, and there it
+holds, a message only on its day.
 
 **Size.** A message to a mailbox with `pad1` and its copy are padded to the same size. It is computed from the longest record that a text can have, so what can be sent can be kept. The
-longest text has about 8 KB; one that does not fit is refused before anything goes out.
+longest text has 9,215 bytes in UTF-8, less with characters that JSON writes longer; one that does not fit is refused before anything goes out.
 
-**Sent means held.** After posting, the wallet asks the node for the tag and looks for its envelope. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
+**Sent means held.** Before posting, the wallet compares its clock with the node's `/time`: more than an hour apart, nothing is sent, since nobody would ask for the day. After
+posting, it asks the node for the tag and looks for its envelope, up to three times. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
 without keeping it.
 
 **How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, the key that its
 published manifest names, however old that one is, and those of the epochs in its `onceki`.
+A reading ends at about 12 MB of text, 200 envelopes under one tag, or 2000 copies of one day. Then `dahaVar` is true, and a record whose only fault is the day is not shown: the
+right one may lie under a day that was not reached.
 
 ### For a program that calls the wallet
 
-`msg-read --as lines` prints one JSON object per line, each at most 1 MB: `{"mesajlar":[…]}`, the newest message first. The last line has also `"son":true`, `adres` (the account
+`msg-read --as lines` prints one JSON object per line, each at most 1 MB: `{"mesajlar":[…]}`, the newest message first (by `zaman`; as its
+sender claims it, so also one that is still to come). The last line has also `"son":true`, `adres` (the account
 that was read), `kutu`, `enCok` (the longest text in bytes, if it has no quotation marks, backslashes, line breaks or control characters), `gosterilmeyen` (the `gecici` of envelopes that are not
-shown), `gidenEksik` (true: the node did not answer for the copies) and `dahaVar` (true: there is more than was given). If it fails the only line is `{"hata":"<code>"}`.
+shown, at most 5000), `gidenEksik` (true: the node did not answer for the copies) and `dahaVar` (true: there is more than was given). If it fails the only line is `{"hata":"<code>"}`. No line at all, or no last one, means that nothing is known. All lines together have at most 15 MB.
 A message: `id`, `gecici`, `yon` (`gelen` it came in, `giden` this account wrote it), `kisi` (the other side's address, empty if there is none), `kisiJj`, `kisiAd` (its name,
-empty if there is none), `metin`, `zaman`, `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key).
+empty if there is none), `metin` (a `konu` that is not empty is its first line), `zaman` (as it was signed, 0 if it is no whole number), `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key).
+If `imzaTamam` is false nothing in it is proved, not even `kisi`: do not put it into a conversation with that address, and do not answer it.
 
-`kutu` says which mailbox of the account the node has: `yeni` the one of this epoch, `eski` an earlier one (messages still arrive), `yok` none (nobody can write to it).
+`kutu` says which mailbox of the account the node has: `yeni` the one of this epoch, `eski` an earlier one (messages still arrive), `yok` none (nobody can write to it), `bilinmiyor` the
+node did not say. Then the wallet announces nothing: a new manifest would forget the `onceki` of the one that is there.
 
-`msg-send <address> <text> --as json` takes a full address only and prints one object: `{"tamam":true,"alici":…,"zaman":…,"kopya":true|false,"id":<of the copy, or null>,"kutu":…}` or `{"tamam":false,"hata":"<code>"}`,
-with `enCok` for `uzun`:
+`msg-send <address> <text> --as json` takes a full address only and prints one object: `{"tamam":true,"alici":…,"zaman":…,"kopya":true|false,"id":<see below>,"kutu":…}` or `{"tamam":false,"hata":"<code>"}`,
+with `enCok` for `uzun`. `kopya`: the node holds a copy. `id`: what a reading will call the own message, that is the copy, or the message itself if it went to the own address; null if
+there is none. With `kopya` false and an `id` the node did not say whether it holds the copy. No object on stdout means that nothing is known: the message may have gone out.
 
 | Code | Meaning | Did it go out? |
 |---|---|---|
+| `kayit` | what the caller piped in is no JSON object, or a key stands in it twice | no |
 | `parola` | wrong password | no |
 | `kasa` | the keystore cannot be read, or does not have this account | no |
 | `ag` | the node, the keystore and what the caller expects are not of one network | no |
 | `adres` | the recipient is not a full address, or there is no text | no |
 | `uzun` | the text is too long | no |
 | `kutu-yok` | the recipient has no mailbox, or its key cannot be used | no |
-| `saat` | the clock of this computer has jumped | no |
+| `saat` | the clock of this computer has jumped, or is more than an hour from the node's | no |
 | `dugum` | the node did not answer before anything was posted | no |
-| `ret` | the node refused the message | no |
+| `ret` | the node refused the message, in one of its own words and with the status that belongs to it | no |
 | `dolu` | the node said yes and does not hold it | not known: other nodes may have it |
-| `bilinmiyor` | the node did not answer after it was posted, and could not be asked | not known |
+| `bilinmiyor` | the node did not say, after it was posted, what became of it, and does not show it | not known |
 
 A caller treats a code that it does not know like the last two.
 
@@ -267,14 +283,16 @@ without it still verifies, and an older node stores and relays a manifest with i
 Without `caps` the sender seals to `kutu` with the constant tag `jj-mail|<kutu>` and pads only if its own default says so.
 Messages keep their daily tag `jj-mesaj|<kutu>|<day>`.
 
-A wallet that announces a new key gives its manifest a `surum` above the published one, reads it back, and says so if the node does not have it. The new manifest names in
-`onceki` the epochs (at most four) whose keys were published before it: the one it replaces, and those that one named if it is not older than 30 days. A wallet has no other memory of them, and what was sealed to
+A wallet that announces a new key gives its manifest the start of the epoch as `surum`, so that it does not say when the account was used, or the published one plus 1 if that is not
+lower. It reads it back, and says so if the node does not have it. The new manifest names in
+`onceki` the epochs (at most four, each once) whose keys were published before it: the one it replaces, and those that one named if its `surum` is not older than 60 days (an epoch, and the 30 days that
+nodes keep mail). A wallet has no other memory of them, and what was sealed to
 those keys still lies on the nodes. So for 30 days after a renewal the wallet reads with those keys too. Other programs ignore the field.
 
 - **Epoch key.** HMAC-SHA512 with the label `jj mailbox epoch` over the seed and `<account>|<epoch>`, first 32 bytes as an
   X25519 key; epoch = UNIX ms / 30 days. The epoch length is a wallet setting (`EPOCH_MS`): senders take the key from the
-  manifest and never compute an epoch. 30 days because nodes keep mail 30 days, so at most two epoch keys are live and a reader
-  polls at most two; each epoch costs one stamped manifest on every node; and a leaked device key exposes at most one epoch
+  manifest and never compute an epoch. 30 days because nodes keep mail 30 days, so usually two epoch keys are live, and a reader
+  polls them and at most five that were published out of turn; each epoch costs one stamped manifest on every node; and a leaked device key exposes at most one epoch
   plus the retention period.
 - **Reader.** The wallet announces the current epoch key at the start of each epoch. It reads the daily tags of each held epoch
   key over the days the nodes still keep, plus the constant tag of each epoch key (older senders), plus the constant tag of the

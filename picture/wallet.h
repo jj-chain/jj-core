@@ -487,6 +487,8 @@ static const Ceviri HATA_CUMLE[] = {
     {"node rejected the site: *", "Düğüm siteyi kabul etmedi: {k1}."},
     {"node rejected the mail: *", "Düğüm maili kabul etmedi: {k1}."},
     {"node rejected the message: *", "Düğüm mesajı kabul etmedi: {k1}."},
+    {"the message is too long*", "Mesaj çok uzun. Hiçbir şey gönderilmedi."},
+    {"the clock of this computer has jumped*", "Bu bilgisayarın saati atladı ya da düğümün saatini tutmuyor. Hiçbir şey gönderilmedi."},
     {"a name has lowercase letters, digits and hyphens*", "İsimde yalnız küçük harf, rakam ve tire olur; en çok 32 karakter."},
     {"*.jj belongs to someone else: *", "{1}.jj başkasının: {2}"},
     {"*.jj is not registered", "{1}.jj kayıtlı değil."},

@@ -88,10 +88,11 @@ try {
   check('a sent b a mail and a message, b sent a a mail (stamped by the wallet, accepted by the strict node)', s1.code === 0 && s2.code === 0 && s3.code === 0, (s1.output + s2.output + s3.output).slice(-300));
   // mail-read output: a header line "<time>  from <name>  address jj1...[  (SIGNATURE INVALID)]", then "  subject: ...", then the text indented
   const shownMail = (out) => { const l = out.split(/\r?\n/), r = []; for (let i = 0; i < l.length; i++) if (/^\S.*  from /.test(l[i])) r.push({ header: l[i], subject: (l[i + 1] || '').replace(/^  subject: /, ''), invalid: /\(SIGNATURE INVALID\)/.test(l[i]) }); return r; };
-  const rb = rc('b', 'mail-read'), mb = rc('b', 'msg-read'), ra = rc('a', 'mail-read');
+  const rb = rc('b', 'mail-read'), mb = rc('b', 'msg-read'), ra = rc('a', 'mail-read'), ma = rc('a', 'msg-read');
   const bList = shownMail(rb.output);
   check('b reads the mail from a (subject and body), signature valid', rb.code === 0 && bList.length === 1 && bList[0].subject === SECRET.subject && !bList[0].invalid && rb.output.includes(SECRET.body), rb.output.slice(-300));
   check('b reads the message from a; a reads the reply', mb.code === 0 && mb.output.includes(SECRET.message) && !/SIGNATURE INVALID/.test(mb.output) && ra.output.includes(SECRET.replySubject) && ra.output.includes(SECRET.replyBody), (mb.output + ra.output).slice(-300));
+  check('a reads its own copy of the message from the real node', ma.code === 0 && ma.output.includes(SECRET.message) && /^\S.*  to /m.test(ma.output) && !/SIGNATURE INVALID/.test(ma.output), ma.output.slice(-300));
   const recordsP = (await get(u(P) + '/mail/' + tagB)) || [];
   const genuine = recordsP.find((x) => openMail(x.zarf, B.mb.privateKey)?.subject === SECRET.subject);
   const genuineMsg = (await Promise.all(msgTagsB.map((t) => get(u(P) + '/envelope/' + t)))).flatMap((l, i) => (l || []).map((z) => ({ etiket: msgTagsB[i], zarf: z }))).find((x) => openMail(x.zarf, B.mb.privateKey)?.text === SECRET.message);

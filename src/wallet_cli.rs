@@ -136,17 +136,18 @@ impl Input {
     /// The answer wipes itself: it may be a password or the 24 words
     fn ask(&mut self, question: &str, secret: bool) -> zeroize::Zeroizing<String> {
         if self.lines_.is_some() || !std::io::stdin().is_terminal() {
-            if !self.quiet { println!("{}", question); }
+            if !self.quiet { println!("{}", question); }      // nothing on stdout but data (`quiet`)
             if let Some(l) = &mut self.lines_ { return l.pop().unwrap_or_default(); }
             return typed_line();
         }
         // typed at a terminal: the echo is off before the question is shown, and on again when `hidden` is dropped
         let hidden = if secret { HiddenInput::start() } else { None };
         if secret && hidden.is_none() { eprintln!("WARNING: this terminal cannot hide what you type; it will be visible on the screen."); }
-        if self.terminal { print!("{}", question); } else { println!("{}", question); eprint!("{}", question); }      // stdout goes elsewhere: the question is shown on stderr too
+        // stdout goes elsewhere: the question is shown on stderr too, and only there if a program reads stdout
+        if self.quiet { eprint!("{}", question); } else if self.terminal { print!("{}", question); } else { println!("{}", question); eprint!("{}", question); }
         let _ = std::io::stdout().flush();
         let s = typed_line();
-        if hidden.is_some() { if self.terminal { println!(); } else { eprintln!(); } }
+        if hidden.is_some() { if self.terminal && !self.quiet { println!(); } else { eprintln!(); } }
         s
     }
     /// What is typed from now on, without waiting for it. `ask` must not be used after this. None: everything was piped in as one record
@@ -611,7 +612,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     let mut words: Option<zeroize::Zeroizing<String>> = None;          // the 24 words of `create`, from the piped record only: never an option on the command line
     let mut input = Input { lines_: None, terminal: std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), quiet: false, room: None };
     if std::env::var("JJ_INPUT").as_deref() == Ok("json") {
-        let (mut g, room) = record()?;
+        let (mut g, room) = record().map_err(|e| as_data.unread(e))?;
         let text_ = |v: &Value| v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
         remaining = g["kalan"].as_array().map(|l| l.iter().map(text_).collect()).unwrap_or_default();
         if let Some(o) = g["sec"].as_object() { for (k, v) in o { pick.insert(k.clone(), text_(v)); } }
@@ -1170,15 +1171,16 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 Given::NotSent => return Err(unreachable_()),
                 Given::NotKnown => return Err(NOT_KNOWN.into()),
             }
-            prepare_mailbox(&t[..], &h);                       // so the name owner can receive mail and messages right away
+            let state = prepare_mailbox(&t[..], &h).state;                       // so the name owner can receive mail and messages right away
             say!("{}.jj {} ({} JJ burned; processed in the next block). Your page: {}/s/{}", name_, if k["sahip"].is_string() { "extended by one year" } else { "is yours" }, jj(name_price(&name_)), node_, name_);
+            post::mailbox_note(state);
         }
-        "mailbox-open" => { let (t, h) = unlock(&mut input)?; if prepare_mailbox(&t[..], &h).state != "yeni" { return Err(format!("{}: it is not open. Try again later.", post::NOT_OPEN)); } println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
+        "mailbox-open" => { let (t, h) = unlock(&mut input)?; match prepare_mailbox(&t[..], &h).state { "yeni" => {} "bilinmiyor" => return Err(format!("{}. Try again later.", post::NOT_SAID)), _ => return Err(format!("{}: it is not open. Try again later.", post::NOT_OPEN)) } println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
         "msg-send" => {
             let (whom, text) = (remaining.get(1).map(|x| x.trim()).unwrap_or(""), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default());
             if whom.is_empty() || text.is_empty() { return Err(as_data.code("adres", "usage: msg-send <name or jj1... address> \"<message>\"".into())); }
             if !crate::messages::fits(&text) { return Err(as_data.code("uzun", post::send_error("uzun", &node_, ""))); }
-            read_keystore()?;
+            let own_address = read_keystore()?["adresler"][no as usize].as_str().map(String::from);
             let recipient = if input.quiet {        // a program has shown the address to its user: a name could be another one's by now
                 read_address(&whom.to_lowercase()).or_else(|| Some(whom.to_string()).filter(|a| is_address(a))).ok_or_else(|| as_data.code("adres", "the recipient must be a full address here. Nothing was sent.".into()))?
             } else {
@@ -1187,36 +1189,43 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 if !whom.to_lowercase().starts_with("jj1") { println!("{} is {}", whom.to_lowercase(), write_address(&a).ok_or("the node gave an address that is none. Nothing was sent.")?); }
                 a
             };
-            let to = recipient_mailbox(&node_, &recipient).map_err(|e| if e.starts_with("cannot reach") { e } else { as_data.code("kutu-yok", e) })?;
+            // the own mailbox is opened below, if there is none yet
+            let to = if own_address.as_deref() == Some(&recipient) { None } else { Some(recipient_mailbox(&node_, &recipient).map_err(|e| if e.starts_with("cannot reach") { e } else { as_data.code("kutu-yok", e) })?) };
             let (t, h) = unlock(&mut input)?;
             // the copy is sealed to the own mailbox, and whoever writes can be answered
             let own = prepare_mailbox(&t[..], &h);
-            let secret = own.ring.current(now_()).map(|c| c.1).ok_or_else(|| as_data.code("saat", post::send_error("saat", &node_, "")))?;
+            let (_, secret, public) = own.ring.current(now_()).ok_or_else(|| as_data.code("saat", post::send_error("saat", &node_, "")))?;
             drop(t);
+            let to = to.unwrap_or_else(|| RecipientBox { mailbox: public, caps: OWN_CAPS.map(String::from).to_vec() });
             // padding: always when the recipient announces "pad1"; otherwise off (older wallets cannot open it), --pad 1 turns it on
             let pads = to.pads() || PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on"));
             let web = post::Web::new(&node_);
             let sent = crate::messages::send(&web, &h, &secret, &crate::messages::To { address: &recipient, mailbox: &to.mailbox, pads }, &text, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, &web.refused.borrow())))?;
             if input.quiet { println!("{}", post::sent_data(&recipient, &sent, own.state)); return Ok(()); }
             println!("message sent -> {}", short(&recipient));
-            if sent.copy.is_none() && recipient != h.address { eprintln!("note: no copy could be kept for you: msg-read will not show this message"); }
+            if !sent.copy && recipient != h.address { eprintln!("note: {}", if sent.id.is_some() { "the node did not say whether it keeps your copy: msg-read may not show this message" } else { "no copy could be kept for you: msg-read will not show this message" }); }
+            post::mailbox_note(own.state);
         }
         "msg-read" => {
             let (t, h) = unlock(&mut input)?;
             let own = prepare_mailbox(&t[..], &h);
             drop(t);
-            let r = crate::messages::read(&post::Web::new(&node_), &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0) }, now_(), post::READ_AT_MOST).ok_or_else(unreachable_)?;
+            let web = post::Web::new(&node_);
+            crate::messages::Relay::within(&web, std::time::Duration::from_secs(300));      // together: a node could answer each question at the last moment
+            let old_form = pick.get("as").map(String::as_str) == Some("json");       // one line with what came in, for the window of today; `lines` has all
+            let r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form }, now_(), post::READ_AT_MOST).ok_or_else(unreachable_)?;
             if input.quiet { for l in post::reading_lines(&node_, r, &h.address, own.state) { println!("{}", l); } return Ok(()); }
             let mut memory = HashMap::new();
-            if pick.get("as").map(String::as_str) == Some("json") {      // one line with what came in, for the window of today; `lines` has all
-                println!("{}", Value::Array(r.messages.iter().rev().filter(|m| !m.copy).map(|m| letter_data(&node_, &MailItem { sender: m.who.clone(), subject: m.subject.clone(), text: m.text.clone(), time_: m.time, sig_ok: m.valid, to_me: m.valid }, &mut memory)).collect()));
+            if old_form {
+                if r.more { eprintln!("note: there are more messages than are given: these are the newest"); }
+                println!("{}", Value::Array(r.messages.iter().rev().map(|m| letter_data(&node_, &MailItem { sender: m.named.clone(), subject: m.subject.clone(), text: m.text.clone(), time_: m.time, sig_ok: m.valid, to_me: m.valid }, &mut memory)).collect()));
                 return Ok(());
             }
             post::mailbox_note(own.state);
             if r.copies_missing { eprintln!("note: the node did not answer for the messages that you sent: some or all of them are missing here"); }
             if r.more { println!("(there are more messages than are shown: these are the newest)"); }
             if r.messages.is_empty() { println!("no messages"); }
-            for m in r.messages.iter().rev() { letter_text(m.time, if m.copy { "to" } else { "from" }, &sender_name(&node_, &m.who, &mut memory), &m.who, m.valid, None, &post::whole_text(m)); }
+            for m in r.messages.iter().rev() { letter_text(m.time, if m.copy { "to" } else { "from" }, &sender_name(&node_, &m.who, &mut memory), &m.who, m.valid, None, &m.whole_text()); }
         }
         "mail-send" => {
             let (subject, text) = (remaining.get(2).cloned().unwrap_or_default(), remaining.get(3..).map(|l| l.join(" ")).unwrap_or_default());
