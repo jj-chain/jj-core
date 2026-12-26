@@ -923,16 +923,21 @@ def beside_a_node(p, node, address, watched):
     c.said(not icon_is(2), 'and says no for one that is not there')
 
     # not the address that this node mines for: the picture need not say anything there about blocks that are its own. The whole sentence has to come, since other lines name the other computer too
-    found, holds = node.found_by(watched), node.has(watched)
+    def by_the_node():
+        """asked anew for each look: the block that the node was searching when its reward went to another address may still be one for this one"""
+        found, holds = node.found_by(watched), node.has(watched)
+        whole_part, rest = divmod(holds, 10 ** 8)
+        sum_ = f'{whole_part:,}.{rest // 10 ** 6:02} JJ'
+        if language == 'tr':
+            sum_ = sum_.translate({ord(','): '.', ord('.'): ','})
+        return found, holds, {'tr': rf'Öbür bilgisayar bugüne kadar {found} blok buldu, ödülü {re.escape(sum_)}\. Bugün \d+ blok\. Cüzdanında şimdi {re.escape(sum_)} var\.',
+                              'en': rf'The other computer has found {found} blocks so far, rewards {re.escape(sum_)}\. Today: \d+ blocks\. Its wallet now holds {re.escape(sum_)}\.'}[language]
+    found, holds, row = by_the_node()
     c.said(found > 0 and holds > 0, 'the watched address has found blocks', f'{found} {holds}')
-    whole_part, rest = divmod(holds, 10 ** 8)
-    holds = f'{whole_part:,}.{rest // 10 ** 6:02} JJ'
-    if language == 'tr':
-        holds = holds.translate({ord(','): '.', ord('.'): ','})
-    row = {'tr': rf'Öbür bilgisayar bugüne kadar {found} blok buldu, ödülü {re.escape(holds)}\. Bugün \d+ blok\. Cüzdanında şimdi {re.escape(holds)} var\.',
-           'en': rf'The other computer has found {found} blocks so far, rewards {re.escape(holds)}\. Today: \d+ blocks\. Its wallet now holds {re.escape(holds)}\.'}[language]
 
     def said_now():
+        nonlocal row
+        row = by_the_node()[2]
         before = node.height()
         m, lines = menu(p)
         after = node.height()
@@ -1382,12 +1387,14 @@ def while_it_is_open(p, node, mine, sender):
         raise Red  # it is taken off the screen before the next trial
     sentence, others = {'tr': 'Yeni mesaj var.', 'en': 'There is a new message.'}[language], []
     try:
-        step(p, f'when it is closed Windows shows "{sentence}"', lambda: notices_on_the_screen(sentence, others), 40)
+        h = step(p, f'when it is closed Windows shows "{sentence}"', lambda: notices_on_the_screen(sentence, others), 40)
     finally:
         print('    other notices:', others[:5], '; its log:', ' / '.join(written().splitlines()[-6:]), flush=True)
-    step(p, 'and it goes', lambda: not there(), 40)
-    o = room(p, 1)
+    press_at(*middle(h))  # it leads to the room as one that comes at once does; how long it stands there otherwise is up to Windows
+    o = arrived(p, window(p, ROOM), 1)
+    c.said(bool(c.until(p, lambda: not there(), 5)), 'and the notice that was clicked is gone')
     read_box(p, o)
+    opened_letter(p, o, 'while it is open')
     leave(p, o)
 
 
