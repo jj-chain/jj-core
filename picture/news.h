@@ -74,9 +74,9 @@ static void haberCek() {
   if (haberVerildi && takasMi(h)) haberSira.insert(haberSira.begin(), h); // the desk says it only once: given again after that, if it still holds (haberGeri)
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
   haberVar = haberVerildi = false;
-  gunluk("haber geri alindi: %d", h.oda);
   haberGec = !haberGoruldu;
-  haberGonder(L"", L"");
+  const bool oldu = haberGonder(L"", L"");
+  kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
 }
 static void haberSal() { haberDurur--; } // the next one comes with haberBak: what was just chosen may take it back
 static void haberKoy(const Haber& h) {
@@ -266,6 +266,7 @@ static void haberAc(const Haber& h) {
   if (!denemeKay && sahne) SetForegroundWindow(sahne);
 }
 static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened or brought to the front. Any other notice opens the window of the icon
+  if (ne == NIN_BALLOONSHOW || ne == NIN_BALLOONHIDE || ne == NIN_BALLOONTIMEOUT) kayit("bildirim: Windows dedi %d, %d ms sonra", (int)(ne - NIN_BALLOONSHOW), (int)(GetTickCount64() - haberAn)); // 0 shown, 1 gone, 2 its time was over
   if (ne == NIN_BALLOONSHOW) haberGoruldu = true;
   if (ne == NIN_BALLOONSHOW && haberDurur && std::exchange(haberGec, false)) haberGonder(L"", L""); // it comes up only now: once more
   if ((ne == NIN_BALLOONTIMEOUT || ne == NIN_BALLOONHIDE) && haberGoruldu) { // one that was not shown yet is not over: this is said about the one before it
