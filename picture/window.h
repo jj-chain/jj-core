@@ -410,6 +410,7 @@ static void parolaBos();
 static bool kasaAyrildi();
 static void oturumDinle(HWND h);
 static void ayrilisBak(UINT m, WPARAM w);
+static void moGeldi(int w, LPARAM no);
 struct AgSecenek {
   int kapi;
   Ham klasor;
@@ -649,6 +650,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
   case WM_APP + 15: zincirKart(w != 0); return 0; // JJ or a name has come (said by zincirHaber)
+  case WM_APP + 16: moGeldi((int)w, l); return 0; // a line of the messages that stay open (session.h)
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;
     if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);

@@ -2645,6 +2645,180 @@ static int kendiniDene(const std::wstring& yol) {
     kutuDendi[0] = kutuDendi[1] = 0;
     denemeKay = 0;
   }
+  // messages that stay open: the lines of the program, without one (the process itself: attacks.py, session)
+  {
+    std::deque<MoHaber>& olan = moHaberler;
+    HANDLE oku = nullptr;
+    const std::string biz(88, 'a'), o(88, 'b');
+    const long long saat = 1800000000000;
+    auto satir = [&](const std::string& s, ULONGLONG simdi = 1000) {
+      const bool iyi = moSatir(s, simdi, saat);
+      if (!iyi) moKapat(MO_COKTU);
+      return iyi;
+    };
+    auto yazilan = [&] {
+      std::string s;
+      for (DWORD n = 0; oku && PeekNamedPipe(oku, nullptr, 0, nullptr, &n, nullptr) && n;) {
+        std::string b(n, 0);
+        ReadFile(oku, &b[0], n, &n, nullptr);
+        s += b.substr(0, n);
+      }
+      return s;
+    };
+    auto ilk = [&](const char* biter = "1800003000000", const char* kutu = "yeni") {
+      return "{\"tamam\":true,\"biter\":" + std::string(biter) + ",\"bosluk\":900000,\"enCok\":4000,\"kutu\":\"" + kutu + "\",\"adres\":\"" + biz + "\"}";
+    };
+    auto ac = [&](bool hazir = true) {
+      moKapat(MO_ISTEK);
+      if (oku) CloseHandle(oku);
+      CreatePipe(&oku, &moYaz, nullptr, 2 * MO_BORU);
+      moYeri = simdikiKasa();
+      moNo = 0;
+      moSon = 1000;
+      if (hazir) satir(ilk());
+      olan.clear();
+    };
+    auto to = [](int n, const char* s) { return "{\"to\":" + std::to_string(n) + "," + s + "}"; };
+    auto bir = [&](int ne, const char* kod = "") { return olan.size() == 1 && olan[0].olan == ne && olan[0].kod == kod; };
+    ac(false);
+    moOku(true, 1000);
+    moGonder(o, "merhaba", 1000);
+    bak("session: nothing is written before the first answer", yazilan().empty() && !moAcik(simdikiKasa()));
+    bak("session: the first answer opens it", satir(ilk()) && moAcik(simdikiKasa()) && bir(MO_ACIK) && moEnCok == 4000 && moBosluk == 900000);
+    {
+      const std::string y = yazilan();
+      bak("session: then what waited, in its order", y.find("\"is\":\"oku\"") < y.find("\"is\":\"gonder\"") && y.find("\"kime\":\"" + o + "\",\"metin\":\"merhaba\"") != std::string::npos && std::count(y.begin(), y.end(), '\n') == 2);
+    }
+    for (const std::string& s : {ilk("1799999999999"), ilk("1800009000000"), ilk("1800003000000", "?"), std::string("{\"tamam\":true}"), std::string("x"), std::string("[]"), std::string("{\"bitti\":\"bos\"}")}) {
+      ac(false);
+      bak("session: a first answer that cannot be", !satir(s) && !moVar());
+    }
+    for (const char* k : {"parola", "kasa", "dugum", "ag", "surec"}) {
+      ac(false);
+      const int no = moGonder(o, "a", 1000);
+      satir("{\"tamam\":false,\"hata\":\"" + std::string(k) + "\"}");
+      bak("session: it is not opened: the message has not gone, and the room hears why", !moVar() && olan.size() == 2 && olan[0].olan == MO_GITMEDI && olan[0].no == no && olan[1].olan == MO_KAPANDI && olan[1].neden == MO_ACILMADI && olan[1].kod == k);
+    }
+    // reading
+    ac();
+    bak("session: a reading that the user asks for says that the user is there, once a minute", moOku(true, 62000) == 2 && moOku(true, 63000) == 3 && [&] {
+      const std::string y = yazilan();
+      return y.find("\"burada\"") < y.find("\"oku\"") && y.find("\"burada\"") == y.rfind("\"burada\"");
+    }());
+    bak("session: the word that the user is there is answered, and nobody hears of it", satir(to(1, "\"tamam\":true")) && olan.empty());
+    satir(to(2, "\"mesajlar\":[{\"id\":\"1\"},{\"id\":\"2\"}],\"gosterilmeyen\":[\"ab\"]"));
+    bak("session: half a reading is none", olan.empty());
+    satir(to(2, "\"mesajlar\":[{\"id\":\"3\"}],\"son\":true,\"gidenEksik\":true,\"dahaVar\":true,\"kutu\":\"eski\""));
+    bak("session: with its last line it is one", bir(MO_OKUNDU) && olan[0].no == 2 && olan[0].mesaj.size() == 3 && olan[0].atlanan.size() == 1 && olan[0].gidenEksik && olan[0].dahaVar && moKutu == "eski");
+    olan.clear();
+    satir(to(3, "\"mesajlar\":[{\"id\":\"1\"}]"));
+    satir(to(3, "\"hata\":\"dugum\""));
+    bak("session: a reading that failed on its way shows no short list", bir(MO_OKUNAMADI, "dugum") && olan[0].mesaj.empty() && moVar());
+    ac();
+    moOku(false, 90000);
+    bak("session: a reading that the room begins by itself holds nothing open", yazilan().find("burada") == std::string::npos);
+    // sending
+    for (const char* k : {"saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres", "parola"}) {
+      ac();
+      moGonder(o, "a", 1000);
+      satir(to(1, ("\"hata\":\"" + std::string(k) + "\"").c_str()));
+      bak("session: refused, and nothing has gone out", bir(MO_GITMEDI, k) && moVar());
+    }
+    for (const char* k : {"dolu", "bilinmiyor", "yeni-bir-kod"}) {
+      ac();
+      moGonder(o, "a", 1000);
+      satir(to(1, ("\"hata\":\"" + std::string(k) + "\"").c_str()));
+      bak("session: any other word: not known whether it went", bir(MO_BILINMEZ, k) && moVar());
+    }
+    ac();
+    moGonder(o, "a", 1000);
+    satir(to(1, "\"tamam\":true,\"zaman\":1800000000001"));
+    bak("session: it has gone", bir(MO_GITTI) && olan[0].zaman == saat + 1);
+    satir(to(1, "\"kopya\":true,\"id\":\"0123456789abcdef\""));
+    bak("session: and there is a copy", olan.size() == 2 && olan[1].olan == MO_KOPYA && olan[1].id == "0123456789abcdef" && moIsler.empty());
+    for (const std::string& s : {to(2, "\"tamam\":true"), to(1, "\"tamam\":true"), to(1, "\"kopya\":true"), to(1, "\"mesajlar\":[]"), std::string("{\"tamam\":true}"), to(1, "\"tamam\":true,\"zaman\":1") + "x", std::string("{\"bitti\":\"?\"}")}) {
+      ac();
+      moGonder(o, "a", 1000);
+      const bool iyi = satir(s);
+      bak("session: an answer that cannot come here ends it, and the message is not called unsent", !iyi && !moVar() && olan.size() == 2 && olan[0].olan == MO_BILINMEZ && olan[1].neden == MO_COKTU);
+    }
+    ac();
+    bak("session: no short address, no empty text", !moGonder("jj1q", "a", 1000) && !moGonder(o.substr(1), "a", 1000) && !moGonder(o, "", 1000) && yazilan().empty());
+    bak("session: a text that the pipe does not hold is not taken", !moGonder(o, std::string(MO_BORU, 'a'), 1000) && moVar());
+    // the pipe holds what we give it: the window never waits for a program that does not read
+    {
+      ac();
+      const std::string uzun(100000, 'a');
+      int alinan = 0;
+      for (int n = 0; n < 5; n++) alinan += moGonder(o, uzun, 1000) != 0;
+      const size_t once = yazilan().size();
+      satir(to(1, "\"hata\":\"ret\""));
+      const size_t sonra = yazilan().size();
+      bak("session: only as much as the pipe holds is on its way", alinan == 5 && once > 200000 && once < 201000 && sonra > 100000 && sonra < 101000);
+      moKapat(MO_ISTEK);
+      int bilinmez = 0, gitmedi = 0;
+      for (const MoHaber& h : olan) bilinmez += h.olan == MO_BILINMEZ, gitmedi += h.olan == MO_GITMEDI;
+      bak("session: what was never given to the program has not gone out", bilinmez == 2 && gitmedi == 3);
+    }
+    // silence
+    ac();
+    moGonder(o, "a", 1000);
+    moSon = 1000;
+    moSaat(91000);
+    bak("session: 90 seconds are waited for", moVar());
+    satir(to(1, "\"tamam\":true,\"zaman\":5"), 91000);
+    moSaat(181000);
+    bak("session: counted from its last word", moVar());
+    olan.clear();
+    moSaat(181001);
+    bak("session: gone, and only the copy is not known", !moVar() && olan.size() == 2 && olan[0].olan == MO_KOPYA && !olan[0].kopyaBelli && olan[1].neden == MO_SUSTU);
+    ac();
+    moSon = 1000;
+    moSaat(10000000);
+    bak("session: without a question silence is no fault", moVar());
+    ac(false);
+    moSaat(121000);
+    const bool bekledi = moVar();
+    moSaat(121001);
+    bak("session: the opening has its own time", bekledi && !moVar() && olan.size() == 1 && olan[0].kod == "surec");
+    // its ends
+    for (auto [ne, neden] : {std::pair<const char*, int>{"bos", MO_BOS}, {"sure", MO_SURE}, {"istek", MO_ISTEK}, {"saat", MO_SAAT}, {"ag", MO_AG}}) {
+      ac();
+      moGonder(o, "a", 1000);
+      satir("{\"bitti\":\"" + std::string(ne) + "\"}");
+      bak("session: it ends by itself: what waited has not gone out", !moVar() && olan.size() == 2 && olan[0].olan == MO_GITMEDI && olan[1].neden == neden && moAdres.empty() && !moEnCok);
+    }
+    ac();
+    moGonder(o, "a", 1000);
+    ayrilisBak(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+    bak("session: the computer is left: it ends at once, and the message is not called unsent", !moVar() && olan.size() == 2 && olan[0].olan == MO_BILINMEZ && olan[1].neden == MO_AYRILDI);
+    ac();
+    moYeri.hesap++;
+    bak("session: for another account it is none", !moAcik(simdikiKasa()));
+    moSaat(1000);
+    bak("session: and ends", !moVar() && (olan.empty() ? 0 : olan.back().neden) == MO_YER);
+    {
+      ac();
+      moPostaNesil = moNesil;
+      std::string s = to(1, "\"mesajlar\":[]");
+      moPosta(moNesil, s, false);
+      const bool vardi = moPostasi.size() == 1;
+      moKapat(MO_ISTEK);
+      moPosta(moNesil - 1, s, false);
+      ac();
+      moOku(false, 1000);
+      satir(to(1, "\"mesajlar\":[{\"metin\":\"a\"}],\"son\":true"));
+      const bool okundu = bir(MO_OKUNDU);
+      moKapat(MO_ISTEK);
+      bak("session: a reading that the room has not shown yet goes with it", okundu && olan.size() == 2 && olan[0].olan == MO_OKUNAMADI && olan[0].mesaj.empty());
+      bak("session: no text of it stays between the threads", vardi && moPostasi.empty());
+    }
+    moKapat(MO_ISTEK);
+    if (oku) CloseHandle(oku);
+    moHaberler.clear();
+    MSG m;
+    while (PeekMessageW(&m, ana, WM_APP + 16, WM_APP + 16, PM_REMOVE)) {}
+  }
   // the last check of a swap: Enter on the button that goes back does not lock
   {
     HANDLE oku = nullptr, yaz = nullptr;

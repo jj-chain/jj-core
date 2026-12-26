@@ -1943,6 +1943,85 @@ def income():
     check('income: nothing from a branch that was left while it was read', said == [] and read > 800, f'{said} {more}')
 
 
+def alive(pid):
+    kernel32 = ctypes.windll.kernel32
+    h = kernel32.OpenProcess(0x1000 | 0x100000, False, pid)
+    if not h:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(h, 0) == 0x102
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def session():
+    """messages that stay open: a stand-in for the wallet program, an opener that starts a second process and ends. The lines are those of PROTOCOL.md"""
+    make_wallet()
+    py, cmd, pids, heard = work / 'opener.py', work / 'opener.cmd', work / 'pids.txt', work / 'heard.txt'
+    py.write_text(f"""import json, os, subprocess, sys, time
+how = sys.argv[1]
+note = lambda f, x: open(f, 'a').write(x + '\\n')
+say = lambda x: print(json.dumps(x), flush=True)
+if len(sys.argv) == 2:
+    record = json.loads(sys.stdin.buffer.raw.read(65536))
+    if record['kalan'] != ['msg-room']:  # the swap desk beside it
+        sys.exit(1)
+    note({str(heard)!r}, json.dumps([record['kalan'], record['parola'] == 'attack-pass-1', record['sec'].get('expect-network')]))
+    if how == 'refuses':
+        say({{'tamam': False, 'hata': 'parola'}})
+    elif how != 'silent-end':
+        note({str(pids)!r}, str(subprocess.Popen([sys.executable, __file__, how, 'room']).pid))
+    sys.exit()
+say({{'tamam': True, 'biter': int(time.time() * 1000) + 3000000, 'bosluk': 900000, 'enCok': 4000, 'kutu': 'yeni', 'adres': 'c' * 88}})
+for line in iter(sys.stdin.buffer.raw.readline, b''):
+    q = json.loads(line)
+    note({str(heard)!r}, q['is'])
+    if q['is'] == 'burada':
+        say({{'to': q['nr'], 'tamam': True}})
+    elif q['is'] == 'oku':
+        for n in range(3):
+            say({{'to': q['nr'], 'mesajlar': [{{'id': str(i), 'metin': 'secret text ' * 20}} for i in range(2000)], 'son': n == 2}})
+    elif how == 'stops':
+        sys.exit(3)
+    elif how == 'hangs':
+        time.sleep(600)
+    else:
+        say({{'to': q['nr'], 'tamam': True, 'alici': q['kime'], 'zaman': int(time.time() * 1000)}})
+        time.sleep(0.3)
+        say({{'to': q['nr'], 'kopya': True, 'id': '0123456789abcdef'}})
+""")
+    node = quiet_node()
+
+    def run(how, steps):
+        for f in (pids, heard):
+            f.unlink(missing_ok=True)
+        cmd.write_text(f'@"{sys.executable}" "{py}" {how}\n')
+        code, log = picture(node.port, '--takas-tam', 1, '--takas-dene', 'bekle:2000;' + steps, '--kasa-yolu', work / 'k.json', '--cuzdan-programi', cmd, seconds=90)
+        said = [x.split('oturum olay ')[1] for x in log.splitlines() if 'oturum olay ' in x]
+        time.sleep(1)
+        left = [p for p in map(int, pids.read_text().split()) if alive(p)] if pids.exists() else []
+        for p in left:
+            subprocess.run(['taskkill', '/f', '/pid', str(p)], capture_output=True)
+        check(f'session: no text and no password in the log ({how})', not any(x in log for x in ('secret text', 'hello there', 'attack-pass-1')), log[-300:])
+        return code, [int(x.split(',')[0]) for x in said], said, left, heard.read_text().split('\n')[:-1] if heard.exists() else [], pids.exists()
+
+    begin = 'oturumac:attack-pass-1;'
+    code, what, said, left, lines, room = run('works', begin + 'oturumbekle:1;oturumoku;oturumbekle:2;oturumyaz:hello there;oturumbekle:7;oturumkapat')
+    check('session: opened, read, sent, with a copy, closed', code == 0 and what == [1, 2, 4, 7, 8] and 'mesaj 6000' in said[1] and '[0123456789abcdef]' in said[3], f'{code} {said}')
+    check('session: the password goes once, to the opener, with its network', lines[1:] == ['oku', 'gonder'] and json.loads(lines[0]) == [['msg-room'], True, NET], f'{lines}')
+    check('session: closed, its second process is gone', room and not left, f'{room} {left}')
+    code, what, said, left, lines, room = run('works', begin + 'oturumbekle:1')
+    check('session: the picture ends: the second process is gone too', code == 0 and room and not left, f'{code} {room} {left}')
+    code, what, said, left, lines, room = run('hangs', begin + 'oturumbekle:1;oturumyaz:hello there;bekle:1500;oturumkilit')
+    check('session: the computer is locked while a message is sent: ended, and not known', code == 0 and what == [1, 6, 8] and 'neden 2' in said[2] and 'gonder' in lines and room and not left, f'{code} {said} {left}')
+    code, what, said, left, lines, room = run('stops', begin + 'oturumbekle:1;oturumyaz:hello there;oturumbekle:8')
+    check('session: its program breaks down while a message is sent: not known', code == 0 and what == [1, 6, 8] and 'neden 8' in said[2], f'{code} {said}')
+    code, what, said, left, lines, room = run('refuses', begin + 'oturumbekle:8')
+    check('session: a wrong password is said', code == 0 and what == [8] and 'neden 10, kod [parola]' in said[0], f'{code} {said}')
+    code, what, said, left, lines, room = run('silent-end', begin + 'oturumbekle:8')
+    check('session: an opener that ends without a word', code == 0 and what == [8] and 'neden 10' in said[0], f'{code} {said}')
+
+
 def planted_libraries():
     """a download folder can hold a library that is no library of ours"""
     d = work / 'downloads'
@@ -1966,7 +2045,7 @@ def planted_libraries():
 
 
 try:
-    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, closing, the_icon, while_it_works):
+    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, session, closing, the_icon, while_it_works):
         if len(sys.argv) < 3 or attack.__name__ in sys.argv[2:]:
             attack()
 finally:

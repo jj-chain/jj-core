@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <future>
@@ -66,6 +67,7 @@ using std::max;
 #include "records.h"
 #include "passage.h"
 #include "room.h"
+#include "session.h"
 #include "edges.h"
 #include "news.h"
 #include "notices.h"
