@@ -216,35 +216,38 @@ def says(p, what, *parts):
     step(p, '  and it can be read on the screen', lambda: readable(' '.join(parts), seen) or time.sleep(0.5), 20)
 
 
-# Windows' own reader of pictures. The photo is twice as large as the screen: small letters are read better so
+# Windows' own reader of pictures, on the screen made larger in three ways: small letters that are read wrong in one are often read right in another
 READER = r'''param([int]$x, [int]$y, [int]$w, [int]$h, $file)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 Add-Type -A System.Drawing, System.Runtime.WindowsRuntime
 $a = New-Object Drawing.Bitmap $w, $h
 [Drawing.Graphics]::FromImage($a).CopyFromScreen($x, $y, 0, 0, $a.Size)
-$b = New-Object Drawing.Bitmap ($w * 2), ($h * 2)
-$g = [Drawing.Graphics]::FromImage($b)
-$g.InterpolationMode = 'HighQualityBicubic'
-$g.DrawImage($a, 0, 0, $b.Width, $b.Height)
-$b.Save($file)
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime], [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime], [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
 $task = ([WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Wait-For($o, $type) { $t = $task.MakeGenericMethod($type).Invoke($null, @($o)); $null = $t.Wait(20000); $t.Result }
 $l = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages)
 if (!$l) { 'no reader'; exit }
-$f = Wait-For ([Windows.Storage.StorageFile]::GetFileFromPathAsync($file)) ([Windows.Storage.StorageFile])
-$s = Wait-For ($f.OpenAsync('Read')) ([Windows.Storage.Streams.IRandomAccessStream])
-$d = Wait-For ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$p = Wait-For ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-$t = Wait-For ([Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($l[0]).RecognizeAsync($p)) ([Windows.Media.Ocr.OcrResult])
-'read'
-$t.Lines | % { $_.Text }
+foreach ($k in 2, 3, 4) {
+  $b = New-Object Drawing.Bitmap ($w * $k), ($h * $k)
+  $g = [Drawing.Graphics]::FromImage($b)
+  $g.InterpolationMode = 'HighQualityBicubic'
+  $g.DrawImage($a, 0, 0, $b.Width, $b.Height)
+  $b.Save($file)
+  $f = Wait-For ([Windows.Storage.StorageFile]::GetFileFromPathAsync($file)) ([Windows.Storage.StorageFile])
+  $s = Wait-For ($f.OpenAsync('Read')) ([Windows.Storage.Streams.IRandomAccessStream])
+  $d = Wait-For ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $p = Wait-For ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  $t = Wait-For ([Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($l[0]).RecognizeAsync($p)) ([Windows.Media.Ocr.OcrResult])
+  $s.Dispose()
+  "read $($l[0].LanguageTag) $k"
+  $t.Lines | % { $_.Text }
+}
 '''
 
 
 def on_screen(x=0, y=0, width=None, height=None):
-    """the lines that can be read in this part of the screen. The photo goes at once: it is not for the report"""
+    """what can be read in this part of the screen, once for each size. The photo goes at once: it is not for the report"""
     script, photo = work / 'reader.ps1', work / 'reader.png'
     script.write_text(READER, encoding='utf-8-sig')
     try:
@@ -252,28 +255,31 @@ def on_screen(x=0, y=0, width=None, height=None):
                            capture_output=True, timeout=60, creationflags=NO_WINDOW)
     finally:
         photo.unlink(missing_ok=True)
-    lines = r.stdout.decode('utf-8', 'replace').split('\r\n')
-    assert lines[0] == 'read', f'the screen cannot be read: {lines[0]} {r.stderr.decode(errors="replace")[-600:]}'  # then none of this was tried, and that is no green
-    return lines[1:]
+    out = re.split(r'(?m)^read \S+ \d\r?$', r.stdout.decode('utf-8', 'replace'))
+    assert len(out) == 4, f'the screen cannot be read: {out[0]} {r.stderr.decode(errors="replace")[-600:]}'  # then none of this was tried, and that is no green
+    return [' | '.join(x.split('\r\n')).strip(' |') for x in out[1:]]
 
 
 def plain(t):
-    """letters and digits alone, without their marks: the reader knows one language, and which one is up to Windows"""
-    return re.sub('[^a-z0-9]', '', ''.join(x for x in unicodedata.normalize('NFKD', t.lower().replace('ı', 'i')) if not unicodedata.combining(x)))
+    """letters and digits alone, without their marks, and one for those that look the same to a reader who does not know the language: the runners' knows English only, and
+    reads "için kayıt" as "isin kaytt". On both sides the same"""
+    t = re.sub('[^a-z0-9]', '', ''.join(x for x in unicodedata.normalize('NFKD', t.lower().replace('ı', 'i')) if not unicodedata.combining(x)))
+    return t.translate(str.maketrans('l1tcg5', 'iiisss'))
 
 
-def alike(sentence, lines):
-    """0 to 1: how much of it stands there in one piece. A letter here and there is read wrong ("ss" as "55")"""
-    s, all_ = plain(sentence), plain(''.join(lines))
-    return max(difflib.SequenceMatcher(None, s, all_[i:i + len(s)], False).ratio() for i in range(0, max(1, len(all_) - len(s) + 1)))
+def alike(sentence, reading):
+    """0 to 1: how much of it stands there. Each of its lines in one piece: between two lines the reader can put what stands beside them. That it is this sentence and no
+    other, to the letter, the memory of the program has shown"""
+    all_ = plain(reading)
+    return min(max(difflib.SequenceMatcher(None, s, all_[i:i + len(s)], False).ratio() for i in range(0, max(1, len(all_) - len(s) + 1))) for s in map(plain, sentence.split('\n')) if s)
 
 
 def readable(sentence, seen):
-    lines = on_screen()
-    seen.append(alike(sentence, lines))
-    if seen[-1] < 0.85:
-        print(f'    {seen[-1]:.2f} of it is read: {" | ".join(lines)[-700:]}', flush=True)
-    return seen[-1] >= 0.85
+    of = [(alike(sentence, x), x) for x in on_screen()]
+    best = max(of)
+    print('    read:', ', '.join(f'{n:.2f}' for n, _ in of), '' if best[0] >= 0.85 or best[0] in seen else best[1][-900:], flush=True)
+    seen.append(best[0])
+    return best[0] >= 0.85
 
 
 def clipboard():
@@ -686,7 +692,8 @@ def arrived(p, o, n):
     step(p, f'the room of {TITLES[n]} opens', lambda: text(o).startswith(TITLES[n]))
     control(p, o, MAIN, 'its main button')
     time.sleep(1.2)
-    tab.at = 0
+    # the room of messages opens at the inbox as long as one is unread
+    tab.at = 1 if n == 1 and text(user.GetDlgItem(o, MAIN)) == {'tr': 'Gelenleri oku', 'en': 'Read received'}[language] else 0
     return o
 
 
@@ -1088,8 +1095,6 @@ def comes_in(p, node, mine, sender):
     step(p, 'one message is unread', lambda: count() == {'tr': '1 yeni', 'en': '1 new'}[language], 60)
     press(p, icon(p), line, 'the line for messages')
     o = arrived(p, window(p, ROOM), 1)
-    if text(user.GetDlgItem(o, MAIN)) == {'tr': 'Gelenleri oku', 'en': 'Read received'}[language]:
-        tab.at = 1
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
     opened_letter(p, o, 'from outside')
@@ -1111,29 +1116,84 @@ def core_windows():
     return out
 
 
+# Windows 11 and Server 2025: "Do not disturb" in the list of notices (Windows and N). It is on there by itself on a new computer, and then no notice comes to the screen
+QUIET = r'''Add-Type -A UIAutomationClient, UIAutomationTypes
+$all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
+$seen = @()
+foreach ($top in $all) {
+  if ($top.Current.ClassName -notin 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow', 'ApplicationFrameWindow') { continue }
+  foreach ($e in $top.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
+    $n = $e.Current.Name; $seen += "$($e.Current.ControlType.ProgrammaticName -replace 'ControlType.') '$n' $($e.Current.AutomationId)"
+    $p = $null
+    if ("$n $($e.Current.AutomationId)" -match 'disturb|DoNotDisturb|QuietHours' -and $e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) {
+      $was = $p.Current.ToggleState
+      if ($was -eq 'On') { $p.Toggle(); Start-Sleep -Milliseconds 500 }
+      "do not disturb: $was, now $($p.Current.ToggleState)"; exit
+    }
+  }
+}
+"no switch for it among: " + ($seen -join '; ')
+'''
+OWN = """Add-Type -A System.Windows.Forms, System.Drawing
+$i = New-Object Windows.Forms.NotifyIcon; $i.Icon = [Drawing.SystemIcons]::Information; $i.Visible = $true
+$i.ShowBalloonTip(5000, 'trial', 'A notice of the trial itself', 'None')
+$end = (Get-Date).AddSeconds(SECONDS); while ((Get-Date) -lt $end) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+$i.Dispose()"""
+
+
+def notices_on_the_screen(sentence, others):
+    for h, title in core_windows():
+        r = w.RECT()
+        user.GetWindowRect(h, ctypes.byref(r))
+        x, y = max(r.left, 0), max(r.top, 0)
+        width, height = min(r.right, user.GetSystemMetrics(0)) - x, min(r.bottom, user.GetSystemMetrics(1)) - y
+        if title not in ('New notification', 'Yeni bildirim') or min(width, height) < 50:
+            continue
+        readings = on_screen(x, y, width, height)
+        if max(alike(sentence, x) for x in readings) >= 0.85:
+            return h
+        others.append(readings[0])
+
+
+def shows_notices(p):
+    """whether this Windows shows any notice: "Do not disturb" is turned off as a user does it, and one of our own must come. Otherwise nothing is known about those of the program"""
+    state = ctypes.c_int()
+    ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+    print(f'    Windows says {state.value} (5: notices are shown)', flush=True)
+    if sys.getwindowsversion().build >= 22000:
+        for up in (0, 2):
+            for vk in ((0x5B, 0x4E) if not up else (0x4E, 0x5B)):  # Windows and N
+                user.keybd_event(vk, 0, up, 0)
+                time.sleep(0.05)
+        time.sleep(3)
+        print('    ' + windows_says(QUIET)[-1500:], flush=True)
+        shot()
+        key(0x1B)
+        time.sleep(1.5)
+    others = []
+    own = subprocess.Popen(['powershell', '-NoProfile', '-Command', OWN.replace('SECONDS', '25')], creationflags=NO_WINDOW)
+    try:
+        step(p, 'this Windows shows notices: one of the trial itself is seen', lambda: notices_on_the_screen('A notice of the trial itself', others), 24)
+    except Red:
+        print('    not tried: the notices of the program, since this Windows shows none. Others:', others[:5], '; windows of Windows:', core_windows(), flush=True)
+        raise
+    finally:
+        own.kill()
+    step(p, 'and it goes', lambda: not notices_on_the_screen('A notice of the trial itself', others), 40)
+
+
 def notice(p, node, mine, sender):
     """what Windows shows beside the clock, and a click on it: the room of the message opens"""
     sentence, others = {'tr': 'Yeni mesaj var.', 'en': 'There is a new message.'}[language], []
+    shows_notices(p)
     from_outside(sender, node, mine, 'with a notice')
-
-    def shown():
-        for h, title in core_windows():
-            r = w.RECT()
-            user.GetWindowRect(h, ctypes.byref(r))
-            if title not in ('New notification', 'Yeni bildirim') or r.right - r.left < 50:
-                continue
-            lines = on_screen(max(r.left, 0), max(r.top, 0), min(r.right, user.GetSystemMetrics(0)) - max(r.left, 0), min(r.bottom, user.GetSystemMetrics(1)) - max(r.top, 0))
-            if alike(sentence, lines) >= 0.85:
-                return h
-            others.append(' | '.join(lines))
     try:
-        h = step(p, f'Windows shows "{sentence}"', shown, 90)
+        h = step(p, f'Windows shows "{sentence}"', lambda: notices_on_the_screen(sentence, others), 90)
     except Red:
         print('    other notices:', others[:5], '; windows of Windows:', core_windows(), flush=True)
         raise
     press_at(*middle(h))
     o = arrived(p, window(p, ROOM), 1)
-    tab.at = 1 if text(user.GetDlgItem(o, MAIN)) == {'tr': 'Gelenleri oku', 'en': 'Read received'}[language] else 0
     read_box(p, o)
     opened_letter(p, o, 'with a notice')
     leave(p, o)
@@ -1356,6 +1416,7 @@ def to_a_name(p, node, mine, other):
     leave(p, o)
     o, count = room(p, 1), lambda: node.status().get('zarf')
     before = count()
+    tab(p, o, 0, 'write')
     for i, t in enumerate((MEANWHILE, 'to a name')):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
     fill(p, o, PASS, PASSWORD, 'password')
@@ -1889,7 +1950,7 @@ def close_all():
 
 
 def windows_says(command):
-    return subprocess.run(['powershell', '-NoProfile', '-Command', command], capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW).stdout.strip()
+    return subprocess.run(['powershell', '-NoProfile', '-Command', command], capture_output=True, text=True, errors='replace', timeout=120, creationflags=NO_WINDOW).stdout.strip()
 
 
 culture_before = windows_says('(Get-Culture).Name')
