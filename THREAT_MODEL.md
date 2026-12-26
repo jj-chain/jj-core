@@ -280,7 +280,7 @@ Not protected:
   account appeared and that a message followed, and can guess who wrote it. Reading once before you write (`msg-read`, `mailbox-open`) separates the two.
 - **A message posted again.** Anybody can take an envelope from a node and post it again. The wallet compares the signed time with the day it lies under and shows
   a message once: within its day a second post changes nothing, and one of the last hour of a day counts on the next day too; on a later day it is shown as "signature invalid". For mail there is no such rule.
-- **A message as a mail.** Both are signed in the same form, and nothing in it says which one was meant. Whoever got a signed message from you can lay it into their own mailbox as a mail,
+- **A message as a mail.** Both are signed in the same form, and nothing in it says which one was meant. Anybody who has the envelope, also without being able to open it, can lay your message into the same mailbox as a mail,
   and the other way round. Text, sender, recipient and time stay what was signed.
 - **A full box.** A node keeps 200 envelopes for a message tag. Whoever does the work 200 times fills somebody's box for that day, and not at that node only: envelopes go from node to node. The sender's
   wallet looks whether its message is held, and says so if it is not.

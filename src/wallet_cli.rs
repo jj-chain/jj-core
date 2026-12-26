@@ -181,7 +181,7 @@ fn record() -> Outcome<(Value, Option<std::sync::mpsc::Receiver<String>>)> {
         match pipe.read(&mut part[..]).map_err(|e| e.to_string())? { 0 => break, n => all.extend_from_slice(&part[..n]) }
     }
     loop { match pipe.read(&mut part[..]).map_err(|e| e.to_string())? { 0 => break, n => all.extend_from_slice(&part[..n]) } }
-    let g = crate::strict::json(&all).ok_or_else(|| "input is not JSON, or a key stands in it twice".to_string());
+    let g = crate::strict::json(&all).filter(|g| g["kalan"].is_array()).ok_or_else(|| "input is not JSON, or a key stands in it twice".to_string());
     all.zeroize();
     g.map(|g| (g, None))
 }
@@ -262,22 +262,21 @@ fn find_address(text: &str, node_: &str) -> Outcome<String> {
     k["sahip"].as_str().filter(|a| is_address(a)).map(String::from).ok_or_else(|| format!("no name {}.jj is registered. Nothing was sent.", name_))
 }
 const NO_SENDER: &str = "(invalid sender)";
+/// A name is not worth a long wait
+fn ask_name(url: &str) -> Option<Value> { let time = std::time::Duration::from_secs(5); crate::client::get_within(url, time, time, 1_000_000).ok() }
 /// The first .jj name of an address. The node is not believed: what is no name is not shown as one, and could hold a line of its own
 fn first_name(node_: &str, address: &str) -> Option<String> {
-    get_json(&format!("{}/names/{}", node_, address)).and_then(|l| l.as_array().and_then(|l| l.first().and_then(|x| x.as_str().filter(|n| is_name(n)).map(String::from))))
+    ask_name(&format!("{}/names/{}", node_, address)).and_then(|l| l.as_array().and_then(|l| l.first().and_then(|x| x.as_str().filter(|n| is_name(n)).map(String::from))))
 }
 /// The .jj name of an address, else another network's name bound to it. The node is not believed: what is no name is not shown as one
 fn known_name(node_: &str, address: &str) -> Option<String> {
-    let first_ = |path_: &str| get_json(&format!("{}/{}/{}", node_, path_, address)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
+    let first_ = |path_: &str| ask_name(&format!("{}/{}/{}", node_, path_, address)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
     first_("names").filter(|n| is_name(n)).map(|n| format!("{}.jj", n)).or_else(|| first_("binds-by-address").filter(|d| is_bridge_name(d)))
 }
 /// sender's display name: the .jj name if any, else another network's name bound to JJ, else the short address
-fn sender_name(node_: &str, address: &str, memory: &mut HashMap<String, String>) -> String {
+fn sender_name(address: &str, names: &mut post::Names) -> String {
     if !is_address(address) { return NO_SENDER.into(); }      // written by whoever sent it, so never printed: it could look like a line of the wallet
-    if let Some(a) = memory.get(address) { return a.clone(); }
-    let name = match known_name(node_, address) { Some(n) => format!("{} ({})", n, short(address)), None => short(address) };
-    memory.insert(address.to_string(), name.clone());
-    name
+    match names.of(address) { Some(n) => format!("{} ({})", n, short(address)), None => short(address) }
 }
 /// the recipient's mailbox as its signed manifest announces it (key and capabilities)
 fn recipient_mailbox(node_: &str, recipient: &str) -> Outcome<RecipientBox> {
@@ -285,8 +284,8 @@ fn recipient_mailbox(node_: &str, recipient: &str) -> Outcome<RecipientBox> {
         .ok_or_else(|| "the recipient has no mailbox yet (registering a name or reading mail / messages once is enough)".to_string())
 }
 /// A mail or message as data: for the site gateway, and for a program that asks with `as: json`
-fn letter_data(node_: &str, m: &MailItem, memory: &mut HashMap<String, String>) -> Value {
-    json!({ "kimden": m.sender, "kimdenJj": write_address(&m.sender), "kimdenAd": sender_name(node_, &m.sender, memory), "konu": m.subject, "metin": m.text, "zaman": m.time_, "imzaTamam": m.sig_ok })
+fn letter_data(m: &MailItem, names: &mut post::Names) -> Value {
+    json!({ "kimden": m.sender, "kimdenJj": write_address(&m.sender), "kimdenAd": sender_name(&m.sender, names), "konu": m.subject, "metin": m.text, "zaman": m.time_, "imzaTamam": m.sig_ok })
 }
 /// A mail or message for people. Incoming text must not be able to fake a header line: name and subject are folded into one line, every text line starts with two
 /// spaces, and a header line ("time  from name") never starts with a space. The full address stands there too: answers go to it, a name may have changed hands since
@@ -1158,8 +1157,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                         _ => { say!("the second step of your purchase of {}.jj is sent: your deposit comes back in the next block if the other registration came after your commitment", name_); belongs(&owner, expiry, free_from) }
                     });
                 }
-                prepare_mailbox(&t[..], &h);
+                let state = prepare_mailbox(&t[..], &h).state;
                 say!("step 2/2: {}.jj revealed ({} JJ burned, processed in the next block; if another reveal for it enters a block first, your deposit comes back instead, as long as that registration came after your commitment). Your page: {}/s/{}", name_, jj(name_price(&name_)), node_, name_);
+                post::mailbox_note(state);
                 return Ok(());
             }
             if finish { return Err("this chain takes no second step for names now. Nothing was sent.".into()); }
@@ -1213,19 +1213,22 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let web = post::Web::new(&node_);
             crate::messages::Relay::within(&web, std::time::Duration::from_secs(300));      // together: a node could answer each question at the last moment
             let old_form = pick.get("as").map(String::as_str) == Some("json");       // one line with what came in, for the window of today; `lines` has all
-            let r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form }, now_(), post::READ_AT_MOST).ok_or_else(unreachable_)?;
+            let mut r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form }, now_(), post::READ_AT_MOST).ok_or_else(unreachable_)?;
+            // what lies under the keys that the published manifest names was not asked for
+            r.more |= own.incomplete;
             if input.quiet { for l in post::reading_lines(&node_, r, &h.address, own.state) { println!("{}", l); } return Ok(()); }
-            let mut memory = HashMap::new();
+            post::mailbox_note(own.state);
+            let mut names = post::Names::new(&node_);
             if old_form {
-                if r.more { eprintln!("note: there are more messages than are given: these are the newest"); }
-                println!("{}", Value::Array(r.messages.iter().rev().map(|m| letter_data(&node_, &MailItem { sender: m.named.clone(), subject: m.subject.clone(), text: m.text.clone(), time_: m.time, sig_ok: m.valid, to_me: m.valid }, &mut memory)).collect()));
+                let (list, cut) = post::one_list(&r, &mut names);
+                if r.more || cut { eprintln!("note: there may be more messages than are given"); }
+                println!("{}", list);
                 return Ok(());
             }
-            post::mailbox_note(own.state);
-            if r.copies_missing { eprintln!("note: the node did not answer for the messages that you sent: some or all of them are missing here"); }
-            if r.more { println!("(there are more messages than are shown: these are the newest)"); }
+            if r.copies_missing { eprintln!("note: not all of the messages that you sent could be asked for: some or all of them are missing here"); }
+            if r.more { println!("(there may be more messages than are shown)"); }
             if r.messages.is_empty() { println!("no messages"); }
-            for m in r.messages.iter().rev() { letter_text(m.time, if m.copy { "to" } else { "from" }, &sender_name(&node_, &m.who, &mut memory), &m.who, m.valid, None, &m.whole_text()); }
+            for m in r.messages.iter().rev() { letter_text(m.time, if m.copy { "to" } else { "from" }, &sender_name(&m.who, &mut names), &m.who, m.valid, None, &m.whole_text()); }
         }
         "mail-send" => {
             let (subject, text) = (remaining.get(2).cloned().unwrap_or_default(), remaining.get(3..).map(|l| l.join(" ")).unwrap_or_default());
@@ -1250,14 +1253,14 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             drop(t);
             let mut opened = read_mail(&node_, &own.ring, &own.old)?;
             opened.sort_by_key(|m| m.time_);
-            let mut memory = HashMap::new();
+            let mut names = post::Names::new(&node_);
+            post::mailbox_note(own.state);
             if pick.get("as").map(String::as_str) == Some("json") {      // one line, for a program: nothing in a text can be taken for something else
-                println!("{}", Value::Array(opened.iter().map(|m| letter_data(&node_, m, &mut memory)).collect()));
+                println!("{}", Value::Array(opened.iter().map(|m| letter_data(m, &mut names)).collect()));
                 return Ok(());
             }
-            post::mailbox_note(own.state);
             if opened.is_empty() { println!("no mail in the mailbox"); }
-            for m in opened { letter_text(m.time_, "from", &sender_name(&node_, &m.sender, &mut memory), &m.sender, m.sig_ok, Some(&m.subject), &m.text); }
+            for m in opened { letter_text(m.time_, "from", &sender_name(&m.sender, &mut names), &m.sender, m.sig_ok, Some(&m.subject), &m.text); }
         }
         // SITE JOB: a job a site requests through the wallet gateway. The wallet window (desktop app) calls this after the user approves:
         // remaining[1] = request (JSON text), password piped in as usual. Output: one line of JSON. The key never leaves this program.
@@ -1283,11 +1286,12 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 }
                 "mail-oku" => {
                     let (t, h) = unlock(&mut input)?;
-                    let post::Own { ring, old, .. } = prepare_mailbox(&t[..], &h);
+                    let post::Own { ring, old, state, .. } = prepare_mailbox(&t[..], &h);
+                    post::mailbox_note(state);
                     let mut opened: Vec<MailItem> = read_mail(&node_, &ring, &old)?;
                     opened.sort_by_key(|m| -m.time_);
-                    let mut memory = HashMap::new();
-                    let list: Vec<Value> = opened.iter().map(|m| letter_data(&node_, m, &mut memory)).collect();
+                    let mut names = post::Names::new(&node_);
+                    let list: Vec<Value> = opened.iter().map(|m| letter_data(m, &mut names)).collect();
                     json!({ "adres": h.address, "mailler": list })
                 }
                 "mail-gonder" => {

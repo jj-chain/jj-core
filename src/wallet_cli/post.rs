@@ -1,6 +1,7 @@
 //! Messages on the command line and for a program (`msg-send`, `msg-read`): the node behind `messages::Relay`, and how a reading and a send are printed.
 use super::*;
-use crate::messages::{longest_text, Message, Put, Reading, Relay, Sent};
+use crate::client::{get_within, request_within, Cut};
+use crate::messages::{clock_is_off, longest_text, Message, Missing, Put, Reading, Relay, Sent};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -15,8 +16,17 @@ impl Web<'_> {
 }
 impl Relay for Web<'_> {
     // a full tag has 200 envelopes of 20 KB
-    fn envelopes(&self, tag: &str) -> Option<Vec<Value>> { match crate::client::get_within(&format!("{}/envelope/{}", self.node_, tag), self.left(30)?, 8_000_000)? { Value::Array(l) => Some(l), _ => None } }
-    fn time(&self) -> Option<i64> { crate::chain::full(crate::client::get_within(&format!("{}/time", self.node_), self.left(5)?, 100_000)?.get("saat")) }
+    fn envelopes(&self, tag: &str) -> Result<Vec<Value>, Missing> {
+        let time = self.left(1_000).ok_or(Missing::NoAnswer)?;
+        match get_within(&format!("{}/envelope/{}", self.node_, tag), time, QUIET, 8_000_000) { Ok(Value::Array(l)) => Ok(l), Err(Cut::Large) => Err(Missing::Large), _ => Err(Missing::NoAnswer) }
+    }
+    fn clocks(&self) -> Vec<i64> {
+        let ask = |path: &str| get_within(&format!("{}/{}", self.node_, path), self.left(5)?, QUIET, 2_000_000).ok();
+        let Some(own) = ask("time").and_then(|v| crate::chain::full(v.get("saat"))) else { return Vec::new() };
+        // A node on this computer has the same clock. Its peers have others: it says how far theirs are from it, if at least two answered and that is more than it corrects
+        let peers = ask("status").and_then(|v| crate::chain::full(v["clockWarning"].get("needed"))).map(|d| own.saturating_add(d));
+        std::iter::once(own).chain(peers).collect()
+    }
     fn within(&self, time: Duration) { self.until.set(Some(Instant::now() + time)); }
     fn put(&self, tag: &str, envelope: &Value) -> Put {
         let body = json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&message_stamp_text(tag, envelope), MESSAGE_BITS) });
@@ -29,24 +39,44 @@ impl Relay for Web<'_> {
         }
     }
 }
+/// An answer begins within this time
+const QUIET: Duration = Duration::from_secs(10);
 /// So many earlier epochs a manifest names at most
 const EARLIER: usize = 4;
 /// The mailbox that the node has for this address. None: it says that there is none. Err: no answer, or none that its owner has signed
 pub(super) struct Published { pub to: RecipientBox, version: i64, before: Vec<i64> }
 pub(super) fn published(node_: &str, owner: &str) -> Outcome<Option<Published>> {
-    match request("GET", &format!("{}/mailbox-of/{}", node_, owner), None, 5000) {
-        Some((200, body)) => serde_json::from_slice::<Value>(&body).ok().and_then(|b| {
+    match request_within(&format!("{}/mailbox-of/{}", node_, owner), QUIET, QUIET, 100_000) {
+        Ok((200, body)) => serde_json::from_slice::<Value>(&body).ok().and_then(|b| {
             let (to, version) = (RecipientBox::from_manifest(&b, owner)?, crate::services::verify_mailbox_manifest(&b).ok()?.1);
             let g: Value = serde_json::from_str(b["govde"].as_str()?).ok()?;
             Some(Published { to, version, before: g["onceki"].as_array().map(|l| l.iter().filter_map(Value::as_i64).take(EARLIER).collect()).unwrap_or_default() })
         }).map(Some).ok_or_else(|| "the node gave a mailbox that its owner has not signed".into()),
-        Some((404, _)) => Ok(None),
+        Ok((404, _)) => Ok(None),
         _ => Err(format!("cannot reach node: {}", node_)),
     }
 }
 /// The own mailbox: the keys to read with, and which one the network has: `yeni` (the one of this epoch), `eski` (an earlier one, answers still arrive), `yok`
-/// (none: nobody can write to this account), `bilinmiyor` (the node did not say)
-pub(super) struct Own { pub ring: EpochKeyring, pub old: (x25519_dalek::StaticSecret, String), pub state: &'static str }
+/// (none: nobody can write to this account), `bilinmiyor` (the node did not say). `incomplete`: `ring` has not the keys that the published manifest names
+pub(super) struct Own { pub ring: EpochKeyring, pub old: (x25519_dalek::StaticSecret, String), pub state: &'static str, pub incomplete: bool }
+/// The epochs whose keys others wrote to until a short time ago, the last one first: the published one (`epoch`, if it is not the one of now), and those that its manifest names.
+/// The nodes keep mail for 30 days and messages for less, so each one stays for as long after the end of the epoch that replaced it
+fn earlier(epoch: Option<i64>, p: &Published, this: i64, now: i64) -> Vec<i64> {
+    let mut l: Vec<i64> = Vec::new();
+    // without a known key: the epoch in which it was published
+    let mut next = if epoch.is_some() || p.version.div_euclid(EPOCH_MS) == this { this } else { p.version.div_euclid(EPOCH_MS) };
+    for e in epoch.into_iter().chain(p.before.iter().copied()) {
+        if next.saturating_add(1).saturating_mul(EPOCH_MS).saturating_add(KEY_RETENTION_MS) <= now { break; }
+        next = e;
+        if e != this && !l.contains(&e) { l.push(e); }
+    }
+    l.truncate(EARLIER);
+    l
+}
+/// `surum` of a new manifest: later than the one that is there, also when that one came from a computer whose clock was ahead. Otherwise the start of the epoch, since the moment
+/// itself would tell everybody when this account was used, and a message often follows at once; and one more for each earlier epoch that it names. So of two that were made
+/// in one epoch the one that knows more wins, wherever the nodes saw it first
+fn version(now: i64, there: Option<i64>, earlier: usize) -> i64 { (epoch_of(now, EPOCH_MS) * EPOCH_MS + earlier as i64).max(there.map_or(0, |v| v.saturating_add(1))) }
 /// Announces the mailbox key of this epoch, if the network does not have it yet, and looks whether it has it then
 pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
     let now = now_();
@@ -54,30 +84,26 @@ pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
     let current = ring.current(now).map(|c| c.2).expect("the current epoch key is always derived");
     // Without an answer nothing is announced: the new manifest would forget the earlier keys that the one there names, and the wallet has no other memory of them
     let look = || published(node_, &h.address).or_else(|_| published(node_, &h.address));
-    let Ok(mut there) = look() else { return Own { ring, old, state: "bilinmiyor" } };
+    let Ok(mut there) = look() else { return Own { ring, old, state: "bilinmiyor", incomplete: true } };
     let named = |there: &Option<Published>| match there { Some(p) if p.to.mailbox == current => "yeni", Some(_) => "eski", None => "yok" };
-    // The epochs whose keys others wrote to until a short time ago, the last one first. The nodes keep mail for 30 days and messages for less
     let mut before = Vec::new();
     if let Some(p) = &there {
         let epoch = if p.to.mailbox == old.1 { None } else { ring.add_published(t, &p.to.mailbox, now) };
-        before.extend(epoch.filter(|_| p.to.mailbox != current));
-        // `surum` is the start of the epoch in which it was published, which can have been at the end of it
-        if now.saturating_sub(p.version) < EPOCH_MS + KEY_RETENTION_MS { before.extend(&p.before); }
-        let mut seen = std::collections::HashSet::from([epoch_of(now, EPOCH_MS)]);
-        before.retain(|e| seen.insert(*e));
-        before.truncate(EARLIER);
+        before = earlier(epoch.filter(|_| p.to.mailbox != current), p, epoch_of(now, EPOCH_MS), now);
         for e in &before { ring.add_late(t, *e, now); }
     }
-    if named(&there) != "yeni" || !there.as_ref().map_or(false, |p| OWN_CAPS.iter().all(|c| p.to.caps.iter().any(|x| x == c))) {
-        // Later than the one that is there, also when that one came from a computer whose clock was ahead. Otherwise the start of the epoch: the moment itself would tell
-        // everybody when this account was used, and a message often follows at once
-        let manifest = mailbox_manifest_after(h, &current, (epoch_of(now, EPOCH_MS) * EPOCH_MS).max(there.as_ref().map_or(0, |p| p.version.saturating_add(1))), &OWN_CAPS, &before);
+    let complete = named(&there) == "yeni" && there.as_ref().map_or(false, |p| OWN_CAPS.iter().all(|c| p.to.caps.iter().any(|x| x == c)));
+    // by a wrong clock it would be the key of another epoch, and the right one would be gone
+    let off = !complete && clock_is_off(&Web::new(node_), now);
+    if off { eprintln!("WARNING: the clock of this computer is not the one of the node or of its peers: no mailbox is announced"); }
+    if !complete && !off {
+        let manifest = mailbox_manifest_after(h, &current, version(now, there.as_ref().map(|p| p.version), before.len()), &OWN_CAPS, &before);
         let stamp = prepare_stamp(&format!("kutu|{}", sha(&manifest.to_string())), MAILBOX_BITS);
         send_to(&format!("{}/mailbox-of", node_), &json!({ "beyan": manifest, "damga": stamp }));
-        match look() { Ok(x) => there = x, Err(_) => return Own { ring, old, state: "bilinmiyor" } }
+        match look() { Ok(x) => there = x, Err(_) => return Own { ring, old, state: "bilinmiyor", incomplete: false } }
     }
     let state = named(&there);
-    Own { ring, old, state }
+    Own { ring, old, state, incomplete: false }
 }
 pub(super) const NOT_OPEN: &str = "the node did not take the announcement of your mailbox";
 pub(super) const NOT_SAID: &str = "the node did not say whether it has your mailbox";
@@ -115,7 +141,7 @@ pub(super) fn send_error(code: &str, node_: &str, refused: &str) -> String {
     match code {
         "uzun" => format!("the message is too long: at most {} letters without accents, and fewer with quotation marks, line breaks or other letters. Nothing was sent.", longest_text()),
         "kutu-yok" => "the recipient's mailbox is broken".into(),
-        "saat" => "the clock of this computer has jumped, or is not the one of the node. Nothing was sent.".into(),
+        "saat" => "the clock of this computer has jumped, or is not the one of the node or of its peers. Nothing was sent.".into(),
         "dugum" => format!("cannot reach node: {}", node_),
         "ret" => format!("node rejected the message: {}", refused),
         "dolu" => "NOT KNOWN: the node took the message and does not hold it: the recipient's box is full there for today. Other nodes may have it.".into(),
@@ -130,17 +156,41 @@ const LINE: usize = 500_000;
 const PRINTED_AT_MOST: usize = 14_000_000;
 /// So many envelopes that do not open are named. The nodes keep 200 under a tag
 const HIDDEN: usize = 5_000;
+/// The names of the people in one answer. The node is asked for them for a minute in all; after that, and if it knows none, people have their address only
+pub(super) struct Names<'a> { node_: &'a str, until: Instant, known: HashMap<String, Option<String>> }
+impl<'a> Names<'a> {
+    pub fn new(node_: &'a str) -> Self { Names { node_, until: Instant::now() + Duration::from_secs(60), known: HashMap::new() } }
+    pub fn of(&mut self, address: &str) -> Option<String> {
+        if let Some(n) = self.known.get(address) { return n.clone(); }
+        let name = if Instant::now() < self.until { known_name(self.node_, address) } else { None };
+        self.known.insert(address.to_string(), name.clone());
+        name
+    }
+}
+/// The form of the window of today: one list with what came in, the oldest first, and no larger than the lines. True: something was left out
+pub(super) fn one_list(r: &Reading, names: &mut Names) -> (Value, bool) {
+    let (mut l, mut all) = (Vec::new(), 0);
+    for m in &r.messages {
+        let x = letter_data(&MailItem { sender: m.named.clone(), subject: m.subject.clone(), text: m.text.clone(), time_: m.time, sig_ok: m.valid, to_me: m.valid }, names);
+        all += x.to_string().len() + 1;
+        if all > PRINTED_AT_MOST { break; }
+        l.push(x);
+    }
+    let cut = l.len() < r.messages.len();
+    l.reverse();
+    (Value::Array(l), cut)
+}
 /// `yon` says which side wrote it, `kisi` who the other side is. The name of a sender whose signature is wrong is not looked for: he is only claimed
-fn item(node_: &str, m: &Message, memory: &mut HashMap<String, Option<String>>) -> Value {
-    let name = if m.valid { memory.entry(m.who.clone()).or_insert_with(|| known_name(node_, &m.who)).clone() } else { None };
+fn item(m: &Message, names: &mut Names) -> Value {
+    let name = if m.valid { names.of(&m.who) } else { None };
     json!({ "id": m.id, "gecici": m.one_time_key, "yon": if m.out { "giden" } else { "gelen" }, "kisi": m.who, "kisiJj": write_address(&m.who).unwrap_or_default(), "kisiAd": name.unwrap_or_default(),
         "metin": m.whole_text(), "zaman": m.time, "imzaTamam": m.valid, "imzaTuru": "hesap" })
 }
 /// A reading as lines of at most 1 MB. The last one says so: a wallet that was stopped half way would look like a short list
 pub(super) fn reading_lines(node_: &str, mut r: Reading, address: &str, state: &str) -> Vec<String> {
-    let (mut lines, mut part, mut size, mut all, mut memory) = (Vec::new(), Vec::new(), 0, 0, HashMap::new());
+    let (mut lines, mut part, mut size, mut all, mut names) = (Vec::new(), Vec::new(), 0, 0, Names::new(node_));
     for m in &r.messages {
-        let x = item(node_, m, &mut memory);
+        let x = item(m, &mut names);
         let n = x.to_string().len() + 1;
         all += n;
         if all > PRINTED_AT_MOST { r.more = true; break; }
@@ -173,8 +223,45 @@ mod tests {
             assert!(n < 2_000 || (1_500..2_000).contains(&ids.len()));
             assert_eq!(v.iter().map(|l| l["son"] == true).collect::<Vec<_>>(), (0..v.len()).map(|i| i + 1 == v.len()).collect::<Vec<_>>());
             assert_eq!(v.last().unwrap()["dahaVar"], hidden > HIDDEN || n == 2_000);
+            if n == 0 { continue; }
+            // the other form: what a record names as its sender can be long too, and is not counted by anybody else
+            let named = |i| Message { named: "\u{1}".repeat(1_400), text: String::new(), ..one(i) };
+            let (l, cut) = one_list(&Reading { messages: (0..n).map(named).collect(), ..Default::default() }, &mut Names::new(""));
+            let (size, l) = (l.to_string().len(), l.as_array().unwrap().clone());
+            assert!(size < 15_000_000 && cut == (n > 1_640) && cut == (l.len() < n), "{size} {}", l.len());
             assert_eq!(v.last().unwrap()["gosterilmeyen"].as_array().unwrap().len(), hidden.min(HIDDEN));
         }
+    }
+    /// An earlier epoch is named for 30 days after the end of the one that replaced it. A month later one does not know it any more, however regularly the wallet is used
+    #[test]
+    fn earlier_epochs_are_forgotten() {
+        let p = |version: i64, before: &[i64]| Published { to: RecipientBox { mailbox: String::new(), caps: vec![] }, version, before: before.to_vec() };
+        let at = |epoch: i64, day: i64| epoch * EPOCH_MS + day * DAY_MS;
+        // every month: the last one, and the one before it until the 30 days are over
+        assert_eq!(earlier(Some(99), &p(at(99, 0), &[98, 97]), 100, at(100, 1)), [99, 98]);
+        assert_eq!(earlier(Some(99), &p(at(99, 0), &[98, 97]), 100, at(100, 30) - 1), [99, 98]);
+        let mut named = vec![];
+        for e in 90..100 { named = earlier(Some(e - 1), &p(at(e - 1, 0), &named), e, at(e, 3)); }
+        assert_eq!(named, [98, 97]);
+        // a long pause: the one that was published then is written to until today
+        assert_eq!(earlier(Some(90), &p(at(90, 0), &[89, 88]), 100, at(100, 0)), [90]);
+        // announced again in the same epoch, two computers that do not agree on the epoch, and a key that is none of ours
+        assert_eq!(earlier(None, &p(at(100, 0), &[95, 94]), 100, at(100, 9)), [95]);
+        assert_eq!(earlier(Some(101), &p(at(101, 0), &[100, 101, 100, 95]), 100, at(100, 9)), [101, 95]);
+        assert_eq!((earlier(None, &p(at(99, 0), &[95]), 100, at(100, 9)), earlier(None, &p(at(97, 0), &[95]), 100, at(100, 9))), (vec![95], vec![]));
+        assert_eq!(earlier(Some(i64::MAX), &p(i64::MAX, &[i64::MIN, 5]), 100, at(100, 9)), [i64::MAX, i64::MIN]);
+    }
+    /// The rule of the node decides which of two manifests stays, in whatever order they come
+    #[test]
+    fn the_manifest_that_knows_more_stays() {
+        use crate::services::mailbox_replaces;
+        let now = 100 * EPOCH_MS + 9;
+        let (poor, rich) = (version(now, None, 0), version(now, None, 2));
+        assert_eq!((poor, rich), (100 * EPOCH_MS, 100 * EPOCH_MS + 2));
+        assert!(mailbox_replaces(Some(poor), rich) && !mailbox_replaces(Some(rich), poor) && !mailbox_replaces(Some(rich), rich));
+        // one that follows on a published one always replaces it, also in the same epoch or after a clock that was ahead
+        for there in [0, 99 * EPOCH_MS + 4, poor, rich, now + EPOCH_MS] { assert!(mailbox_replaces(Some(there), version(now, Some(there), 0)), "{there}"); }
+        assert!(version(now + EPOCH_MS, Some(rich), 0) == 101 * EPOCH_MS);
     }
     /// Whatever has no code of its own happened before anything went out
     #[test]

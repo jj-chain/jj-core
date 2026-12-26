@@ -1615,7 +1615,7 @@ impl Node {
     }
     fn put_mailbox(&mut self, manifest: &Value, sender: Option<&str>, from_disk: bool, stamp: Option<Value>) -> Result<(), &'static str> {
         let (owner, version) = verify_mailbox_manifest(manifest)?;
-        if self.mailboxes.get(&owner).map(|o| o.version >= version).unwrap_or(false) { return Err("old-version"); }
+        if !crate::services::mailbox_replaces(self.mailboxes.get(&owner).map(|o| o.version), version) { return Err("old-version"); }
         if !from_disk && self.strict() && !stamp_ok(&format!("kutu|{}", sha(&manifest.to_string())), stamp.as_ref(), MAILBOX_BITS) { return Err("stamp"); }       // so nobody can pile up mailbox records by generating unlimited addresses
         if !from_disk { self.add("hizmet.jsonl", &object(vec![("t", Some(json!("kutu"))), ("beyan", Some(manifest.clone())), ("d", stamp.clone())])); self.broadcast("/mailbox-of", object(vec![("beyan", Some(manifest.clone())), ("damga", stamp.clone())]), sender); }
         self.mailboxes.insert(owner, MailboxRecord { manifest: manifest.clone(), version, stamp });
