@@ -1322,20 +1322,53 @@ def on_the_taskbar(p):
         return (r.left + r.right) // 2, (r.top + r.bottom) // 2
 
 
+def click_the_icon(p, right=False):
+    at = step(p, 'the icon has a place', lambda: on_the_taskbar(p), 30)
+    under = ctypes.create_unicode_buffer(80)
+    user.GetClassNameW(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2), under, 80)
+    print(f'    at {at}, in {under.value}', flush=True)
+    user.SetCursorPos(*at)
+    time.sleep(0.4)
+    for flag in ((8, 16) if right else (2, 4)):
+        user.mouse_event(flag, 0, 0, 0, None)
+        time.sleep(0.05)
+
+
+def beside_a_notice(p, node, mine, sender, name):
+    """who opens the menu or the window of the icon while a notice of the program stands there: the program takes the notice back, nothing covers a row, the keyboard is there"""
+    if NOT_TRIED:  # this Windows shows none
+        return
+    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    step(p, 'no notice is on the screen', lambda: not there(), 40)
+    from_outside(sender, node, mine, name)
+    step(p, 'a notice has come', there, 90)
+    came = time.time()
+    if name == c.MENU:
+        menu(p)
+    else:
+        click_the_icon(p)
+        t = window(p, name)
+    opened_ = time.time()
+    back = c.said(bool(c.until(p, lambda: not there(), 2)), 'the program takes its notice back', f'it is there 2 s after {name} opened, {opened_ - came:.1f} s after it had come')
+    print(f'    {opened_ - came:.1f} s after the notice came; the program is {p.pid}, the keyboard is with {whose(user.GetForegroundWindow())}', flush=True)
+    if name != c.MENU:
+        c.said('\t' in text(user.GetDlgItem(t, ICON + 21)), 'the row for messages says that there is one', text(user.GetDlgItem(t, ICON + 21)))
+        control(p, t, ICON + 9, 'close')
+    key(0x1B)
+    gone(p, name)
+    if not back:
+        raise Red  # it is taken off the screen before the next trial
+    o = room(p, 1)
+    read_box(p, o)
+    leave(p, o)
+
+
 def the_icon(p):
     """the icon itself, with the mouse: Windows gives the click to the program"""
     print(f'    taken out of the hidden ones: {taken_out()}', flush=True)
     time.sleep(2)
     for right, name in ((False, 'JJTepsi'), (True, c.MENU)):
-        at = step(p, 'the icon has a place', lambda: on_the_taskbar(p), 30)
-        under = ctypes.create_unicode_buffer(80)
-        user.GetClassNameW(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2), under, 80)
-        print(f'    at {at}, in {under.value}', flush=True)
-        user.SetCursorPos(*at)
-        time.sleep(0.4)
-        for flag in ((8, 16) if right else (2, 4)):
-            user.mouse_event(flag, 0, 0, 0, None)
-            time.sleep(0.05)
+        click_the_icon(p, right)
         window(p, name)
         c.said(True, f'a click with the {"right" if right else "left"} button on the icon')
         time.sleep(0.5)
@@ -1810,7 +1843,7 @@ def closing_while_paying(node, other):
         by_block(p, node, 'the payment arrives', lambda: node.has(other) == before + 100000000)
         answers(p, 'and the picture is still there')
         press(p, icon(p), ICON + 9, 'close')
-        result_said(p, other, '1.00', '0.001')
+        result_said(p, other, *{'tr': ('1,00', '0,001'), 'en': ('1.00', '0.001')}[language])  # as its language writes them, not as this Windows does
         ended(p, 'after that it closes, and asks nothing')
     finally:
         gate.go.set()
@@ -1939,6 +1972,7 @@ def with_windows(node):
         step(p, 'Windows has the entry', run_entry)
         line, kind = run_entry()
         c.said(kind == winreg.REG_SZ and line == f'"{exe}" picture', 'the entry is this program and nothing else', f'{kind} {line}')
+        windows_own_notice(p)
 
         def looks():
             r = w.RECT()
@@ -1987,7 +2021,9 @@ def rooms(node, words, keystore, mine, other, sender, watched):
         went = trial('beside a node', beside_a_node, p, node, mine, watched)
         for what, f, *more in (('a new wallet', a_new_wallet, words, keystore), ('amber', amber, node, mine, other), ('turquoise', letters, node, 1, mine, 'zarf', ['hello ğüş']),
                                ('green', letters, node, 2, mine, 'mailSayisi', ['subject', 'one\ntwo']), ('a message comes in', comes_in, node, mine, sender),
-                               ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon), ('violet', violet, node, mine, other),
+                               ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
+                               ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'),
+                               ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
                                ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
             if not went:  # what a red one left open is not in the way of the next
@@ -2004,6 +2040,17 @@ def rooms(node, words, keystore, mine, other, sender, watched):
         p.stop()
 
 
+def windows_own_notice(p):
+    """Windows says by itself that a program will start with it, some seconds later, over the menu. That one is not the program's: it is taken away. One of the program stays"""
+    others = []
+    if not c.until(p, lambda: any(t in NOTICE for _, t in core_windows()), 10):
+        print('    Windows said nothing about it', flush=True)
+    elif notices_on_the_screen('jjnet is now configured to run when you log in.', others):
+        clear_the_screen()
+    else:
+        print('    another notice, left where it is:', others, flush=True)
+
+
 def clear_the_screen():
     """a notice of a program that a red trial left goes on standing there, over the windows of the next one. As a user takes it away: the list of notices, opened and closed"""
     if not any(t in NOTICE for _, t in core_windows()):
@@ -2011,7 +2058,7 @@ def clear_the_screen():
     list_of_notices(0x4E if sys.getwindowsversion().build >= 22000 else 0x41)  # before Windows 11 it opens with A
     key(0x1B)
     time.sleep(2)
-    print('    a notice was left on the screen;', 'it is still there' if any(t in NOTICE for _, t in core_windows()) else 'it is gone', flush=True)
+    print('    a notice was on the screen;', 'it is still there' if any(t in NOTICE for _, t in core_windows()) else 'it is gone', flush=True)
 
 
 def close_all():
