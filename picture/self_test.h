@@ -294,6 +294,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
       bak("pressed again it writes there, and the edge waits for it", oldu && alanOku(ozAlan[1]) == "yaz");
       odaOkuyor = false;
       SetWindowTextW(ozAlan[1], L"yazi"); // and while a question of another window stands there
+      SendMessageW(ozAlan[1], EM_SETSEL, 4, 4);
       odaTusBekle = true;
       PostMessageW(ozAlan[1], WM_CHAR, VK_BACK, 1 | 1 << 30);
       SetTimer(nullptr, 0, 300, [](HWND, UINT, UINT_PTR no, DWORD) {

@@ -71,8 +71,9 @@ is set once two peers have answered (the highest answer counts), or one after 10
 
 ## Bonded membership
 
-Before `bondHeight` is set, a network should run at least 5 members, run by at least 3 operators. This is a readiness gate, not a
-consensus rule. The reason: a member restored without its newest votes is silent for at least 2E blocks (see `votes-of` above), and a set
+A network should have at least 5 members before `bondHeight` is set. That they are run by at least 3 operators is a goal for the time
+after the start, not a gate before it: at the start of a main network, if there is one, the members are at least 5 nodes run by the
+author, and others become members by the rule. Neither is a consensus rule. The reason for 5: a member restored without its newest votes is silent for at least 2E blocks (see `votes-of` above), and a set
 needs more than 2/3 of its votes and at least `finalityMinMembers` (3) members. Measured with the finality rules (L = 2E; silent
 until a block more than 2E above the restore is justified):
 
@@ -581,7 +582,9 @@ does not change it; key order does. The node prints it at start (`rules hash: ..
 
 - **In force:** every key without a height, every key ending in `Height` whose value is at or below the tip, and every entry of
   `params` and `proberSchedule` (any key ending in `Schedule`) whose `height` is at or below the tip. A difference here drops the
-  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`).
+  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`). Exception, only under `require`: a `--peers` entry without a pin that showed it in plain
+  stays, and the log (at most once in ten minutes) and `peerWarnings` say it. There a plain answer is the one thing about such an entry that anybody on the way can make up, and that must not take the operator's
+  own peer away until the next start; an entry that really is of another network costs a request now and then. Under `prefer` and `off` it is dropped like any other.
 - **Announced:** heights and entries above the tip. A difference only here keeps the peer. It is logged once per peer and shown in
   `/status` `peerWarnings`: `peer announces rules from height H that this node does not have`, or the reverse, `this node has
   rules from height H that the peer does not announce`.
@@ -604,7 +607,7 @@ there too. A node given `--network` never takes this path.
 
 Node behaviour, not a block validity rule (`src/join.rs`, `src/pin.rs`). The rules hash of no network changes.
 
-**The list** (`assets/networks.json`) is part of the program: `name`, `label`, `state`, `rulesHash`, `seeds`, `checkpoint`, `test`, `startWithoutCheckpoint`. No option, environment variable
+**The list** (`assets/networks.json`) is part of the program: `name`, `label`, `state`, `rulesHash`, `seeds`, `checkpoint`, `test`, `startWithoutCheckpoint`, `startTime`. No option, environment variable
 or file adds to it. No network in it is open today; `jj-fable-test-1` stands in it as planned, without a seed. `--join <name>` uses the entry's rules hash as `--rules-hash` and asks its seeds for the rules after the `--peers`.
 A network is recognised by its rules hash, however the node got the rules; its seeds are then added to those of the rules.
 
@@ -612,6 +615,23 @@ A network is recognised by its rules hash, however the node got the rules; its s
 entry may also have `startWithoutCheckpoint: true`: its first start then needs neither a checkpoint nor `--trust-peers-from-genesis`, and the setup shows one line instead
 of asking. A list with `startWithoutCheckpoint` on any other entry is refused, and the program with it does not start. As soon as the entry has a `checkpoint`,
 `startWithoutCheckpoint` is ignored, also if that checkpoint turns out not to be valid.
+
+`startTime` is the time of the network's first block (ms). A node does not follow a chain that claims to be higher than its own tip by more than ten times the blocks expected since that tip, and 1000. A node
+without a chain counts from `startTime`: the first chain it is offered cannot claim much more than the age of the network allows. From its first block on it counts from its own tip. The rules allow many blocks in a
+short time, so this is a margin, not a proof. It grows with the age: at 60 s a block it passes 2,000,000 after about 139 days. If the network is not in the list, or has no `startTime`, a node without a chain follows up to
+2,000,000 blocks; a node whose newest block has no time, up to 2,000,000 above its own height. When a peer that the node asked names a tip above the limit, the log says so (`CHAIN NOT FOLLOWED`, at most once in ten minutes).
+A node that has a chain compares `startTime` with the time of its own block 1 at each start. If they differ, the list is wrong or the node is not on the chain of this network. It cannot know which: it says so
+(`START TIME DIFFERS`) and does not use the listed time.
+
+**When mining waits.** A block made now has a new time, so a node that makes one on an old chain follows from then on only what is hardly more than 1000 blocks above it, and stays alone if the network is further ahead.
+So a node that starts, or whose computer slept for more than 500 block times (half of that 1000; several pauses of more than a minute count together, as long as no new block comes and no peer names a block of this node in between), and whose newest block is older than 500 block times, does not mine and gives no work at the miner endpoint, until its newest
+block is younger than that, or a peer has named as its tip a block that this node has, also one of a side branch. The first block of all does not count for this, nor does an answer to a question from before the sleep, nor what the node itself says if its own address stands in its `--peers`.
+While blocks are being fetched, or if another peer names a block that this node does not have, that word is not enough, because the node may be in the middle of catching up. An invented block must not hold it for ever, so an hour after the first such word this no longer counts. If the network stood still, its nodes name to each other what
+they have, and go on. A node without a chain waits only if the network has a listed `startTime` that is so old; in a network that is not in the list it mines at once. So does a node that knows no other node: no peer, no
+earlier peer, and no seed but itself. Once its newest block is young, or all peers were asked and none of them names an unknown block, the node does not wait again until its computer sleeps that long: a node that has run all the time goes on mining, however long no block comes.
+**The wait has no end by time.** Without an answering peer it lasts until one comes, or until the operator starts the node with `--mine-alone 1`, which turns the wait off (`join.json` can keep it): for a network whose other
+nodes do not come back. Two halves of a network that both were off, and whose branches have parted deeper than a node may go back, also keep each other waiting; there somebody has to choose a branch. The log says
+`MINING WAITS`, and again every ten minutes with how many peers were asked and how many answered. `/status` and `/live` have `miningHeld` (since when, network time in ms) while a miner of this node waits, and `/status` also `miningHeldAsked` (`asked`: how many peers were asked in this wait, `answered`: how many of them answered the last time).
 
 **A checkpoint file** is the signed text, six lines ending in `\n`, and directly after it the SSH signature block of `ssh-keygen -Y sign` (SSHSIG
 version 1, `ssh-ed25519`, SHA-512 or SHA-256, namespace `jj-checkpoint`). `block` is a final block of the network, `height` its height, `date` the UTC day of
@@ -700,7 +720,7 @@ Node behaviour only; no consensus effect.
 
 ## Fetching missing blocks
 
-Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but twice in a row leads to the same pause, unless that peer is the only one that gave a good block within the last 3 minutes. While all peers are slow or silent, each has 15 seconds. If the node does not know a tip, it goes back from there block by block until one follows on a block it has, and then takes them all in order. After 10 single blocks it asks for whole runs (`GET /blocks/<hash>`, at most 500 blocks and about 4 MB
+Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but two in a row, of which one was slow and the other slow or missing, in either order, lead to the same pause, unless this peer gave a good block within the last 3 minutes and no other peer that is in no pause itself did. While all peers are slow or silent, each has 15 seconds. If the node does not know a tip, it goes back from there block by block until one follows on a block it has, and then takes them all in order. After 10 single blocks it asks for whole runs (`GET /blocks/<hash>`, at most 500 blocks and about 4 MB
 in one answer), or goes on with single blocks if the peer has no runs, and repeats a request without an answer up to 4 times. The log says that it is behind and fetching. For blocks that somebody pushed to the public port it stays with single blocks and 10 minutes.
 
 A node may be off for any time in this way, as long as its last block is on the others' chain. Only if its own chain parted from theirs more than `stateDepth` (300) blocks below its tip, or below its last final, does it not follow block by block; see "Deep resync" for that.
@@ -980,7 +1000,7 @@ Transport only; no consensus effect (`src/p2p.rs`).
     **Known weakness:** under `prefer`, an active attacker who answers 404 in place of a peer this node has never completed a
     handshake with gets plain HTTP to it. Once a handshake has succeeded, the peer is pinned and a 404 from it is refused
     (`downgrade`).
-  - `require`: an old peer is refused, and dropped from the peer list. A pinned peer that answers like an old one is refused
+  - `require`: an old peer is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request; only the network check goes to it in plain). A pinned peer that answers like an old one is refused
     (`downgrade`) but stays in the list. A plain request is served as a client (reads, wallet
     POSTs), but its `kimden` never makes it a peer.
   - In every mode, a handshake that starts but fails never falls back to plain.
