@@ -101,6 +101,12 @@ static void ilkAcilisHaberi() { // once, at the very first start. An icon that W
 }
 static void takasAc();
 static HWND takasPencere = nullptr; // the window of the swap desk
+static DWORD denemeBiz = 0; // check build: as if this program were another one
+static bool soruOnde(HWND h) { // the window that has the keys keeps them when a room arrives: a question of this program, or its swap desk, where the question before closing can stand and a password is typed
+  DWORD kim = 0;
+  if (!h || !GetWindowThreadProcessId(h, &kim) || kim != (denemeBiz ? denemeBiz : GetCurrentProcessId())) return false; // the class of a dialog is the same in every program
+  return h == takasPencere || soruMu(h);
+}
 static bool takasOnde();
 static bool haberGeri(int kutu, int oda) { // true: there was one. It was read, or belongs to another wallet: its notice goes. oda: only a notice for this room; -1: any
   for (int n = 0; n < 2; n++)
@@ -185,7 +191,9 @@ static HWND odaUstu() { // the window that takes the keys: the question that sta
     }, (LPARAM)&on);
   return on;
 }
+static int denemeOne = 0; // check build: how often the room was to come to the front
 static void odaOne() {
+  denemeOne += denemeKay != 0;
   if (!denemeKay && IsWindowVisible(ozPencere)) SetForegroundWindow(odaUstu());
 }
 static void odaGecOne() { // chosen outside of the room, maybe while another program was in front

@@ -629,7 +629,10 @@ static void cokmeKaydi(const std::string& komut, const std::string& c, DWORD kod
   if (kod <= 3) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
 }
 // the whole output. Lines of lists (accounts, names, messages and mail) stay as they are: odaListeKur reads them; the text of messages and mail is not touched.
-static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod) {
+// belirsiz: nobody knows whether it went: the wallet says so, or it was stopped, or it ended without a word. For what goes out once and cannot be taken back; a purchase is known to the wallet, which goes on with it
+static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod, bool* belirsiz = nullptr) {
+  const bool gider = kod && (komut == "send" || komut == "name-transfer" || komut == "msg-send" || komut == "mail-send");
+  bool bilinmez = gider && kod == 998;
   const bool kayit = !kod && (komut == "msg-read" || komut == "mail-read" || komut == "history");
   std::string s, o;
   size_t i = 0;
@@ -644,6 +647,7 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
       continue;
     }
     if (l.empty() || l.rfind("Keystore password", 0) == 0 || l.rfind("Type the password again", 0) == 0) continue;
+    bilinmez |= gider && l.rfind("ERROR: NOT KNOWN: ", 0) == 0;
     if (l.rfind("ERROR: ", 0) == 0) s += "HATA: " + hataTurkce(l.substr(7)) + "\r\n";
     else if ((kod >= 998 && l.rfind("HATA: ", 0) == 0) /* our own (calistirIs) */ || (komut == "balance" && (l.rfind("account ", 0) == 0 || l.rfind("chain height", 0) == 0)) ||
              (komut == "names" && l.find(".jj  (account ") != std::string::npos) || (komut == "address" && l.rfind("jj1", 0) == 0))
@@ -654,10 +658,12 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
   }
   if (s.empty() && kod) {
     cokmeKaydi(komut, c, kod);
-    s = komut == "send" || komut == "name-transfer" || komut == "name-register" // it can have ended after the node took it
+    bilinmez |= gider;
+    s = gider || komut == "name-register" // it can have ended after the node took it
             ? D("HATA: Cüzdan programı sonucu söylemeden kapandı. Bir şeyin gönderilip gönderilmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak.\r\n")
             : D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
   }
+  if (belirsiz) *belirsiz = bilinmez;
   return s;
 }
 static int olc(int v) { return MulDiv(v, GetDpiForSystem(), 96); }

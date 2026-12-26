@@ -215,8 +215,8 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
 }
 // What must not be cut off without a question, besides a locked swap: a name that is being bought (1) and money that is on its way (2)
 static int surenIs() { return (isimSuruyor || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
-// Closing the program also takes what was written in a room and not sent (4). So does another network: the program begins anew there
-static int birakilan() { return surenIs() | (yaziBekler() ? 4 : 0); }
+// Closing the program also cuts off a message, a mail or a page (8), and takes what was written in a room and not sent (4). So does another network: the program begins anew there
+static int birakilan() { return surenIs() | (paraYolda[4] ? 8 : 0) | (yaziBekler() ? 4 : 0); }
 static std::wstring kapanYazi; // the texts of which it was said that they may go
 static int kapanKalan() {        // and is not agreed to yet. The yes for the texts was for those: one that was written after it is asked about like any other
   if ((kapanEvet & 4) && yaziHepsi() != kapanYazi) kapanEvet &= ~4;
@@ -246,6 +246,11 @@ static void kapanCizim(Panel& P, Gdiplus::Graphics& g) {
     panelBaslik(P, g, D(L"İŞ SÜRÜYOR"), kapanDevir ? D(L"Bir isim devrediliyor") : D(L"Bir ödeme gönderiliyor"));
     g.DrawString(D(L"İşlem başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse işlem geri alınmış olmaz, sonucu da burada gösterilmez. Yeniden denemeden önce Hareketler'e bak."), -1,
                  &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
+    return;
+  }
+  if (kapanIs == 8) {
+    panelBaslik(P, g, D(L"İŞ SÜRÜYOR"), D(L"Yazdığın gönderiliyor"));
+    g.DrawString(D(L"Gönderme başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse gidip gitmediği burada gösterilmez, yazı da burada kalmaz."), -1, &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
     return;
   }
   if (kapanIs == 4) {
@@ -417,7 +422,7 @@ static bool isDurdurur(const AgSecenek* ag) {
   const KapanSoz soz;
   if (kapanPencere) DestroyWindow(kapanPencere);
   soz.geri();
-  kapanIs = kalan & 1 ? 1 : kalan & 2 ? 2 : 4;
+  kapanIs = kalan & 1 ? 1 : kalan & 2 ? 2 : kalan & 8 ? 8 : 4;
   kapanDevir = !paraYolda[1];
   if (kapanIs == 4) kapanAd = yaziYeri();
   else {
