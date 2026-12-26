@@ -307,7 +307,7 @@ pub fn mailbox_manifest(h: &Account, mailbox_public: &str, version: i64) -> Valu
 // ---------------------------------------------------------------- epoch mailbox keys and daily mail tags (design gap 3b, step 1)
 // The old mailbox key ("jj posta kutusu" label) never changes, so a stolen device key opens every mail ever sent to it, and its
 // mail tag is the same forever. A mailbox now has one key per epoch, derived from the seed with a NEW label, announced in the
-// mailbox manifest (`kutu` holds the current epoch key; `caps` says "epoch1" and "pad1"). The old key and its tag keep working:
+// mailbox manifest (`kutu` holds the current epoch key; `caps` says "epoch1", "pad1" and "izin1"). The old key and its tag keep working:
 // the reader always also reads mail_tag(old key) with the old secret, and senders to a manifest without `caps` behave as before.
 //
 // HONEST NOTE: the epoch keys come from the seed, so a wallet restored from its 24 words re-derives every past epoch key and
@@ -330,8 +330,10 @@ pub const KEY_RETENTION_MS: i64 = 30 * DAY_MS;
 /// Capabilities a mailbox manifest can announce in `caps`: epoch keys and daily mail tags; padding format 1.
 pub const CAP_EPOCH: &str = "epoch1";
 pub const CAP_PAD: &str = "pad1";
+/// the wallet knows messages that are signed with a key which the account permits (messages.rs, `Permission`)
+pub const CAP_PERMIT: &str = "izin1";
 /// what this wallet supports and announces
-pub const OWN_CAPS: [&str; 2] = [CAP_EPOCH, CAP_PAD];
+pub const OWN_CAPS: [&str; 3] = [CAP_EPOCH, CAP_PAD, CAP_PERMIT];
 const EPOCH_LABEL: &[u8] = b"jj mailbox epoch";
 
 pub fn epoch_of(time_ms: i64, epoch_ms: i64) -> i64 { time_ms.div_euclid(epoch_ms.max(1)) }
@@ -369,6 +371,7 @@ impl RecipientBox {
     }
     pub fn epochs(&self) -> bool { self.caps.iter().any(|c| c == CAP_EPOCH) }
     pub fn pads(&self) -> bool { self.caps.iter().any(|c| c == CAP_PAD) }
+    pub fn permits(&self) -> bool { self.caps.iter().any(|c| c == CAP_PERMIT) }
     /// the tag a mail to this mailbox goes under on `day`: daily for an epoch mailbox, the constant older tag otherwise
     pub fn mail_tag(&self, day: i64) -> String { if self.epochs() { mail_tag_day(&self.mailbox, day) } else { mail_tag(&self.mailbox) } }
     /// Padding for a mail or message to this mailbox: always when the recipient announces "pad1", whatever the local default;
@@ -490,7 +493,8 @@ pub fn open_mail(envelope: &Value, secret: &StaticSecret) -> Option<MailItem> {
     // the sender's copy of a message (messages.rs): signed by the owner for the own mailbox, so under a mail tag it would look like a mail from himself
     if g.get("alici").is_some() { return None; }
     let sender = g["kimden"].as_str().unwrap_or("").to_string();
-    let signed = is_address(&sender) && sig_valid(&sender, p["imza"].as_str().unwrap_or(""), inner.as_bytes());
+    // a permission is for messages only
+    let signed = p.get("izin").is_none() && is_address(&sender) && sig_valid(&sender, p["imza"].as_str().unwrap_or(""), inner.as_bytes());
     let (to_me, other_recipient) = match g.get("kime") {
         None => (false, false),                                        // older format: recipient not named
         Some(k) => { let me = k.as_str() == Some(mailbox_public_of(secret).as_str()); (me, !me) }

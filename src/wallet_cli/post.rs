@@ -125,8 +125,8 @@ pub(super) fn mailbox_note(own: &Own) {
 #[derive(Default)]
 pub(super) struct Data { asked: Cell<Option<bool>>, code: Cell<Option<&'static str>> }
 impl Data {
-    /// `msg-send --as json` (true) or `msg-read --as lines` (false)
-    pub fn expect(&self, command: &str, form: Option<&str>) -> bool { self.asked.set(match (command, form) { ("msg-send", Some("json")) => Some(true), ("msg-read", Some("lines")) => Some(false), _ => None }); self.asked.get().is_some() }
+    /// `msg-send --as json`, `msg-room` (true) or `msg-read --as lines` (false)
+    pub fn expect(&self, command: &str, form: Option<&str>) -> bool { self.asked.set(match (command, form) { ("msg-send", Some("json")) | ("msg-room", _) => Some(true), ("msg-read", Some("lines")) => Some(false), _ => None }); self.asked.get().is_some() }
     /// The error with this code. The codes and what each of them says about whether something went out: PROTOCOL.md, "Messages"
     pub fn code(&self, code: &'static str, text: String) -> String { self.code.set(Some(code)); text }
     /// What the caller piped in cannot be read, so not even the command is known: it gets an answer all the same
@@ -164,10 +164,10 @@ const LINE: usize = 500_000;
 const PRINTED_AT_MOST: usize = 14_000_000;
 /// So many envelopes that do not open are named. The nodes keep 200 under a tag
 const HIDDEN: usize = 5_000;
-/// The names of the people in one answer. The node is asked for them for a minute in all; after that, and if it knows none, people have their address only
+/// The names of the people in one answer. The node is asked for them for this `time` in all; after that, and if it knows none, people have their address only
 pub(super) struct Names<'a> { node_: &'a str, until: Instant, known: HashMap<String, Option<String>> }
 impl<'a> Names<'a> {
-    pub fn new(node_: &'a str) -> Self { Names { node_, until: Instant::now() + Duration::from_secs(60), known: HashMap::new() } }
+    pub fn new(node_: &'a str, time: Duration) -> Self { Names { node_, until: Instant::now() + time, known: HashMap::new() } }
     pub fn of(&mut self, address: &str) -> Option<String> {
         if let Some(n) = self.known.get(address) { return n.clone(); }
         let name = if Instant::now() < self.until { known_name(self.node_, address) } else { None };
@@ -192,23 +192,24 @@ pub(super) fn one_list(r: &Reading, names: &mut Names) -> (Value, bool) {
 fn item(m: &Message, names: &mut Names) -> Value {
     let name = if m.valid { names.of(&m.who) } else { None };
     json!({ "id": m.id, "gecici": m.one_time_key, "yon": if m.out { "giden" } else { "gelen" }, "kisi": m.who, "kisiJj": write_address(&m.who).unwrap_or_default(), "kisiAd": name.unwrap_or_default(),
-        "metin": m.whole_text(), "zaman": m.time, "imzaTamam": m.valid, "imzaTuru": "hesap" })
+        "metin": m.whole_text(), "zaman": m.time, "imzaTamam": m.valid, "imzaTuru": if m.permitted { "izin" } else { "hesap" } })
 }
-/// A reading as lines of at most 1 MB. The last one says so: a wallet that was stopped half way would look like a short list
-pub(super) fn reading_lines(node_: &str, mut r: Reading, address: &str, state: &str) -> Vec<String> {
-    let (mut lines, mut part, mut size, mut all, mut names) = (Vec::new(), Vec::new(), 0, 0, Names::new(node_));
+/// A reading as lines of at most 1 MB. The last one says so: a wallet that was stopped half way would look like a short list. `to`: the line that is answered, in a session
+pub(super) fn reading_lines(mut r: Reading, address: &str, state: &str, to: Option<&Value>, mut names: Names) -> Vec<String> {
+    let line = |v: Value| { let Value::Object(v) = v else { unreachable!() }; Value::Object(to.map(|n| ("to".to_string(), n.clone())).into_iter().chain(v).collect()).to_string() };
+    let (mut lines, mut part, mut size, mut all) = (Vec::new(), Vec::new(), 0, 0);
     for m in &r.messages {
         let x = item(m, &mut names);
         let n = x.to_string().len() + 1;
         all += n;
         if all > PRINTED_AT_MOST { r.more = true; break; }
-        if size + n > LINE && !part.is_empty() { lines.push(json!({ "mesajlar": std::mem::take(&mut part) }).to_string()); size = 0; }
+        if size + n > LINE && !part.is_empty() { lines.push(line(json!({ "mesajlar": std::mem::take(&mut part) }))); size = 0; }
         size += n;
         part.push(x);
     }
     r.more |= r.hidden.len() > HIDDEN;
     r.hidden.truncate(HIDDEN);
-    lines.push(json!({ "mesajlar": part, "son": true, "adres": address, "kutu": state, "enCok": longest_text(), "gosterilmeyen": r.hidden, "gidenEksik": r.copies_missing, "dahaVar": r.more }).to_string());
+    lines.push(line(json!({ "mesajlar": part, "son": true, "adres": address, "kutu": state, "enCok": longest_text(), "gosterilmeyen": r.hidden, "gidenEksik": r.copies_missing, "dahaVar": r.more })));
     lines
 }
 
@@ -220,7 +221,7 @@ mod tests {
         let one = |i: usize| Message { id: format!("{i:016x}"), one_time_key: "a".repeat(88), out: false, copy: false, who: String::new(), subject: String::new(), text: "\u{1}".repeat(1_500), time: 5, ..Default::default() };
         for (n, hidden) in [(0, 0), (1, 5_001), (1_300, 5_000), (2_000, 0)] {
             let r = Reading { messages: (0..n).map(one).collect(), hidden: vec!["b".repeat(88); hidden], ..Default::default() };
-            let lines = reading_lines("", r, "me", "yeni");
+            let lines = reading_lines(r, "me", "yeni", None, Names::new("", Duration::ZERO));
             assert!(lines.iter().all(|l| l.len() < 1_000_000 && !l.contains('\n')));
             assert_eq!(lines.len() > 20, n > 1_000);
             let v: Vec<Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -234,7 +235,7 @@ mod tests {
             if n == 0 { continue; }
             // the other form: what a record names as its sender can be long too, and is not counted by anybody else
             let named = |i| Message { named: "\u{1}".repeat(1_400), text: String::new(), ..one(i) };
-            let (l, cut) = one_list(&Reading { messages: (0..n).map(named).collect(), ..Default::default() }, &mut Names::new(""));
+            let (l, cut) = one_list(&Reading { messages: (0..n).map(named).collect(), ..Default::default() }, &mut Names::new("", Duration::ZERO));
             let (size, l) = (l.to_string().len(), l.as_array().unwrap().clone());
             assert!(size < 15_000_000 && cut == (n > 1_640) && cut == (l.len() < n), "{size} {}", l.len());
             assert_eq!(v.last().unwrap()["gosterilmeyen"].as_array().unwrap().len(), hidden.min(HIDDEN));

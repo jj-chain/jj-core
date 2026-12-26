@@ -175,7 +175,7 @@ fn caps_of(c: &Value) -> Option<Vec<String>> {
     if l.len() > 8 { return None; }
     l.iter().map(|x| x.as_str().filter(|s| (1..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())).map(String::from)).collect()
 }
-/// What a mailbox manifest announces it supports (`caps`: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1).
+/// What a mailbox manifest announces it supports (`caps`: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1, "izin1" messages with a permission).
 /// Empty for an older manifest without the field (or one that does not verify).
 pub fn mailbox_caps(manifest: &Value) -> Vec<String> {
     manifest["govde"].as_str().and_then(|b| serde_json::from_str::<Value>(b).ok()).and_then(|g| g.get("caps").and_then(caps_of)).unwrap_or_default()

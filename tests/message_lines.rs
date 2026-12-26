@@ -312,6 +312,137 @@ fn a_program_is_told_why_not() {
     }
 }
 
+/// A session, as a window holds it: one line in, answers out
+struct Session { child: std::process::Child, out: std::io::BufReader<std::process::ChildStdout>, first: Value }
+impl Session {
+    fn line(&mut self) -> Option<Value> {
+        let mut s = String::new();
+        (std::io::BufRead::read_line(&mut self.out, &mut s).unwrap() > 0).then(|| serde_json::from_str(&s).unwrap())
+    }
+    fn give(&mut self, v: Value) { writeln!(self.child.stdin.as_mut().unwrap(), "{v}").unwrap(); }
+    fn ask(&mut self, v: Value) -> Value { self.give(v); self.line().unwrap() }
+}
+impl Net {
+    fn session(&self, w: &Wallet, password: &str) -> Session {
+        let record = json!({ "parola": password, "kalan": ["msg-room"], "sec": { "node": self.node, "keystore": w.file.to_string_lossy() } });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_jjnet")).env("JJ_DATA", &self.dir).env("JJ_INPUT", "json").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        writeln!(child.stdin.as_mut().unwrap(), "{record}").unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut s = Session { child, out, first: Value::Null };
+        s.first = s.line().unwrap();
+        s
+    }
+}
+/// Messages go both ways without the password being asked again, and the other side sees that a permitted key signed them
+#[test]
+fn a_session() {
+    let (n, a, b) = net("session");
+    n.read(&b);
+    let before = now();
+    let mut s = n.session(&a, PASSWORD);
+    let until = s.first["biter"].as_i64().unwrap();
+    assert!((before + 3_600_000..=now() + 3_600_000).contains(&until));
+    assert_eq!(s.first, json!({ "tamam": true, "biter": until, "bosluk": 900_000, "enCok": 9_215, "kutu": "yeni", "adres": a.address }));
+    // the one with the password and the account key is gone, and the session goes on
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while s.child.try_wait().unwrap().is_none() { assert!(std::time::Instant::now() < end); std::thread::sleep(std::time::Duration::from_millis(50)); }
+    let r = s.ask(json!({ "nr": 1, "is": "oku" }));
+    assert_eq!((&r["to"], &r["son"], &r["mesajlar"], &r["adres"], &r["gidenEksik"], &r["dahaVar"], &r["kutu"]), (&json!(1), &json!(true), &json!([]), &json!(a.address), &json!(false), &json!(false), &json!("yeni")));
+    let sent = s.ask(json!({ "nr": 2, "is": "gonder", "kime": b.address, "metin": "hello \"b\"" }));
+    assert_eq!(sent, json!({ "to": 2, "tamam": true, "alici": b.address, "zaman": sent["zaman"] }));
+    let kept = s.line().unwrap();
+    assert_eq!((&kept["to"], &kept["kopya"], kept["id"].as_str().map(|i| i.len())), (&json!(2), &json!(true), Some(32)));
+    assert_eq!(s.ask(json!({ "nr": 3, "is": "burada" })), json!({ "to": 3, "tamam": true }));
+    let own = s.ask(json!({ "nr": 4, "is": "oku" }))["mesajlar"].clone();
+    assert_eq!((own.as_array().unwrap().len(), &own[0]["id"], &own[0]["yon"], &own[0]["kisi"], &own[0]["imzaTamam"], &own[0]["imzaTuru"]), (1, &kept["id"], &json!("giden"), &json!(b.address), &json!(true), &json!("izin")));
+    // the other side answers with the password, and sees who wrote
+    let theirs = n.read(&b)["mesajlar"][0].clone();
+    assert_eq!((&theirs["metin"], &theirs["kisi"], &theirs["zaman"], &theirs["imzaTamam"], &theirs["imzaTuru"]), (&json!("hello \"b\""), &json!(a.address), &sent["zaman"], &json!(true), &json!("izin")));
+    n.send(&b, &a.address, "back");
+    let l = s.ask(json!({ "nr": 5, "is": "oku" }))["mesajlar"].clone();
+    assert_eq!((l.as_array().unwrap().len(), &l[0]["metin"], &l[0]["imzaTuru"]), (2, &json!("back"), &json!("hesap")));
+    // a note to the own address has no copy
+    s.give(json!({ "nr": 6, "is": "gonder", "kime": a.address, "metin": "note" }));
+    assert!(s.line().unwrap()["tamam"] == true && s.line().unwrap()["kopya"] == false);
+    // what is refused, and nothing goes out
+    let posted = n.fake().posted;
+    let caps = mailbox_manifest_caps(&account(&b.seed, 0), &derive_epoch_mailbox(&b.seed, 0, epoch_of(now(), EPOCH_MS)).1, now() + 1, &OWN_CAPS[..2]);
+    let known = n.fake().boxes.insert(b.address.clone(), caps).unwrap();
+    let mut code = |v: Value| { let r = s.ask(v.clone()); assert_eq!(r["to"], v["nr"]); r["hata"].as_str().unwrap().to_string() };
+    let gonder = |kime: &str, metin: &str| json!({ "nr": 7, "is": "gonder", "kime": kime, "metin": metin });
+    assert_eq!(code(gonder(&b.address, "x")), "eski-cuzdan");
+    n.fake().boxes.insert(b.address.clone(), known);
+    for name in ["friend.jj", "", &b.jj()] { assert_eq!(code(gonder(name, "x")), "adres", "{name}"); }
+    assert_eq!((code(gonder(&b.address, "")), code(gonder(&b.address, &"x".repeat(9_216))), code(json!({ "nr": 8, "is": "pay" }))), ("adres".into(), "uzun".into(), "kayit".into()));
+    n.fake().silent = vec!["/rules".into()];
+    assert_eq!(code(json!({ "nr": 9, "is": "oku" })), "dugum", "a failure is not an empty list");
+    // the clock was set while the session lasts: the days that are asked for are the wrong ones, and nothing goes out
+    n.fake().peers = Some(8 * DAY_MS);
+    let r = s.ask(json!({ "nr": 9, "is": "oku" }));
+    assert_eq!((&r["dahaVar"], &r["gosterilmeyen"], s.ask(json!({ "nr": 9, "is": "gonder", "kime": b.address, "metin": "x" }))["hata"].as_str()), (&json!(true), &json!([]), Some("saat")));
+    n.fake().peers = None;
+    assert_eq!(s.ask(json!({ "is": "oku" })), json!({ "to": null, "hata": "kayit" }));
+    assert_eq!(n.fake().posted, posted);
+    // one after the other, and then it is over
+    s.give(json!({ "nr": 10, "is": "burada" }));
+    s.give(json!({ "nr": 11, "is": "bitir" }));
+    assert_eq!((s.line().unwrap()["to"].clone(), s.line(), s.line()), (json!(10), Some(json!({ "bitti": "istek" })), None));
+}
+#[test]
+fn a_session_that_does_not_begin_or_ends() {
+    let (n, a, _) = net("ends");
+    assert_eq!(n.session(&a, "another password").first, json!({ "tamam": false, "hata": "parola" }));
+    // another network behind the same address
+    let mut s = n.session(&a, PASSWORD);
+    n.fake().network = Some("jj-other");
+    assert_eq!(s.ask(json!({ "nr": 1, "is": "oku" })), json!({ "bitti": "ag" }));
+    assert_eq!(s.line(), None);
+    assert_eq!(n.session(&a, PASSWORD).first, json!({ "tamam": false, "hata": "ag" }));
+    n.fake().network = None;
+    // whoever opened it is gone: so is the process, which held the other end of this output
+    let mut s = n.session(&a, PASSWORD);
+    let begun = std::time::Instant::now();
+    drop(s.child.stdin.take());
+    assert!(s.line().is_none() && begun.elapsed().as_secs() < 10);
+}
+/// The permission names the network: it holds there, and what was written there is nothing on another one
+#[test]
+fn a_session_on_a_network_with_a_name() {
+    let (n, a, b) = net("named");
+    let named = |w: &Wallet, name: &str| { let mut k: Value = serde_json::from_slice(&std::fs::read(&w.file).unwrap()).unwrap(); k["network"] = json!(name); std::fs::write(&w.file, k.to_string()).unwrap(); };
+    for w in [&a, &b] { named(w, "jj-x"); }
+    n.fake().network = Some("jj-x");
+    n.read(&b);
+    let mut s = n.session(&a, PASSWORD);
+    assert!(s.ask(json!({ "nr": 1, "is": "gonder", "kime": b.address, "metin": "x" }))["tamam"] == true && s.line().unwrap()["kopya"] == true);
+    let proved = || { let m = n.read(&b)["mesajlar"][0].clone(); (m["imzaTamam"] == true, m["imzaTuru"] == "izin") };
+    assert_eq!(proved(), (true, true));
+    named(&b, "jj-y");
+    n.fake().network = Some("jj-y");
+    assert_eq!(proved(), (false, true));
+}
+/// What the process that stays was given: a number, no environment, its two pipes and the one it read
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_holds_no_more_than_it_needs() {
+    let (n, a, _) = net("holds");
+    let s = n.session(&a, PASSWORD);
+    let opener = s.child.id();
+    let of = |p: &str, f: &str| std::fs::read(format!("/proc/{p}/{f}")).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
+    // by its input, which is the pipe that this trial writes to
+    let own = std::fs::read_link(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(s.child.stdin.as_ref().unwrap()))).unwrap();
+    let room: Vec<String> = std::fs::read_dir("/proc").unwrap().flatten().map(|d| d.file_name().to_string_lossy().to_string()).filter(|p| p.parse::<u32>().map_or(false, |i| i != opener && i != std::process::id()) && std::fs::read_link(format!("/proc/{p}/fd/0")).map_or(false, |l| l == own)).collect();
+    assert_eq!(room.len(), 1, "{room:?}");
+    let command: Vec<String> = of(&room[0], "cmdline").split('\0').skip(1).filter(|x| !x.is_empty()).map(String::from).collect();
+    assert!(command.len() == 2 && command[0] == "msg-room-process" && command[1].parse::<u32>().is_ok(), "{command:?}");
+    assert!(of(&room[0], "environ").is_empty(), "it has an environment");
+    // the three that every program has; the pipe with the keys was closed after it was read. What this trial itself was started with is handed on too (the terminal of a WSL shell)
+    let at = |p: &str, n: &str| std::fs::read_link(format!("/proc/{p}/fd/{n}")).ok();
+    let mut held: Vec<String> = std::fs::read_dir(format!("/proc/{}/fd", room[0])).unwrap().flatten().map(|d| d.file_name().to_string_lossy().to_string()).filter(|n| ["0", "1", "2"].contains(&n.as_str()) || at(&room[0], n) != at("self", n)).collect();
+    held.sort();
+    assert_eq!(held, ["0", "1", "2"]);
+}
+
 /// Whoever did not open the wallet for two epochs: others go on writing to the key that is still published
 #[test]
 fn the_published_mailbox_is_read_however_old() {

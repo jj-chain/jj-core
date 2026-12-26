@@ -68,8 +68,8 @@ fn caps_field_is_optional_and_checked_when_present() {
     let (_, p) = wallet::derive_epoch_mailbox(&b.seed, 0, 694);
     let m = wallet::mailbox_manifest_caps(&b.account, &p, 5, &OWN_CAPS);
     assert_eq!(verify_mailbox_manifest(&m), Ok((b.account.address.clone(), 5)));
-    assert_eq!(mailbox_caps(&m), [CAP_EPOCH, CAP_PAD]);
-    assert_eq!(body(&m)["caps"], json!(["epoch1", "pad1"]));
+    assert_eq!(mailbox_caps(&m), [CAP_EPOCH, CAP_PAD, wallet::CAP_PERMIT]);
+    assert_eq!(body(&m)["caps"], json!(["epoch1", "pad1", "izin1"]));
     let signed = |caps: Value| { let g = json!({ "tur": "kutu", "sahip": b.account.address, "kutu": p, "surum": 6, "caps": caps }).to_string(); json!({ "govde": g, "imza": b.account.sign_(g.as_bytes()) }) };
     assert!(verify_mailbox_manifest(&signed(json!([]))).is_ok(), "an empty list is fine");
     assert!(verify_mailbox_manifest(&signed(json!(["future9"]))).is_ok(), "an unknown capability is ignored by senders, not refused");

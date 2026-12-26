@@ -45,6 +45,49 @@ fn next_copy(relay: &dyn Relay, secret: &[u8; 32], day: i64) -> Option<u32> {
     Some(n).filter(|n| *n < DAY_AT_MOST)
 }
 
+// ---------------------------------------------------------------- who signs
+/// The account lets another key sign its messages for a while, an hour at most. `until`, `from`: UNIX ms. `key`: 64 hex digits. It is signed by the account over a text of
+/// its own (`text`), which nothing else that an account signs begins like
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Permission { pub key: String, pub from: i64, pub until: i64, pub sig: String }
+impl Permission {
+    pub const LONGEST: i64 = 3_600_000;
+    /// What the account signs. A message does not carry it: whoever reads one makes it from the message, and the name of the network from the own node
+    pub fn text(network: &str, key: &str, from: i64, until: i64, owner: &str) -> String {
+        format!("JJ mesaj izni\n{}", json!({ "ag": network, "anahtar": key, "baslar": from, "biter": until, "sahip": owner }))
+    }
+    /// From now on for as long as is allowed. `key`: made for this, never the key of an account
+    pub fn give(owner: &Account, key: &Account, network: &str, now: i64) -> Permission {
+        let (key, until) = (key.address[24..].to_string(), now + Self::LONGEST);
+        let sig = owner.sign_(Self::text(network, &key, now, until, &owner.address).as_bytes());
+        Permission { key, from: now, until, sig }
+    }
+    pub fn record(&self) -> Value { json!({ "anahtar": self.key, "baslar": self.from, "biter": self.until, "imza": self.sig }) }
+    /// None: it has not this form
+    pub fn read(v: &Value) -> Option<Permission> {
+        if v.as_object()?.len() != 4 { return None; }
+        // whether they are a key and a signature, in small letters, is looked at with the signatures (`sig_valid`)
+        let text = |k: &str| v[k].as_str().map(String::from);
+        Some(Permission { key: text("anahtar")?, from: crate::chain::full(v.get("baslar"))?, until: crate::chain::full(v.get("biter"))?, sig: text("imza")? })
+    }
+    /// The key that may sign for `owner` at this time, in the form of an address. None: it may not
+    fn allows(&self, network: &str, owner: &str, time: i64) -> Option<String> {
+        let long = self.until.checked_sub(self.from)?;
+        let fits = (1..=Self::LONGEST).contains(&long) && (self.from..=self.until).contains(&time);
+        (fits && sig_valid(owner, &self.sig, Self::text(network, &self.key, self.from, self.until, owner).as_bytes())).then(|| format!("{}{}", &owner[..24], self.key))
+    }
+}
+/// Is this record signed by the one it names, for this mailbox: with the key of the account, or with one that the account permits at that time?
+fn signed(p: &Value, ic: &str, g: &Value, mailbox: &str, network: &str) -> bool {
+    let from = g["kimden"].as_str().unwrap_or("");
+    if !is_address(from) || g["kime"] != *mailbox { return false; }
+    let key = match p.get("izin") { None => Some(from.to_string()), Some(v) => crate::chain::full(g.get("zaman")).and_then(|t| Permission::read(v)?.allows(network, from, t)) };
+    key.map_or(false, |k| sig_valid(&k, p["imza"].as_str().unwrap_or(""), ic.as_bytes()))
+}
+/// Who writes: the account `address`, signing with its own `key` (no `permission`) or with one that it permits
+pub struct Signer<'a> { pub address: &'a str, pub key: &'a Account, pub permission: Option<&'a Permission>, pub network: &'a str }
+impl<'a> Signer<'a> { pub fn account(h: &'a Account) -> Signer<'a> { Signer { address: &h.address, key: h, permission: None, network: "" } } }
+
 // ---------------------------------------------------------------- writing
 /// `alici` stands in the sender's copy only: the address of the one it went to
 fn inner(from: &str, mailbox: &str, recipient: Option<&str>, text: &str, time: i64) -> String {
@@ -63,12 +106,18 @@ fn longest_form(text: &str) -> usize {
 /// room of several
 pub fn longest_text() -> usize { MESSAGE_ENVELOPE_MAX - PAD_HEADER - longest_form("") }
 pub fn fits(text: &str) -> bool { PAD_HEADER + longest_form(text) <= MESSAGE_ENVELOPE_MAX }
-fn seal(h: &Account, ic: &str, mailbox: &str, text: &str, pads: bool) -> Option<Value> {
-    let outer = json!({ "ic": ic, "imza": h.sign_(ic.as_bytes()) }).to_string();
-    if pads { seal_to_size(&outer, mailbox, Padding::message().padded_size(longest_form(text))) } else { seal_bytes(outer.as_bytes(), mailbox) }
+/// The mailbox does not matter to an error here, only to `seal_bytes`. `bitti`: a reader would not take it, because the permission has run out
+fn seal(by: &Signer, ic: &str, mailbox: &str, text: &str, pads: bool) -> Result<Value, &'static str> {
+    let mut outer = json!({ "ic": ic, "imza": by.key.sign_(ic.as_bytes()) });
+    if let Some(p) = by.permission { outer["izin"] = p.record(); }
+    // with the eyes of the reader, before anything goes out
+    let good = crate::strict::json(ic.as_bytes()).zip(mailbox_key(mailbox)).map_or(false, |(g, m)| signed(&outer, ic, &g, &m, by.network));
+    if by.permission.is_some() && !good { return Err("bitti"); }
+    let outer = outer.to_string();
+    if pads { seal_to_size(&outer, mailbox, Padding::message().padded_size(longest_form(text))) } else { seal_bytes(outer.as_bytes(), mailbox) }.ok_or("kutu-yok")
 }
-/// Where a message goes: the address, and the mailbox key and padding that its manifest names
-pub struct To<'a> { pub address: &'a str, pub mailbox: &'a str, pub pads: bool }
+/// Where a message goes: the address, and what its manifest names: the mailbox key, padding, and whether its wallet knows permissions
+pub struct To<'a> { pub address: &'a str, pub mailbox: &'a str, pub pads: bool, pub permits: bool }
 /// `copy`: the node holds one. `id`: what a later reading calls the own message: the copy, also one of which the node did not say whether it holds it, or the message
 /// itself if it went to the own address
 #[derive(Debug, PartialEq, Eq)]
@@ -94,14 +143,22 @@ const CLOCK_OFF: u64 = 3_600_000;
 /// Is the clock of this computer wrong, as far as the node can tell? What is dated or announced by it would be for a time that nobody asks for
 pub fn clock_is_off(relay: &dyn Relay, now: i64) -> bool { relay.clocks().iter().any(|t| t.abs_diff(now) > CLOCK_OFF) }
 /// Sends a message and keeps a copy for the sender (`own`: the mailbox secret of the present epoch). Sent is only what the node holds afterwards. The codes of the
-/// errors: `uzun`, `kutu-yok`, `saat`, `dugum`, `ret`: nothing went out. `dolu`, `bilinmiyor`: it may have
-pub fn send(relay: &dyn Relay, h: &Account, own: &StaticSecret, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Sent, &'static str> {
+/// errors: `uzun`, `eski-cuzdan`, `bitti`, `kutu-yok`, `saat`, `dugum`, `ret`: nothing went out. `dolu`, `bilinmiyor`: it may have
+pub fn send(relay: &dyn Relay, by: &Signer, own: &StaticSecret, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Sent, &'static str> {
+    deliver(relay, by, to, text, now).map(|d| copy(relay, by, own, to, text, d, now))
+}
+/// A message that the node holds: its time, and its own id
+pub struct Delivered { pub time: i64, id: String }
+/// The first half of `send`: the message
+pub fn deliver(relay: &dyn Relay, by: &Signer, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Delivered, &'static str> {
     if !fits(text) { return Err("uzun"); }
+    // it would be shown there as "signature invalid"
+    if by.permission.is_some() && !to.permits { return Err("eski-cuzdan"); }
     let time = now();
     // the message would lie under a day that nobody asks for
     if clock_is_off(relay, time) { return Err("saat"); }
-    let ic = inner(&h.address, &mailbox_key(to.mailbox).ok_or("kutu-yok")?, None, text, time);
-    let envelope = seal(h, &ic, to.mailbox, text, to.pads).ok_or("kutu-yok")?;
+    let ic = inner(by.address, &mailbox_key(to.mailbox).ok_or("kutu-yok")?, None, text, time);
+    let envelope = seal(by, &ic, to.mailbox, text, to.pads)?;
     let day = now().div_euclid(DAY_MS);
     if !day_fits(time, day) { return Err("saat"); }
     let tag = message_tag(to.mailbox, day);
@@ -109,17 +166,21 @@ pub fn send(relay: &dyn Relay, h: &Account, own: &StaticSecret, to: &To, text: &
     match put { Put::NotSent => return Err("dugum"), Put::Refused => return Err("ret"), Put::Taken | Put::Unknown => {} }
     relay.within(LOOKS);
     match (held(relay, &tag, &envelope, put), put) { (Some(true), _) => {} (Some(false), Put::Taken) => return Err("dolu"), _ => return Err("bilinmiyor") }
+    Ok(Delivered { time, id: id_of(&ic) })
+}
+/// The second half: the sender's copy
+pub fn copy(relay: &dyn Relay, by: &Signer, own: &StaticSecret, to: &To, text: &str, d: Delivered, now: &dyn Fn() -> i64) -> Sent {
     // a message to the own address is there already
-    if to.address == h.address { return Ok(Sent { time, copy: false, id: Some(id_of(&ic)) }); }
+    if to.address == by.address { return Sent { time: d.time, copy: false, id: Some(d.id) }; }
     relay.within(COPY);
-    let copy = keep_copy(relay, h, own, to.address, text, time, now);
-    Ok(Sent { time, copy: copy.as_ref().map_or(false, |c| c.1), id: copy.map(|c| c.0) })
+    let copy = keep_copy(relay, by, own, to.address, text, d.time, now);
+    Sent { time: d.time, copy: copy.as_ref().map_or(false, |c| c.1), id: copy.map(|c| c.0) }
 }
 /// Its id, and whether the node says that it holds it. None: there is no copy
-fn keep_copy(relay: &dyn Relay, h: &Account, own: &StaticSecret, recipient: &str, text: &str, time: i64, now: &dyn Fn() -> i64) -> Option<(String, bool)> {
+fn keep_copy(relay: &dyn Relay, by: &Signer, own: &StaticSecret, recipient: &str, text: &str, time: i64, now: &dyn Fn() -> i64) -> Option<(String, bool)> {
     let mailbox = mailbox_public_of(own);
-    let ic = inner(&h.address, &mailbox, Some(recipient), text, time);
-    let envelope = seal(h, &ic, &mailbox, text, true)?;
+    let ic = inner(by.address, &mailbox, Some(recipient), text, time);
+    let envelope = seal(by, &ic, &mailbox, text, true).ok()?;
     let (secret, day) = (copies_secret(own), now().div_euclid(DAY_MS));
     if !day_fits(time, day) { return None; }
     let tag = copy_tag(&secret, day, next_copy(relay, &secret, day)?);
@@ -137,10 +198,11 @@ fn id_of(ic: &str) -> String { sha(ic)[..32].to_string() }
 /// before (the time is taken before the tag is made)
 fn day_fits(time: i64, day: i64) -> bool { let d = time.div_euclid(DAY_MS); d == day || d == day - 1 && time.rem_euclid(DAY_MS) >= DAY_MS - 3_600_000 }
 /// One message of a reading. `out`: written by this account, and then `who` is the one it went to; otherwise the one it came from, "" if that is no address.
-/// `copy`: read from the sender's copies. `valid`: signed by that sender, for this mailbox, on that day. `other_day`: only the day is wrong. `named`: what the record says as its
+/// `copy`: read from the sender's copies. `valid`: signed by that sender, for this mailbox, on that day. `other_day`: only the day is wrong. `permitted`: not the key of the account signed it, but one
+/// with a permission (whether that holds is part of `valid`). `named`: what the record says as its
 /// sender, whatever that is
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Message { pub id: String, pub one_time_key: String, pub out: bool, pub copy: bool, pub who: String, pub named: String, pub other_day: bool, pub subject: String, pub text: String, pub time: i64, pub valid: bool }
+pub struct Message { pub id: String, pub one_time_key: String, pub out: bool, pub copy: bool, pub who: String, pub named: String, pub other_day: bool, pub permitted: bool, pub subject: String, pub text: String, pub time: i64, pub valid: bool }
 impl Message {
     /// A message has no subject, but whoever signs one can put it in: nothing that is signed is left out
     pub fn whole_text(&self) -> String { if self.subject.is_empty() { self.text.clone() } else { format!("{}\n{}", self.subject, self.text) } }
@@ -154,24 +216,24 @@ impl Reading {
     /// was not reached, and a program would take that one for read. Nor of a record whose only fault is the day: the right one may lie under a day that is missing
     pub fn cut_short(&mut self) { self.more = true; self.hidden.clear(); self.messages.retain(|m| !m.other_day); }
 }
-/// Whose messages are read: the mailbox secrets of the epochs, and other ones that others may still write to. `copies`: also what this account sent
-pub struct Reader<'a> { pub address: &'a str, pub epochs: &'a [(i64, StaticSecret)], pub others: &'a [StaticSecret], pub copies: bool }
+/// Whose messages are read: the mailbox secrets of the epochs, and other ones that others may still write to. `copies`: also what this account sent.
+/// `network`: the name of the own network, "" for the one without a name
+pub struct Reader<'a> { pub address: &'a str, pub epochs: &'a [(i64, StaticSecret)], pub others: &'a [StaticSecret], pub copies: bool, pub network: &'a str }
 
 /// None: it does not open, or it does not belong where it lies
-fn message(z: &Value, secret: &StaticSecret, mailbox: &str, own: &str, day: i64, copy: bool) -> Option<Message> {
+fn message(z: &Value, secret: &StaticSecret, mailbox: &str, own: &str, network: &str, day: i64, copy: bool) -> Option<Message> {
     let p = crate::strict::json(open_envelope(z, secret)?.as_bytes())?;
     let ic = p["ic"].as_str()?;
     let g = crate::strict::json(ic.as_bytes())?;
     if g.get("alici").is_some() != copy { return None; }
     let (text, from, time) = (|k: &str| g[k].as_str().unwrap_or("").to_string(), g["kimden"].as_str().unwrap_or(""), crate::chain::full(g.get("zaman")).unwrap_or(0));
-    // a permission is not known to this wallet: what is signed with another key than the account's counts as not signed
-    let signed = p.get("izin").is_none() && is_address(from) && g["kime"] == *mailbox && sig_valid(from, p["imza"].as_str().unwrap_or(""), ic.as_bytes());
+    let signed = signed(&p, ic, &g, mailbox, network);
     let valid = signed && day_fits(time, day);
     // anybody can seal something to this mailbox and post it beside a copy: only what this account signed is a copy
     if copy && !(valid && from == own && is_address(&text("alici"))) { return None; }
     let out = valid && from == own;
     let who = if copy { text("alici") } else if is_address(from) { from.to_string() } else { String::new() };
-    Some(Message { id: id_of(ic), one_time_key: z["gecici"].as_str()?.to_string(), out, copy, who, named: from.to_string(), other_day: signed && !valid, subject: text("konu"), text: text("metin"), time, valid })
+    Some(Message { id: id_of(ic), one_time_key: z["gecici"].as_str()?.to_string(), out, copy, who, named: from.to_string(), other_day: signed && !valid, permitted: p.get("izin").is_some(), subject: text("konu"), text: text("metin"), time, valid })
 }
 /// So many days before today are read. The nodes keep messages for a week
 pub const DAYS_BACK: i64 = 7;
@@ -200,7 +262,7 @@ pub fn read(relay: &dyn Relay, reader: &Reader, now: i64, most: usize, time: Dur
             bytes += 100;
             // no node takes one that is larger, and one alone could be larger than all that a reading may be
             let fits = z["icerik"].as_str().map_or(false, |c| c.len() <= 2 * MESSAGE_ENVELOPE_MAX);
-            let Some(m) = fits.then(|| message(&z, secret, mailbox, reader.address, day, copy)).flatten() else { hidden.push(key); continue };
+            let Some(m) = fits.then(|| message(&z, secret, mailbox, reader.address, reader.network, day, copy)).flatten() else { hidden.push(key); continue };
             match at.get(&m.id) {
                 // the same text again. The one whose signature and day are right is the message, and of two such ones the one that lay there first
                 Some(&i) if r.messages[i].valid && !m.valid => hidden.push(key),
@@ -296,9 +358,9 @@ mod tests {
         Person { h: account(&seed, 0), epoch, secret, mailbox }
     }
     impl Person {
-        fn send(&self, node: &Node, to: &Person, text: &str, time: i64) -> Result<Sent, &'static str> { send(node, &self.h, &self.secret, &To { address: &to.h.address, mailbox: &to.mailbox, pads: true }, text, &|| time) }
-        fn read(&self, node: &Node, now: i64) -> Reading { read(node, &Reader { address: &self.h.address, epochs: &[(self.epoch, self.secret.clone())], others: &[], copies: true }, now, usize::MAX, TIME).unwrap() }
-        fn seal_ic(&self, ic: &str, mailbox: &str) -> Value { seal(&self.h, ic, mailbox, "", true).unwrap() }
+        fn send(&self, node: &Node, to: &Person, text: &str, time: i64) -> Result<Sent, &'static str> { send(node, &Signer::account(&self.h), &self.secret, &To { address: &to.h.address, mailbox: &to.mailbox, pads: true, permits: true }, text, &|| time) }
+        fn read(&self, node: &Node, now: i64) -> Reading { read(node, &Reader { address: &self.h.address, epochs: &[(self.epoch, self.secret.clone())], others: &[], copies: true, network: "" }, now, usize::MAX, TIME).unwrap() }
+        fn seal_ic(&self, ic: &str, mailbox: &str) -> Value { seal(&Signer::account(&self.h), ic, mailbox, "", true).unwrap() }
     }
     fn texts(r: &Reading) -> Vec<(&str, bool, bool)> { r.messages.iter().map(|m| (m.text.as_str(), m.out, m.valid)).collect() }
 
@@ -378,7 +440,7 @@ mod tests {
             fn put(&self, tag: &str, z: &Value) -> Put { let p = self.0.put(tag, z); if tag == self.1 { self.0.silent.set(true); } p }
             fn pause(&self, _: Duration) {}
         }
-        let sent = super::send(&Then(&node, &first), &a.h, &a.secret, &To { address: &b.h.address, mailbox: &b.mailbox, pads: true }, "x", &|| NOON).unwrap();
+        let sent = super::send(&Then(&node, &first), &Signer::account(&a.h), &a.secret, &To { address: &b.h.address, mailbox: &b.mailbox, pads: true, permits: true }, "x", &|| NOON).unwrap();
         node.silent.set(false);
         assert!(!sent.copy && sent.id.as_deref() == Some(a.read(&node, NOON).messages[0].id.as_str()));
         let node = Node::default();
@@ -404,10 +466,10 @@ mod tests {
         let node = Node::default();
         // a broken mailbox key, one of small order, and a clock that jumps
         for bad in ["", &b.mailbox[1..], &format!("{}{}", &b.mailbox[..24], "0".repeat(64))] {
-            assert_eq!(super::send(&node, &a.h, &a.secret, &To { address: &b.h.address, mailbox: bad, pads: true }, "x", &|| NOON).err(), Some("kutu-yok"));
+            assert_eq!(super::send(&node, &Signer::account(&a.h), &a.secret, &To { address: &b.h.address, mailbox: bad, pads: true, permits: true }, "x", &|| NOON).err(), Some("kutu-yok"));
         }
         let clock = Cell::new(NOON);
-        assert_eq!(super::send(&node, &a.h, &a.secret, &To { address: &b.h.address, mailbox: &b.mailbox, pads: true }, "x", &|| { clock.set(clock.get() + DAY_MS); clock.get() }), Err("saat"));
+        assert_eq!(super::send(&node, &Signer::account(&a.h), &a.secret, &To { address: &b.h.address, mailbox: &b.mailbox, pads: true, permits: true }, "x", &|| { clock.set(clock.get() + DAY_MS); clock.get() }), Err("saat"));
         assert_eq!(node.put.borrow().len(), 0);
     }
     /// It is one envelope, not two, and it is an own message
@@ -504,7 +566,77 @@ mod tests {
         let r = a.read(&node, NOON + 40);
         assert_eq!((r.copies_missing, texts(&r)), (true, vec![("received", false, true), ("0", true, true)]));
         node.silent.set(true);
-        assert!(read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true }, NOON, usize::MAX, TIME).is_none());
+        assert!(read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true, network: "" }, NOON, usize::MAX, TIME).is_none());
+    }
+    /// A key that the account permits for an hour, and everything that makes a permission none
+    #[test]
+    fn a_permission_and_its_limits() {
+        let (a, b, c, key) = (person(1, NOON), person(2, NOON), person(3, NOON), account_from_seed([9; 32]));
+        let key_hex = &key.address[24..];
+        assert_eq!(Permission::text("jj-x", key_hex, 1, 2, "me"), format!("JJ mesaj izni\n{{\"ag\":\"jj-x\",\"anahtar\":\"{key_hex}\",\"baslar\":1,\"biter\":2,\"sahip\":\"me\"}}"));
+        let p = Permission::give(&a.h, &key, "jj-x", NOON);
+        assert_eq!(Permission::read(&p.record()), Some(p.clone()));
+        let by = |p| Signer { address: &a.h.address, key: &key, permission: Some(p), network: "jj-x" };
+        let to = |permits| To { address: &b.h.address, mailbox: &b.mailbox, pads: true, permits };
+        let get = |node: &Node, who: &Person, network: &str, now: i64| read(node, &Reader { address: &who.h.address, epochs: &[(who.epoch, who.secret.clone())], others: &[], copies: true, network }, now, usize::MAX, TIME).unwrap();
+        // both sides read it, and see what signed it. It has the size of the others
+        let node = Node::default();
+        let sent = send(&node, &by(&p), &a.secret, &to(true), "x", &|| NOON + 5).unwrap();
+        let (own, theirs) = (get(&node, &a, "jj-x", NOON + 9), get(&node, &b, "jj-x", NOON + 9));
+        assert_eq!((texts(&own), texts(&theirs)), (vec![("x", true, true)], vec![("x", false, true)]));
+        assert!(own.messages[0].permitted && theirs.messages[0].permitted && sent.id.as_deref() == Some(own.messages[0].id.as_str()));
+        a.send(&node, &b, "y", NOON).unwrap();
+        let sizes: HashSet<usize> = node.everything().iter().map(|z| z["icerik"].as_str().unwrap().len()).collect();
+        assert_eq!(sizes.len(), 1);
+        // it names no network; on another one it holds for nobody, and it is no mail
+        assert!(!get(&node, &b, "", NOON).messages.iter().any(|m| m.permitted && m.valid));
+        assert!(node.everything().iter().filter_map(|z| open_mail(z, &b.secret)).all(|m| m.sig_ok == (m.text == "y")));
+        // also if the account itself signed it: a mail has no permission, whatever it is
+        let ic = inner(&a.h.address, &b.mailbox, None, "z", NOON);
+        for (izin, holds) in [(None, true), (Some(p.record()), false), (Some(Value::Null), false)] {
+            let mut o = json!({ "ic": ic, "imza": a.h.sign_(ic.as_bytes()) });
+            if let Some(x) = izin { o["izin"] = x; }
+            assert_eq!(open_mail(&seal_bytes(o.to_string().as_bytes(), &b.mailbox).unwrap(), &b.secret).unwrap().sig_ok, holds);
+        }
+        // nothing goes out: a wallet that does not know permissions, and a time outside the hour
+        for (permits, time, code) in [(false, NOON, "eski-cuzdan"), (true, NOON - 1, "bitti"), (true, NOON + 3_600_001, "bitti")] {
+            let node = Node::default();
+            assert_eq!((send(&node, &by(&p), &a.secret, &to(permits), "x", &|| time), node.put.borrow().len()), (Err(code), 0));
+        }
+        assert!(send(&Node::default(), &by(&p), &a.secret, &to(true), "x", &|| NOON + 3_600_000).is_ok());
+        // what somebody could make by hand
+        let shown = |izin: Value, from: &Person, signs: &Account, time: i64| {
+            let ic = inner(&from.h.address, &b.mailbox, None, "x", time);
+            let node = Node::default();
+            node.lay(&message_tag(&b.mailbox, T), seal_bytes(json!({ "ic": ic, "imza": signs.sign_(ic.as_bytes()), "izin": izin }).to_string().as_bytes(), &b.mailbox).unwrap());
+            get(&node, &b, "jj-x", NOON).messages[0].valid
+        };
+        let made = |owner: &Person, from: i64, until: i64| json!({ "anahtar": key_hex, "baslar": from, "biter": until, "imza": owner.h.sign_(Permission::text("jj-x", key_hex, from, until, &owner.h.address).as_bytes()) });
+        let good = made(&a, NOON, NOON + 3_600_000);
+        assert_eq!(good, p.record());
+        assert!(shown(good.clone(), &a, &key, NOON));
+        assert!(!shown(good.clone(), &c, &key, NOON), "for another account");
+        assert!(!shown(good.clone(), &a, &a.h, NOON), "signed by the account, with a permission for another key");
+        assert!(!shown(good.clone(), &a, &c.h, NOON), "signed by neither");
+        assert!(!shown(good.clone(), &a, &key, NOON - 1) && !shown(good.clone(), &a, &key, NOON + 3_600_001));
+        assert!(!shown(made(&a, NOON, NOON + 3_600_001), &a, &key, NOON), "too long");
+        assert!(!shown(made(&a, NOON, NOON), &a, &key, NOON) && !shown(made(&a, i64::MIN, i64::MAX), &a, &key, NOON));
+        assert!(!shown(made(&c, NOON, NOON + 5), &a, &key, NOON), "given by another account");
+        for (k, v) in [("baslar", json!(NOON - 1)), ("biter", json!(NOON + 5)), ("baslar", json!(NOON as f64 + 0.5)), ("anahtar", json!(key_hex.to_uppercase())), ("imza", json!("")), ("more", json!(1))] {
+            let mut bad = good.clone();
+            bad[k] = v;
+            assert!(!shown(bad, &a, &key, NOON), "{k}");
+        }
+        for bad in [Value::Null, json!([]), json!({}), json!("")] { assert!(!shown(bad, &a, &a.h, NOON)); }
+        // one key has one spelling, also if the account signed another one
+        let large = key_hex.to_uppercase();
+        assert!(!shown(json!({ "anahtar": large, "baslar": NOON, "biter": NOON + 5, "imza": a.h.sign_(Permission::text("jj-x", &large, NOON, NOON + 5, &a.h.address).as_bytes()) }), &a, &key, NOON));
+        // what the account signs for a site does not become a permission, whatever the site gives it to sign
+        let text = Permission::text("jj-x", key_hex, NOON, NOON + 5, &a.h.address);
+        for (site, text) in [("site", text.clone()), ("", text)] {
+            let sig = a.h.sign_(crate::chain::site_sig_message(site, &text).as_bytes());
+            assert!(!shown(json!({ "anahtar": key_hex, "baslar": NOON, "biter": NOON + 5, "imza": sig }), &a, &key, NOON));
+        }
     }
     /// Whatever is missing: a copy that is said to be kept is read
     #[test]
@@ -547,7 +679,7 @@ mod tests {
         b.send(&node, &before, "to the old key", end + 3_600_000).unwrap();
         let epochs = [(before.epoch, before.secret.clone()), (after.epoch, after.secret.clone())];
         node.asked.set(0);
-        let r = read(&node, &Reader { address: &before.h.address, epochs: &epochs, others: &[derive_mailbox(&[1; 64], 0).0], copies: true }, end + 2 * DAY_MS, usize::MAX, TIME).unwrap();
+        let r = read(&node, &Reader { address: &before.h.address, epochs: &epochs, others: &[derive_mailbox(&[1; 64], 0).0], copies: true, network: "" }, end + 2 * DAY_MS, usize::MAX, TIME).unwrap();
         assert_eq!(texts(&r), [("to the old key", false, true), ("after", true, true), ("session", true, true), ("before", true, true)]);
         assert_eq!(node.asked.get(), 3 * 8 + 9 * 4 + 3);
     }
@@ -558,7 +690,7 @@ mod tests {
         let early = person(2, NOON + EPOCH_MS);
         a.send(&node, &early, "to the next key", NOON).unwrap();
         let epochs = [(now.epoch, now.secret.clone()), (early.epoch, early.secret.clone())];
-        let r = read(&node, &Reader { address: &now.h.address, epochs: &epochs, others: &[], copies: true }, NOON, usize::MAX, TIME).unwrap();
+        let r = read(&node, &Reader { address: &now.h.address, epochs: &epochs, others: &[], copies: true, network: "" }, NOON, usize::MAX, TIME).unwrap();
         assert_eq!(texts(&r), [("to the next key", false, true)]);
     }
     /// A node can say what it likes. It gets the reader's time for as long as it answers, but not without an end
@@ -572,7 +704,7 @@ mod tests {
         let a = person(1, NOON);
         let asked = |most| {
             let node = Liar(json!({ "gecici": "00" }), Cell::new(0));
-            let r = read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true }, NOON, most, TIME).unwrap();
+            let r = read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true, network: "" }, NOON, most, TIME).unwrap();
             assert!(r.messages.is_empty() && r.more);
             node.1.get()
         };
@@ -595,12 +727,12 @@ mod tests {
         // a subject of control characters is six times as long when it is printed
         let node = Node::default();
         for i in 0..40 { let ic = json!({ "kimden": a.h.address, "kime": b.mailbox, "konu": "\u{1}".repeat(1_200), "metin": "", "zaman": NOON - i }).to_string(); node.lay(&tag, seal_bytes(json!({ "ic": ic, "imza": a.h.sign_(ic.as_bytes()) }).to_string().as_bytes(), &b.mailbox).unwrap()); }
-        let r = read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true }, NOON, 108_000, TIME).unwrap();
+        let r = read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true, network: "" }, NOON, 108_000, TIME).unwrap();
         assert!(r.more && (11..=12).contains(&r.messages.len()) && r.messages.iter().map(|m| json!(m.whole_text()).to_string().len()).sum::<usize>() < 100_000, "{}", r.messages.len());
         // and so is what a record names as its sender
         let node = Node::default();
         for i in 0..40 { let ic = inner(&"\u{1}".repeat(1_200), &b.mailbox, None, "", NOON - i); node.lay(&tag, seal_bytes(json!({ "ic": ic, "imza": a.h.sign_(ic.as_bytes()) }).to_string().as_bytes(), &b.mailbox).unwrap()); }
-        let r = read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true }, NOON, 108_000, TIME).unwrap();
+        let r = read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true, network: "" }, NOON, 108_000, TIME).unwrap();
         assert!(r.more && (11..=12).contains(&r.messages.len()), "{}", r.messages.len());
     }
     /// The reading ended before the day of the right one: then one that was posted again later is not called a forgery
@@ -615,7 +747,7 @@ mod tests {
         let key = node.all.borrow()[&message_tag(&b.mailbox, T - 2)][0]["gecici"].clone();
         node.lay(&message_tag(&b.mailbox, T), json!({ "gecici": key, "icerik": "00" }));
         for i in 0..10 { a.send(&node, &b, &"x".repeat(4_000), NOON + i).unwrap(); }
-        let get = |most| read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true }, NOON, most, TIME).unwrap();
+        let get = |most| read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true, network: "" }, NOON, most, TIME).unwrap();
         let (all, some) = (get(usize::MAX), get(58_200));
         assert!(all.messages.len() == 12 && all.messages.iter().all(|m| m.valid) && all.hidden.is_empty());
         assert!(some.more && !some.unanswered && some.messages.len() == 10 && some.messages.iter().all(|m| m.valid) && some.hidden.is_empty(), "{:?}", some.hidden);
@@ -638,7 +770,7 @@ mod tests {
             assert!(node.asked.get() <= answers.unwrap_or(48) + 3, "{answers:?}");
         }
         let node = filled(Some(0));
-        assert!(read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true }, NOON, usize::MAX, TIME).is_none() && node.asked.get() == 3);
+        assert!(read(&node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true, network: "" }, NOON, usize::MAX, TIME).is_none() && node.asked.get() == 3);
         // three days that are too large are answers, and one that is silent is only one
         let node = filled(None);
         for d in 0..3 { node.large.borrow_mut().insert(message_tag(&a.mailbox, T - d)); }
@@ -657,7 +789,7 @@ mod tests {
             node.asked.set(0);
             node
         };
-        let get = |node: &Node, most, time| { let r = read(node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true }, NOON, most, time).unwrap(); (r.messages.iter().filter(|m| m.out).count(), r.messages.len(), r.more, r.unanswered, r.copies_missing) };
+        let get = |node: &Node, most, time| { let r = read(node, &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[], copies: true, network: "" }, NOON, most, time).unwrap(); (r.messages.iter().filter(|m| m.out).count(), r.messages.len(), r.more, r.unanswered, r.copies_missing) };
         assert_eq!(get(&filled(), usize::MAX, TIME), (1, 41, false, false, false));
         let (mine, all, more, unanswered, missing) = get(&filled(), 60_000, TIME);
         assert!(mine == 1 && (10..=13).contains(&all) && more && !unanswered && !missing, "{all}");
@@ -671,7 +803,7 @@ mod tests {
     fn a_reading_has_an_end() {
         let (node, a, b) = (Node::default(), person(1, NOON), person(2, NOON));
         for i in (0..50).rev() { a.send(&node, &b, &"x".repeat(4_000), NOON - i * DAY_MS / 10).unwrap(); }
-        let get = |most| read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true }, NOON, most, TIME).unwrap();
+        let get = |most| read(&node, &Reader { address: &b.h.address, epochs: &[(b.epoch, b.secret.clone())], others: &[], copies: true, network: "" }, NOON, most, TIME).unwrap();
         let (all, some) = (get(usize::MAX), get(48_000));
         assert!(!all.more && some.more && (9..=20).contains(&some.messages.len()), "{}", some.messages.len());
         assert_eq!(some.messages[..], all.messages[..some.messages.len()], "the newest ones");
