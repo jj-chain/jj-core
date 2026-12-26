@@ -173,13 +173,12 @@ static std::vector<AgSecenek> bilinenAglar() {
   std::lock_guard<std::mutex> k(agListeKilit);
   return agListe;
 }
-static int denemeEvet = -1; // check build: the answer to the question below
 // ---- a question or a word about a network, in a window of our own: the whole text stands in a box, and the yes works only when its end was on the screen. Enter, Esc and closing mean no.
 // Waits and returns the answer. evet: the word on the button of the yes; null: there is nothing to say yes to, only "Tamam"
 enum { KS_HAYIR = 471, KS_EVET };
 static Panel sorPan;
 static HWND sorPencere = nullptr, sorEvet = nullptr, sorKapali = nullptr;
-static bool sorCevap = false, sorOkundu = false;
+static bool sorCevap = false, *sorKime = &sorCevap, sorOkundu = false; // sorKime: as ucretKime
 static const wchar_t* sorBaslik = L"";
 static const wchar_t* sorEvetYazi = nullptr;
 static float sorYuk = 0, sorTam = 0, sorKay = 0; // height of the box in units; height of the whole text and how far it was moved, in pixels
@@ -244,7 +243,7 @@ static LRESULT CALLBACK sorIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
       }
       if (!sorEvetYazi) return 0;
-      sorCevap = true;
+      *sorKime = true;
       soruBitir(h, sorKapali);
     } else if (LOWORD(w) == KS_HAYIR || LOWORD(w) == IDCANCEL) soruBitir(h, sorKapali);
     return 0;
@@ -263,6 +262,7 @@ static LRESULT CALLBACK sorIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_CLOSE: soruBitir(h, sorKapali); return 0;
   case WM_DESTROY:
     sorPencere = sorEvet = nullptr;
+    sorKime = &sorCevap;
     panelKapat(sorPan);
     return 0;
   }
@@ -275,8 +275,8 @@ static bool sorTus(const MSG& m) { // the keys that move the text
   if (n) sorKaydir(n);
   return n != 0;
 }
-static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const wchar_t* evet) {
-  sorCevap = false;
+static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const wchar_t* evet, bool* kime = &sorCevap) {
+  *(sorKime = kime) = false;
   sorOkundu = true;
   sorBaslik = baslik;
   sorEvetYazi = evet;
@@ -306,6 +306,7 @@ static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const 
   if (!denemeKay) SetFocus(v);
   return true;
 }
+static bool sorOdaya(HWND sahip) { return ozPencere && odaHazir && (!sahip || !IsWindowVisible(sahip)); } // the question was asked by a window that a room covers, or by none: the keys go to the room
 static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik, const wchar_t* evet) {
   if (sorPencere && !evet) {
     sorSonra = yazi;
@@ -319,28 +320,30 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
   const bool kapat = sahip && IsWindowEnabled(sahip);
   if (kapat) EnableWindow(sahip, FALSE);
   sorKapali = kapat ? sahip : nullptr;
-  if (sorPenceresi(yazi, baslik, evet)) {
+  bool cevap = false, onde = false;
+  if (sorPenceresi(yazi, baslik, evet, &cevap)) {
     MSG m;
     while (sorPencere) {
       if (GetMessageW(&m, nullptr, 0, 0) <= 0) {
         if (sorPencere) DestroyWindow(sorPencere);
-        sorCevap = false;
+        cevap = false;
         sorSonra.clear();
         PostQuitMessage(0);
         break;
       }
+      onde = denemeKay || GetForegroundWindow() == sorPencere; // else the user is in another program by now
       if (m.message == WM_KEYDOWN && m.wParam == 'C' && GetKeyState(VK_CONTROL) < 0 && GetAncestor(m.hwnd, GA_ROOT) == sorPencere) panoyaKoy(sorPencere, satirlar(sorYazi)); // a refusal names a command
-      else if (!sorTus(m) && !pencereIletisi(sorPencere, m)) {
+      else if (!odaTusu(m) && !sorTus(m) && !pencereIletisi(sorPencere, m)) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
       }
     }
   }
-  if (kapat && IsWindow(sahip)) {
+  if (kapat && IsWindow(sahip) && !sorPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
-    if (!denemeKay) SetForegroundWindow(sahip);
+    if (!denemeKay && !(onde && sorOdaya(sahip))) SetForegroundWindow(sahip);
   }
-  const bool cevap = sorCevap;
+  if (!sorPencere && onde && sorOdaya(sahip)) odaOne();
   if (!sorSonra.empty()) {
     const std::wstring y = std::exchange(sorSonra, L"");
     sorSor(nullptr, y, D(L"Bilgi"), nullptr);
@@ -351,6 +354,8 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
 static Yanit klasorIzni(const std::wstring& y, bool* acilmaz) {
 #ifdef JJ_DENETIM
   denemeIzin++;
+  const bool gercek = denemeSoruda != nullptr; // the window itself, and somebody who answers it
+  if (gercek) std::exchange(denemeSoruda, nullptr)();
 #endif
   KlasorOzet o;
   const std::wstring& ozet = o.yazi;
@@ -371,7 +376,10 @@ static Yanit klasorIzni(const std::wstring& y, bool* acilmaz) {
     return Yanit::hayir;
   }
   if (denetim) gunluk("klasor soruldu: %s", dar(ozet).c_str());
-  const Yanit evet = denetim ? (denemeEvet == 1 ? Yanit::evet : Yanit::hayir) : sorSor(ana, ozet, D(L"Bu düğüm açılsın mı?"), D(L"Düğümü aç"));
+#ifndef JJ_DENETIM
+  const bool gercek = true;
+#endif
+  const Yanit evet = !gercek ? (denemeEvet == 1 ? Yanit::evet : Yanit::hayir) : sorSor(ana, ozet, D(L"Bu düğüm açılsın mı?"), D(L"Düğümü aç"));
   if (evet != Yanit::evet) return evet;
   bool yazildi = false;
   arkada([&] { yazildi = klasorSoruldu(y, o.ozet, o.butun); });
@@ -461,7 +469,9 @@ static LRESULT CALLBACK durumIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     } else if (LOWORD(w) == KD_DEVAM) durumAc(durumKalan > 0 ? durumBas + (int)durumYer.size() : 0);
     else if (LOWORD(w) == KD_TAMAM || LOWORD(w) == IDCANCEL) DestroyWindow(h);
     return 0;
-  case WM_CLOSE: DestroyWindow(h); return 0;
+  case WM_CLOSE:
+    if (!agGeciyor) DestroyWindow(h); // from the taskbar too: the network is being changed
+    return 0;
   case WM_DESTROY:
     durumPencere = nullptr;
     panelKapat(durumPan);
@@ -514,7 +524,7 @@ static void durumAc(int bas) { // bas: the first note to show (if they do not al
   }
   if (!demo && bas == 0) {
     static std::wstring kayit;
-    if (kayit.empty()) {
+    if (kayit.empty() && !beklenen) {
       DWORD kod = 0;
       const std::string c = calistir(jjnetKomutu({L"--version"}), "", kod);
       const size_t i = c.find("commit ");

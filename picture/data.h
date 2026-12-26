@@ -23,6 +23,13 @@ static bool korumali(const char* yer, const std::function<void()>& f) {
   } catch (...) { istisna(yer, "?"); }
   return false;
 }
+// check build: a press on this button, as its window hears of it. Not BM_CLICK: after the press Windows goes on with the button, and here the press often ends the window with it (freed memory in user32)
+static void tusaBas(HWND d, bool sonra = false) {
+  if (!d || !IsWindowEnabled(d)) return;
+  const WPARAM w = MAKEWPARAM(GetDlgCtrlID(d), BN_CLICKED);
+  if (sonra) PostMessageW(GetParent(d), WM_COMMAND, w, (LPARAM)d);
+  else SendMessageW(GetParent(d), WM_COMMAND, w, (LPARAM)d);
+}
 static void isci(const char* yer, std::function<void()> f) { // one piece of work in a thread
   std::thread([yer, f] { korumali(yer, f); }).detach();
 }
@@ -39,8 +46,10 @@ static std::wstring sistemKlasoru() {
   return n && n < MAX_PATH ? y : L"C:\\Windows\\System32";
 }
 static DWORD anaIs = 0; // the thread of the windows
-static bool kapanisIletisi(MSG& m); // for the window that asks before closing: true: done, false: not for it
-// while the wallet works the window does not freeze: drawing and timers go on. Keyboard and mouse are not taken meanwhile (no second job on top of half a one).
+static bool odaTusu(const MSG& m);    // a key for a room (edges.h): true: it goes no further
+static bool beklerkenIletisi(MSG& m); // a key or the mouse while a job is waited for (tray.h): true: done, false: not now
+// while the wallet works the window does not freeze: drawing and timers go on. Of keyboard and mouse only what begins no job is taken meanwhile (no second job on top of half a one),
+// and over everything else the pointer says that something is under way.
 static bool beklerkenCiz() {
   MSG m;
   while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
@@ -48,7 +57,9 @@ static bool beklerkenCiz() {
       PostQuitMessage((int)m.wParam);
       return false;
     }
-    if (kapanisIletisi(m)) continue; // it can stand there while a job is waited for, and has to be answered
+    if (beklerkenIletisi(m)) continue;
+    if (m.message == WM_MOUSEMOVE || m.message == WM_NCMOUSEMOVE) SetCursor(LoadCursorW(nullptr, IDC_WAIT)); // the surface of a small window counts as its title bar
+    if (m.message == WM_LBUTTONUP && GetCapture() == m.hwnd) ReleaseCapture(); // pressed before the job began: the button must not keep the mouse
     if ((m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) || (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST) ||
         (m.message >= WM_NCMOUSEMOVE && m.message <= WM_NCXBUTTONDBLCLK))
       continue;

@@ -272,7 +272,7 @@ static void kapiPenceresiAc() {
 enum { KU_VAZGEC = 401, KU_KABUL };
 static Panel ucretPan;
 static HWND ucretPencere = nullptr, ucretKabul = nullptr;
-static bool ucretCevap = false;
+static bool ucretCevap = false, *ucretKime = &ucretCevap; // each question has its own answer: another one can be asked and answered before the one who asked this one hears of it
 static std::wstring ucretMiktar, ucretNe, ucretTur;
 // a question ends: the room it has switched off is switched on before the window goes. Otherwise Windows brings some other program to the front, and that one would lie above the room
 static HWND ucretKapali = nullptr, onayKapali = nullptr;
@@ -312,7 +312,7 @@ static LRESULT CALLBACK ucretIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_COMMAND:
     if (LOWORD(w) == KU_KABUL) {
       if (!IsWindowEnabled(ucretKabul)) return 0;
-      ucretCevap = true;
+      *ucretKime = true;
       soruBitir(h, ucretKapali);
     } else if (LOWORD(w) == KU_VAZGEC || LOWORD(w) == IDCANCEL) soruBitir(h, ucretKapali);
     return 0;
@@ -327,13 +327,14 @@ static LRESULT CALLBACK ucretIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_DESTROY:
     ucretPencere = nullptr;
     ucretKabul = nullptr;
+    ucretKime = &ucretCevap;
     panelKapat(ucretPan);
     return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
-static bool ucretPenceresi(int renk, const std::wstring& ucret, const std::wstring& ne) {
-  ucretCevap = false;
+static bool ucretPenceresi(int renk, const std::wstring& ucret, const std::wstring& ne, bool* kime = &ucretCevap) { // kime: where its answer goes
+  *(ucretKime = kime) = false;
   ucretMiktar = ucret;
   for (wchar_t& c : ucretMiktar)
     if (c == L'.' || c == L',') c = ondalik();
@@ -365,7 +366,8 @@ static bool ucretSor(HWND sahip, int renk, const std::wstring& ucret, const std:
   ucretKapali = kapat ? sahip : nullptr;
   HCURSOR imlec = SetCursor(LoadCursorW(nullptr, IDC_ARROW));
   if (!ana) denemeKay = 30000;
-  if (ucretPenceresi(renk, ucret, ne)) {
+  bool cevap = false;
+  if (ucretPenceresi(renk, ucret, ne, &cevap)) {
 #ifdef JJ_DENETIM
     if (ucretTur == L"enter") PostMessageW(ucretPencere, WM_KEYDOWN, VK_RETURN, 0);
     else if (ucretTur == L"esc") PostMessageW(ucretPencere, WM_KEYDOWN, VK_ESCAPE, 0);
@@ -373,7 +375,7 @@ static bool ucretSor(HWND sahip, int renk, const std::wstring& ucret, const std:
     else if (ucretTur == L"dugme")
       SetTimer(nullptr, 0, DUR_SURE + 300, [](HWND, UINT, UINT_PTR no, DWORD) {
         KillTimer(nullptr, no);
-        if (ucretKabul) PostMessageW(ucretKabul, BM_CLICK, 0, 0);
+        tusaBas(ucretKabul, true);
       });
 #endif
     MSG m;
@@ -381,22 +383,22 @@ static bool ucretSor(HWND sahip, int renk, const std::wstring& ucret, const std:
       int r = GetMessageW(&m, nullptr, 0, 0);
       if (r <= 0) {
         if (ucretPencere) DestroyWindow(ucretPencere);
-        ucretCevap = false;
+        cevap = false;
         PostQuitMessage(0);
         break;
       }
-      if (!pencereIletisi(ucretPencere, m)) {
+      if (!odaTusu(m) && !pencereIletisi(ucretPencere, m)) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
       }
     }
   }
-  if (kapat && IsWindow(sahip)) {
+  if (kapat && IsWindow(sahip) && !ucretPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
     if (!denemeKay) SetForegroundWindow(sahip);
   }
   SetCursor(imlec);
-  return ucretCevap;
+  return cevap;
 }
 
 // ---- last check: before any work that sends out JJ or a name. The terms are read from the node; "yes" is typing the amount (for a name, the name) again. Empty, wrong, Esc and closing mean no.
@@ -642,7 +644,9 @@ static bool onayGecerli(const Onay& o) {
 enum { KO_VAZGEC = 501, KO_YAP, KO_ALAN };
 static Panel onayPan;
 static HWND onayPencere = nullptr, onayYap = nullptr, onayAlan = nullptr;
-static bool onayCevap = false;
+static bool onayCevap = false, *onayKime = &onayCevap;   // as ucretKime
+static bool onayEvetli = false;                          // a yes was given, and the one who asked has not heard of it yet: a window that opened meanwhile still waits
+static std::optional<ParaYolda>* onayYolda = nullptr;    // set with the yes itself
 static Onay onayBu;
 static std::wstring onayTur, onayPng, klasorDene;
 static float onayKay() { return onayBu.adres.empty() ? 0.f : onayBu.isim.empty() ? 54.f : 84.f; } // if there is a recipient the rest moves down
@@ -700,7 +704,9 @@ static LRESULT CALLBACK onayIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
     } else if (LOWORD(w) == KO_YAP) {
       if (onayTutuyor()) {
-        onayCevap = true;
+        *onayKime = true;
+        onayEvetli = onayKime != &onayCevap;
+        if (onayYolda) onayVerildi(*onayYolda, onayBu);
         soruBitir(h, onayKapali);
       }
     } else if (LOWORD(w) == KO_VAZGEC || LOWORD(w) == IDCANCEL) soruBitir(h, onayKapali);
@@ -715,13 +721,15 @@ static LRESULT CALLBACK onayIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_CLOSE: soruBitir(h, onayKapali); return 0;
   case WM_DESTROY:
     onayPencere = onayYap = onayAlan = nullptr;
+    onayKime = &onayCevap;
+    onayYolda = nullptr;
     panelKapat(onayPan);
     return 0;
   }
   return DefWindowProcW(h, m, w, l);
 }
-static bool onayPenceresi(int renk, const Onay& o) {
-  onayCevap = false;
+static bool onayPenceresi(int renk, const Onay& o, bool* kime = &onayCevap) {
+  *(onayKime = kime) = false;
   onayBu = o;
   const float y = 236 + onayKay() + onayEk();
   onayAcildi = GetTickCount64();
@@ -742,17 +750,20 @@ static bool onayPenceresi(int renk, const Onay& o) {
   if (!denemeKay) SetFocus(onayAlan);
   return true;
 }
-static bool onaySor(HWND sahip, int renk, const Onay& o) {
+static bool onayMesgul() { return onayPencere || onayEvetli; }
+static bool onaySor(HWND sahip, int renk, const Onay& o, std::optional<ParaYolda>* yolda) {
 #ifdef JJ_DENETIM
-  if (onayPencere || (!ana && onayTur.empty())) return false;
+  if (onayMesgul() || (!ana && onayTur.empty())) return false;
 #else
-  if (onayPencere || !ana) return false;
+  if (onayMesgul() || !ana) return false;
 #endif
   const bool kapat = sahip && IsWindowEnabled(sahip);
   if (kapat) EnableWindow(sahip, FALSE);
   onayKapali = kapat ? sahip : nullptr;
   if (!ana) denemeKay = 30000;
-  if (onayPenceresi(renk, o)) {
+  bool cevap = false;
+  if (onayPenceresi(renk, o, &cevap)) {
+    onayYolda = yolda;
 #ifdef JJ_DENETIM
     if (!onayTur.empty()) {
       const std::wstring dogru = o.komut == "send" ? genis(miktarYaz(o.birim, ondalik())) : genis(o.beklenen);
@@ -766,7 +777,7 @@ static bool onaySor(HWND sahip, int renk, const Onay& o) {
           return;
         }
         if (onayTur == L"zorla") PostMessageW(onayPencere, WM_COMMAND, KO_YAP, 0);
-        else PostMessageW(onayYap, BM_CLICK, 0, 0);
+        else tusaBas(onayYap, true);
         if (onayTur != L"dogru") PostMessageW(onayPencere, WM_CLOSE, 0, 0);
       });
     }
@@ -776,20 +787,21 @@ static bool onaySor(HWND sahip, int renk, const Onay& o) {
       int r = GetMessageW(&m, nullptr, 0, 0);
       if (r <= 0) {
         if (onayPencere) DestroyWindow(onayPencere);
-        onayCevap = false;
+        cevap = false;
         PostQuitMessage(0);
         break;
       }
-      if (!pencereIletisi(onayPencere, m)) {
+      if (!odaTusu(m) && !pencereIletisi(onayPencere, m)) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
       }
     }
   }
-  if (kapat && IsWindow(sahip)) {
+  if (kapat && IsWindow(sahip) && !onayPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
     if (!denemeKay) SetForegroundWindow(sahip);
   }
-  kayit("onay: %s, %s", o.komut.c_str(), onayCevap ? D("evet") : D("hayir"));
-  return onayCevap;
+  if (cevap) onayEvetli = false; // a question that was answered with no can come back while the yes to a later one still waits
+  kayit("onay: %s, %s", o.komut.c_str(), cevap ? D("evet") : D("hayir"));
+  return cevap;
 }

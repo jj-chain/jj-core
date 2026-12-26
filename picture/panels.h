@@ -459,11 +459,14 @@ static void panelBaslik(Panel& P, Gdiplus::Graphics& g, const std::wstring& ust,
   Gdiplus::Font fB(&hafif, boy, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
   g.DrawString(baslik.c_str(), -1, &fB, Gdiplus::PointF((float)pw(P, 49), (float)pw(P, 74)), &beyaz);
 }
+static float etiketUst(const Panel& P, float y, float boy) { // the top of a name of this height: on a small screen with a large scale it stands higher, above its field and never behind it
+  return (float)pw(P, y) - std::max(0.f, boy - pw(P, 21));
+}
 static void panelEtiket(Panel& P, Gdiplus::Graphics& g, const std::wstring& yazi, float y) {
   Gdiplus::FontFamily aile(L"Segoe UI");
   Gdiplus::Font f(&aile, (float)pyazi(P, 12), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
   Gdiplus::SolidBrush b(Gdiplus::Color(224, 255, 255, 255));
-  aralikliYaz(g, yazi, f, (float)pw(P, 56), (float)pw(P, y), pw(P, 16) / 10.f, b);
+  aralikliYaz(g, yazi, f, (float)pw(P, 56), etiketUst(P, y, f.GetHeight(&g)), pw(P, 16) / 10.f, b);
 }
 static void panelGirdiKutu(Panel& P, Gdiplus::Graphics& g, float x0, float x1, float y) { // as in the rooms
   girdiKutusu(g, Gdiplus::RectF((float)pw(P, x0), (float)pw(P, y), (float)pw(P, x1 - x0), (float)pw(P, 42)), (float)pw(P, 10));

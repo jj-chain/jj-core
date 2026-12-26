@@ -490,6 +490,36 @@ fn the_room_ends_with_whoever_opened_it() {
         loop { match rx.recv_timeout(Duration::from_secs(10)) { Ok(_) => assert!(t.elapsed().as_secs() < 10), Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break, Err(_) => panic!("the room is still there") } }
     }
 }
+/// A take of an offer to buy has no file: the program with a window is told all the same how it ended
+#[test]
+fn a_room_is_told_how_a_take_ended() {
+    let s = setup("told", "NIM-test", false);
+    let mut taker = s.room(false);
+    let post = |other: &str| assert!(s.wallet(true, &["offer-post", "buy", "5", "NIM-test", other, "--least", "2"]).ended());
+    let take = |taker: &mut Room, other: &str| {
+        until("the offer at the other node", 60, || s.offers(1).first().map_or(false, |v| v["offer"]["other"].as_u64() == Some(other.parse::<u64>().unwrap() * s.unit())));
+        let mut l = s.data(false, &["offers"], false);
+        assert!(l.ended());
+        let offer = serde_json::from_str::<Value>(&l.text()).unwrap()["offers"][0].clone();
+        assert!(taker.say(json!({ "do": "take", "offer": offer["id"], "jj": "2" }))["ok"] == true);
+        let terms = taker.all().into_iter().rev().find(|v| v["type"] == "terms").unwrap()["terms"].clone();
+        assert!(taker.yes(&terms, "2")["ok"] == true);
+        until("it waits for the answer", 60, || taker.state()["swaps"].as_array().map_or(false, |l| l.iter().any(|x| x["state"] == "waiting-for-answer")));
+    };
+    post("70");
+    let mut maker = s.wallet(true, &["swaps", "--watch", "1"]);
+    take(&mut taker, "70");
+    maker.see("type: no 1", 60);
+    maker.type_("no 1");
+    taker.ended("declined");
+    post("80");
+    take(&mut taker, "80");
+    assert!(s.wallet(true, &["offer-cancel"]).ended());
+    taker.ended("take-gone");
+    let l = taker.state()["ended"].as_array().unwrap().clone();
+    assert!(l.len() == 2 && l.iter().all(|x| x["jj"]["text"] == "2" && x["buysJJ"] == false), "{l:?}");
+    assert!(taker.state()["swaps"].as_array().unwrap().is_empty());
+}
 fn error(a: &Value) -> &str { assert_eq!(a["ok"], false, "{}", a); a["error"].as_str().unwrap() }
 
 /// A whole swap by data alone. Nothing happens on other terms than those that were shown, or on another amount, and nothing secret goes out.

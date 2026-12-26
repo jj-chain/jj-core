@@ -53,6 +53,11 @@ static KasaYeri simdikiKasa() {
   }
   return y;
 }
+// A form was drawn for the place y. baskaYer: another one is chosen by now, or the node says another network. yerSusuyor: which network it is cannot be told, because the node does
+// not answer: that is no other place, so nothing that was typed goes, but nothing is done either until it answers. A node that answers and names no network we know is another place
+static bool agSessiz() { return !agCevapli && !simdikiKasa().belli; }
+static bool yerSusuyor(const KasaYeri& y) { return y.belli && agSessiz(); }
+static bool baskaYer(const KasaYeri& y) { return !(simdikiKasa() == y) && !yerSusuyor(y); }
 static std::wstring cuzdanKasasi() { return simdikiKasa().yol; }
 static bool kasasiYok(const KasaYeri& y) { return !y.yol.empty() && GetFileAttributesW(y.yol.c_str()) == INVALID_FILE_ATTRIBUTES; } // the network is known and has no wallet yet
 static bool kasaYok() { return kasasiYok(simdikiKasa()); }
@@ -249,14 +254,20 @@ static std::string calistir(const Komut& komut, const std::string& girdi, DWORD&
 static std::string calistirIs(const Komut& komut, const std::string& girdi, DWORD& kod) { // girdi: the record of JSON, or empty for a command line
   HANDLE gOku = nullptr, gYaz = nullptr, cOku = nullptr, cYaz = nullptr;
   kod = 999;
-  if (!CreatePipe(&gOku, &gYaz, nullptr, (DWORD)girdi.size() + 4096)) return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
+  auto baslamadi = [&] { kayit("cuzdan: %s: program baslatilamadi (hata %lu)", isAdi(komut, girdi).c_str(), GetLastError()); };
+  if (!CreatePipe(&gOku, &gYaz, nullptr, (DWORD)girdi.size() + 4096)) {
+    baslamadi();
+    return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
+  }
   if (!CreatePipe(&cOku, &cYaz, nullptr, 65536)) {
+    baslamadi();
     CloseHandle(gOku);
     CloseHandle(gYaz);
     return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
   }
   PROCESS_INFORMATION pi{};
   const bool oldu = surecAc(komut, !girdi.empty(), gOku, cYaz, cYaz, 0, pi);
+  if (!oldu) baslamadi();
   CloseHandle(gOku);
   CloseHandle(cYaz);
   if (!oldu) {
@@ -425,7 +436,7 @@ static const Ceviri HATA_CUMLE[] = {
     {"file not found: *", "Dosya okunamadı: {1}"},
     // a file with the 24 words that is refused. wallet_cli.rs, mnemonic_from_file; nothing of the file is in these
     {"line * of the file holds something that is neither a word of the list nor a number from 1 to 24*",
-     "Dosyanın {1}. satırında listedeki kelimelerden ya da 1-24 arası sayılardan olmayan bir şey var: başlık, not, görünmeyen bir işaret ya da yanlış yazılmış bir kelime. O satırı yeniden yaz."},
+     "Dosyanın {1}. satırında listedeki kelimelerden ya da 1-24 arası sayılardan olmayan bir şey var: başlık, not, görünmeyen bir işaret ya da yanlış yazılmış bir kelime. Başlığı ya da notu sil; kelimeyse o satırı yeniden yaz."},
     {"the file holds fewer than 24 words*",
      "Dosyada 24 kelimeden az var. Cüzdanın 24 kelimesinin hepsi dosyada olmalı."},
     {"the file holds more than 24 words*",
@@ -444,7 +455,6 @@ static const Ceviri HATA_CUMLE[] = {
      "Dosyadaki 24 kelime birbirini tutmuyor: biri yanlış ya da sıra başka. Sütunlardan yazdıysan sıra yukarıdan aşağı da olabilir, soldan sağa da. Tahmin etme; yazdığın kâğıda bak."},
     {"the file is not plain text in UTF-8*",
      "Dosya düz metin (UTF-8) değil. Word gibi bir programın belgesi okunmaz; kelimeleri düz metin olarak kaydet."},
-    {"no valid 24 words found in the file*", "Dosyada geçerli 24 kelime bulunamadı (kelimeler eksiksiz ve sırayla olmalı)."},
     {"wrong number of words", "Kelime sayısı yanlış; 24 kelime olmalı."},
     {"the words do not match (bad checksum)", "Kelimeler birbirini tutmuyor; biri yanlış ya da sırası karışmış."},
     {"a word is not in the list", "Kelimelerden biri listede yok."},
@@ -614,8 +624,15 @@ static std::string hataTurkce(const std::string& en) {
   cuzdanKaydi(D("hata"), en);
   return D("İş tamamlanamadı; ayrıntısı günlükte.");
 }
+// The program ended by itself with an error and said none (a crash is written down by cikisYaz, and one that could not be started by calistirIs). Only the name of the job, never what it was about
+static void cokmeKaydi(const std::string& komut, const std::string& c, DWORD kod) {
+  if (kod <= 3) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
+}
 // the whole output. Lines of lists (accounts, names, messages and mail) stay as they are: odaListeKur reads them; the text of messages and mail is not touched.
-static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod) {
+// belirsiz: nobody knows whether it went: the wallet says so, or it was stopped, or it ended without a word. For what goes out once and cannot be taken back; a purchase is known to the wallet, which goes on with it
+static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod, bool* belirsiz = nullptr) {
+  const bool gider = kod && (komut == "send" || komut == "name-transfer" || komut == "msg-send" || komut == "mail-send");
+  bool bilinmez = gider && kod == 998;
   const bool kayit = !kod && (komut == "msg-read" || komut == "mail-read" || komut == "history");
   std::string s, o;
   size_t i = 0;
@@ -630,6 +647,7 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
       continue;
     }
     if (l.empty() || l.rfind("Keystore password", 0) == 0 || l.rfind("Type the password again", 0) == 0) continue;
+    bilinmez |= gider && l.rfind("ERROR: NOT KNOWN: ", 0) == 0;
     if (l.rfind("ERROR: ", 0) == 0) s += "HATA: " + hataTurkce(l.substr(7)) + "\r\n";
     else if ((kod >= 998 && l.rfind("HATA: ", 0) == 0) /* our own (calistirIs) */ || (komut == "balance" && (l.rfind("account ", 0) == 0 || l.rfind("chain height", 0) == 0)) ||
              (komut == "names" && l.find(".jj  (account ") != std::string::npos) || (komut == "address" && l.rfind("jj1", 0) == 0))
@@ -638,7 +656,14 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
       if (!o.empty()) s += o + "\r\n";
     } else ::kayit("cuzdan: %s: taninmayan satir, %d karakter", komut.c_str(), (int)l.size()); // its content is not written: nobody knows what it is
   }
-  if (s.empty() && kod) s = D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
+  if (s.empty() && kod) {
+    cokmeKaydi(komut, c, kod);
+    bilinmez |= gider;
+    s = gider || komut == "name-register" // it can have ended after the node took it
+            ? D("HATA: Cüzdan programı sonucu söylemeden kapandı. Bir şeyin gönderilip gönderilmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak.\r\n")
+            : D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
+  }
+  if (belirsiz) *belirsiz = bilinmez;
   return s;
 }
 static int olc(int v) { return MulDiv(v, GetDpiForSystem(), 96); }

@@ -29,6 +29,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -45,6 +46,7 @@ using std::max;
 #include <gdiplus.h>
 #include <malloc.h>
 #include <new>
+#include <optional>
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "bcrypt.lib")
 
@@ -64,6 +66,7 @@ using std::max;
 #include "records.h"
 #include "passage.h"
 #include "room.h"
+#include "edges.h"
 #include "news.h"
 #include "panels.h"
 #include "wallet_window.h"
@@ -129,14 +132,22 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
       n--;
       break;
     } // the only option without a value
+  bool izleVerildi = false, agVerildi = false;
+  std::wstring izleYazilan;
+  if (n > 1 && !wcscmp(a[n - 1], L"--izle-adres")) { // an empty value at the end: Windows PowerShell leaves "" out
+    izleVerildi = true;
+    n--;
+  }
   for (int i = 1; i + 1 < n; i += 2) {
     std::wstring k = a[i];
     if (k == L"--ag") {
       agKapi = _wtoi(a[i + 1]);
+      agVerildi = true;
       continue;
     }
     if (k == L"--izle-adres") {
-      izleAdres = dar(a[i + 1]);
+      izleYazilan = a[i + 1];
+      izleVerildi = true;
       continue;
     }
 #ifndef JJ_DENETIM
@@ -153,6 +164,11 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     else if (k == L"--gezgin-dene") gezginYolu = a[i + 1];
     else if (k == L"--odeme-dene") odemeDene = _wtoi(a[i + 1]);
     else if (k == L"--gunluk") gunlukYolu = a[i + 1];
+    else if (k == L"--cift-dene") denemeCift = _wtoi(a[i + 1]); // how long a double click may take, for a slow computer
+    else if (k == L"--fare-dene") {
+      denemeMenu = true;
+      swscanf(a[i + 1], L"%ld,%ld", &denemeMenuYer.x, &denemeMenuYer.y);
+    }
     else if (k == L"--tohum-dosyasi") tohumDosyasi = a[i + 1];
     else if (k == L"--pencere-dene") pencereYolu = a[i + 1];
     else if (k == L"--kasa-dene") kasaDeneKasa = a[i + 1];
@@ -277,7 +293,10 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   }
   if (!notYolu.empty() || !durumPng.empty()) { // check build: notes of the node (as text, or an image of the window "Ağın durumu")
     surekli("ag", agDongu);
-    if (!izleAdres.empty()) surekli("izleme", izleDongu);
+    if (izleVerildi) {
+      izleVer(agKapi, izleYazilan);
+      surekli("izleme", izleDongu);
+    }
     Sleep((DWORD)std::max(1200, std::min(denemeBekle, 10000)));
     if (!notYolu.empty())
       if (FILE* f = _wfopen(notYolu.c_str(), L"wb")) {
@@ -336,6 +355,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     return 0;
   }
   if (!ozDenePng.empty() && agKapi) {
+    if (izleVerildi) izleVer(agKapi, izleYazilan);
     WSADATA w;
     WSAStartup(MAKEWORD(2, 2), &w);
     agListeBak();
@@ -351,7 +371,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     std::wstring neden;
     const KasaYeri yer = simdikiKasa();
     const bool para = paraIsi(kalan[0].c_str());
-    const bool olur = !para || onayAl(kalan, ek, neden, ozPencere, ozRenk, yer);
+    std::optional<ParaYolda> yolda;
+    const bool olur = !para || onayAl(kalan, ek, neden, ozPencere, ozRenk, yer, yolda);
     std::string c = !olur                                      ? dar(neden)
                     : kalan[0] == "#sayfa" && kalan.size() > 2 ? sayfaYayinla(kalan[1], kalan[2], dar(ozParolaDene), kod, yer)
                                                                : cuzdanKomutu(kalan, dar(ozParolaDene), kod, ek, yer);
@@ -363,7 +384,10 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     return (int)kod;
   }
   if (!kapiPng.empty()) return kapiPencereDene(kapiPng);
-  if (kapiSaniye > 0) return kapiDene(kapiSaniye, dar(ozParolaDene));
+  if (kapiSaniye > 0) {
+    onayEvetli = onayTur == L"mesgul"; // a yes to something else is on its way
+    return kapiDene(kapiSaniye, dar(ozParolaDene));
+  }
   if (!kasaDeneKasa.empty()) { // check build: runs the setup used by the window with a throwaway wallet
     DWORD kod;
     KasaYeri yer;
@@ -386,7 +410,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
 #endif
   const std::wstring tekAdi = agKlasor.empty() ? L"JJYasayanResim" : L"JJYasayanResimDeneme";
   // one picture at a time; in a check build one of each folder, so that trials that run side by side do not end each other
-  std::wstring tekKilit = tekAdi;
+  tekKilit = tekAdi;
   if (!agKlasor.empty()) { // however the folder is written
     wchar_t tam[32768];
     const DWORD n = GetFullPathNameW(agKlasor.c_str(), 32768, tam, nullptr);
@@ -403,17 +427,32 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
       DWORD kim = 0;
       GetWindowThreadProcessId(eski, &kim);
       AllowSetForegroundWindow(kim);
-      PostMessageW(eski, WM_APP + 9, 0, 0);
+      bool yaz = false;
+      if (izleVerildi) { // the picture that is open takes it over
+        DWORD_PTR o = 0;
+        const int oKapi = SendMessageTimeoutW(eski, WM_APP + 9, 2, 0, SMTO_ABORTIFHUNG, 5000, &o) ? (int)o : 0;
+        if (oKapi) {
+          yaz = true;
+          izleVer(agVerildi ? agKapi : oKapi, izleYazilan);
+          if (agVerildi && agKapi != oKapi) bilgi(D(L"Açık olan resim başka bir ağı gösteriyor. İzlenen adres, --ag ile yazdığın ağı seçince geçerli olur."));
+        } else bilgi(D(L"Açık olan resim izlenecek adresi alamadı; değişiklik olmadı. Önce onu kapat, sonra yeniden dene."));
+      }
+      PostMessageW(eski, WM_APP + 9, yaz, 0);
       return 0;
     }
     Sleep(200);
     tekKopya = CreateMutexW(nullptr, TRUE, tekKilit.c_str());
   }
-  if (GetLastError() == ERROR_ALREADY_EXISTS)
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (izleVerildi) bilgi(D(L"Açık olan resim izlenecek adresi alamadı; değişiklik olmadı. Önce onu kapat, sonra yeniden dene."));
     return 0; // does not open twice: the one that is open shows the window of its icon (while changing the network it waits for the old one to close)
+  }
   gorusKirp = true;
   ekranOku();
   ayarOku();
+  if (agKapi && izleVerildi) izleVer(agKapi, izleYazilan); // remembered with its network: a start without options shows it too. --izle-adres "", or the row in the window of the icon, forgets it
+  agKaydet = agVerildi && agKapi;
+  acilisDuzelt();
 #ifdef JJ_IN_JJNET
   if (ilkDugum) { // this picture starts it if it does not run (kendiDugumum), and asks about it when it closes
     if (yerelKlasor(klasor) && klasorKimin(klasor).empty()) {
@@ -462,7 +501,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     surekli("kutu", kutuDongu);
     surekli("takas", takasDongu);
     surekli("ag listesi", agListeDongu);
-    if (!izleAdres.empty()) surekli("izleme", izleDongu);
+    surekli("izleme", izleDongu);
   }
 #ifdef JJ_DENETIM
   if (gecDene)
@@ -479,7 +518,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
 #endif
   MSG m;
   while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-    if (pencereIletisi(kasaPencere, m) || pencereIletisi(ozPencere, m) || pencereIletisi(kapiPencere, m) || pencereIletisi(durumPencere, m) || pencereIletisi(kapanPencere, m) ||
+    if (odaTusu(m) || pencereIletisi(kasaPencere, m) || pencereIletisi(ozPencere, m) || pencereIletisi(kapiPencere, m) || pencereIletisi(durumPencere, m) || pencereIletisi(kapanPencere, m) ||
         pencereIletisi(takasPencere, m) || pencereIletisi(tepsiPencere, m))
       continue;
     TranslateMessage(&m);
