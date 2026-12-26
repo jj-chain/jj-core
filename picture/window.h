@@ -403,6 +403,8 @@ static void acikBasla(HWND pencere), acikBitti(); // tray.h: a menu (nullptr) or
 static std::wstring odaYeni(int renk, const wchar_t* ara = L"\t"); // room.h: what a row that leads to this room says of it; in a menu a tab is no more than a space (menuYazi)
 static void haberGeldi();
 static void odaSec(int renk);
+static void zincirKart(bool baska);
+static void kartSil(int odalar, bool isikDa);
 static bool haberTiklandi(UINT ne);
 enum { PAROLA_SAAT = 3 }; // timer of the main window: watch.h
 static void parolaBekci(ULONGLONG simdi, bool ayrildi);
@@ -555,7 +557,10 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
   if (c == 2) ustte = !ustte;
   if (c == 14) {
     haberAcik = !haberAcik;
-    if (!haberAcik) haberGeri(HB_MESAJ | HB_MAIL);
+    if (!haberAcik) {
+      haberGeri(HB_MESAJ | HB_MAIL);
+      kartSil(15, false);
+    }
   }
   if (c == 7) {
     dalga = !dalga;
@@ -639,11 +644,15 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_APP + 4: kapiPenceresiAc(); return 0;
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
   case WM_APP + 12: // a message or mail has come (w), or was read, or another wallet is looked at (l): said by kutuDongu and kutuOkundu
-    if (l & 3) haberGeri((int)l & 3);
+    if (l & 3) {
+      haberGeri((int)l & 3);
+      kartSil(((int)l & 3) << 1, true);
+    }
     kutuHaber((int)w);
     return 0;
   case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
+  case WM_APP + 15: zincirKart(w != 0); return 0; // JJ or a name has come (said by zincirHaber)
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;
     if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);

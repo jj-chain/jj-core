@@ -396,8 +396,8 @@ fn send_site(node_: &str, h: &Account, mut files: Vec<(String, Vec<u8>)>) -> Out
     let manifest = site_manifest(h, &files, now_());      // the signed list goes with every file: the node keeps the file in a separate (signed) pool, so a pool full of junk cannot block publishing
     // when the signed pool is full the node may drop the oldest pending files: if the list gets "missing-file", the files are uploaded again (at most 3 rounds)
     for kind in 0.. {
-        for (_, inner) in &files {
-            match send_to(&format!("{}/file", node_), &json!({ "icerik": base64_encode(inner), "beyan": manifest })) { Some(v) if v["ozet"].is_string() => {} Some(v) => return Err(format!("node rejected the file: {}", v["hata"])), None => return Err(format!("cannot reach node: {}", node_)) }
+        for (path_, inner) in &files {
+            match send_to(&format!("{}/file", node_), &json!({ "icerik": base64_encode(inner), "beyan": manifest })) { Some(v) if v["ozet"].is_string() => {} Some(v) => return Err(file_refused(files.len(), path_, &v["hata"])), None => return Err(format!("cannot reach node: {}", node_)) }
         }
         match send_to(&format!("{}/site", node_), &json!({ "beyan": manifest })) {
             Some(v) if v["tamam"] == true => return Ok((files.len(), total)),
@@ -407,6 +407,15 @@ fn send_site(node_: &str, h: &Account, mut files: Vec<(String, Vec<u8>)>) -> Out
         }
     }
     unreachable!()
+}
+/// what is said when a node does not take a file of a site: which one it is, if there are several
+fn file_refused(count: usize, path_: &str, why: &Value) -> String {
+    if count == 1 { format!("node rejected the file: {}", why) } else { format!("node rejected the file {}: {}", path_, why) }
+}
+/// what is said about a site that is published: a single file was given as a page, and a folder is a site however few files are in it
+fn site_live(page: bool, count: usize, total: usize, address: &str) -> String {
+    if page { return format!("Your page is live. Address: {}", address); }
+    format!("Your site is live ({} file{}, {} KB). Address: {}", count, if count == 1 { "" } else { "s" }, total.div_ceil(1024), address)
 }
 /// the site's address: http://<name>.jj.localhost:<port>/  (the jj1 address if there is no name)
 fn site_address(node_: &str, address: &str) -> String {
@@ -1359,7 +1368,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             let files = if path_.is_dir() { read_dir_(&path_)? } else { vec![("index.html".to_string(), std::fs::read(&path_).map_err(|e| e.to_string())?)] };
             let (_, h) = unlock(&mut input)?;
             let (number, total) = send_site(&node_, &h, files)?;
-            println!("Your site is live ({} files, {} KB). Address: {}", number, total.div_ceil(1024), site_address(&node_, &h.address));
+            println!("{}", site_live(!path_.is_dir(), number, total, &site_address(&node_, &h.address)));
         }
         "page-write" => {            // a page without knowing html: give a title and text, the wallet builds and publishes the page
             let (header, text_) = (remaining.get(1).cloned().unwrap_or_default(), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default());
@@ -1395,6 +1404,14 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_said_about_a_site() {
+        assert_eq!(site_live(false, 1, 2049, "http://a.jj/"), "Your site is live (1 file, 3 KB). Address: http://a.jj/");
+        assert_eq!(site_live(false, 2, 1024, "http://a.jj/"), "Your site is live (2 files, 1 KB). Address: http://a.jj/");
+        assert_eq!(site_live(true, 1, 1024, "http://a.jj/"), "Your page is live. Address: http://a.jj/");
+        assert_eq!(file_refused(1, "index.html", &json!("size")), "node rejected the file: \"size\"");
+        assert_eq!(file_refused(3, "img/a.png", &json!("size")), "node rejected the file img/a.png: \"size\"");
+    }
     /// 24 words, and the same words row by row as a sheet with four columns has them; taken as they stand in rows they are no valid words
     /// the words in rows of `n`, written down the columns
     fn columns(w: &[&str], n: usize) -> Vec<Vec<String>> { let rows = 24 / n; (0..rows).map(|r| (0..n).map(|c| w[c * rows + r].to_string()).collect()).collect() }

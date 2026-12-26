@@ -666,7 +666,8 @@ static const wchar_t* kazmaDugme() { return agMaden == 1 ? D(L"Kazmayı durdur")
 static const wchar_t* kaziyorNotu() {
   static std::wstring y;
   const int hz = agHiz;
-  y = agBekler ? D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar.")
+  y = agKazmaBekler ? D(L"Kazma açık, ağı bekliyor: düğüm en yeni bloğa yetişince kazar.") // no other reason counts before this one is over
+      : agBekler ? D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar.")
       : hz > 0 ? D(L"Bu bilgisayar şu an kazıyor: saniyede ") + std::to_wstring(hz) + D(L" deneme.")
                : D(L"Bu bilgisayar şu an kazıyor.");
   return y.c_str();

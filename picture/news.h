@@ -172,6 +172,7 @@ static bool kutuOnde(int n) {
   const HWND on = GetForegroundWindow();
   return on && GetAncestor(on, GA_ROOTOWNER) == GetAncestor(ozPencere, GA_ROOTOWNER);
 }
+static void kutuKart(int& ne);
 static void kutuHaber(int ne) { // thread of the windows (WM_APP + 12)
   const ULONGLONG simdi = GetTickCount64();
   if (!haberAcik) ne = 0;
@@ -185,6 +186,8 @@ static void kutuHaber(int ne) { // thread of the windows (WM_APP + 12)
   if (!(ne & 3)) return;
   for (int n = 0; n < 2; n++)
     if (ne & (1 << n)) kutuDendi[n] = simdi;
+  kutuKart(ne); // in the room that is in front
+  if (!(ne & 3)) return;
   gunluk("haber: %d", ne & 3);
   haberVer(ne & 1 ? 1 : 2, L"JJ", kutuYazi(ne & 3), ne & 3);
 }
