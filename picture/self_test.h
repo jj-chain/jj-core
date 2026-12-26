@@ -1877,6 +1877,37 @@ static int kendiniDene(const std::wstring& yol) {
       kapat_();
       haberBak(GetTickCount64());
       bak("but not if it was answered meanwhile", !haberVar && haberSira.empty() && !haberDurur);
+      // Windows says yes, and the notice stays all the same
+      {
+        auto yine = [&](ULONGLONG ms) { // so long after it was taken back
+          wcscpy_s(haberSon.szInfo, L"-");
+          haberTekrar(haberCekAn + ms);
+          return geriAlindi();
+        };
+        haberVer(3, L"x", L"y");
+        const bool vardi2 = haberVar;
+        ac();
+        const bool dort = !yine(240) && yine(260) && !yine(270) && yine(510) && !yine(990) && yine(1010) && !yine(1990) && yine(2010) && !yine(60000);
+        bak("it is taken back four times more while the window is open", vardi2 && dort);
+        kapat_();
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool ilk1 = yine(260);
+        kapat_();
+        haberVer(3, L"x", L"y");
+        bak("but not when it is closed: that would take back the next one", ilk1 && haberVar && !yine(510) && !yine(60000));
+        temiz();
+        ac();
+        bak("nor when none was out as it opened", !yine(260) && !yine(60000));
+        kapat_();
+        haberVer(3, L"x", L"y");
+        ac();
+        wcscpy_s(haberSon.szInfo, L"-");
+        for (const ULONGLONG son = GetTickCount64() + 5000; !geriAlindi() && GetTickCount64() < son; Sleep(2))
+          while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        bak("its own timer does that", geriAlindi() && haberTekrarNo > 0 && tepsiPencere);
+        kapat_();
+      }
       if (kosucu()) { // the menu itself opens only where nobody sits
         haberVer(3, L"x", L"y");
         static bool cekildi;
@@ -1953,13 +1984,13 @@ static int kendiniDene(const std::wstring& yol) {
         g.fare = true;
         bak("the second half of the double click that opened it does not", !e6 && acikBak() && kapandi());
         onlarin();
-        denemeOne = 0;
+        denemeIstendi = 0;
         yeniden(true);
         for (int k = 0; k < 5; k++) acikBak();
-        const int bir = denemeOne;
+        const int bir = denemeIstendi;
         g.onde = nullptr;
         for (int k = 0; k < 5; k++) acikBak();
-        const int iki = denemeOne;
+        const int iki = denemeIstendi;
         g.onde = onlar;
         acikBak();
         g.onde = nullptr; // for a moment, on the way to another program
@@ -1967,10 +1998,10 @@ static int kendiniDene(const std::wstring& yol) {
         g.onde = oteki;
         g.bildirim = false;
         for (int k = 0; k < 5; k++) acikBak();
-        bak("the keyboard is asked for once each time a notice or nobody has it, and never when the user went to another program", bir == 1 && iki == 2 && denemeOne == 2 && tepsiPencere);
+        bak("the keyboard is asked for once each time a notice or nobody has it, and never when the user went to another program", bir == 1 && iki == 2 && denemeIstendi == 2 && tepsiPencere);
         kapat_();
         onlarin();
-        denemeOne = 0;
+        denemeIstendi = 0;
         acikBasla(nullptr);
         const bool m1 = acikBak();
         g.fare = g.icinde = true;
@@ -1984,7 +2015,7 @@ static int kendiniDene(const std::wstring& yol) {
         g.fare = true;
         const bool m4 = acikBak();
         acikBitti();
-        bak("a menu: Esc or a press outside ends it, one in it does not, and the keyboard is not asked for", !m1 && !m2 && m3 && m4 && !denemeOne && !acikSaat && !haberDurur);
+        bak("a menu: Esc or a press outside ends it, one in it does not, and the keyboard is not asked for", !m1 && !m2 && m3 && m4 && !denemeIstendi && !acikSaat && !haberDurur);
         if (kosucu()) {
           for (const bool simge : {true, false}) {
             onlarin();

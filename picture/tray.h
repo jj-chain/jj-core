@@ -122,7 +122,7 @@ static bool acikEsc = false, acikFare = false; // they were down at the last loo
 static UINT_PTR acikSaat = 0;
 #ifdef JJ_DENETIM
 static const AcikGirdi* denemeAcik = nullptr; // check build: what is seen there; it never looks at the keys of whoever sits here
-static int denemeOne = 0;                     // how often the keyboard was asked for
+static int denemeIstendi = 0;                 // how often the keyboard was asked for
 #endif
 static bool bildirimMi(HWND h) {
   DWORD kim = 0;
@@ -180,7 +180,7 @@ static bool acikBak() { // true: it is closed by this
   }
   if (acikKac == 2 && g.bildirim) { // once each time, for a taskbar button would flash with every one that is refused; and not at once, for between two programs nobody has it for a moment
 #ifdef JJ_DENETIM
-    denemeOne++;
+    denemeIstendi++;
 #endif
     if (!denemeKay) SetForegroundWindow(acikPencere);
   }
@@ -194,7 +194,10 @@ static void acikBasla(HWND pencere) {
   acikEsc = g.esc;
   acikFare = g.fare;
   acikOnde = (HWND)INVALID_HANDLE_VALUE; // whoever has the keyboard now is new
-  if (!acikSaat) acikSaat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR, DWORD) { acikBak(); }); // it goes on in the loop of a menu too
+  if (!acikSaat) acikSaat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR, DWORD) {
+    haberTekrar(GetTickCount64());
+    acikBak();
+  }); // it goes on in the loop of a menu too
 }
 static void acikBitti() {
   if (acikMenu) acikMenu--;

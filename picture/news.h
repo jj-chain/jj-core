@@ -66,7 +66,19 @@ static bool haberDuruyor(int kutu, int oda) { // one of these waits, or was give
 }
 // Windows shows a notice for as long as nobody moves the mouse, and it lies over the lowest rows of the icon's window and menu. So ours goes when one of them opens, and none comes until it is closed.
 // Nothing is lost: the row of a room says what is new there, and a result itself waits on. Not haberGeri: nothing was read. When nothing of ours is out, Windows is told nothing
-static bool haberGec = false; // it was taken back, but maybe before Windows had shown it
+static bool haberGec = false;    // it was taken back, but maybe before Windows had shown it
+static int haberTekrarNo = -1;   // how often it was said again; -1: nothing was taken back, or what was open is closed
+static ULONGLONG haberCekAn = 0; // when it was taken back
+static void haberBosalt() {
+  const bool oldu = haberGonder(L"", L"");
+  kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
+}
+static void haberTekrar(ULONGLONG simdi) { // Windows takes it, and now and then the notice stays all the same: said again a few times, but only as long as none of ours is given, for it would take back that one
+  static const int ara[] = {250, 500, 1000, 2000};
+  if (!haberDurur || haberTekrarNo < 0 || haberTekrarNo >= 4 || simdi - haberCekAn < (ULONGLONG)ara[haberTekrarNo]) return;
+  haberTekrarNo++;
+  haberBosalt();
+}
 static void haberCek() {
   haberDurur++;
   if (!haberVar) return;
@@ -75,10 +87,13 @@ static void haberCek() {
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
   haberVar = haberVerildi = false;
   haberGec = !haberGoruldu;
-  const bool oldu = haberGonder(L"", L"");
-  kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
+  haberTekrarNo = 0;
+  haberCekAn = GetTickCount64();
+  haberBosalt();
 }
-static void haberSal() { haberDurur--; } // the next one comes with haberBak: what was just chosen may take it back
+static void haberSal() {
+  if (!--haberDurur) haberTekrarNo = -1;
+} // the next one comes with haberBak: what was just chosen may take it back
 static void haberKoy(const Haber& h) {
   auto ayni = [&](const Haber& o) { return o.kutu == h.kutu && o.oda == h.oda && o.ust == h.ust && o.yazi == h.yazi; };
   if (takasMi(h) && ((haberVerildi && haberVar && ayni(haberBu)) || std::any_of(haberSira.begin(), haberSira.end(), ayni))) return; // two swaps ask: one sentence, not the same one twice in a row
@@ -268,7 +283,7 @@ static void haberAc(const Haber& h) {
 static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened or brought to the front. Any other notice opens the window of the icon
   if (ne == NIN_BALLOONSHOW || ne == NIN_BALLOONHIDE || ne == NIN_BALLOONTIMEOUT) kayit("bildirim: Windows dedi %d, %d ms sonra", (int)(ne - NIN_BALLOONSHOW), (int)(GetTickCount64() - haberAn)); // 0 shown, 1 gone, 2 its time was over
   if (ne == NIN_BALLOONSHOW) haberGoruldu = true;
-  if (ne == NIN_BALLOONSHOW && haberDurur && std::exchange(haberGec, false)) haberGonder(L"", L""); // it comes up only now: once more
+  if (ne == NIN_BALLOONSHOW && haberDurur && std::exchange(haberGec, false)) haberBosalt(); // it comes up only now: once more
   if ((ne == NIN_BALLOONTIMEOUT || ne == NIN_BALLOONHIDE) && haberGoruldu) { // one that was not shown yet is not over: this is said about the one before it
     haberVerildi = false;
     haberIleri();
