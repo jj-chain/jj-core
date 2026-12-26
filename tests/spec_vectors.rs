@@ -20,6 +20,9 @@ const NAMES: [&str; 20] = ["miner", "other-miner", "alice", "bob", "carol", "pro
 fn seed(name: &str) -> [u8; 32] { hex::decode(sha(&format!("JJ TEST SEED {}", name))).unwrap().try_into().unwrap() }
 fn key(name: &str) -> Account { assert!(NAMES.contains(&name)); account_from_seed(seed(name)) }
 fn addr(name: &str) -> String { key(name).address }
+/// The work in these files is small: a search that takes longer than this never ends
+const TRIES: u64 = 1 << 24;
+const NO_WORK: &str = "no hash is enough for this small work";
 /// a node address without a key
 fn node(n: usize) -> String { format!("302a300506032b6570032100{}", sha(&format!("JJ TEST NODE {}", n))) }
 fn fake_hash(n: usize) -> String { sha(&format!("JJ TEST BLOCK {}", n)) }
@@ -533,7 +536,7 @@ impl Net {
         if self.z.timed(height) { b["zaman"] = json!(self.time); b["is"] = json!(self.z.next_work(parent) as i64); }
         tweak(&mut b);
         let work = b.get("is").and_then(|v| v.as_i64());
-        if self.z.rx_on(height) { self.z.rx_find(&mut b, work.unwrap(), 0, 1 << 32).unwrap(); } else { find_work(&mut b, work, self.difficulty, 0, u64::MAX).unwrap(); }
+        if self.z.rx_on(height) { self.z.rx_find(&mut b, work.unwrap(), 0, 10_000).expect("RandomX gives no value that is enough for this small work: it computes wrongly here"); } else { find_work(&mut b, work, self.difficulty, 0, TRIES).expect(NO_WORK); }
         b
     }
     /// gives a block to the chain and writes down what comes of it ("ok" or the error)
@@ -705,6 +708,7 @@ fn chain_swaps() -> Value {
     let mut blocks = 0;
     while n.z.state().swaps.total() > 0 {
         blocks += 1;
+        assert!(blocks < 100, "the locks of this chain do not come back");
         let note = match blocks { 2 => "the first end height: two become due", 3 => "two more become due, in the order of end height and id", 6 => "the first end time was reached two blocks ago; what is due returns in the order of end time and id", _ => "" };
         let mut txs = vec![];
         if blocks == 4 {
@@ -876,7 +880,10 @@ fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
     assert_eq!(n.give(&start, None, "the start checkpoint"), "ok");
     n.block("miner", who.iter().enumerate().map(|(s, a)| pay(&m, &a.address, UNIT * 6 / 10, MIN_FEE, 12 + s as i64)).collect(), None);
     let (mut d, mut cast, mut tops): (Dice, BTreeMap<usize, Vec<Vote>>, Vec<String>) = (Dice(0x9E37_79B9_7F4A_7C15 ^ seed), BTreeMap::new(), vec![n.tip()]);
+    let mut turns = 0;
     while n.steps.len() < blocks {
+        turns += 1;
+        assert!(turns < 20 * blocks, "seed {}: the parents that are drawn have no state", seed);
         // mostly on the tip, now and then on one of the last blocks, whose state is still there
         let parent = match d.below(9) { 0 => tops[tops.len() - 1 - d.below(tops.len().min(4))].clone(), _ => n.tip() };
         let Some(before) = n.z.states.get(&parent).cloned() else { continue };
@@ -921,7 +928,7 @@ fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
         let (miner, old) = (["miner", "other-miner"][d.below(2)], n.tip());
         let b = n.make(&parent, miner, txs, (!records.is_empty()).then_some(records), |_| {});
         // sometimes a block states, and has, twice the work
-        let b = if more == 1 { let mut b = b; b["zorluk"] = json!(3); find_work(&mut b, None, 3, 0, u64::MAX).unwrap(); b } else { b };
+        let b = if more == 1 { let mut b = b; b["zorluk"] = json!(3); find_work(&mut b, None, 3, 0, TRIES).expect(NO_WORK); b } else { b };
         assert_eq!(n.give(&b, None, ""), "ok", "block {} of seed {}", h, seed);
         assert!(!matches!(n.z.v2_choice(), Some(Err(_))), "seed {}: the votes of this chain make the node halt", seed);
         // full states make the file large: every fourth block, and whenever the tip moved to another branch
@@ -937,7 +944,7 @@ fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
     let tip = n.tip();
     let deep = n.z.ancestor_at(&tip, n.z.height_at(&tip) - 12).unwrap();
     let mut b = n.make(&tip, "miner", vec![], None, |_| {});
-    let again = |b: &mut Value, n: &Net| { find_work(b, None, n.difficulty, 0, u64::MAX).unwrap(); };
+    let again = |b: &mut Value, n: &Net| { find_work(b, None, n.difficulty, 0, TRIES).expect(NO_WORK); };
     b["yukseklik"] = json!(n.z.height_at(&tip) + 2);
     again(&mut b, &n);
     assert_eq!(n.give(&b, None, "a height that does not follow the parent's"), "height");

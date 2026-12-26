@@ -8,7 +8,9 @@ consensus rules, the node, the wallet and the end-to-end tests.
 
 - **Experimental.** There is no public network. A private chain run by the author exists and has only ever run on private
   machines. Its coins and those of the test network are test coins without value. A main network, if there is one, starts from
-  its own first block, announced beforehand, and nothing of the earlier chains is carried over to it.
+  its own first block, announced beforehand, and nothing of the earlier chains is carried over to it. At its start the members
+  that make blocks final are nodes run by the author, so a final then means that the author's nodes voted for it. Membership goes
+  by rule: a node that serves well and, once the network asks for a bond, puts it up becomes a member, whoever runs it ([`THREAT_MODEL.md`](THREAT_MODEL.md), "Finality v2").
 - A public test network is being prepared: [`docs/TESTNET.md`](docs/TESTNET.md). It does not run yet.
 - The code runs on Windows and Linux.
 - Some field names are Turkish, because the project started in Turkish and existing data
@@ -80,6 +82,10 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   and an option on the command line still wins. An address that is not a JJ address stops the start.
 - `--mining-thread <n>` sets how many threads mine (1; a node made by the setup starts with half the cores), always at the lowest priority.
   `--mine-only-idle 1` mines only while nobody uses mouse or keyboard (Windows).
+- At its start, and after the computer slept for more than 500 block times, a node whose newest block is older than that does not mine until it has newer blocks or a peer names a block that it has. The log says
+  `MINING WAITS`. This keeps it from staying alone on a chain of its own. Without an answering peer the wait has no end: look for a peer that runs (`--peers`), or, only if the others do not come back, start it with
+  `--mine-alone 1`. A node that knows no other node mines at once and does not need that option. To keep it in the folder, stop the node, write `"mine-alone": "1"` under `node` in its `join.json`, and confirm the folder
+  again: `jjnet folder --data <dir>` shows the new digest, `jjnet folder-yes <dir> <digest> own` says yes to it. Take it out in the same way.
 - `jjnet folder --data <dir>` says what the node in a folder will do when it is started (network, whether it mines, for whom, with whom it speaks, and how many blocks of a chain it brings along), as one line of JSON. It starts nothing. `digest` is of all that decides this; `jjnet folder-yes <dir> <digest>` writes down that somebody was shown it and said yes, and refuses if the folder is another by then. It also refuses a folder with more in it than `rules.json`, `join.json` and `zincir.jsonl`: the other files are a node's own (`more` names them), and a folder from somebody else must not bring them. `own` behind the digest says that it is your own node. A node in a folder of somebody else belongs started with `--check-entry 1`: then the rules and the checkpoint are checked as at a first start, and a checkpoint or `fromGenesis` in the folder's own `join.json` counts for nothing. With this option the node starts only in a folder that is in the list as it is now.
 - `jjnet stop --data <dir>` ends a node. One that `jjnet supervisor` keeps running is ended with `jjnet supervisor stop`.
 - More nodes join with `--peers http://127.0.0.1:7801`, the same `--network`, and the network's rules: either a copy of
@@ -94,7 +100,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   `--finality-checkpoint <a block hash on it, above the fork>`. The halt is stored in `finality-halt.json` and stays in force over restarts until
   such a block is on the node's chain; the decision is stored there too, so the option is needed only once.
 - Switching a running network to finality v2: pick a block S that is already on the chain and will not be reorganized, and at which the
-  nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, plan for at least 5 run by at least 3 operators).
+  nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, run at least 5; the goal is that they belong to at least 3 operators).
   The order of the steps is in [`docs/UPGRADING.md`](docs/UPGRADING.md), "Activating finality v2". Give every operator a `rules.json` with
   `"finalityV2Start": { "height": S, "hash": "<hash of block S>" }`, and a FUTURE
   `"finalityV2Height": H`, far enough ahead for everyone to restart (days). `"strictBlockHeight"` must be at or below H: if the network does
@@ -134,7 +140,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
     it is while `yukseklik` grows, and `/status` of the restored node names the identity and the height it waits for
     (`finalityV2.voteQuarantine`: `identity`, `why`, `waitsForJustified`). It does not end by itself. Two ways out: start that node
     once with `--finality-vote-now` (if a forgotten vote conflicts, half the bond is lost), or bond a fresh identity on a new
-    node, which votes at once and joins at a later epoch, and retire the old one. Run at least 5 members, by at least 3 operators,
+    node, which votes at once and joins at a later epoch, and retire the old one. Run at least 5 members
     before using bonds (PROTOCOL.md, "Bonded membership", has the numbers).
   - `--finality-vote-now` skips the quarantine. Dangerous with a bond: use it once, only if you know that no vote was forgotten
     or accept the loss, and never leave it in a start script.
