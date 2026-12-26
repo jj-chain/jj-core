@@ -177,8 +177,8 @@ is fixed first, and the count of that phase starts again.
 | 3 | 30 days with bonds. At least 5 members of 3 operators bonded. One member left with `unbond` and got its bond back; one new identity bonded and became a member. No honest member was slashed | bonds work in practice. It does **not** show that they are safe on the main network, where coins have to be spread first |
 | All | every fault found is closed or written down with a decision; no open report of a serious weakness; memory and disk grew as calculated below | |
 
-This table says what the public test network should show. It is not a list of conditions for a main network. If there is one, these come before its start: the code of that version has been
-reviewed, the same version and the same steps for the start have run for 14 days on a throwaway network, and the project has checked the signature library a second time. It starts with finality
+This table says what the public test network should show. It is not a list of conditions for a main network. If there is one, these come before its start: the project has reviewed the code
+of that version itself (nobody outside has), the same version and the same steps for the start have run for 14 days on a throwaway network, and the project has checked the signature library a second time. It starts with finality
 members run by the author ([`THREAT_MODEL.md`](../THREAT_MODEL.md), "Finality v2").
 
 What it can never show: how the network behaves when its coins are worth attacking, an outside audit, a second implementation, probers that are independent.

@@ -10,7 +10,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
   machines. Its coins and those of the test network are test coins without value. A main network, if there is one, starts from
   its own first block, announced beforehand, and nothing of the earlier chains is carried over to it. At its start the members
   that make blocks final are nodes run by the author, so a final then means that the author's nodes voted for it. Membership goes
-  by rule: whoever runs a node that serves well becomes a member ([`THREAT_MODEL.md`](THREAT_MODEL.md), "Finality v2").
+  by rule: a node that serves well and, once the network asks for a bond, puts it up becomes a member, whoever runs it ([`THREAT_MODEL.md`](THREAT_MODEL.md), "Finality v2").
 - A public test network is being prepared: [`docs/TESTNET.md`](docs/TESTNET.md). It does not run yet.
 - The code runs on Windows and Linux.
 - Some field names are Turkish, because the project started in Turkish and existing data
