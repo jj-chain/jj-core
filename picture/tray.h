@@ -108,6 +108,102 @@ static void tepsiYenile() {
     }
   panelCiz(tepsiPan);
 }
+// ---- a menu or the window of the icon is open. Windows gives the keyboard to one of its notices, and then to nobody who asks for it: Esc and a click elsewhere do not come to us, and neither would ever
+// close. So as long as one is open and the keyboard is not with this program, it looks itself. The arrow keys and Enter do nothing in a menu then; the mouse does
+struct AcikGirdi {
+  HWND onde = nullptr;                                             // the window that has the keyboard
+  bool bizde = true, bildirim = false;                             // it is ours · it is a notice of Windows, or there is none
+  bool esc = false, fare = false, escArada = false, fareArada = false; // down now · went down since the last look (Windows does not promise that one)
+  bool icinde = false;                                             // the mouse is over what is open
+};
+static HWND acikPencere = nullptr, acikOnde = nullptr;
+static int acikMenu = 0, acikKac = 0; // acikKac: for how many looks acikOnde has had the keyboard
+static bool acikEsc = false, acikFare = false; // they were down at the last look
+static UINT_PTR acikSaat = 0;
+#ifdef JJ_DENETIM
+static const AcikGirdi* denemeAcik = nullptr; // check build: what is seen there; it never looks at the keys of whoever sits here
+static int denemeOne = 0;                     // how often the keyboard was asked for
+#endif
+static bool bildirimMi(HWND h) {
+  DWORD kim = 0;
+  if (!h || !GetWindowThreadProcessId(h, &kim)) return true;
+  wchar_t yol[MAX_PATH] = L"";
+  DWORD n = MAX_PATH;
+  if (const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, kim)) {
+    if (!QueryFullProcessImageNameW(p, 0, yol, &n)) *yol = 0;
+    CloseHandle(p);
+  }
+  const wchar_t* const ad = wcsrchr(yol, L'\\');
+  return ad && !_wcsicmp(ad + 1, L"ShellExperienceHost.exe");
+}
+static AcikGirdi acikOku() {
+#ifdef JJ_DENETIM
+  if (denemeAcik) return *denemeAcik;
+#endif
+  AcikGirdi g;
+  if (denemeKay) return g;
+  DWORD kim = 0;
+  g.onde = GetForegroundWindow();
+  g.bizde = g.onde && GetWindowThreadProcessId(g.onde, &kim) && kim == GetCurrentProcessId();
+  g.bildirim = !g.bizde && g.onde == acikOnde && acikKac == 1 && bildirimMi(g.onde); // asked only when it counts (acikBak)
+  const SHORT e = GetAsyncKeyState(VK_ESCAPE);
+  g.esc = e < 0;
+  g.escArada = e & 1;
+  for (const int k : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON}) {
+    const SHORT f = GetAsyncKeyState(k);
+    g.fare |= f < 0;
+    g.fareArada |= (f & 1) != 0;
+  }
+  POINT p;
+  if (GetCursorPos(&p))
+    if (const HWND u = WindowFromPoint(p); u && GetWindowThreadProcessId(u, &kim) && kim == GetCurrentProcessId()) {
+      wchar_t s[16] = L"";
+      g.icinde = acikMenu ? GetClassNameW(u, s, 16) && !wcscmp(s, L"#32768") : GetAncestor(u, GA_ROOT) == acikPencere;
+    }
+  return g;
+}
+static bool acikBak() { // true: it is closed by this
+  const AcikGirdi g = acikOku();
+  const bool esc = !std::exchange(acikEsc, g.esc) && (g.esc || g.escArada), fare = !std::exchange(acikFare, g.fare) && (g.fare || g.fareArada); // one that is held since before is no press
+  acikKac = std::exchange(acikOnde, g.onde) == g.onde ? acikKac + 1 : 0;
+  if (g.bizde) return false;
+  if (acikMenu) { // while a menu is open Windows gives the keyboard to nobody: not asked for
+    if (!esc && !(fare && !g.icinde)) return false;
+    EndMenu();
+    return true;
+  }
+  if (!acikPencere) return false;
+  if (esc || (fare && !g.icinde && GetTickCount() - tepsiAcildi >= ciftSure())) { // not the second half of the double click that opened it
+    tepsiKapandi = GetTickCount();
+    PostMessageW(acikPencere, WM_CLOSE, 0, 0);
+    return true;
+  }
+  if (acikKac == 2 && g.bildirim) { // once each time, for a taskbar button would flash with every one that is refused; and not at once, for between two programs nobody has it for a moment
+#ifdef JJ_DENETIM
+    denemeOne++;
+#endif
+    if (!denemeKay) SetForegroundWindow(acikPencere);
+  }
+  return false;
+}
+static void acikBasla(HWND pencere) {
+  haberCek();
+  if (pencere) acikPencere = pencere;
+  else acikMenu++;
+  const AcikGirdi g = acikOku();
+  acikEsc = g.esc;
+  acikFare = g.fare;
+  acikOnde = (HWND)INVALID_HANDLE_VALUE; // whoever has the keyboard now is new
+  if (!acikSaat) acikSaat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR, DWORD) { acikBak(); }); // it goes on in the loop of a menu too
+}
+static void acikBitti() {
+  if (acikMenu) acikMenu--;
+  else acikPencere = nullptr;
+  haberSal();
+  if (acikMenu || acikPencere) return;
+  if (acikSaat) KillTimer(nullptr, acikSaat);
+  acikSaat = 0;
+}
 static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == WM_NCHITTEST) return HTCLIENT; // stays in its place, cannot be moved
   LRESULT s;
@@ -171,7 +267,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   case WM_CLOSE: DestroyWindow(h); return 0;
   case WM_DESTROY:
-    if (tepsiPencere) haberSal();
+    if (tepsiPencere) acikBitti();
     tepsiPencere = nullptr;
     tepsiUzerinde = nullptr;
     panelKapat(tepsiPan);
@@ -194,7 +290,7 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
   tepsiKose = f;
   if (!panelAc(tepsiPan, L"JJTepsi", korunan<tepsiIslem>, L"JJ", 380, yuk, 3, tepsiCizim, &f)) return;
   tepsiPencere = tepsiPan.p;
-  haberCek(tepsiPencere);
+  acikBasla(tepsiPencere);
   tepsiAcildi = GetTickCount();
   SetWindowLongPtrW(tepsiPencere, GWL_EXSTYLE, (GetWindowLongPtrW(tepsiPencere, GWL_EXSTYLE) & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
   float y = 104;

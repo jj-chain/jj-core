@@ -67,36 +67,7 @@ static bool haberDuruyor(int kutu, int oda) { // one of these waits, or was give
 // Windows shows a notice for as long as nobody moves the mouse, and it lies over the lowest rows of the icon's window and menu. So ours goes when one of them opens, and none comes until it is closed.
 // Nothing is lost: the row of a room says what is new there, and a result itself waits on. Not haberGeri: nothing was read. When nothing of ours is out, Windows is told nothing
 static bool haberGec = false; // it was taken back, but maybe before Windows had shown it
-static bool bildirimOnde() { // the keyboard is with a notice of Windows, or with nothing
-  const HWND on = GetForegroundWindow();
-  DWORD kim = 0;
-  if (!on || !GetWindowThreadProcessId(on, &kim)) return true;
-  wchar_t yol[MAX_PATH] = L"";
-  DWORD n = MAX_PATH;
-  if (const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, kim)) {
-    if (!QueryFullProcessImageNameW(p, 0, yol, &n)) *yol = 0;
-    CloseHandle(p);
-  }
-  const wchar_t* const ad = wcsrchr(yol, L'\\');
-  return ad && !_wcsicmp(ad + 1, L"ShellExperienceHost.exe");
-}
-static void haberOdak(HWND biz) { // a notice can have the keyboard, and Esc goes to it then. For three seconds after it was taken back: the keys come to our window, unless the user went to another program
-  static HWND kime;
-  static int kalan;
-  static UINT_PTR saat = 0;
-  kime = biz;
-  kalan = 30;
-  if (!denemeKay && !saat)
-    saat = SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR no, DWORD) {
-      if (haberDurur && kalan-- > 0) {
-        if (bildirimOnde()) SetForegroundWindow(kime);
-        return;
-      }
-      KillTimer(nullptr, no);
-      saat = 0;
-    });
-}
-static void haberCek(HWND biz) {
+static void haberCek() {
   haberDurur++;
   if (!haberVar) return;
   const Haber h = haberBu;
@@ -106,7 +77,6 @@ static void haberCek(HWND biz) {
   gunluk("haber geri alindi: %d", h.oda);
   haberGec = !haberGoruldu;
   haberGonder(L"", L"");
-  haberOdak(biz);
 }
 static void haberSal() { haberDurur--; } // the next one comes with haberBak: what was just chosen may take it back
 static void haberKoy(const Haber& h) {

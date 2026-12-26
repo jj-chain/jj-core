@@ -1890,6 +1890,124 @@ static int kendiniDene(const std::wstring& yol) {
         KillTimer(nullptr, s);
         bak("the menu of the icon takes it back as well", cekildi && !haberDurur);
       }
+      // it is open, and the keyboard is with a notice of Windows: nothing that is pressed comes to us
+      {
+        static AcikGirdi g;
+        g = AcikGirdi{};
+        const HWND onlar = (HWND)16, oteki = (HWND)32;
+        const HWND acikti = (HWND)48;
+        denemeAcik = &g;
+        auto kapandi = [&] { // the wish to close it goes the way it always goes
+          MSG k;
+          bool y = false;
+          for (const HWND h = tepsiPencere; h && PeekMessageW(&k, h, WM_CLOSE, WM_CLOSE, PM_REMOVE);) {
+            y = true;
+            DispatchMessageW(&k);
+            if (!tepsiPencere) break;
+          }
+          return y && !tepsiPencere;
+        };
+        auto bizim = [&] { g = AcikGirdi{}; g.onde = acikti; };
+        auto onlarin = [&] { g = AcikGirdi{}; g.onde = onlar; g.bizde = false; g.bildirim = true; };
+        auto yeniden = [&](bool sonra) { // sonra: the time of a double click is over
+          kapat_();
+          ac();
+          if (sonra) tepsiAcildi = GetTickCount() - 60000;
+        };
+        bizim();
+        yeniden(true);
+        const bool saat = acikSaat != 0;
+        g.esc = true;
+        const bool e1 = acikBak();
+        g.esc = false;
+        acikBak();
+        g.fare = true;
+        bak("the keyboard is with us: Esc and the mouse are left to Windows", saat && !e1 && !acikBak() && tepsiPencere);
+        onlarin();
+        yeniden(true);
+        const bool e2 = acikBak();
+        g.esc = true;
+        bak("it is with a notice of Windows: Esc closes the window of the icon", !e2 && acikBak() && kapandi() && !acikSaat && !haberDurur);
+        yeniden(true); // Esc is still down
+        const bool e3 = acikBak() || acikBak();
+        g.esc = false;
+        const bool e4 = acikBak();
+        g.esc = true;
+        bak("Esc that is held since before it opened does not, the next press does", !e3 && !e4 && acikBak() && kapandi());
+        g.esc = false;
+        yeniden(true);
+        g.fare = g.icinde = true;
+        const bool e5 = acikBak();
+        g.fare = false;
+        acikBak();
+        g.fare = true;
+        g.icinde = false;
+        bak("a press of the mouse in it leaves it open, one outside closes it", !e5 && acikBak() && kapandi());
+        g.fare = false;
+        yeniden(false);
+        g.fare = true;
+        const bool e6 = acikBak();
+        g.fare = false;
+        acikBak();
+        tepsiAcildi = GetTickCount() - 60000;
+        g.fare = true;
+        bak("the second half of the double click that opened it does not", !e6 && acikBak() && kapandi());
+        onlarin();
+        denemeOne = 0;
+        yeniden(true);
+        for (int k = 0; k < 5; k++) acikBak();
+        const int bir = denemeOne;
+        g.onde = nullptr;
+        for (int k = 0; k < 5; k++) acikBak();
+        const int iki = denemeOne;
+        g.onde = onlar;
+        acikBak();
+        g.onde = nullptr; // for a moment, on the way to another program
+        acikBak();
+        g.onde = oteki;
+        g.bildirim = false;
+        for (int k = 0; k < 5; k++) acikBak();
+        bak("the keyboard is asked for once each time a notice or nobody has it, and never when the user went to another program", bir == 1 && iki == 2 && denemeOne == 2 && tepsiPencere);
+        kapat_();
+        onlarin();
+        denemeOne = 0;
+        acikBasla(nullptr);
+        const bool m1 = acikBak();
+        g.fare = g.icinde = true;
+        const bool m2 = acikBak();
+        g.fare = g.icinde = false;
+        acikBak();
+        g.esc = true;
+        const bool m3 = acikBak();
+        g.esc = false;
+        acikBak();
+        g.fare = true;
+        const bool m4 = acikBak();
+        acikBitti();
+        bak("a menu: Esc or a press outside ends it, one in it does not, and the keyboard is not asked for", !m1 && !m2 && m3 && m4 && !denemeOne && !acikSaat && !haberDurur);
+        if (kosucu()) {
+          for (const bool simge : {true, false}) {
+            onlarin();
+            static bool geckaldi;
+            geckaldi = false;
+            const UINT_PTR s1 = SetTimer(nullptr, 0, 300, [](HWND, UINT, UINT_PTR no, DWORD) {
+              KillTimer(nullptr, no);
+              g.esc = true;
+            });
+            const UINT_PTR s2 = SetTimer(nullptr, 0, 5000, [](HWND, UINT, UINT_PTR no, DWORD) {
+              KillTimer(nullptr, no);
+              geckaldi = true;
+              EndMenu();
+            });
+            menuAc(simge);
+            KillTimer(nullptr, s1);
+            KillTimer(nullptr, s2);
+            bak(simge ? "the timer goes on while the menu of the icon is open" : "and while the menu on the picture is", g.esc && !geckaldi && !acikSaat && !haberDurur);
+          }
+        }
+        denemeAcik = nullptr;
+        tepsiKapandi = 0;
+      }
       odaKalan.clear();
       haberCekilen = 0;
     }
