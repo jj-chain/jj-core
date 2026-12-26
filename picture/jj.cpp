@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <future>
@@ -61,11 +62,14 @@ using std::max;
 #include "node.h"
 #include "window.h"
 #include "wallet.h"
+#include "messages.h"
 #include "jobs.h"
 #include "gateway.h"
 #include "records.h"
 #include "passage.h"
 #include "room.h"
+#include "conversation.h"
+#include "session.h"
 #include "edges.h"
 #include "news.h"
 #include "notices.h"

@@ -313,8 +313,12 @@ chain height 4182
 ''')
 (work / 'names.txt').write_text('ornek.jj  (account 0)  341 days\ndefterim.jj  (account 0)  12 days\n')
 NAMES = file('names.cmd', f'@type "{work / "names.txt"}"\n')  # a wallet program that has two names, whatever it is asked
-MESSAGES = file('messages.txt', [{'kimdenJj': OTHER, 'kimdenAd': 'ornek.jj', 'zaman': now() - DAY, 'imzaTamam': True, 'metin': 'Yarın saat onda görüşelim mi?'},
-                                 {'kimdenJj': '', 'kimdenAd': '', 'zaman': now() - 3600000, 'imzaTamam': False, 'metin': 'Bu mesajın göndereni belli değil.'}])
+MESSAGES = file('messages.txt', {'mesajlar': [
+    {'id': str(i), 'gecici': str(i), 'yon': way, 'kisi': who * 44, 'kisiJj': address, 'kisiAd': name, 'zaman': now() - ago, 'imzaTamam': good, 'imzaTuru': 'hesap', 'metin': text}
+    for i, (way, who, address, name, ago, good, text) in enumerate([
+        ('gelen', 'ab', OTHER, 'ornek.jj', DAY, True, 'Yarın saat onda görüşelim mi?'), ('giden', 'ab', OTHER, 'ornek.jj', DAY - 600000, True, 'Olur. Aynı yerde bekliyorum; gelirken defteri de getirirsen iyi olur, son sayfaları birlikte okuruz.'),
+        ('gelen', 'ab', OTHER, 'ornek.jj', 7200000, True, 'Defter yanımda.\nOn dakika gecikebilirim.'), ('giden', 'ab', OTHER, 'ornek.jj', 7000000, True, 'Tamam.'),
+        ('giden', 'cd', OTHER, '', 3 * DAY, True, 'Merhaba, ilk mesajım bu.'), ('gelen', 'ef', OTHER, 'ornek.jj', 3600000, False, 'Bu mesajın göndereni belli değil.')])], 'son': True, 'enCok': 4000, 'kutu': 'yeni', 'gosterilmeyen': []})
 MAILS = file('mails.txt', [{'kimdenJj': OTHER, 'kimdenAd': 'defter.jj', 'zaman': now() - 2 * DAY, 'imzaTamam': True, 'konu': 'Aylık özet', 'metin': 'Merhaba,\n\nbu ayın özeti hazır.\n\nİyi günler.'},
                            {'kimdenJj': OTHER, 'kimdenAd': 'ornek.jj', 'zaman': now() - 7200000, 'imzaTamam': True, 'konu': 'Yarınki toplantı', 'metin': 'Saat on uygun mu?\n' * 30}])
 

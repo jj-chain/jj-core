@@ -635,6 +635,9 @@ else:
     return cmd
 
 
+SENT = json.dumps({'tamam': True, 'alici': 'ab' * 44, 'zaman': 1800000000000, 'kopya': True, 'id': '0123456789abcdef', 'kutu': 'yeni'})
+
+
 def requests():
     """what a site can do with the one window it has"""
     make_wallet()
@@ -1161,7 +1164,7 @@ def a_name_that_moves():
             sent = [x for x in sent if x[0] == command]
             check(f'{command} to a name, pressed {presses} times', here in log and (not sent if presses == 1 else [x[1] for x in sent] == [here]), f'{code} {sent} {log[-500:]}')
     # what was sent leaves the form and nothing else does; when it has not gone the text stays
-    for command, colour, line, fields in [('msg-send', 1, 'message sent -> x', (here, 'hello')), ('mail-send', 2, 'mail delivered -> x', (here, 'a subject', 'hello'))]:
+    for command, colour, line, fields in [('msg-send', 1, SENT, (here, 'hello')), ('mail-send', 2, 'mail delivered -> x', (here, 'a subject', 'hello'))]:
         for sent in (True, False):
             program = wallet_that_says(line if sent else 'ERROR: x')
             if sent:
@@ -1181,7 +1184,7 @@ def a_name_that_moves():
     line = [x for x in log.splitlines() if '0xc0000005' in x and ': msg-send: ' in x]
     check('a crash of the wallet program is in the log, with its job', code == 0 and len(line) == 1 and 'attack-pass-1' not in log and 'hello' not in line[0] and here not in line[0], f'{code} {log[-500:]}')
     # the wallet needs a while: what stands in the form by then was not sent, neither another text in this room nor the same text in the next one
-    program = wallet_that_says('message sent -> x')
+    program = wallet_that_says(SENT)
     py.write_text(py.read_text().replace('    sys.exit(1)\n', "    __import__('time').sleep(4 if job[0] == 'msg-send' else 0)\n    sys.exit(0 if job[0] == 'msg-send' else 1)\n"))
     for what, more, left in [('another text', ('--arada-yaz', 'the next one'), (62, 12, 0)), ('another room', ('--oda-degis', 1), (0, 5, 0))]:
         code, log = picture(node.port, '--ozellik-dene', work / 'w.png', '--renk', 1, '--bekle', 1500, '--ana-bas', 1, '--parola-dene', 'attack-pass-1', '--sonuc', work / 'r.txt',
@@ -1943,6 +1946,170 @@ def income():
     check('income: nothing from a branch that was left while it was read', said == [] and read > 800, f'{said} {more}')
 
 
+def alive(pid):
+    kernel32 = ctypes.windll.kernel32
+    h = kernel32.OpenProcess(0x1000 | 0x100000, False, pid)
+    if not h:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(h, 0) == 0x102
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def session():
+    """messages that stay open: a stand-in for the wallet program, an opener that starts a second process and ends. The lines are those of PROTOCOL.md"""
+    make_wallet()
+    py, cmd, pids, heard = work / 'opener.py', work / 'opener.cmd', work / 'pids.txt', work / 'heard.txt'
+    py.write_text(f"""import json, os, subprocess, sys, time
+how = sys.argv[1]
+note = lambda f, x: open(f, 'a').write(x + '\\n')
+say = lambda x: print(json.dumps(x), flush=True)
+if len(sys.argv) == 2:
+    record = json.loads(sys.stdin.buffer.raw.read(65536))
+    if record['kalan'] != ['msg-room']:  # the swap desk beside it
+        sys.exit(1)
+    note({str(heard)!r}, json.dumps([record['kalan'], record['parola'] == 'attack-pass-1', record['sec'].get('expect-network')]))
+    if how == 'refuses':
+        say({{'tamam': False, 'hata': 'parola'}})
+    elif how != 'silent-end':
+        note({str(pids)!r}, str(subprocess.Popen([sys.executable, __file__, how, 'room']).pid))
+    sys.exit()
+say({{'tamam': True, 'biter': int(time.time() * 1000) + 3000000, 'bosluk': 900000, 'enCok': 4000, 'kutu': 'yeni', 'adres': 'c' * 88}})
+for line in iter(sys.stdin.buffer.raw.readline, b''):
+    q = json.loads(line)
+    note({str(heard)!r}, q['is'])
+    if q['is'] == 'burada':
+        say({{'to': q['nr'], 'tamam': True}})
+    elif q['is'] == 'oku':
+        for n in range(3):
+            say({{'to': q['nr'], 'mesajlar': [{{'id': str(i), 'metin': 'secret text ' * 20}} for i in range(2000)], 'son': n == 2}})
+    elif how == 'stops':
+        sys.exit(3)
+    elif how == 'hangs':
+        time.sleep(600)
+    else:
+        say({{'to': q['nr'], 'tamam': True, 'alici': q['kime'], 'zaman': int(time.time() * 1000)}})
+        time.sleep(0.3)
+        say({{'to': q['nr'], 'kopya': True, 'id': '0123456789abcdef'}})
+""")
+    node = quiet_node()
+
+    def run(how, steps):
+        for f in (pids, heard):
+            f.unlink(missing_ok=True)
+        cmd.write_text(f'@"{sys.executable}" "{py}" {how}\n')
+        code, log = picture(node.port, '--takas-tam', 1, '--takas-dene', 'bekle:2000;' + steps, '--kasa-yolu', work / 'k.json', '--cuzdan-programi', cmd, seconds=90)
+        said = [x.split('oturum olay ')[1] for x in log.splitlines() if 'oturum olay ' in x]
+        time.sleep(1)
+        left = [p for p in map(int, pids.read_text().split()) if alive(p)] if pids.exists() else []
+        for p in left:
+            subprocess.run(['taskkill', '/f', '/pid', str(p)], capture_output=True)
+        check(f'session: no text and no password in the log ({how})', not any(x in log for x in ('secret text', 'hello there', 'attack-pass-1')), log[-300:])
+        return code, [int(x.split(',')[0]) for x in said], said, left, heard.read_text().split('\n')[:-1] if heard.exists() else [], pids.exists()
+
+    begin = 'oturumac:attack-pass-1;'
+    code, what, said, left, lines, room = run('works', begin + 'oturumbekle:1;oturumoku;oturumbekle:2;oturumyaz:hello there;oturumbekle:7;oturumkapat')
+    check('session: opened, read, sent, with a copy, closed', code == 0 and what == [1, 2, 4, 7, 8] and 'mesaj 6000' in said[1] and '[0123456789abcdef]' in said[3], f'{code} {said}')
+    check('session: the password goes once, to the opener, with its network', lines[1:] == ['oku', 'gonder'] and json.loads(lines[0]) == [['msg-room'], True, NET], f'{lines}')
+    check('session: closed, its second process is gone', room and not left, f'{room} {left}')
+    code, what, said, left, lines, room = run('works', begin + 'oturumbekle:1')
+    check('session: the picture ends: the second process is gone too', code == 0 and room and not left, f'{code} {room} {left}')
+    code, what, said, left, lines, room = run('hangs', begin + 'oturumbekle:1;oturumyaz:hello there;bekle:1500;oturumkilit')
+    check('session: the computer is locked while a message is sent: ended, and not known', code == 0 and what == [1, 6, 8] and 'neden 2' in said[2] and 'gonder' in lines and room and not left, f'{code} {said} {left}')
+    code, what, said, left, lines, room = run('stops', begin + 'oturumbekle:1;oturumyaz:hello there;oturumbekle:8')
+    check('session: its program breaks down while a message is sent: not known', code == 0 and what == [1, 6, 8] and 'neden 8' in said[2], f'{code} {said}')
+    code, what, said, left, lines, room = run('refuses', begin + 'oturumbekle:8')
+    check('session: a wrong password is said', code == 0 and what == [8] and 'neden 10, kod [parola]' in said[0], f'{code} {said}')
+    code, what, said, left, lines, room = run('silent-end', begin + 'oturumbekle:8')
+    check('session: an opener that ends without a word', code == 0 and what == [8] and 'neden 10' in said[0], f'{code} {said}')
+
+
+def talk():
+    """the room of messages, and a stand-in for the wallet program that answers as it likes. The lines are those of PROTOCOL.md"""
+    make_wallet()
+    here, now = wallet('address', '0').stdout.decode().strip(), int(time.time() * 1000)
+    py, cmd, heard, node = work / 'talk.py', work / 'talk.cmd', work / 'heard.txt', quiet_node()
+
+    def item(i, way='gelen', who='ab', good=True, text='secret text', ago=5000, name='ayse.jj', **more):
+        return {'id': f'{i:016x}', 'gecici': f'{i:064x}', 'yon': way, 'kisi': who * 44, 'kisiJj': here, 'kisiAd': name, 'metin': text, 'zaman': now - ago, 'imzaTamam': good, 'imzaTuru': 'hesap', **more}
+
+    def answer(items, **more):
+        return json.dumps({'mesajlar': items, 'son': True, 'enCok': 4000, 'kutu': 'yeni', **more}) + '\n'
+
+    def run(what, code, *options, tab=1, wait=0, language='en'):
+        """what the wallet program says, and what it ends with"""
+        (work / 'says.txt').write_bytes(what if isinstance(what, bytes) else what.encode())
+        heard.unlink(missing_ok=True)
+        py.write_text(f"""import json, sys, time
+record = json.loads(sys.stdin.buffer.read())
+if record['kalan'][0] in ('resolve', 'address'):
+    print({here!r})
+    sys.exit()
+open({str(heard)!r}, 'a').write(json.dumps(record) + '\\n')
+time.sleep({wait})
+sys.stdout.buffer.write(open({str(work / 'says.txt')!r}, 'rb').read())
+sys.stdout.flush()
+sys.exit({code})
+""")
+        cmd.write_text(f'@"{sys.executable}" "{py}"\n')
+        fields = () if tab else ('--alan1', here, '--alan2', 'hello there')
+        ended, log = picture(node.port, '--ozellik-dene', work / 'w.png', '--renk', 1, '--sekme', tab, '--bekle', 1500, '--ana-bas', 1, '--parola-dene', 'attack-pass-1', '--sonuc', work / 'r.txt', '--dil', language,
+                             '--kasa-yolu', work / 'k.json', '--cuzdan-programi', cmd, *fields, *options, seconds=120)
+        check('talk: no text and no password in the log', ended == 0 and not any(x in log for x in ('secret text', 'hello there', 'attack-pass-1')), f'{ended} {log[-300:]}')
+        said = [x.split('mesaj odasi: ')[1] for x in log.splitlines() if 'mesaj odasi: ' in x]
+        return said[-1] if said else log[-500:], [json.loads(x) for x in heard.read_text().splitlines()] if heard.exists() else [], log
+
+    # reading
+    two = [item(1), item(2, 'giden', ago=4000), item(3, who='cd'), item(4, good=False), item(4, good=False)]
+    said, asked, log = run(answer(two[:2]).replace(', "son": true', '') + answer(two[2:]), 0)
+    check('talk: read in two lines: people by their address', said.startswith('4 mesaj, 3 kisi, 3 yeni, acik -; kutu: ; durum: '), said)
+    check('talk: asked for lines, once, for the network that is shown', len(asked) == 1 and asked[0]['kalan'] == ['msg-read'] and asked[0]['sec'].get('as') == 'lines' and asked[0]['sec'].get('expect-network') == NET, str(asked)[:300].replace('attack-pass-1', '*'))
+    whole = 'The messages could not be read in full; try again.'
+    for how, what in [('without its last line', answer(two).replace(', "son": true', '')), ('cut in the middle', answer(two)[:-150]), ('with something behind its end', answer(two) + answer(two)), ('nothing at all', ''), ('something else', 'no messages\n'),
+                      ('an address that does not hold', answer([item(1), item(2, kisiJj=here[:-1] + ('q' if here[-1] != 'q' else 'p'))])), ('no address', answer([item(1, kisi='')])), ('a way that nobody knows', answer([item(1, 'both')])),
+                      ('bytes that are no text', b'\xff\xfe{"mesajlar":[\x00'), ('numbers', '{"mesajlar":[1,2],"son":true}\n'), ('deep', '{"mesajlar":' + '[' * 100000 + '\n')]:
+        said, _, log = run(what, 0)
+        check(f'talk: a reading {how}: nothing is shown as if it were all', said.startswith('0 mesaj, 0 kisi, 0 yeni, acik -; kutu: ERROR: ') and whole in said, said)
+    said, _, log = run(answer([]), 0)
+    check('talk: an empty box is said', said.startswith('0 mesaj, 0 kisi, 0 yeni, acik -; kutu: No messages in the last 7 days.'), said)
+    said, _, log = run('{"hata":"parola"}\n', 1)
+    check('talk: a wrong password is said in our own words', 'kutu: ERROR: Wrong keystore password.' in said and 'msg-read failed: parola' in log, said + log[-300:])
+    said, _, log = run('{"hata":"secret text"}\n', 1)
+    check('talk: a word that is none is neither shown nor written down', said.startswith('0 mesaj') and 'kutu: ERROR: The wallet program could not do it.' in said, said)
+    said, _, log = run(answer([item(1)], kutu='yok', dahaVar=True, gidenEksik=True), 0)
+    check('talk: what is not there is said', all(x in said for x in ('only the newest were read', 'only received messages are here', 'nobody can write to you')), said)
+    # texts as somebody may write them: opened, they are drawn
+    odd = [item(i, text=t, ago=1000 * i, name='') for i, t in enumerate(['\u202e' * 500 + 'x', 'w' * 60000, '\n' * 5000 + 'x', '\x1b[2J\x07\x00y', '\U0001f600' * 3000, 'e' + '\u0301' * 4000, '', ' ', '{"son":true}', '%s%n%x' * 50])]
+    said, _, log = run(answer(odd), 0, '--satir-ac', 0, '--cevap', 1)
+    check('talk: strange texts are drawn', said.startswith('10 mesaj, 1 kisi, '), said)
+    many = [item(i, ('gelen', 'giden')[i % 2], f'{i % 200:02x}', ago=i * 1000, text='secret text ' * 20) for i in range(8000)]
+    said, _, log = run(answer(many), 0, '--satir-ac', 0)
+    check('talk: eight thousand of them', said.startswith('8000 mesaj, 200 kisi, '), said)
+    said, _, log = run(answer([item(1, ago=-10**15), item(2, ago=10**15), item(3, zaman='x'), item(4, zaman=-5)]), 0, '--satir-ac', 0)
+    check('talk: times that cannot be', said.startswith('4 mesaj, 1 kisi, '), said)
+    # sending. In the status line the mark of an error is always the same word (odaDurum)
+    sent = {'tamam': True, 'alici': 'ab' * 44, 'zaman': now, 'kopya': True, 'id': '0123456789abcdef', 'kutu': 'yeni'}
+    said, asked, log = run(json.dumps(sent) + '\n', 0, tab=0)
+    check('talk: sent: said, and the text leaves the form', len(asked) == 1 and asked[0]['kalan'] == ['msg-send', here, 'hello there'] and asked[0]['sec'].get('as') == 'json' and 'Message sent.' in said and 'oda alanlari: 62, 0, 0 harf' in log, f'{said} {log[-300:]}')
+    said, _, log = run(json.dumps({**sent, 'kopya': False, 'id': None}) + '\n', 0, tab=0)
+    check('talk: sent without a copy: said', 'No copy could be kept' in said and 'oda alanlari: 62, 0, 0 harf' in log, said)
+    said, _, log = run(json.dumps({**sent, 'kopya': False}) + '\n', 0, tab=0)
+    check('talk: sent, and the node did not say whether it holds the copy: said', 'It is not known whether a copy was kept.' in said and 'No copy' not in said, said)
+    said, _, log = run(json.dumps({**sent, 'kopya': False, 'alici': json.loads((work / 'k.json').read_text())['adresler'][0]}) + '\n', 0, tab=0)
+    check('talk: sent to the own address: nothing is missing', said.endswith('Message sent.') and 'copy' not in said, said)
+    for word, how in [('parola', 1), ('uzun', 1), ('kutu-yok', 1), ('ret', 1), ('parola', 0), ('dolu', 1), ('bilinmiyor', 1), ('secret text', 1), ('', 1)]:
+        said, _, log = run(json.dumps({'tamam': False, 'hata': word}) + '\n', how, tab=0)
+        sure = word in ('parola', 'uzun', 'kutu-yok', 'ret')
+        check(f'talk: refused with "{word}", {how}: {"not sent" if sure else "not known"}, and the text stays', ('The message was not sent.' in said) == sure and 'HATA: ' in said and 'Message sent' not in said and 'oda alanlari: 62, 11, 0 harf' in log, f'{said} {log[-300:]}')
+    for how, what, code in [('nothing', '', 0), ('nothing, and breaks down', '', 3), ('half an object', json.dumps(sent)[:40], 0), ('yes and no', json.dumps(sent) + '\n', 1), ('an old sentence', 'message sent -> x\n', 0)]:
+        said, _, log = run(what, code, tab=0)
+        check(f'talk: the wallet program says {how}: not known whether it went, and the text stays', 'was not sent' not in said and 'Message sent' not in said and 'HATA: ' in said and 'oda alanlari: 62, 11, 0 harf' in log, f'{said} {log[-300:]}')
+    # the room is left while it reads: nothing comes into the next one
+    said, _, log = run(answer(two), 0, '--oda-degis', 1, wait=4)
+    check('talk: the room was left while it read', 'mesaj, ' not in said or said.startswith('0 mesaj'), said)
+
+
 def planted_libraries():
     """a download folder can hold a library that is no library of ours"""
     d = work / 'downloads'
@@ -1966,7 +2133,7 @@ def planted_libraries():
 
 
 try:
-    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, closing, the_icon, while_it_works):
+    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, session, talk, closing, the_icon, while_it_works):
         if len(sys.argv) < 3 or attack.__name__ in sys.argv[2:]:
             attack()
 finally:

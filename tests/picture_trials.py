@@ -987,6 +987,14 @@ def opened_letter(p, o, what):
     answers(p, 'opening it')
 
 
+def opened_talk(p, o, who, what):
+    """a person in the list of messages is clicked: the form beside the conversation becomes the answer, and the text is drawn"""
+    line_of_the_list(o, 22)
+    step(p, 'opened, the form is the answer to that person', lambda: text(user.GetDlgItem(o, FIELD)) == who)
+    says(p, 'and what was written stands there', what)
+    answers(p, 'opening it')
+
+
 def letters(p, node, n, mine, count, fields):
     """messages (1) and mail (2): the box is read first, so that the network knows it; then something is sent to oneself and read"""
     o = room(p, n)
@@ -1009,7 +1017,10 @@ def letters(p, node, n, mine, count, fields):
     step(p, 'the picture has counted it', lambda: counted() > counts, 60)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, fields[-1])
+    if n == 1:
+        opened_talk(p, o, mine, fields[-1])
+    else:
+        opened_letter(p, o, fields[-1])
     leave(p, o)
 
 
@@ -1022,11 +1033,11 @@ def comes_in(p, node, mine, sender):
     step(p, 'one message is unread', lambda: count() == {'tr': '1 yeni', 'en': '1 new'}[language], 60)
     press(p, icon(p), line, 'the line for messages')
     o = arrived(p, window(p, ROOM), 1)
-    if text(user.GetDlgItem(o, MAIN)) == {'tr': 'Gelenleri oku', 'en': 'Read received'}[language]:
+    if text(user.GetDlgItem(o, MAIN)) == {'tr': 'Mesajları oku', 'en': 'Read messages'}[language]:
         tab.at = 1
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'from outside')
+    opened_talk(p, o, jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(sender)}}).strip(), 'from outside')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
 
