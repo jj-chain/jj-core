@@ -1399,14 +1399,17 @@ def beside_a_notice(p, node, mine, sender, name):
     read(room(p, 1))
 
 
-def keyboard_with_a_notice(p, by_key):
-    """a notice of another program stands there and has the keyboard; then a right click on the picture. The menu must have the keyboard, for Esc closes it. Two ways to that state:
-    a room in front is left while the notice stands there, and Windows gives the keyboard on; or by_key, with Windows' own keys for it (Windows, Shift and V)"""
+def keyboard_with_a_notice(p, by_key, click=False):
+    """a notice of another program stands there and has the keyboard; then a right click on the picture. Esc closes the menu, and so does a click beside it. Two ways to that state:
+    the window of the icon is closed while the notice stands there, and Windows gives the keyboard on; or by_key, with Windows' own keys for it (Windows, Shift and V). Not a room:
+    it fills the screen, and Windows shows no notice over it"""
     if NOT_TRIED:  # this Windows shows none
         return
     there = lambda: [h for h, t in core_windows() if t in NOTICE]  # noqa: E731
     step(p, 'no notice is on the screen', lambda: not there(), 40)
-    o = None if by_key else room(p, 0)
+    if not by_key:
+        click_the_icon(p)
+        window(p, 'JJTepsi')
     own = subprocess.Popen(['powershell', '-NoProfile', '-Command', OWN.replace('SECONDS', '60')], creationflags=NO_WINDOW)
     try:
         step(p, 'a notice of the trial itself has come', there, 24)
@@ -1414,13 +1417,21 @@ def keyboard_with_a_notice(p, by_key):
             if by_key:
                 together(0x5B, 0x10, 0x56)
             else:
-                leave(p, o)
+                key(0x1B)
+                gone(p, 'JJTepsi')
             has = c.until(p, lambda: user.GetForegroundWindow() in there(), 3)
-        print(f'    {"the keys were pressed" if by_key else "the room was left"}; the keyboard at each change: {k.seen}; notices: {[whose(h) for h in there()]}', flush=True)
+        print(f'    {"the keys were pressed" if by_key else "the window of the icon was closed"}; the keyboard at each change: {k.seen}; notices: {[whose(h) for h in there()]}', flush=True)
         if not has:  # then this is only the menu as in every other trial
-            print(f'::warning title=not tried::the menu while a notice has the keyboard, {"with the keys" if by_key else "after a room was left"}: this Windows did not give it to the notice', flush=True)
-        menu_once(p)
-        c.said(True, f'Esc closes the menu, {"although a notice had the keyboard" if has else "but no notice had the keyboard"}')
+            print(f'::warning title=not tried::the menu while a notice has the keyboard, {"with the keys" if by_key else "after the window of the icon was closed"}: this Windows did not give it to the notice', flush=True)
+        if click:
+            menu_watched(p)
+            at = user.GetSystemMetrics(0) - 40, 40  # the empty desktop: not the menu, the picture or the notice, which would do something of their own
+            print(f'    a click beside the menu, on {whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2))}', flush=True)
+            press_at(*at)
+            gone(p, c.MENU)
+        else:
+            menu_once(p)
+        c.said(True, f'{"a click beside it" if click else "Esc"} closes the menu, {"although a notice had the keyboard" if has else "but no notice had the keyboard"}')
     finally:
         own.kill()
         own.wait(10)
@@ -2119,7 +2130,8 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('green', letters, node, 2, mine, 'mailSayisi', ['subject', 'one\ntwo']), ('a message comes in', comes_in, node, mine, sender),
                                ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'),
-                               ('the menu after a notice got the keyboard from a room', keyboard_with_a_notice, False), ('the menu after a notice got the keyboard by keys', keyboard_with_a_notice, True),
+                               ('the menu after a notice got the keyboard from a window', keyboard_with_a_notice, False), ('the menu after a notice got the keyboard by keys', keyboard_with_a_notice, True),
+                               ('a click beside that menu, from a window', keyboard_with_a_notice, False, True), ('a click beside that menu, by keys', keyboard_with_a_notice, True, True),
                                ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
                                ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
