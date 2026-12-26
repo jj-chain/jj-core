@@ -50,7 +50,7 @@ jobs:
           - { os: ubuntu-24.04-arm, system: linux-arm64 }
           - { os: windows-2022, system: windows }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -114,7 +114,7 @@ jobs:
 
       # the file that failed, the screen at each red step, and what the picture and the nodes wrote
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure() && matrix.system == 'windows'
+        if: (failure() || cancelled()) && matrix.system == 'windows'
         with:
           name: failed-${{ matrix.system }}
           path: |
