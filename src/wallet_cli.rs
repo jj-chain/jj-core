@@ -1157,9 +1157,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                         _ => { say!("the second step of your purchase of {}.jj is sent: your deposit comes back in the next block if the other registration came after your commitment", name_); belongs(&owner, expiry, free_from) }
                     });
                 }
-                let state = prepare_mailbox(&t[..], &h).state;
+                let own = prepare_mailbox(&t[..], &h);
                 say!("step 2/2: {}.jj revealed ({} JJ burned, processed in the next block; if another reveal for it enters a block first, your deposit comes back instead, as long as that registration came after your commitment). Your page: {}/s/{}", name_, jj(name_price(&name_)), node_, name_);
-                post::mailbox_note(state);
+                post::mailbox_note(&own);
                 return Ok(());
             }
             if finish { return Err("this chain takes no second step for names now. Nothing was sent.".into()); }
@@ -1171,11 +1171,11 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 Given::NotSent => return Err(unreachable_()),
                 Given::NotKnown => return Err(NOT_KNOWN.into()),
             }
-            let state = prepare_mailbox(&t[..], &h).state;                       // so the name owner can receive mail and messages right away
+            let own = prepare_mailbox(&t[..], &h);                       // so the name owner can receive mail and messages right away
             say!("{}.jj {} ({} JJ burned; processed in the next block). Your page: {}/s/{}", name_, if k["sahip"].is_string() { "extended by one year" } else { "is yours" }, jj(name_price(&name_)), node_, name_);
-            post::mailbox_note(state);
+            post::mailbox_note(&own);
         }
-        "mailbox-open" => { let (t, h) = unlock(&mut input)?; match prepare_mailbox(&t[..], &h).state { "yeni" => {} "bilinmiyor" => return Err(format!("{}. Try again later.", post::NOT_SAID)), _ => return Err(format!("{}: it is not open. Try again later.", post::NOT_OPEN)) } println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
+        "mailbox-open" => { let (t, h) = unlock(&mut input)?; let own = prepare_mailbox(&t[..], &h); match own.state { "yeni" => {} _ if own.clock_off => return Err(format!("{}: your mailbox was not announced. Set the clock and try again.", post::CLOCK)), "bilinmiyor" => return Err(format!("{}. Try again later.", post::NOT_SAID)), _ => return Err(format!("{}: it is not open. Try again later.", post::NOT_OPEN)) } println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
         "msg-send" => {
             let (whom, text) = (remaining.get(1).map(|x| x.trim()).unwrap_or(""), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default());
             if whom.is_empty() || text.is_empty() { return Err(as_data.code("adres", "usage: msg-send <name or jj1... address> \"<message>\"".into())); }
@@ -1204,20 +1204,22 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             if input.quiet { println!("{}", post::sent_data(&recipient, &sent, own.state)); return Ok(()); }
             println!("message sent -> {}", short(&recipient));
             if !sent.copy && recipient != h.address { eprintln!("note: {}", if sent.id.is_some() { "the node did not say whether it keeps your copy: msg-read may not show this message" } else { "no copy could be kept for you: msg-read will not show this message" }); }
-            post::mailbox_note(own.state);
+            post::mailbox_note(&own);
         }
         "msg-read" => {
             let (t, h) = unlock(&mut input)?;
             let own = prepare_mailbox(&t[..], &h);
             drop(t);
             let web = post::Web::new(&node_);
-            crate::messages::Relay::within(&web, std::time::Duration::from_secs(300));      // together: a node could answer each question at the last moment
             let old_form = pick.get("as").map(String::as_str) == Some("json");       // one line with what came in, for the window of today; `lines` has all
-            let mut r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form }, now_(), post::READ_AT_MOST).ok_or_else(unreachable_)?;
-            // what lies under the keys that the published manifest names was not asked for
-            r.more |= own.incomplete;
+            let mut r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form }, now_(), post::READ_AT_MOST, crate::messages::TIME).ok_or_else(unreachable_)?;
+            // The window of today takes a list for all there is, and marks everything as read. So what broke off is none; only the limits in size and count are a note
+            if old_form && (r.unanswered || own.incomplete) { return Err(unreachable_()); }
+            if old_form && own.clock_off { return Err(format!("{}: messages would be missing. Set the clock and try again.", post::CLOCK)); }
+            // what lies under the keys that the published manifest names, or under the right days, was not asked for
+            if own.incomplete || own.clock_off { r.cut_short(); }
             if input.quiet { for l in post::reading_lines(&node_, r, &h.address, own.state) { println!("{}", l); } return Ok(()); }
-            post::mailbox_note(own.state);
+            post::mailbox_note(&own);
             let mut names = post::Names::new(&node_);
             if old_form {
                 let (list, cut) = post::one_list(&r, &mut names);
@@ -1254,7 +1256,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let mut opened = read_mail(&node_, &own.ring, &own.old)?;
             opened.sort_by_key(|m| m.time_);
             let mut names = post::Names::new(&node_);
-            post::mailbox_note(own.state);
+            post::mailbox_note(&own);
             if pick.get("as").map(String::as_str) == Some("json") {      // one line, for a program: nothing in a text can be taken for something else
                 println!("{}", Value::Array(opened.iter().map(|m| letter_data(m, &mut names)).collect()));
                 return Ok(());
@@ -1286,9 +1288,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 }
                 "mail-oku" => {
                     let (t, h) = unlock(&mut input)?;
-                    let post::Own { ring, old, state, .. } = prepare_mailbox(&t[..], &h);
-                    post::mailbox_note(state);
-                    let mut opened: Vec<MailItem> = read_mail(&node_, &ring, &old)?;
+                    let own = prepare_mailbox(&t[..], &h);
+                    post::mailbox_note(&own);
+                    let mut opened: Vec<MailItem> = read_mail(&node_, &own.ring, &own.old)?;
                     opened.sort_by_key(|m| -m.time_);
                     let mut names = post::Names::new(&node_);
                     let list: Vec<Value> = opened.iter().map(|m| letter_data(m, &mut names)).collect();

@@ -978,6 +978,7 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "Düğüm mesajı kabul etmedi: {k1}.", "The node did not accept the message: {k1}." },
   { "Mesaj çok uzun. Hiçbir şey gönderilmedi.", "The message is too long. Nothing was sent." },
   { "Bu bilgisayarın saati atladı ya da ağın saatini tutmuyor. Hiçbir şey gönderilmedi.", "The clock of this computer has jumped, or is not the one of the network. Nothing was sent." },
+  { "Bu bilgisayarın saati ağın saatini tutmuyor; bu yüzden mesajlar okunmadı. Saati düzeltip yeniden dene.", "The clock of this computer is not the one of the network, so the messages were not read. Set the clock and try again." },
   { "İsimde yalnız küçük harf, rakam ve tire olur; en çok 32 karakter.", "A name has only lowercase letters, digits and hyphens, at most 32 characters." },
   { "{1}.jj başkasının: {2}", "{1}.jj belongs to somebody else: {2}" },
   { "{1}.jj kayıtlı değil.", "{1}.jj is not registered." },

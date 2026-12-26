@@ -226,7 +226,8 @@ without being able to open it, and there it holds, a message only on its day.
 longest text has 9,215 bytes in UTF-8, less with characters that JSON writes longer; one that does not fit is refused before anything goes out.
 
 **Sent means held.** Before posting, the wallet compares its clock with the node's `/time`: more than an hour apart, nothing is sent, since nobody would ask for the day. A node on the same
-computer has the same clock, so the wallet also takes what that node says of its peers' clocks (`clockWarning` in `/status`: at least two of them answered, and most agree that its clock is wrong). By such a clock no
+computer has the same clock, so the wallet also takes what that node says of its peers' clocks (`needed` in the same answer: at least two of them answered, and most agree that its clock is wrong; from a node that does not have it, `clockWarning` in `/status`, if that
+answer has at most 2 MB). By such a clock no
 mailbox is announced either. If the node does not say its time, the message is sent all the same; and with fewer than two peers a node on this computer cannot know that the clock is wrong. After
 posting, it asks the node for the tag and looks for its envelope, up to three times. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
 without keeping it.
@@ -234,9 +235,14 @@ without keeping it.
 **How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, the key that its
 published manifest names, however old that one is, and those of the epochs in its `onceki`.
 It asks for what came in on all eight days first, and then for the copies. A reading ends at about 12 MB of text, after 300 seconds, or when the node gives no answer for three tags in a row, and what was read until
-then is given. `dahaVar` is true then, and also if a tag was not answered or too large, if a tag is full (200 envelopes: nobody knows what was dropped), after 2000 copies of one day, and if the
-wallet does not know which earlier keys the published manifest names (the first case of `bilinmiyor` below). Then a record whose only fault is the day is neither shown nor named: the
-right one may lie under a day that was not reached.
+then is given. What came in takes at most 10 MB and 240 seconds of that, so a full box leaves room for the copies.
+
+`dahaVar` is true if what came in was not read to the end; if one of its tags was not answered or too large; if a tag is full (200 envelopes: nobody knows what was dropped); if the text of the copies goes over the
+12 MB, or a day has 2000 of them; if the wallet does not know which earlier keys the published manifest names (the first case of `bilinmiyor` below); if its clock is wrong, since the days are then
+the wrong ones; and if the answer would be larger than it may be (14 MB, or 5000 names in `gosterilmeyen`). A copy that was not asked for, or not answered, sets `gidenEksik`, and that alone.
+
+Except for that last reason, a record whose only fault is the day is neither shown nor named when `dahaVar` is true: the right one may lie under a day that was not reached. And if not every tag of what came in was
+read, or could be known, `gosterilmeyen` is empty: anybody can post something with the `gecici` of a message that was not reached, and a program would take that message for read.
 
 A node drops each envelope a week after its time. So on the last of the eight days the first copies go first, and a reader that finds four of them gone stops there: in its last hours a copy can stay
 unfound though the node still has it.
@@ -246,9 +252,9 @@ unfound though the node still has it.
 `msg-read --as lines` prints one JSON object per line, each at most 1 MB: `{"mesajlar":[…]}`, the newest message first (by `zaman`; as its
 sender claims it, so also one that is still to come). The last line has also `"son":true`, `adres` (the account
 that was read), `kutu`, `enCok` (the longest text in bytes, if it has no quotation marks, backslashes, line breaks or control characters), `gosterilmeyen` (the `gecici` of envelopes that are not
-shown, at most 5000), `gidenEksik` (true: not all copies were asked for or answered) and `dahaVar` (true: there is more than was given). If it fails the only line is `{"hata":"<code>"}`. No line at all, or no last one, means that nothing is known. All lines together have at most 15 MB.
+shown, at most 5000), `gidenEksik` (true: not all copies were asked for or answered) and `dahaVar` (true: there is, or may be, more than was given). It is all there is only if both are false. If it fails the only line is `{"hata":"<code>"}`. No line at all, or no last one, means that nothing is known. All lines together have at most 15 MB.
 A message: `id`, `gecici`, `yon` (`gelen` it came in, `giden` this account wrote it), `kisi` (the other side's address, empty if there is none), `kisiJj`, `kisiAd` (its name,
-empty if there is none), `metin` (a `konu` that is not empty is its first line), `zaman` (as it was signed, 0 if it is no whole number), `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key).
+empty if there is none, or if the node did not say it in time, 60 seconds for all names of an answer: keep a name that is known), `metin` (a `konu` that is not empty is its first line), `zaman` (as it was signed, 0 if it is no whole number), `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key).
 If `imzaTamam` is false nothing in it is proved, not even `kisi`: do not put it into a conversation with that address, and do not answer it.
 
 `kutu` says which mailbox of the account the node has: `yeni` the one of this epoch, `eski` an earlier one (messages still arrive), `yok` none (nobody can write to it), `bilinmiyor` the
@@ -1162,6 +1168,8 @@ timestamp can only shift the span by the future limit; "later than the parent" k
 (`--clock-max-correction <seconds>`, a node setting). If the median is beyond the cap, the node applies the capped value,
 stops producing blocks (own mining and the miner endpoint), and warns in the log and in `/status` under `clockWarning`
 (`needed`, `cap`, `applied`, `producing`) until a measurement is within the cap again. The key is absent while the clock is fine.
+
+`GET /time` has `needed` too, null while the clock is fine.
 
 **Program version.** The answer to `GET /time` also has `version`, the release number (for example `0.1.0`), and `/status` has `version`
 and `peerVersionClaims` (peer URL -> what it said, or null if that is not three numbers with dots). They are for operators. The commit

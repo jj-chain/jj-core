@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 const PASSWORD: &str = "throwaway password";
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
 
-/// `clock`: what its own clock says. `peers`: how far those of its peers are from it, if that is much. `silent`: paths that go unanswered once each; `silent_after_box`: these are added when it is given a
+/// `clock`: what its own clock says. `peers`: how far those of its peers are from it, if that is much. `older`: it says that in /status only. `accounts`: so many balances /status has. `silent`: paths that go unanswered once each; `silent_after_box`: these are added when it is given a
 /// mailbox. `envelope`: what a posted envelope gets for an answer. None: it goes away without a word. `keeps`: whether it is stored
-struct Fake { boxes: HashMap<String, Value>, envelopes: HashMap<String, Vec<Value>>, takes_boxes: bool, keeps: bool, answer: Option<Value>, status: u16, silent: Vec<String>, silent_after_box: Vec<String>, clock: Option<i64>, peers: Option<i64>, network: Option<&'static str>, posted: usize, name: Option<&'static str> }
+struct Fake { boxes: HashMap<String, Value>, envelopes: HashMap<String, Vec<Value>>, takes_boxes: bool, keeps: bool, answer: Option<Value>, status: u16, silent: Vec<String>, silent_after_box: Vec<String>, clock: Option<i64>, peers: Option<i64>, older: bool, accounts: usize, network: Option<&'static str>, posted: usize, name: Option<&'static str> }
 type Shared = Arc<Mutex<Fake>>;
 fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
     let (mut raw, mut part) = (Vec::new(), [0u8; 8192]);
@@ -37,8 +37,8 @@ fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
     // each path in the list goes unanswered once
     if let Some(i) = f.silent.iter().position(|p| *p == path) { f.silent.remove(i); return None; }
     let (code, reply) = match path.as_str() {
-        "/time" => (200, json!({ "saat": f.clock.unwrap_or_else(now) })),
-        "/status" => (200, match f.peers { Some(n) => json!({ "clockWarning": { "needed": n } }), None => json!({}) }),
+        "/time" => (200, { let mut o = json!({ "saat": f.clock.unwrap_or_else(now) }); if !f.older { o["needed"] = json!(f.peers); } o }),
+        "/status" => (200, { let mut o = json!({ "bakiye": vec!["a".repeat(100); f.accounts] }); if let Some(n) = f.peers { o["clockWarning"] = json!({ "needed": n }); } o }),
         "/rules" => (200, match f.network { Some(n) => json!({ "network": n }), None => json!({}) }),
         "/mailbox-of" if post => { let more = f.silent_after_box.clone(); f.silent.extend(more); if f.takes_boxes { let (owner, version) = verify_mailbox_manifest(&b["beyan"]).unwrap(); if mailbox_replaces(f.boxes.get(&owner).map(|m| verify_mailbox_manifest(m).unwrap().1), version) { f.boxes.insert(owner, b["beyan"].clone()); } } (200, json!({ "tamam": f.takes_boxes })) }
         "/envelope" if post => {
@@ -71,7 +71,7 @@ fn net(name: &str) -> (Net, Wallet, Wallet) {
         Wallet { file, seed: seed(&words, ""), address: account(&seed(&words, ""), 0).address }
     };
     let (a, b) = (wallet("a.json"), wallet("b.json"));
-    let fake: Shared = Arc::new(Mutex::new(Fake { boxes: Default::default(), envelopes: Default::default(), takes_boxes: true, keeps: true, answer: Some(json!({ "tamam": true })), status: 200, silent: vec![], silent_after_box: vec![], clock: None, peers: None, network: None, posted: 0, name: None }));
+    let fake: Shared = Arc::new(Mutex::new(Fake { boxes: Default::default(), envelopes: Default::default(), takes_boxes: true, keeps: true, answer: Some(json!({ "tamam": true })), status: 200, silent: vec![], silent_after_box: vec![], clock: None, peers: None, older: false, accounts: 0, network: None, posted: 0, name: None }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let node = format!("http://{}", listener.local_addr().unwrap());
     let shared = fake.clone();
@@ -186,6 +186,10 @@ fn a_silent_node_does_not_cost_the_earlier_keys() {
     n.fake().silent = vec![path.clone(); 2];
     let r = n.read(&b);
     assert_eq!((&r["kutu"], &r["dahaVar"], &n.fake().boxes[&b.address]), (&json!("bilinmiyor"), &json!(true), &last), "the earlier keys were not asked for");
+    // the window of today would take the list for all there is
+    let old_form = || { let o = n.with(&b, &["msg-read"], &[("as", "json")], PASSWORD); (o.0, o.1.iter().any(|l| l.starts_with('[')), o.2.contains("cannot reach node"), o.2.contains("there may be more")) };
+    n.fake().silent = vec![path.clone(); 2];
+    assert_eq!(old_form(), (false, false, true, false));
     // once is asked again
     n.fake().silent = vec![path.clone()];
     assert_eq!(n.read(&b)["kutu"], "yeni");
@@ -205,6 +209,14 @@ fn a_silent_node_does_not_cost_the_earlier_keys() {
     let r = n.read(&b);
     assert_eq!((&r["kutu"], &r["dahaVar"], n.fake().boxes.len()), (&json!("bilinmiyor"), &json!(false), 1));
     n.fake().silent_after_box.clear();
+    // the first day is answered, a later one is not
+    let tag = |d: i64| message_tag(&derive_epoch_mailbox(&b.seed, 0, epoch).1, now() / DAY_MS - d);
+    assert_eq!(old_form(), (true, true, false, false));
+    n.fake().silent = vec![format!("/envelope/{}", tag(3))];
+    assert_eq!(old_form(), (false, false, true, false));
+    // a limit in the number is a note
+    n.fake().envelopes.insert(tag(3), vec![json!({ "gecici": "" }); 200]);
+    assert_eq!(old_form(), (true, true, false, true));
     // and for people
     n.fake().silent = vec![path; 2];
     let o = n.with(&b, &["mailbox-open"], &[], PASSWORD);
@@ -242,9 +254,20 @@ fn a_program_is_told_why_not() {
     n.fake().clock = None;
     // the node on this computer has the same clock, and its peers another one
     n.fake().peers = Some(8 * DAY_MS);
+    // however large the chain is; an older node says it in /status only
+    n.fake().accounts = 25_000;
+    assert_eq!(send(&[], PASSWORD), "saat");
+    (n.fake().accounts, n.fake().older) = (0, true);
     assert_eq!(send(&[], PASSWORD), "saat");
     assert!(!n.fake().boxes.contains_key(&a.address));
-    n.fake().peers = None;
+    // it is the clock, not the node. And the days that are asked for by it are the wrong ones, so a reading is not all there is
+    let o = n.with(&a, &["mailbox-open"], &[], PASSWORD);
+    assert!(!o.0 && o.2.contains("the clock of this computer is not the one of the node") && !o.2.contains("did not take"), "{o:?}");
+    let r = n.read(&a);
+    assert_eq!((&r["kutu"], &r["dahaVar"], &r["gosterilmeyen"]), (&json!("yok"), &json!(true), &json!([])));
+    let o = n.with(&a, &["msg-read"], &[("as", "json")], PASSWORD);
+    assert!(!o.0 && !o.1.iter().any(|l| l.starts_with('[')) && o.2.contains("the clock of this computer"), "{o:?}");
+    (n.fake().peers, n.fake().older) = (None, false);
     n.fake().boxes.insert(a.address.clone(), own);
     assert_eq!(n.fake().posted, 0);
     // a record that cannot be read gets a code too

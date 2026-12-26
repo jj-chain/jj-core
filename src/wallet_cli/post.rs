@@ -1,6 +1,6 @@
 //! Messages on the command line and for a program (`msg-send`, `msg-read`): the node behind `messages::Relay`, and how a reading and a send are printed.
 use super::*;
-use crate::client::{get_within, request_within, Cut};
+use crate::client::{get_within, hand_over_within, request_within, Cut};
 use crate::messages::{clock_is_off, longest_text, Message, Missing, Put, Reading, Relay, Sent};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -22,16 +22,19 @@ impl Relay for Web<'_> {
     }
     fn clocks(&self) -> Vec<i64> {
         let ask = |path: &str| get_within(&format!("{}/{}", self.node_, path), self.left(5)?, QUIET, 2_000_000).ok();
-        let Some(own) = ask("time").and_then(|v| crate::chain::full(v.get("saat"))) else { return Vec::new() };
+        let Some(time) = ask("time") else { return Vec::new() };
+        let Some(own) = crate::chain::full(time.get("saat")) else { return Vec::new() };
         // A node on this computer has the same clock. Its peers have others: it says how far theirs are from it, if at least two answered and that is more than it corrects
-        let peers = ask("status").and_then(|v| crate::chain::full(v["clockWarning"].get("needed"))).map(|d| own.saturating_add(d));
+        // An older node says it in /status only, and that one has every balance of the chain: on a large chain its answer is too long to be read here
+        let needed = match time.get("needed") { Some(n) => crate::chain::full(Some(n)), None => ask("status").and_then(|v| crate::chain::full(v["clockWarning"].get("needed"))) };
+        let peers = needed.map(|d| own.saturating_add(d));
         std::iter::once(own).chain(peers).collect()
     }
     fn within(&self, time: Duration) { self.until.set(Some(Instant::now() + time)); }
     fn put(&self, tag: &str, envelope: &Value) -> Put {
         let body = json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&message_stamp_text(tag, envelope), MESSAGE_BITS) });
         let Some(time) = self.left(60) else { return Put::NotSent };
-        match crate::client::hand_over_within(&format!("{}/envelope", self.node_), &body, time, 100_000) {
+        match hand_over_within(&format!("{}/envelope", self.node_), &body, time, 100_000) {
             Ok((200, v)) if v["tamam"] == true => Put::Taken,
             Ok((code, v)) if REFUSED.iter().any(|(c, w)| *c == code && v["hata"] == *w) => { *self.refused.borrow_mut() = v["hata"].to_string(); Put::Refused }
             Err(Lost::NotSent) => Put::NotSent,
@@ -57,8 +60,9 @@ pub(super) fn published(node_: &str, owner: &str) -> Outcome<Option<Published>> 
     }
 }
 /// The own mailbox: the keys to read with, and which one the network has: `yeni` (the one of this epoch), `eski` (an earlier one, answers still arrive), `yok`
-/// (none: nobody can write to this account), `bilinmiyor` (the node did not say). `incomplete`: `ring` has not the keys that the published manifest names
-pub(super) struct Own { pub ring: EpochKeyring, pub old: (x25519_dalek::StaticSecret, String), pub state: &'static str, pub incomplete: bool }
+/// (none: nobody can write to this account), `bilinmiyor` (the node did not say). `incomplete`: `ring` has not the keys that the published manifest names. `clock_off`: the clock of
+/// this computer is wrong, so nothing was announced, and what is asked for by it lies under other days
+pub(super) struct Own { pub ring: EpochKeyring, pub old: (x25519_dalek::StaticSecret, String), pub state: &'static str, pub incomplete: bool, pub clock_off: bool }
 /// The epochs whose keys others wrote to until a short time ago, the last one first: the published one (`epoch`, if it is not the one of now), and those that its manifest names.
 /// The nodes keep mail for 30 days and messages for less, so each one stays for as long after the end of the epoch that replaced it
 fn earlier(epoch: Option<i64>, p: &Published, this: i64, now: i64) -> Vec<i64> {
@@ -84,7 +88,7 @@ pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
     let current = ring.current(now).map(|c| c.2).expect("the current epoch key is always derived");
     // Without an answer nothing is announced: the new manifest would forget the earlier keys that the one there names, and the wallet has no other memory of them
     let look = || published(node_, &h.address).or_else(|_| published(node_, &h.address));
-    let Ok(mut there) = look() else { return Own { ring, old, state: "bilinmiyor", incomplete: true } };
+    let Ok(mut there) = look() else { return Own { ring, old, state: "bilinmiyor", incomplete: true, clock_off: false } };
     let named = |there: &Option<Published>| match there { Some(p) if p.to.mailbox == current => "yeni", Some(_) => "eski", None => "yok" };
     let mut before = Vec::new();
     if let Some(p) = &there {
@@ -94,21 +98,23 @@ pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
     }
     let complete = named(&there) == "yeni" && there.as_ref().map_or(false, |p| OWN_CAPS.iter().all(|c| p.to.caps.iter().any(|x| x == c)));
     // by a wrong clock it would be the key of another epoch, and the right one would be gone
-    let off = !complete && clock_is_off(&Web::new(node_), now);
-    if off { eprintln!("WARNING: the clock of this computer is not the one of the node or of its peers: no mailbox is announced"); }
-    if !complete && !off {
+    let clock_off = clock_is_off(&Web::new(node_), now);
+    if !complete && !clock_off {
         let manifest = mailbox_manifest_after(h, &current, version(now, there.as_ref().map(|p| p.version), before.len()), &OWN_CAPS, &before);
         let stamp = prepare_stamp(&format!("kutu|{}", sha(&manifest.to_string())), MAILBOX_BITS);
-        send_to(&format!("{}/mailbox-of", node_), &json!({ "beyan": manifest, "damga": stamp }));
-        match look() { Ok(x) => there = x, Err(_) => return Own { ring, old, state: "bilinmiyor", incomplete: false } }
+        let _ = hand_over_within(&format!("{}/mailbox-of", node_), &json!({ "beyan": manifest, "damga": stamp }), Duration::from_secs(60), 100_000);
+        match look() { Ok(x) => there = x, Err(_) => return Own { ring, old, state: "bilinmiyor", incomplete: false, clock_off: false } }
     }
     let state = named(&there);
-    Own { ring, old, state, incomplete: false }
+    Own { ring, old, state, incomplete: false, clock_off }
 }
 pub(super) const NOT_OPEN: &str = "the node did not take the announcement of your mailbox";
 pub(super) const NOT_SAID: &str = "the node did not say whether it has your mailbox";
+pub(super) const CLOCK: &str = "the clock of this computer is not the one of the node or of its peers";
 /// For people: who can write to this account
-pub(super) fn mailbox_note(state: &str) {
+pub(super) fn mailbox_note(own: &Own) {
+    let state = own.state;
+    if own.clock_off { eprintln!("WARNING: {}. By such a clock no mailbox is announced, and what came in may not be found", CLOCK); return; }
     match state { "yeni" => {} "bilinmiyor" => eprintln!("WARNING: {}", NOT_SAID), _ => eprintln!("WARNING: {}. {}", NOT_OPEN, if state == "eski" { "An earlier one is there, so messages still reach you" } else { "Nobody can write to you until it does" }) }
 }
 

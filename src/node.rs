@@ -1985,7 +1985,7 @@ impl Node {
             (_, "/rules") => j(200, self.rules.clone()),
             (false, "/metrics.json") => { let mut y = j(200, self.metrics()); y.extra.push(("cache-control", "no-store".into())); y }
             (false, "/live") => own_only(j(200, self.live())),
-            (_, "/time") => j(200, json!({ "saat": self.local(), "version": crate::version::PROGRAM })),
+            (_, "/time") => j(200, time_answer(self.clock_offset)),
             (_, "/confirmed") if self.z.finality_v2_tip().is_some() => {
                 // finality v2: "confirmed" is the highest block shown as kilit (a final that is not RECOVERY); ?h=<height> gives the
                 // lock mark of one block of the tip's chain: open, kilit or recovery
@@ -2468,6 +2468,10 @@ fn serve_noise(b: TcpStream, main_: &mpsc::Sender<Event>, public: bool, clock_of
     b.limit(step, Instant::now() + crate::p2p::time_to_send(d.output.len(), step).min(ANSWER_MOST));
     if ch.send_message(&mut b, &d.output).is_ok() { ctx.encrypted.fetch_add(1, Ordering::Relaxed); }
 }
+/// `ClockGuard::needed`, for the answer to `/time`: that one does not wait for the node
+static CLOCK_NEEDED: Mutex<Option<i64>> = Mutex::new(None);
+/// `needed`: how far this clock is from the one that most peers have, if that is more than the node corrects (`clockWarning` in /status); otherwise null
+fn time_answer(offset: i64) -> Value { json!({ "saat": local_time() + offset, "version": crate::version::PROGRAM, "needed": *CLOCK_NEEDED.lock().unwrap() }) }
 /// Reads one HTTP request from `b` and writes the response. Returns true, having written nothing, when the request is a
 /// node-to-node /p2p upgrade the caller must take over (only with `allow_upgrade`).
 #[allow(clippy::too_many_arguments)]
@@ -2528,7 +2532,7 @@ fn serve_http<S: Caller>(b: &mut S, main_: &mpsc::Sender<Event>, gateway: bool, 
     let limit = if route == "/file" || route == "/site" { 9 * 1024 * 1024 } else if route == "/mail" { 600 * 1024 } else if route == "/tx" { TX_BODY } else if route == "/vote" || route == "/evidence" { 8192 } else if route == "/block" { BLOCK_BODY.load(Ordering::Relaxed) } else { BODY };
     // the gateway has its own rule (a site's own page), and the public port serves anyone
     let refused = !gateway && !public && page_refused(&method, route, header("host").as_deref(), header("origin").as_deref(), header("referer").as_deref());
-    let reply = if public && !public_allowed(&method, &path_) { j(403, json!({ "hata": "closed" })) } else if refused { j(403, json!({ "hata": "closed" })) } else if !gateway && path_ == "/time" { j(200, json!({ "saat": local_time() + clock_offset, "version": crate::version::PROGRAM })) } else if !ready.load(Ordering::SeqCst) { j(503, json!({ "hata": "opening" })) } else if height > limit { if let Some(m) = (method == "POST" && route == "/block").then(|| big_block(height, limit)).flatten() { println!("{} {}", clock_text(), m); } error("too-large") } else {
+    let reply = if public && !public_allowed(&method, &path_) { j(403, json!({ "hata": "closed" })) } else if refused { j(403, json!({ "hata": "closed" })) } else if !gateway && path_ == "/time" { j(200, time_answer(clock_offset)) } else if !ready.load(Ordering::SeqCst) { j(503, json!({ "hata": "opening" })) } else if height > limit { if let Some(m) = (method == "POST" && route == "/block").then(|| big_block(height, limit)).flatten() { println!("{} {}", clock_text(), m); } error("too-large") } else {
         let mut body = buffer[start_end + 4..].to_vec();
         while body.len() < height { if skip_(&started) { return false; } match b.read(&mut read_bytes) { Ok(0) | Err(_) => return false, Ok(n) => body.extend_from_slice(&read_bytes[..n]) } }
         let result = if method == "POST" && route == "/tx" && !tx_body_ok(&body) { Some(error("too-large")) }
@@ -2703,6 +2707,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let take_clock = |clock: &mut ClockGuard, (y, answers): (i64, usize), file: &Option<PathBuf>, name: &str| {
         let before = clock.diff;
         if let Some(m) = clock.apply(y, answers) { println!("{} {} {}", clock_text(), name, m); }
+        *CLOCK_NEEDED.lock().unwrap() = clock.needed;
         if (clock.diff - before).abs() > 2000 { if let Some(f) = file { let _ = std::fs::write(f, json!({ "fark": clock.diff }).to_string()); } }
     };
     let mut clock_ok = peers.is_empty() || clock_file.as_ref().map(|d| d.exists()).unwrap_or(false);
@@ -4589,6 +4594,17 @@ mod tests {
         let _ = main_.send(Event::Request { method: String::new(), path_: String::new(), body: Vec::new(), who: None, plain_net: true, response: mpsc::channel().0 });
         let out = String::from_utf8_lossy(&s.output).to_string();
         (out.split(' ').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0), out.split("\r\n\r\n").next().unwrap_or("").to_lowercase(), node.join().unwrap())
+    }
+    /// A wallet on the same computer has the same wrong clock: it learns that from here, and every answer says whether something is wrong
+    #[test]
+    fn the_time_says_what_the_peers_clocks_say() {
+        for needed in [Some(8 * 86_400_000), None] {
+            *CLOCK_NEEDED.lock().unwrap() = needed;
+            let mut s = crate::p2p::Duplex::new(b"GET /time HTTP/1.1\r\nhost: 127.0.0.1:7801\r\n\r\n".to_vec());
+            serve_http(&mut s, &mpsc::channel().0, false, false, 5_000, &AtomicBool::new(false), &Default::default(), None, true, true);
+            let v: Value = serde_json::from_str(String::from_utf8_lossy(&s.output).split("\r\n\r\n").nth(1).unwrap()).unwrap();
+            assert!(v.as_object().unwrap().contains_key("needed") && v["needed"] == json!(needed) && (v["saat"].as_i64().unwrap() - local_time() - 5_000).abs() < 60_000, "{v}");
+        }
     }
     #[test]
     fn the_largest_prober_record_fits_into_a_request() {

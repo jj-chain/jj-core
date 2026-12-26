@@ -105,10 +105,10 @@ mod tests {
         let (r, took) = ask(node(b"1".to_vec(), 100, 100), 60, 1, 1_000);
         assert!(r == Err(Cut::Silent) && took < s(4), "{r:?} {took:?}");
         assert_eq!(ask(node(vec![b'1'; 10_000], 1_000, 0), 60, 10, 1_000_000).0, Err(Cut::Large));
-        let (r, took) = ask(node(vec![b'1'; 10_000], usize::MAX, 100), 1, 10, 100_000_000);
+        let (r, took) = ask(node(vec![b'1'; 10_000], 100, 100), 1, 10, 100_000_000);
         assert!(r == Err(Cut::Silent) && took < s(4), "{r:?} {took:?}");
         // a line that is slow but goes on has more than the quiet time
-        assert_eq!(ask(node(vec![b'1'; 10_000], 20, 100), 60, 1, 1_000_000).0, Ok(200_000));
+        assert_eq!(ask(node(vec![b'1'; 10_000], 40, 100), 60, 3, 1_000_000).0, Ok(400_000));
         assert_eq!(get_within(&node(b"[7]".to_vec(), 1, 0), s(5), s(5), 100), Ok(serde_json::json!([7])));
         assert_eq!(hand_over_within(&node(b"1".to_vec(), 100, 100), &Value::Null, s(1), 1_000), Err(Lost::Unknown));
     }

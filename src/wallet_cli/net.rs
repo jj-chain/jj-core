@@ -2,10 +2,12 @@
 //! says something else a moment later changes nothing. What a run signs carries the name that the keystore names itself, never one from an answer.
 //! Whoever starts the program can say which network it is meant for: `--expect-network <name>`, or `UNNAMED` for the chain without a name.
 use super::Outcome;
-use crate::client::get_json;
+use crate::client::get_within;
 use serde_json::Value;
 use std::cell::OnceCell;
 
+/// This is asked before everything else, so it must have an end
+const TIME: std::time::Duration = std::time::Duration::from_secs(10);
 /// No network can have this name (`join::name_ok`: small letters only)
 pub(super) const UNNAMED: &str = "UNNAMED";
 fn called(name: Option<&str>) -> String { name.map_or("one without a name".into(), |n| format!("'{}'", n)) }
@@ -23,7 +25,7 @@ impl Net {
     }
     fn held(&self) -> Outcome<&(Value, Option<String>)> {
         if let Some(h) = self.held.get() { return Ok(h); }
-        let rules = get_json(&format!("{}/rules", self.node)).filter(|r| r.is_object()).ok_or_else(|| format!("cannot reach node: {}", self.node))?;
+        let rules = get_within(&format!("{}/rules", self.node), TIME, TIME, 1_000_000).ok().filter(|r| r.is_object()).ok_or_else(|| format!("cannot reach node: {}", self.node))?;
         let name = match rules.get("network") {
             None | Some(Value::Null) => None,
             Some(Value::String(n)) if n.is_empty() => None,
