@@ -46,6 +46,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/bin/` | `jjnet` (node and wallet in one program) and small tools. |
 | `docs/SPECIFICATION.md` | The consensus rules in words, with test vectors in `tests/vectors/spec`. |
 | `tests/` | Rust tests and the end-to-end suites (`tests/e2e`, Node.js). |
+| `picture/` | The image generation service, which the node runs as a helper job. |
 | `third_party/RandomX` | RandomX by tevador, BSD-3-Clause, built from source. |
 
 ## Build
@@ -53,7 +54,8 @@ consensus rules, the node, the wallet and the end-to-end tests.
 You need:
 
 - Rust through `rustup`, which installs the version pinned in `rust-toolchain.toml`.
-- A C/C++ compiler for RandomX: MSVC on Windows, gcc or clang on Linux.
+- On Linux (Debian or Ubuntu): `sudo apt-get install -y build-essential cmake git pkg-config libssl-dev curl`. `build-essential` provides gcc and g++ for RandomX, `cmake` builds it, and `pkg-config` with `libssl-dev` covers the native TLS dependency.
+- On Windows: Visual Studio 2022 Build Tools with the "Desktop development with C++" workload (MSVC and the Windows SDK for RandomX, the full IDE is not needed), plus CMake and Git for Windows.
 
 ```
 cargo build --release
