@@ -716,7 +716,8 @@ Node behaviour only; no consensus effect.
 - **Expired mail** is remembered by its identity for good. The stamp of a mail has no time in it, so a copy sent again later, by a peer or anyone
   else, would otherwise count as new. `hizmet.jsonl` keeps the whole mail until it has expired by the node's clock and by the time of its newest
   block, and after the next cleaning only the identity. On a chain without block times expired mail stays in the file.
-  Expired messages leave `zarflar.jsonl` at a start under the same two conditions, and no identity is kept.
+  Expired messages leave `zarflar.jsonl` at a start under the same two conditions, and no identity is kept. A running node stops serving
+  expired mail and messages within an hour.
 
 ## Fetching missing blocks
 
@@ -730,7 +731,7 @@ A node may be off for any time in this way, as long as its last block is on the 
 Node behaviour; no consensus effect. A node that gets a block without knowing the one before it answers `unknown-parent` and fetches the gap from the sender. It cannot do that if the sender cannot be reached from outside, such as a miner at home behind a router. So the sender hands the gap over itself (`src/node/handover.rs`):
 
 1. It waits 5 seconds, in which the peer may fetch the blocks itself. Then it asks for the peer's newest block (`GET /tip`).
-2. If it does not know that block, it has to fetch, not give, and does nothing. Otherwise it takes its own blocks after the last common one. If the peer would have to go back more than `stateDepth` (300) blocks for that, it does nothing: no peer does.
+2. If it does not know that block, it looks for the newest one below it that it knows (`GET /blocks/<hash>`): the peer may be going on with the branch of another miner, block after block, while this node has more work. It takes its own blocks after the last common one; if there are none, it has to fetch, not give, and does nothing. If the peer would have to go back more than `stateDepth` (300) blocks for that, it does nothing: no peer does.
 3. It sends them, the oldest first, with `POST /block`. To `busy` it waits a second, 30 times at most. Without an answer it sends the block again after a second, 4 times at most; if it had arrived, the answer is `exists`, and it goes on. Any other refusal ends it. After 300 blocks it pauses for a minute and goes on until the peer has everything, however long the gap is.
 4. Before each block it looks whether the peer is still in its peer list, the same one that gets every new block. If not, it stops at once.
 
