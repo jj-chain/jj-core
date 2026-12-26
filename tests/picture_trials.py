@@ -350,6 +350,18 @@ def gone(p, name, seconds=20):
         raise
 
 
+def file_of(pid):
+    """the name of a program's file, also of one of Windows itself"""
+    process = c.kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return f'error {ctypes.get_last_error()}'
+    try:
+        b, n = ctypes.create_unicode_buffer(600), w.DWORD(600)
+        return b.value.rpartition('\\')[2] if c.kernel.QueryFullProcessImageNameW(process, 0, b, ctypes.byref(n)) else f'error {ctypes.get_last_error()}'
+    finally:
+        c.kernel.CloseHandle(process)
+
+
 def whose(h):
     """a window as a report names it: its class, title and place, and the program that it belongs to"""
     if not h:
@@ -358,7 +370,7 @@ def whose(h):
     user.GetClassNameW(h, b, 80)
     user.GetWindowThreadProcessId(h, ctypes.byref(pid))
     user.GetWindowRect(h, ctypes.byref(r))
-    return f'{b.value} "{text(h)}" of {pid.value} at {r.left},{r.top},{r.right},{r.bottom}'
+    return f'{b.value} "{text(h)}" of {file_of(pid.value)} {pid.value} at {r.left},{r.top},{r.right},{r.bottom}'
 
 
 def in_the_way(p, d, good):
@@ -1344,14 +1356,16 @@ def beside_a_notice(p, node, mine, sender, name):
         step(p, 'no notice is on the screen', lambda: not there(), 40)
         from_outside(sender, node, mine, name)
         step(p, 'a notice has come', there, 90)
-        return time.time()
+        now = time.time()
+        print(f'    {[whose(h) for h, t in core_windows() if t in NOTICE]}; the keyboard is with {whose(user.GetForegroundWindow())}', flush=True)
+        return now
 
     def read(o):
         read_box(p, o)
         leave(p, o)
     came, by_hand = comes(), True
     if name == c.MENU:
-        menu(p)
+        menu_watched(p)
     else:
         click_the_icon(p)
         step(p, 'the click on the icon opens a window', lambda: {name, ROOM} & set(c.windows(p.pid)))
@@ -1943,17 +1957,47 @@ def offer_taken(node, mine, other, sender):
         coin.shutdown()
 
 
+class Keyboard:
+    """who has the keyboard, from one moment to the next, while something is done: (seconds, window) at each change. So it is seen whether the program had it at all, or lost it"""
+    def __enter__(self):
+        self.begun, self.ends, self.seen, last = time.time(), threading.Event(), [], [None]
+
+        def look():
+            while not self.ends.is_set():
+                if (h := user.GetForegroundWindow()) != last[0] or not self.seen:
+                    last[0] = h
+                    self.seen.append((round(time.time() - self.begun, 3), whose(h)))
+                time.sleep(0.003)
+        self.looks = threading.Thread(target=look, daemon=True)
+        self.looks.start()
+        return self
+
+    def __exit__(self, *_):
+        self.ends.set()
+        self.looks.join(5)
+
+
+def menu_watched(p):
+    """the menu, and who had the keyboard: right before the click, once the menu is seen, and at each change between. Said when it is not as it should be or a notice stands there"""
+    notices = [whose(h) for h, t in core_windows() if t in NOTICE]
+    with Keyboard() as k:
+        before = whose(user.GetForegroundWindow())
+        lines = menu(p)[1]  # a real click with the right button (clicks.py, click with --mouse)
+        there, now = round(time.time() - k.begun, 3), whose(user.GetForegroundWindow())
+    if notices or f' {p.pid} at ' not in now:
+        print(f'    a real right click; the program is {p.pid}; notices: {notices}; the keyboard before: {before}; once the menu was seen, after {there} s: {now}; at each change: {k.seen}', flush=True)
+    return lines
+
+
 def menu_once(p):
-    before, notices = whose(user.GetForegroundWindow()), [whose(h) for h, t in core_windows() if t in NOTICE]
-    lines = menu(p)[1]
-    keyboard = whose(user.GetForegroundWindow())
+    lines = menu_watched(p)
     key(0x1B)
     try:
         gone(p, c.MENU)
     except Red:
         key(0x1B)
         time.sleep(1)
-        print(f'    before the menu was opened the keyboard was with {before}, notices: {notices}; at the first Esc it was with {keyboard}; after one more the menu is {"still there" if c.MENU in c.windows(p.pid) else "closed"}', flush=True)
+        print(f'    after one more Esc the menu is {"still there" if c.MENU in c.windows(p.pid) else "closed"}', flush=True)
         raise
     return lines
 
