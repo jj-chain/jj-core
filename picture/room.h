@@ -150,7 +150,8 @@ static void akisKes();
 static void akisBasla();
 static void taslakAl();
 static bool taslakKoy();
-static bool soruMu(HWND h);
+static bool soruOnde(HWND h);
+static HWND denemeOnde = nullptr; // check build: the window that is in front
 static bool odaSoruVar();
 static HWND denemeOdak = nullptr; // check build: its rooms never get the keys; this is the field that would have
 static void odakVer(HWND h) {
@@ -1790,6 +1791,19 @@ static void odaSatirEkle(const std::wstring& y) { // below what stands there
   if (y.empty() || odaDurumYazi.find(y) != std::wstring::npos) return;
   odaDurum(odaDurumYazi + (odaDurumYazi.empty() ? L"" : L"\n") + y);
 }
+static void satirKat(std::wstring& y, const std::wstring& soz, const std::wstring& duran = L"") { // the lines of soz that are neither in y nor in duran
+  for (size_t a = 0; a < soz.size();) {
+    const size_t j = std::min(soz.find(L'\n', a), soz.size());
+    const std::wstring s = soz.substr(a, j - a);
+    a = j + 1;
+    if (!s.empty() && y.find(s) == std::wstring::npos && duran.find(s) == std::wstring::npos) y += (y.empty() ? L"" : L"\n") + s;
+  }
+}
+static void odaSatirlarEkle(const std::wstring& soz) { // odaSatirEkle, line by line: some of them can stand there already
+  std::wstring y = odaDurumYazi;
+  satirKat(y, soz);
+  if (y != odaDurumYazi) odaDurum(y);
+}
 static void odaKalanSatiri(int renk) { odaSatirEkle(isHaberYazi(renk)); } // the open room says that there is news in another one. It stays there
 static void odaGorulmeyen() { // the room goes, and nobody has seen the result: it is said when it is opened again. The two lines above are only true now and are no part of it
   if (!odaGorulmedi) return;
@@ -1806,7 +1820,7 @@ static void odaGorulmeyen() { // the room goes, and nobody has seen the result: 
   odaGorulmedi = false; // once: the window can stand there a little longer
 }
 static void odaIsSozuAlta(int sekme) {
-  if (sekme == odaSekme) odaSatirEkle(isSozu(ozRenk, sekme));
+  if (sekme == odaSekme) odaSatirlarEkle(isSozu(ozRenk, sekme));
 } // below what the last press was answered with: what became of this text before
 static void odaKalanSoz() { // the sentence below the button was replaced: that something waits in another room is still true
   for (const OdaKalan& k : odaKalan)
@@ -1817,7 +1831,7 @@ static void odaIsSozu() { // what became of the text that stands in this tab, ab
   if (soz.empty() || odaDurumYazi.find(soz) != std::wstring::npos) return;
   const std::wstring uyari = std::exchange(odaDurumYazi, std::wstring());
   odaSonucYaz(soz);
-  odaSatirEkle(uyari);
+  odaSatirlarEkle(uyari);
   odaYenile();
 }
 static void odaKalanGoster() { // called again when the room has been entered and its list was read (WM_APP + 2)
@@ -1834,7 +1848,7 @@ static void odaKalanGoster() { // called again when the room has been entered an
     if (!odaKalan.empty() && (odaDurumYazi.empty() || !soz.empty())) odaKalanSatiri(odaKalan[0].oda);
     return;
   }
-  if (!soz.empty() && y.find(soz) == std::wstring::npos && odaDurumYazi.find(soz) == std::wstring::npos) y += L"\n" + soz;
+  satirKat(y, soz, odaDurumYazi);
   odaSonucYaz(y);
   odaYenile();
   odaGorulmedi = !odaOnde();
@@ -1975,10 +1989,10 @@ static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, 
   odaYenile();
 }
 static int isRengi(const std::string& komut) { return komut == "send" ? 0 : komut == "msg-send" ? 1 : komut == "mail-send" ? 2 : 3; } // the room in which that work is done
-static void odaBitti(int no, const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer) { // no: the room in which the work began
-  isBit(isRengi(komut), komut, kod, odaSozu(c, kod));
+static void odaBitti(int no, const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer, bool belirsiz) { // no: the room in which the work began
+  const std::wstring y = isBit(isRengi(komut), komut, kod, odaSozu(c, kod), belirsiz);
   if (no == odaNo) odaSonuc(komut, c, kod, yer);
-  else if (!odaListeIsi(komut)) odaKalanVer(isRengi(komut), odaSozu(c, kod));
+  else if (!odaListeIsi(komut)) odaKalanVer(isRengi(komut), y);
 }
 static void panoyaKoy(HWND h, const std::wstring& y);
 static void odaKopya(int i) { // line of an account or transaction: the full address goes to the clipboard
@@ -2431,8 +2445,7 @@ static void odaVar() { // arrived inside: the fields appear
   odaVaris = simdiMs();
   if (ozPencere) {
     SetLayeredWindowAttributes(ozPencere, 0, 0, LWA_ALPHA);
-    const HWND onde = GetForegroundWindow();
-    const bool soru = denemeKay ? odaSoruVar() : onde && soruMu(onde); // one that has opened on the way has the keys, and what is typed is the answer to it
+    const bool soru = soruOnde(denemeKay ? denemeOnde : GetForegroundWindow()); // one that has opened on the way has the keys, and what is typed is the answer to it
     if (denemeKay) ShowWindow(ozPencere, SW_SHOWNA);
     else {
       ShowWindow(ozPencere, soru ? SW_SHOWNA : SW_SHOW);

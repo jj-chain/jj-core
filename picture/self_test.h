@@ -472,12 +472,42 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     oldu = don([] { return akisYolda(); }, 5000);
     kapat();
     oldu &= kapanPencere != nullptr;
+    denemeOnde = kapanPencere;
     oldu &= don(vardi, 20000);
+    denemeOnde = nullptr;
     bak("a room that arrives does not take the keys from a question", oldu && IsWindow(a) && kapanPencere && !denemeOdak && odaOdakTut && IsChild(ozPencere, odaOdakTut));
     if (kapanPencere) SendMessageW(kapanPencere, WM_COMMAND, KP_VAZGEC, 0);
     if (IsWindow(a)) DestroyWindow(a);
     ana = nullptr;
     gir(2);
+  }
+  { // which window keeps the keys when a room arrives
+    const HWND a = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"#32770", L"", WS_POPUP, denemeKay, 0, 16, 16, nullptr, nullptr, ornek, nullptr);
+    const HWND b = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, ornek, nullptr);
+    oldu = a && soruOnde(a);
+    denemeBiz = GetCurrentProcessId() + 1;
+    bak("a dialog of this program keeps the keys, that of another one does not", oldu && !soruOnde(a));
+    denemeBiz = 0;
+    const HWND masa = takasPencere;
+    oldu = b && !soruOnde(b);
+    takasPencere = b;
+    bak("the swap desk keeps them too, another window does not", oldu && soruOnde(b) && !soruOnde(nullptr));
+    takasPencere = masa;
+    // and who gets them when a question is over
+    auto sor = [](HWND sahip) {
+      SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR no, DWORD) {
+        KillTimer(nullptr, no);
+        if (sorPencere) PostMessageW(sorPencere, WM_CLOSE, 0, 0);
+      });
+      const int once = denemeOne;
+      sorSor(sahip, L"x", L"x", L"x");
+      return denemeOne - once;
+    };
+    ShowWindow(a, SW_SHOWNOACTIVATE);
+    const bool gorunur = sor(a) == 0;
+    bak("a question is over: the keys go to the room, if nobody is seen who asked it", gorunur && sor(b) == 1 && sor(nullptr) == 1);
+    if (a) DestroyWindow(a);
+    if (b) DestroyWindow(b);
   }
   { // what became of it stands beside the text
     SetWindowTextW(ozAlan[0], L"ayse");
@@ -1071,6 +1101,8 @@ static int kendiniDene(const std::wstring& yol) {
       bak("two payments and a name that is handed over", paraYolda[1] == 2 && paraYolda[2] == 1);
     }
     bak("the first payment is still on its way when the second is done", surenIs() == 2 && paraYolda[1] == 1 && !paraYolda[2]);
+    const ParaYolda d(4);
+    bak("a message is no money, but closing asks about it", surenIs() == 2 && birakilan() == 10);
   }
   {
     const std::wstring once = denemeCuzdan, program = yol + L".cmd";
@@ -2712,9 +2744,18 @@ static int kendiniDene(const std::wstring& yol) {
       bak("inside an English sentence it has its article", !ingilizce || (hesapSoz(0) == L"the main account" && kazmaSarti().find(L"Main account") == std::wstring::npos));
     }
     {
-      const std::string gitti = "x -> y", b = turkceCikti("msg-send", "ERROR: NOT KNOWN: x\r\n", 1), k = std::string("HATA: ") + D("Cüzdan programı bitmedi ve durduruldu. Bir şeyin gönderilip gönderilmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak.");
+      auto bilinmez = [](const char* komut, const char* c, DWORD kod) {
+        bool b = false;
+        turkceCikti(komut, c, kod, &b);
+        return b;
+      };
+      bool hepsi = true;
+      for (const char* k : {"send", "name-transfer", "msg-send", "mail-send"}) // it said so, was stopped, or ended without a word; and not: refused, or done
+        hepsi &= bilinmez(k, "ERROR: NOT KNOWN: x\r\n", 1) && bilinmez(k, "HATA: x\r\n", 998) && bilinmez(k, "", 0xc0000005) && !bilinmez(k, "ERROR: wrong password\r\n", 1) && !bilinmez(k, "HATA: x\r\n", 999) && !bilinmez(k, "", 0);
+      bak("whether it went is not known: from the answer of the wallet", hepsi && !bilinmez("name-register", "ERROR: NOT KNOWN: x\r\n", 1) && !bilinmez("balance", "", 1));
+      const std::string gitti = "x -> y";
       const std::string soz = D("HATA: Gidip gitmediği bilinmiyor. Yeniden gönderirsen karşı tarafa iki kez ulaşabilir.");
-      bak("not known whether a message went: not sent to a list that never shows it", gonderiSozu(b) == soz && gonderiSozu(k) == soz && gonderiSozu(gitti) == gitti);
+      bak("not known whether a message went: not sent to a list that never shows it", gonderiSozu(gitti, true) == soz && gonderiSozu(gitti, false) == gitti);
     }
     // what is missing is named; the button is quiet until nothing is
     ac(1);
@@ -2974,20 +3015,62 @@ static int kendiniDene(const std::wstring& yol) {
         }
         bak("and a question of another room does not hold that up", odaDurumYazi.rfind(L"HATA: isim 5", 0) == 0 && !isimVar() && !eksik(isimSuruyorSozu()));
         { // what became of the text that stands there, below what the next press is answered with
-          const std::wstring belki = L"HATA: belki gitti";
+          const std::wstring belki = genis(D("HATA: Gidip gitmediği bilinmiyor. Yeniden gönderirsen karşı tarafa iki kez ulaşabilir."));
           auto altta = [&] { return odaDurumYazi.size() > belki.size() + 1 && odaDurumYazi.compare(odaDurumYazi.size() - belki.size() - 1, std::wstring::npos, L"\n" + belki) == 0; };
           ac(0);
           cevapli(true);
           SetWindowTextW(ozAlan[0], L"ayse");
           SetWindowTextW(ozAlan[1], L"50");
           isVer(0, "send", 0, {L"ayse", L"50"});
-          odaBitti(odaNo, "send", dar(belki), 1, simdikiKasa());
+          odaBitti(odaNo, "send", dar(belki), 1, simdikiKasa(), true);
           SetWindowTextW(ozParola, L"");
           ozCalistir(0);
           bak("perhaps sent, and pressed again without the password: that still stands there", altta());
           SetWindowTextW(ozParola, L"abc");
           ozCalistir(0);
           bak("refused: too", altta() && odaDurumYazi.rfind(D(L"Önce kasa parolanı yaz."), 0) != 0);
+          { // the wallet refuses the next attempt: that nobody knows it of the one before stays, and what was only refused does not pile up
+            auto dene = [&](const wchar_t* c, bool belirsiz = false) {
+              odaDurum(L""); // the press puts another sentence there first
+              isVer(0, "send", 0, {L"ayse", L"50"});
+              odaBitti(odaNo, "send", dar(c), 1, simdikiKasa(), belirsiz);
+              odaIsSozuAlta(0);
+            };
+            dene(belki.c_str(), true);
+            dene(L"HATA: bir");
+            bool dur = odaDurumYazi == L"HATA: bir\n" + belki;
+            dene(L"HATA: iki");
+            bak("perhaps sent, and the next attempt refused by the wallet: both are said, and once", dur && isSozu(0, 0) == L"HATA: iki\n" + belki && odaDurumYazi == isSozu(0, 0));
+            const std::wstring iki = isSozu(0, 0);
+            const auto kalan = odaKalan;
+            odaKalan.clear();
+            odaDurum(L"");
+            isVer(0, "send", 0, {L"ayse", L"50"});
+            odaBitti(odaNo - 1, "send", "HATA: iki", 1, simdikiKasa()); // its room was left, and stands there again
+            bak("the same where the room was left", odaDurumYazi.rfind(iki, 0) == 0 && odaDurumYazi.find(belki, iki.size()) == std::wstring::npos && odaDurumYazi.find(L"HATA: iki", 5) == std::wstring::npos);
+            odaKalan = kalan;
+            isVer(0, "send", 0, {L"ayse", L"51"});
+            isBit(0, "send", 1, L"HATA: bir");
+            dur = isSozu(0, 0) == L"HATA: bir";
+            odaIsler[0].clear();
+            dene(belki.c_str(), true);
+            isVer(0, "send", 0, {L"ayse", L"50"});
+            dur &= isSozu(0, 0).empty() && !odadaBekler(0); // it runs: nothing is said of it yet, and its text does not wait
+            isBit(0, "send", 0, L"");
+            isVer(0, "send", 0, {L"ayse", L"50"});
+            isBit(0, "send", 1, L"HATA: bir");
+            bak("not for another text, nor after one that was sent", dur && isSozu(0, 0) == L"HATA: bir");
+            odaIsler[0].clear();
+            // the tabs of the names share a field
+            isVer(3, "name-transfer", 4, {L"abc", L"jj1x"});
+            isBit(3, "name-transfer", 1, belki, true);
+            isVer(3, "name-register", 0, {L"abc"});
+            isBit(3, "name-register", 1, L"HATA: bir");
+            dur = isSozu(3, 4) == belki && isSozu(3, 0) == L"HATA: bir";
+            isAlan(3, 0, L"abcd", 0);
+            bak("a name refused in one tab: what is said in the other one stays, until the name is changed", dur && isSozu(3, 4).empty() && isSozu(3, 0).empty());
+            odaIsler[3].clear();
+          }
           isVer(0, "send", 0, {L"ayse", L"50"});
           isBit(0, "send", 0, L"");
           odaDurum(L"");
@@ -2999,24 +3082,26 @@ static int kendiniDene(const std::wstring& yol) {
           isBit(0, "send", 0, L"");
           const std::optional<OdaIs> e = isBirak(0, "send");
           bool geri = e && odadaBekler(0);
-          isGeriKoy(0, e);
+          isGeriKoy(0, e, odaNo - 1);
+          bak("a no from a room that was left: what stands in the new one was written anew", odadaBekler(0) && odaIsler[0].empty());
+          isGeriKoy(0, e, odaNo);
           geri &= !odadaBekler(0);
           isBirak(0, "send");
           SetWindowTextW(ozAlan[1], L"51"); // written on while the question stood there
-          isGeriKoy(0, e);
+          isGeriKoy(0, e, odaNo);
           bak("a no puts back that it was sent, but only for the same text", geri && odadaBekler(0) && odaIsler[0].empty());
           odaIsler[0].clear();
           ac(1);
           odaTaslak[0].var = true; // and when its room was left: the text that waits there
           odaTaslak[0].alan = {L"ayse", L"50"};
           geri = odadaBekler(0);
-          isGeriKoy(0, e);
+          isGeriKoy(0, e, odaNo - 1);
           bak("the same for the text of a room that was left", geri && !odaTaslak[0].var && !odadaBekler(0));
           odaIsler[0].clear();
           SetWindowTextW(ozAlan[0], L"ayse");
           SetWindowTextW(ozAlan[1], L"metin");
           isVer(1, "msg-send", 0, {L"ayse", L"metin"});
-          odaBitti(odaNo, "msg-send", dar(belki), 1, simdikiKasa());
+          odaBitti(odaNo, "msg-send", dar(belki), 1, simdikiKasa(), true);
           ozCalistir(0);
           bak("a message: below the answer about its recipient", altta());
           odaIsler[1].clear();
