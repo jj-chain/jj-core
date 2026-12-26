@@ -8,7 +8,9 @@ consensus rules, the node, the wallet and the end-to-end tests.
 
 - **Experimental.** There is no public network. A private chain run by the author exists and has only ever run on private
   machines. Its coins and those of the test network are test coins without value. A main network, if there is one, starts from
-  its own first block, announced beforehand, and nothing of the earlier chains is carried over to it.
+  its own first block, announced beforehand, and nothing of the earlier chains is carried over to it. At its start the members
+  that make blocks final are nodes run by the author, so a final then means that the author's nodes voted for it. Membership goes
+  by rule: a node that serves well and, once the network asks for a bond, puts it up becomes a member, whoever runs it ([`THREAT_MODEL.md`](THREAT_MODEL.md), "Finality v2").
 - A public test network is being prepared: [`docs/TESTNET.md`](docs/TESTNET.md). It does not run yet.
 - The code runs on Windows and Linux.
 - Some field names are Turkish, because the project started in Turkish and existing data
@@ -98,7 +100,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   `--finality-checkpoint <a block hash on it, above the fork>`. The halt is stored in `finality-halt.json` and stays in force over restarts until
   such a block is on the node's chain; the decision is stored there too, so the option is needed only once.
 - Switching a running network to finality v2: pick a block S that is already on the chain and will not be reorganized, and at which the
-  nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, plan for at least 5 run by at least 3 operators).
+  nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, run at least 5; the goal is that they belong to at least 3 operators).
   The order of the steps is in [`docs/UPGRADING.md`](docs/UPGRADING.md), "Activating finality v2". Give every operator a `rules.json` with
   `"finalityV2Start": { "height": S, "hash": "<hash of block S>" }`, and a FUTURE
   `"finalityV2Height": H`, far enough ahead for everyone to restart (days). `"strictBlockHeight"` must be at or below H: if the network does
@@ -138,7 +140,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
     it is while `yukseklik` grows, and `/status` of the restored node names the identity and the height it waits for
     (`finalityV2.voteQuarantine`: `identity`, `why`, `waitsForJustified`). It does not end by itself. Two ways out: start that node
     once with `--finality-vote-now` (if a forgotten vote conflicts, half the bond is lost), or bond a fresh identity on a new
-    node, which votes at once and joins at a later epoch, and retire the old one. Run at least 5 members, by at least 3 operators,
+    node, which votes at once and joins at a later epoch, and retire the old one. Run at least 5 members
     before using bonds (PROTOCOL.md, "Bonded membership", has the numbers).
   - `--finality-vote-now` skips the quarantine. Dangerous with a bond: use it once, only if you know that no vote was forgotten
     or accept the loss, and never leave it in a start script.
