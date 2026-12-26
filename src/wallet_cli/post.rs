@@ -18,10 +18,17 @@ impl Relay for Web<'_> {
         }
     }
 }
+/// So many earlier epochs a manifest names at most
+const EARLIER: usize = 4;
 /// The mailbox that the node has for this address. Err: no answer. None: there is none, or what is there is not signed by its owner
-pub(super) fn published(node_: &str, owner: &str) -> Outcome<Option<(RecipientBox, i64)>> {
+pub(super) struct Published { pub to: RecipientBox, version: i64, before: Vec<i64> }
+pub(super) fn published(node_: &str, owner: &str) -> Outcome<Option<Published>> {
     match request("GET", &format!("{}/mailbox-of/{}", node_, owner), None, 5000) {
-        Some((200, body)) => Ok(serde_json::from_slice::<Value>(&body).ok().and_then(|b| Some((RecipientBox::from_manifest(&b, owner)?, crate::services::verify_mailbox_manifest(&b).ok()?.1)))),
+        Some((200, body)) => Ok(serde_json::from_slice::<Value>(&body).ok().and_then(|b| {
+            let (to, version) = (RecipientBox::from_manifest(&b, owner)?, crate::services::verify_mailbox_manifest(&b).ok()?.1);
+            let g: Value = serde_json::from_str(b["govde"].as_str()?).ok()?;
+            Some(Published { to, version, before: g["onceki"].as_array().map(|l| l.iter().filter_map(Value::as_i64).take(EARLIER).collect()).unwrap_or_default() })
+        })),
         Some((404, _)) => Ok(None),
         _ => Err(format!("cannot reach node: {}", node_)),
     }
@@ -35,11 +42,19 @@ pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
     let (mut ring, old) = (EpochKeyring::from_seed(t, h.no, now, EPOCH_MS, KEY_RETENTION_MS), derive_mailbox(t, h.no));
     let current = ring.current(now).map(|c| c.2).expect("the current epoch key is always derived");
     let mut there = published(node_, &h.address).ok().flatten();
-    let named = |there: &Option<(RecipientBox, i64)>| match there { Some((b, _)) if b.mailbox == current => "yeni", Some(_) => "eski", None => "yok" };
-    if let Some((b, _)) = &there { if b.mailbox != old.1 { ring.add_published(t, &b.mailbox, now); } }
-    if named(&there) != "yeni" || !there.as_ref().map_or(false, |(b, _)| OWN_CAPS.iter().all(|c| b.caps.iter().any(|x| x == c))) {
+    let named = |there: &Option<Published>| match there { Some(p) if p.to.mailbox == current => "yeni", Some(_) => "eski", None => "yok" };
+    // The epochs whose keys others wrote to until a short time ago, the last one first. The nodes keep mail for 30 days and messages for less
+    let mut before = Vec::new();
+    if let Some(p) = &there {
+        let epoch = if p.to.mailbox == old.1 { None } else { ring.add_published(t, &p.to.mailbox, now) };
+        before.extend(epoch.filter(|_| p.to.mailbox != current));
+        if now.saturating_sub(p.version) < KEY_RETENTION_MS { before.extend(&p.before); }
+        before.truncate(EARLIER);
+        for e in &before { ring.add_late(t, *e, now); }
+    }
+    if named(&there) != "yeni" || !there.as_ref().map_or(false, |p| OWN_CAPS.iter().all(|c| p.to.caps.iter().any(|x| x == c))) {
         // later than the one that is there, also when that one came from a computer whose clock was ahead
-        let manifest = mailbox_manifest_caps(h, &current, now.max(there.as_ref().map_or(0, |x| x.1.saturating_add(1))), &OWN_CAPS);
+        let manifest = mailbox_manifest_after(h, &current, now.max(there.as_ref().map_or(0, |p| p.version.saturating_add(1))), &OWN_CAPS, &before);
         let stamp = prepare_stamp(&format!("kutu|{}", sha(&manifest.to_string())), MAILBOX_BITS);
         send_to(&format!("{}/mailbox-of", node_), &json!({ "beyan": manifest, "damga": stamp }));
         if let Ok(x) = published(node_, &h.address) { there = x; }

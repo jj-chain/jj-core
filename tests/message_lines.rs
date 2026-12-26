@@ -189,8 +189,20 @@ fn the_published_mailbox_is_read_however_old() {
     n.fake().takes_boxes = true;
     let r = n.read(&b);
     assert_eq!((&r["kutu"], &r["mesajlar"][0]["metin"]), (&json!("yeni"), &json!("still there?")));
+    // and it is there at the next reading too, when the old key is no longer published: the new manifest names its epoch
+    let r = n.read(&b);
+    assert_eq!((&r["kutu"], &r["mesajlar"][0]["metin"]), (&json!("yeni"), &json!("still there?")));
     let m = n.fake().boxes[&b.address].clone();
+    let before = |m: &Value| serde_json::from_str::<Value>(m["govde"].as_str().unwrap()).unwrap()["onceki"].clone();
+    assert_eq!(before(&m), json!([epoch - 5]));
     assert!(jj_core::services::verify_mailbox_manifest(&m).unwrap().1 > ahead, "a node takes a later one only");
+    // a renewal soon after that one names both; the nodes keep nothing for longer than 30 days, so then the old one is left out
+    let last = derive_epoch_mailbox(&b.seed, 0, epoch - 1).1;
+    for (age, names, count) in [(DAY_MS, json!([epoch - 1, epoch - 5]), 1), (31 * DAY_MS, json!([epoch - 1]), 0)] {
+        n.fake().boxes.insert(b.address.clone(), mailbox_manifest_after(&h, &last, now() - age, &OWN_CAPS, &[epoch - 5]));
+        assert_eq!(n.read(&b)["mesajlar"].as_array().unwrap().len(), count);
+        assert_eq!(before(&n.fake().boxes[&b.address]), names);
+    }
     // nobody can write to an account whose first announcement was not taken
     n.fake().takes_boxes = false;
     n.fake().boxes.clear();

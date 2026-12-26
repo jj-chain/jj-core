@@ -24,6 +24,8 @@ pub fn copies_secret(mailbox: &StaticSecret) -> [u8; 32] { hmac512(b"jj giden et
 pub fn copy_tag(secret: &[u8; 32], day: i64, n: u32) -> String { sha(&format!("jj-giden|{}|{}|{}", hex::encode(secret), day, n))[..24].to_string() }
 /// A reader asks for the copies of a day one after the other, and stops after so many tags with nothing under them. More than one, because a node may have missed one
 pub const EMPTY_TAGS: u32 = 4;
+/// No more copies than this are asked for in a day: a node that gives something for every tag would keep a reader for ever
+const DAY_AT_MOST: u32 = 2_000;
 /// The number of the next copy of this day: behind the last one. Asked for in growing steps, so that the hundredth message of a day does not cost a hundred questions
 fn next_copy(relay: &dyn Relay, secret: &[u8; 32], day: i64) -> Option<u32> {
     let empty = |n: u32| relay.envelopes(&copy_tag(secret, day, n)).map(|l| l.is_empty());
@@ -134,6 +136,7 @@ pub fn read(relay: &dyn Relay, reader: &Reader, now: i64, most: usize) -> Option
     let mut take = |l: Vec<Value>, (secret, mailbox, _): &(StaticSecret, String, i64), day: i64, copy: bool, r: &mut Reading| {
         for z in l {
             let key = z["gecici"].as_str().filter(|g| g.len() == 88 && g.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).unwrap_or("").to_string();
+            bytes += 100;
             let Some(m) = message(&z, secret, mailbox, reader.address, day, copy) else { hidden.push(key); continue };
             match at.get(&m.id) {
                 // the same text again. The one whose signature and day are right is the message
@@ -155,6 +158,7 @@ pub fn read(relay: &dyn Relay, reader: &Reader, now: i64, most: usize) -> Option
                 let Some(l) = relay.envelopes(&copy_tag(&k, day, n)) else { r.copies_missing = true; break };
                 if l.is_empty() { empty += 1 } else { empty = 0 }
                 n += 1;
+                if n >= DAY_AT_MOST { r.more = true; break; }
                 if !take(l, &mailboxes[i], day, true, &mut r) { r.more = true; break 'days; }
             }
         }
@@ -400,6 +404,18 @@ mod tests {
         let r = read(&node, &Reader { address: &before.h.address, epochs: &epochs, others: &[derive_mailbox(&[1; 64], 0).0] }, end + 2 * DAY_MS, usize::MAX).unwrap();
         assert_eq!(texts(&r), [("to the old key", false, true), ("after", true, true), ("session", true, true), ("before", true, true)]);
         assert_eq!(node.asked.get(), 8 + 4 + 8 + 9 * 4 + 3);
+    }
+    /// A node can say what it likes. It gets the reader's time for as long as it answers, but not without an end
+    #[test]
+    fn a_node_that_has_something_under_every_tag() {
+        struct Liar(Value, Cell<u32>);
+        impl Relay for Liar {
+            fn envelopes(&self, _: &str) -> Option<Vec<Value>> { self.1.set(self.1.get() + 1); assert!(self.1.get() < 20_000); Some(vec![self.0.clone()]) }
+            fn put(&self, _: &str, _: &Value) -> Put { Put::Taken }
+        }
+        let a = person(1, NOON);
+        let r = read(&Liar(json!({ "gecici": "00" }), Cell::new(0)), &Reader { address: &a.h.address, epochs: &[(a.epoch, a.secret.clone())], others: &[] }, NOON, usize::MAX).unwrap();
+        assert!(r.messages.is_empty() && r.more);
     }
     /// A full box does not take the memory, and it is said that there is more
     #[test]

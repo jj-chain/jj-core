@@ -220,8 +220,8 @@ longest text has about 8 KB; one that does not fit is refused before anything go
 **Sent means held.** After posting, the wallet asks the node for the tag and looks for its envelope. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
 without keeping it.
 
-**How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, and the key that its
-published manifest names, however old that one is.
+**How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, the key that its
+published manifest names, however old that one is, and those of the epochs in its `onceki`.
 
 ### For a program that calls the wallet
 
@@ -267,7 +267,9 @@ without it still verifies, and an older node stores and relays a manifest with i
 Without `caps` the sender seals to `kutu` with the constant tag `jj-mail|<kutu>` and pads only if its own default says so.
 Messages keep their daily tag `jj-mesaj|<kutu>|<day>`.
 
-A wallet that announces a new key gives its manifest a `surum` above the published one, reads it back, and says so if the node does not have it.
+A wallet that announces a new key gives its manifest a `surum` above the published one, reads it back, and says so if the node does not have it. The new manifest names in
+`onceki` the epochs (at most four) whose keys were published before it: the one it replaces, and those that one named if it is not older than 30 days. A wallet has no other memory of them, and what was sealed to
+those keys still lies on the nodes. So for 30 days after a renewal the wallet reads with those keys too. Other programs ignore the field.
 
 - **Epoch key.** HMAC-SHA512 with the label `jj mailbox epoch` over the seed and `<account>|<epoch>`, first 32 bytes as an
   X25519 key; epoch = UNIX ms / 30 days. The epoch length is a wallet setting (`EPOCH_MS`): senders take the key from the
@@ -543,7 +545,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `odeme` | payouts |
 | `odul` | reward |
 | `odulAdres` | reward address |
-| `onceki` | previous block |
+| `onceki` | previous block; in a mailbox manifest earlier epochs |
 | `ozet` | hash |
 | `ozetler` | hashes |
 | `para` | transfer |

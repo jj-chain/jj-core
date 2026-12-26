@@ -347,8 +347,12 @@ pub fn mail_tag_day(mailbox_public: &str, day: i64) -> String {
     sha(&format!("jj-mail-day|{}|{}", mailbox_public, day))[..24].to_string()
 }
 /// mailbox manifest with capabilities: { govde: { tur, sahip, kutu, surum, caps }, imza }. Without caps it is mailbox_manifest.
-pub fn mailbox_manifest_caps(h: &Account, mailbox_public: &str, version: i64, caps: &[&str]) -> Value {
-    let body = json!({ "tur": "kutu", "sahip": h.address, "kutu": mailbox_public, "surum": version, "caps": caps }).to_string();
+pub fn mailbox_manifest_caps(h: &Account, mailbox_public: &str, version: i64, caps: &[&str]) -> Value { mailbox_manifest_after(h, mailbox_public, version, caps, &[]) }
+/// The same, and in `onceki` the epochs whose keys were published before: what was sealed to them still lies on the nodes, and the wallet has no other memory of it
+pub fn mailbox_manifest_after(h: &Account, mailbox_public: &str, version: i64, caps: &[&str], before: &[i64]) -> Value {
+    let mut g = json!({ "tur": "kutu", "sahip": h.address, "kutu": mailbox_public, "surum": version, "caps": caps });
+    if !before.is_empty() { g["onceki"] = json!(before); }
+    let body = g.to_string();
     json!({ "imza": h.sign_(body.as_bytes()), "govde": body })
 }
 
@@ -376,9 +380,9 @@ impl RecipientBox {
 /// retention; an epoch key is deleted by `retire` once its mail has been fetched and the retention period has passed. Only a
 /// seed restore (derive_epoch_mailbox) brings it back (see the honest note above). A caller that stores it must encrypt it.
 #[derive(Clone, Debug)]
-pub struct EpochKeyring { pub no: u32, pub epoch_ms: i64, pub retention_ms: i64, keys: std::collections::BTreeMap<i64, [u8; 32]>, pub fetched_until: i64, late: Option<i64> }
+pub struct EpochKeyring { pub no: u32, pub epoch_ms: i64, pub retention_ms: i64, keys: std::collections::BTreeMap<i64, [u8; 32]>, pub fetched_until: i64, late: std::collections::BTreeSet<i64> }
 impl EpochKeyring {
-    pub fn empty(no: u32, epoch_ms: i64, retention_ms: i64) -> Self { EpochKeyring { no, epoch_ms: epoch_ms.max(1), retention_ms: retention_ms.max(0), keys: Default::default(), fetched_until: i64::MIN, late: None } }
+    pub fn empty(no: u32, epoch_ms: i64, retention_ms: i64) -> Self { EpochKeyring { no, epoch_ms: epoch_ms.max(1), retention_ms: retention_ms.max(0), keys: Default::default(), fetched_until: i64::MIN, late: Default::default() } }
     /// the keys a device needs at `now`: the current epoch and every earlier one whose retention has not passed
     pub fn from_seed(seed: &[u8], no: u32, now: i64, epoch_ms: i64, retention_ms: i64) -> Self {
         let mut k = Self::empty(no, epoch_ms, retention_ms);
@@ -391,15 +395,16 @@ impl EpochKeyring {
         let g: [u8; 32] = hmac512(EPOCH_LABEL, &[seed, format!("{}|{}", self.no, epoch).as_bytes()])[..32].try_into().unwrap();
         self.keys.insert(epoch, g);
     }
-    /// The key that the published manifest names. Others go on writing to it, however long ago its epoch ended, so it is held too. false: it is none of the last
+    /// The key that the published manifest names. Others go on writing to it, however long ago its epoch ended, so it is held too. Gives its epoch. None: it is none of the last
     /// ten years' keys of this seed
-    pub fn add_published(&mut self, seed: &[u8], mailbox_public: &str, now: i64) -> bool {
-        if self.keys.keys().any(|e| self.public(*e).as_deref() == Some(mailbox_public)) { return true; }
-        let current = epoch_of(now, self.epoch_ms);
-        let Some(e) = (current - 122..=current + 1).rev().find(|e| derive_epoch_mailbox(seed, self.no, *e).1 == mailbox_public) else { return false };
-        self.add_from_seed(seed, e);
-        self.late = Some(e);
-        true
+    pub fn add_published(&mut self, seed: &[u8], mailbox_public: &str, now: i64) -> Option<i64> {
+        let held = self.keys.keys().copied().find(|e| self.public(*e).as_deref() == Some(mailbox_public));
+        held.or_else(|| self.range(now).rev().find(|e| derive_epoch_mailbox(seed, self.no, *e).1 == mailbox_public).inspect(|e| self.add_late(seed, *e, now)))
+    }
+    fn range(&self, now: i64) -> std::ops::RangeInclusive<i64> { let current = epoch_of(now, self.epoch_ms); current - 122..=current + 1 }
+    /// The key of an epoch that was still published a short time ago
+    pub fn add_late(&mut self, seed: &[u8], e: i64, now: i64) {
+        if !self.keys.contains_key(&e) && self.range(now).contains(&e) { self.add_from_seed(seed, e); self.late.insert(e); }
     }
     pub fn epoch_start(&self, e: i64) -> i64 { e * self.epoch_ms }
     pub fn epoch_end(&self, e: i64) -> i64 { (e + 1) * self.epoch_ms }
@@ -421,7 +426,7 @@ impl EpochKeyring {
             let public = self.public(e).unwrap();
             let first = (self.epoch_start(e).div_euclid(DAY_MS) - 1).max(today - keep_days);
             let last = (self.epoch_end(e) + self.retention_ms).div_euclid(DAY_MS).min(today);
-            let (first, last) = if self.late == Some(e) { (today - keep_days, today) } else { (first, last) };
+            let (first, last) = if self.late.contains(&e) { (today - keep_days, today) } else { (first, last) };
             for day in first..=last { out.push((mail_tag_day(&public, day), e)); }
             out.push((mail_tag(&public), e));
         }

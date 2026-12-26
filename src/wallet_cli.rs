@@ -280,7 +280,7 @@ fn sender_name(node_: &str, address: &str, memory: &mut HashMap<String, String>)
 }
 /// the recipient's mailbox as its signed manifest announces it (key and capabilities)
 fn recipient_mailbox(node_: &str, recipient: &str) -> Outcome<RecipientBox> {
-    post::published(node_, recipient)?.map(|x| x.0)
+    post::published(node_, recipient)?.map(|p| p.to)
         .ok_or_else(|| "the recipient has no mailbox yet (registering a name or reading mail / messages once is enough)".to_string())
 }
 /// A mail or message as data: for the site gateway, and for a program that asks with `as: json`
