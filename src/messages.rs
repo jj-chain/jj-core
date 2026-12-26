@@ -116,7 +116,7 @@ fn message(z: &Value, secret: &StaticSecret, mailbox: &str, own: &str, day: i64,
     let ic = p["ic"].as_str()?;
     let g = crate::strict::json(ic.as_bytes())?;
     if g.get("alici").is_some() != copy { return None; }
-    let (text, from, time) = (|k: &str| g[k].as_str().unwrap_or("").to_string(), g["kimden"].as_str().unwrap_or(""), g["zaman"].as_i64().unwrap_or(0));
+    let (text, from, time) = (|k: &str| g[k].as_str().unwrap_or("").to_string(), g["kimden"].as_str().unwrap_or(""), crate::chain::full(g.get("zaman")).unwrap_or(0));
     // a permission is not known to this wallet: what is signed with another key than the account's counts as not signed
     let valid = p.get("izin").is_none() && is_address(from) && g["kime"] == *mailbox && day_fits(time, day) && sig_valid(from, p["imza"].as_str().unwrap_or(""), ic.as_bytes());
     // anybody can seal something to this mailbox and post it beside a copy: only what this account signed is a copy
