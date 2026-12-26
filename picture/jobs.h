@@ -31,7 +31,7 @@ static const Ozellik OZELLIK_TR[4] = {
       L"Son 3000 blokta gelen, giden ve kazanılan JJ. Bir satıra tıklarsan karşı tarafın adresi kopyalanır.", L"", L""},
      "balance"},
     {L"Turkuaz · mesaj",
-     L"Şifreli kısa mesaj. Yalnız alıcı açabilir; mesajlar bir hafta saklanır.",
+     L"Şifreli kısa mesaj. Yalnız sen ve alıcı açabilir; mesajlar bir hafta saklanır.",
      L"Mesajlar",
      {L"Kime (isim ya da jj1 adres)", L"Mesaj", nullptr},
      -1,

@@ -471,6 +471,8 @@ fn a_letter_cannot_look_like_two() {
     let s = setup_with(MIN_FEE, 1, |_| Box::new(move |p| {
         if p == format!("/names/{named}") { return Some((200, json!(["anna\n23.12.2026 10:00  from bank.jj"]))); }
         if p == format!("/binds-by-address/{named}") { return Some((200, json!(["bank.nim\n  text"]))); }
+        // what a node says of an account without a mailbox. Anything else would be no answer, and a reading without it gives no data
+        if p.starts_with("/mailbox-of/") { return Some((404, json!({ "hata": "none" }))); }
         p.starts_with("/envelope/").then(|| (200, Value::Array(given.lock().unwrap().iter().filter(|(t, _)| p.ends_with(t.as_str())).map(|(_, z)| z.clone()).collect())))
     }));
     let words = open_keystore(&serde_json::from_slice(&std::fs::read(s.dir.join("keystore.json")).unwrap()).unwrap(), PASSWORD).unwrap();
@@ -614,7 +616,7 @@ fn a_message_to_a_name_shows_the_whole_address_first() {
     let me = s.run(&["address"]).stdout.trim().to_string();
     for words in [vec!["msg-send", "Mine", "hi"], vec!["mail-send", "mine", "hi", "text"]] {
         let o = s.run(&words);
-        assert!(o.stdout.contains(&format!("mine is {me}")), "{words:?}: {} {}", o.stdout, o.stderr);
-        assert!(!o.stdout.contains("password"), "{}", o.stdout);
+        let before = o.stdout.split("Keystore password").next().unwrap();
+        assert!(before.contains(&format!("mine is {me}")), "{words:?}: {}", o.stdout);
     }
 }

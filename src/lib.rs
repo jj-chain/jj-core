@@ -45,6 +45,7 @@ pub mod bond;
 pub mod swap;
 pub mod deal;
 pub mod other;
+pub mod messages;
 pub mod offers;
 pub mod takes;
 pub mod nimiq;
