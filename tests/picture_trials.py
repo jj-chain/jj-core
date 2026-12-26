@@ -2241,6 +2241,61 @@ def trial(what, f, *args):
         print(f'    {time.time() - t:.0f} s', flush=True)
 
 
+def how_often(p, node, mine, sender, times=20):
+    """the menu opened half a second after a notice has come, again and again: beside how many of them the notice stays. One red run in a few says nothing about how often"""
+    if NOT_TRIED:  # this Windows shows none
+        return
+    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    stayed, late, missed = [], [], 0
+    for n in range(1, times + 1):
+        step(p, 'no notice is on the screen', lambda: not there(), 40)
+        user.SetCursorPos(*c.place(body(p), True))
+        begun = len(written())
+        from_outside(sender, node, mine, f'number {n}')
+        step(p, f'notice {n} has come', there, 90)
+        came = time.time()
+        h = body(p)
+        at = c.place(h, True)
+        user.SetCursorPos(*at)
+        time.sleep(max(0, came + 0.5 - time.time()))
+        if user.WindowFromPoint(w.POINT(*at)) != h:  # the pixel has moved on
+            user.SetCursorPos(*c.place(h, True))
+        for flag in 0x8, 0x10:
+            user.mouse_event(flag, 0, 0, 0, None)
+        if not c.until(p, lambda: c.MENU in c.windows(p.pid), 2):
+            missed += 1
+            print(f'    {n}: the click found no pixel of the picture', flush=True)
+        else:
+            opened_, seen, at_two = time.time(), [], None
+            while (now := time.time() - opened_) < 4:
+                is_ = there()
+                if not seen or seen[-1][1] != is_:
+                    seen.append((round(now, 2), is_))
+                if at_two is None and now >= 2:
+                    at_two = is_
+                    if is_ and not stayed:
+                        shot()
+                time.sleep(0.02)
+            if at_two:
+                stayed.append(n)
+            if there():
+                late.append(n)
+            print(f'    {n}: the menu opened {opened_ - came:.2f} s after the notice; a notice was there: {seen}; after 2 s: {"IT STANDS THERE" if at_two else "gone"}; '
+                  f'its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
+            esc_held()
+            gone(p, c.MENU)
+        if there():
+            clear_the_screen()
+        o = room(p, 1)  # read: only then the next message is said again
+        read_box(p, o)
+        leave(p, o)
+    tried = times - missed
+    print(f'    {len(stayed)} of {tried} menus had the notice beside them after 2 s: {stayed}; {len(late)} after 4 s: {late}', flush=True)
+    c.said(tried >= times * 3 // 4, 'the menu was opened often enough', f'{tried} of {times}')
+    if not c.said(not stayed, 'no notice stays beside the menu', f'{len(stayed)} of {tried} stood there after 2 s, {len(late)} after 4 s'):
+        raise Red
+
+
 FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
 
 
@@ -2255,6 +2310,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
                                ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
+                               ('the menu beside twenty notices', how_often, node, mine, sender),
                                ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
