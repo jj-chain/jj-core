@@ -1855,6 +1855,7 @@ static int kendiniDene(const std::wstring& yol) {
       auto kapat_ = [] {
         if (tepsiPencere) DestroyWindow(tepsiPencere);
       };
+      auto goster = [&] { ileti(WM_APP + 7, 0, NIN_BALLOONSHOW); };
       auto geriAlindi = [] { return haberSon.uFlags == NIF_INFO && !*haberSon.szInfo && !*haberSon.szInfoTitle; };
       const std::wstring var = D(L"haber var");
       const int kutu0 = yeniKutu[0].exchange(0), kutu1 = yeniKutu[1].exchange(0);
@@ -1864,14 +1865,9 @@ static int kendiniDene(const std::wstring& yol) {
       kapat_();
       odaBitti(odaNo - 1, "mail-send", "z", 1, simdikiKasa());
       const bool vardi = hedef() == 2 && !geriAlindi();
+      goster();
       ac();
       bak("a notice is out when it opens: it is taken back", vardi && !haberVar && haberSira.empty() && geriAlindi());
-      wcscpy_s(haberSon.szInfo, L"-");
-      ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
-      const bool gec = geriAlindi();
-      wcscpy_s(haberSon.szInfo, L"-");
-      ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
-      bak("Windows shows it only after that: taken back once more, and no more than that", gec && !geriAlindi());
       bak("and the row of its room says that there is news, in the menu too", satir(22) == var && menude(22) == var && satir(20).empty() && satir(21).empty() && satir(23).empty());
       haberVer(-1, L"x", L"y");
       haberBak(GetTickCount64() + 60000);
@@ -1890,6 +1886,7 @@ static int kendiniDene(const std::wstring& yol) {
       yeniKutu[0] = 3;
       ileti(WM_APP + 12, 1, 0);
       const bool mesaj = hedef() == 1;
+      goster();
       const ULONGLONG dendi = kutuDendi[0];
       ac();
       bak("one about a message goes too: its row has the count", mesaj && !haberVar && geriAlindi() && satir(21) == L"3" + std::wstring(D(L" yeni")) && menude(21) == satir(21));
@@ -1918,6 +1915,7 @@ static int kendiniDene(const std::wstring& yol) {
         };
         denemeVar = true;
         haberVer(3, L"x", L"y");
+        goster();
         const bool vardi2 = haberVar;
         ac();
         const bool once = kondu(200), bir = kondu(320), iki = kondu(200) || kondu(320) || kondu(640) || kondu(2000);
@@ -1925,6 +1923,7 @@ static int kendiniDene(const std::wstring& yol) {
         kapat_();
         denemeVar = false;
         haberVer(3, L"x", L"y");
+        goster();
         ac();
         const bool yok = kondu(320) || kondu(600);
         denemeVar = true; // it came up only after it was taken back
@@ -1932,12 +1931,14 @@ static int kendiniDene(const std::wstring& yol) {
         kapat_();
         denemeVar = false;
         haberVer(3, L"x", L"y");
+        goster();
         ac();
         const bool hic = kondu(320) || kondu(3100);
         denemeVar = true; // that is another one
         bak("the icon stays if the notice has gone, but not if it comes up late", !yok && gec2 && !hic && !kondu(3200) && !kondu(400));
         kapat_();
         haberVer(3, L"x", L"y");
+        goster();
         ac();
         kapat_();
         haberVer(3, L"x", L"y");
@@ -1947,11 +1948,31 @@ static int kendiniDene(const std::wstring& yol) {
         bak("and when none of ours was out as it opened", !kondu(400) && !kondu(2000));
         kapat_();
         haberVer(3, L"x", L"y");
+        goster();
         ac();
         for (const ULONGLONG son = GetTickCount64() + 5000; haberBakis == 1 && GetTickCount64() < son; Sleep(2))
           while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
         bak("its own timer looks", haberBakis == 2 && tepsiPencere && tepsiVar);
         kapat_();
+        temiz();
+        // Windows has not shown it yet
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool erken = !haberVar && !geriAlindi() && !kondu(400);
+        goster();
+        const bool simdi2 = geriAlindi() && kondu(320);
+        wcscpy_s(haberSon.szInfo, L"-");
+        goster();
+        bak("it is not on the screen yet: taken back when Windows has shown it, once, and looked for from then on", erken && simdi2 && !geriAlindi());
+        kapat_();
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool erken2 = !geriAlindi();
+        kapat_();
+        const bool kapandi2 = geriAlindi() && !haberVar;
+        haberVer(3, L"x", L"y");
+        goster();
+        bak("closed before that: taken back with the closing, and the next one stays", erken2 && kapandi2 && haberVar && !geriAlindi() && !kondu(400));
         temiz();
         denemeVar = haberSimge = false;
       }
