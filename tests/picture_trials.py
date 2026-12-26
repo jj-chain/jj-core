@@ -1339,14 +1339,30 @@ def beside_a_notice(p, node, mine, sender, name):
     if NOT_TRIED:  # this Windows shows none
         return
     there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
-    step(p, 'no notice is on the screen', lambda: not there(), 40)
-    from_outside(sender, node, mine, name)
-    step(p, 'a notice has come', there, 90)
-    came = time.time()
+
+    def comes():
+        step(p, 'no notice is on the screen', lambda: not there(), 40)
+        from_outside(sender, node, mine, name)
+        step(p, 'a notice has come', there, 90)
+        return time.time()
+
+    def read(o):
+        read_box(p, o)
+        leave(p, o)
+    came, by_hand = comes(), True
     if name == c.MENU:
         menu(p)
     else:
         click_the_icon(p)
+        step(p, 'the click on the icon opens a window', lambda: {name, ROOM} & set(c.windows(p.pid)))
+        if ROOM in c.windows(p.pid):
+            # Server 2022 gives the program a click on the icon as one on its notice, while that stands there. A click on a notice opens the room that it names: that is right
+            c.said(sys.getwindowsversion().build < 22000, 'only a Windows before 11 takes a click on the icon for one on the notice')
+            o = arrived(p, window(p, ROOM), 1)
+            c.said(bool(c.until(p, lambda: not there(), 5)), 'and the notice that was clicked is gone')
+            read(o)
+            came, by_hand = comes(), False
+            icon(p)  # once more, with the message that Windows sends for a click on the icon alone
         t = window(p, name)
     opened_ = time.time()
     back = c.said(bool(c.until(p, lambda: not there(), 2)), 'the program takes its notice back', f'it is there 2 s after {name} opened, {opened_ - came:.1f} s after it had come')
@@ -1354,13 +1370,14 @@ def beside_a_notice(p, node, mine, sender, name):
     if name != c.MENU:
         c.said('\t' in text(user.GetDlgItem(t, ICON + 21)), 'the row for messages says that there is one', text(user.GetDlgItem(t, ICON + 21)))
         control(p, t, ICON + 9, 'close')
-    key(0x1B)
+    if by_hand:
+        key(0x1B)
+    else:
+        user.PostMessageW(t, 0x10, 0, 0)  # Windows gives the keyboard only for a real click: no Esc here
     gone(p, name)
     if not back:
         raise Red  # it is taken off the screen before the next trial
-    o = room(p, 1)
-    read_box(p, o)
-    leave(p, o)
+    read(room(p, 1))
 
 
 def the_icon(p):
@@ -1927,6 +1944,7 @@ def offer_taken(node, mine, other, sender):
 
 
 def menu_once(p):
+    before, notices = whose(user.GetForegroundWindow()), [whose(h) for h, t in core_windows() if t in NOTICE]
     lines = menu(p)[1]
     keyboard = whose(user.GetForegroundWindow())
     key(0x1B)
@@ -1935,7 +1953,7 @@ def menu_once(p):
     except Red:
         key(0x1B)
         time.sleep(1)
-        print(f'    at the first Esc the keyboard was with {keyboard}; after one more the menu is {"still there" if c.MENU in c.windows(p.pid) else "closed"}', flush=True)
+        print(f'    before the menu was opened the keyboard was with {before}, notices: {notices}; at the first Esc it was with {keyboard}; after one more the menu is {"still there" if c.MENU in c.windows(p.pid) else "closed"}', flush=True)
         raise
     return lines
 
@@ -2043,7 +2061,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
 def windows_own_notice(p):
     """Windows says by itself that a program will start with it, some seconds later, over the menu. That one is not the program's: it is taken away. One of the program stays"""
     others = []
-    if not c.until(p, lambda: any(t in NOTICE for _, t in core_windows()), 10):
+    if not c.until(p, lambda: any(t in NOTICE for _, t in core_windows()), 40 if sys.getwindowsversion().build < 22000 else 5):  # Server 2022 took more than 10 s; on 2025 it was not seen
         print('    Windows said nothing about it', flush=True)
     elif notices_on_the_screen('jjnet is now configured to run when you log in.', others):
         clear_the_screen()
