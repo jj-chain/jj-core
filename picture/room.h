@@ -2611,7 +2611,7 @@ static void odaSaat() {
   {
     static int sb = -1, sk = -1, sv = -1, sbk = -1, sm = -2, sn = -1;
     int m = agMaden < 0 ? -1
-                        : agMaden + (kazmaAcik ? 2 * (agCekirdek + 100 * agBosta + 200 * agBekler + 400 * (agMaden == 1 ? agHiz.load() : 0)) : 0),
+                        : agMaden + (kazmaAcik ? 2 * (agCekirdek + 100 * agBosta + 200 * agBekler + 400 * (agMaden != 1 ? 0 : agKazmaBekler ? -1 : agHiz.load())) : 0),
         b = agBoy, k = agKilitBoy, n = agNesil, v = agVar ? 1 + agUyari : 0, bk = agBekleyen;
     if (b != sb || k != sk || v != sv || bk != sbk || m != sm || n != sn) {
       bool ilk = sb < 0;

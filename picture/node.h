@@ -22,6 +22,7 @@ static std::atomic<bool> agSoruldu{false};
 static std::atomic<int> agUyari{0};
 static long long sonBakiye = -1;
 static std::atomic<int> agMaden{-1};
+static std::atomic<bool> agKazmaBekler{false}; // the node mines, but waits until it knows that its chain is that of the network
 // agMaden: does the node mine (-1: an old node does not say)
 // agUyari: 1 the clock is far off that of the network, 2 final blocks contradict each other (in both cases the node stops mining; the reason is in agNotlar)
 // What the network says (warnings, why it could not start): the short form stands at the bottom of the room, the long one in the window "Ağın durumu". komut: a repair command that can be copied
@@ -140,6 +141,10 @@ static void minerOku(const std::string& c, size_t kok) {
   agHiz = jsonAdet(hz.substr(0, hz.find('.')));
 }
 // 1 / 0: this chain without a name does or does not begin with the first block of the real one · -1: no answer. "No" only from a node that was asked for the block and answered without it
+static void madenOku(std::map<std::string, std::string>& d) {
+  agMaden = d["mining"] == "true" ? 1 : d["mining"] == "false" ? 0 : -1;
+  agKazmaBekler = agMaden == 1 && !d["miningHeld"].empty();
+}
 static int asilZincirMi(int kapi) {
   bool cevap = false;
   for (const wchar_t* yol : {L"/block/", L"/blocks/"}) { // /blocks: an older node gives a list that begins with the block asked for
@@ -215,7 +220,7 @@ static void agDongu() {
       agCevapli = !kuralVar || !ag.empty() || agAsil >= 0; // without a name, and the first block is not said: silent like a node that says nothing, so the forms wait
       if (agCevapli) agBaglandi(ag, kuralVar ? agAsil.load() : -1, jsonCoz(d["rulesHash"]));
       sonCevap = GetTickCount64(); // the questions between took their time too
-      agMaden = d["mining"] == "true" ? 1 : d["mining"] == "false" ? 0 : -1;
+      madenOku(d);
       {
         static int once = -1;
         static long long artti = 0;
@@ -376,6 +381,6 @@ static void olaylar(float dt) {
     if (olay.sayi() < dt * 0.5) mailGitti();
     if (olay.sayi() < dt * 0.35) siteIstendi();
   }
-  if ((!canli || agMaden == 1 || (agMaden < 0 && agKazdigi > 0)) && olay.sayi() < dt * 0.8)
+  if ((!canli || (agMaden == 1 && !agKazmaBekler) || (agMaden < 0 && agKazdigi > 0)) && olay.sayi() < dt * 0.8)
     kivilcim(0); // amber spark: mining. With a node, only if this node mines (has found a block); single attempts cannot be seen
 }

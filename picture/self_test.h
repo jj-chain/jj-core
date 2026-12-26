@@ -999,6 +999,12 @@ static int kendiniDene(const std::wstring& yol) {
       bak("a restored wallet: the line about comparing comes after the address", iyi.find("jj1x\r\n" + std::string(D("Adresini biliyorsan bununla karşılaştır: başka kelimeler ya da başka bir sıra, başka bir cüzdan kurar."))) != std::string::npos);
     }
     bak("a node's sentence", hataTurkce("node rejected the message: \"wrong password\"") != hataTurkce("wrong password"));
+    {
+      const std::string dosya = hataTurkce("node rejected the file img/a.png: \"size\""), tek = hataTurkce("node rejected the file: \"size\"");
+      bak("a file of a site is refused: which one, and why", dosya.find("img/a.png") != std::string::npos && dosya.find(D("dosya boş ya da çok büyük")) != std::string::npos && tek.find(D("dosya boş ya da çok büyük")) != std::string::npos);
+      const std::string bir = turkceCikti("site-publish", "Your site is live (1 file, 3 KB). Address: http://a.jj/", 0), sayfa = turkceCikti("site-publish", "Your page is live. Address: http://a.jj/", 0);
+      bak("a site of one file, and a page", bir.find(ingilizce ? "(1 file, 3 KB)" : "(1 dosya, 3 KB)") != std::string::npos && sayfa.rfind(ingilizce ? "Your page is online." : "Sayfan yayında.", 0) == 0 && bir.find("http://a.jj/") != std::string::npos);
+    }
     bak("a node's words as a file name", !ilkDegerOlur("* is not bound to JJ*", "{1} bagli degil", "node rejected the message: \"all is well"));
   }
   bak("a line that is too short", bastanKes(L"ab", 5).empty() && bastanKes(L"abc", 2) == L"c");
@@ -3281,7 +3287,11 @@ static int kendiniDene(const std::wstring& yol) {
           isBit(0, "send", 0, L"");
           odaDurum(L"");
           SetWindowTextW(ozParola, L"abc");
+          static bool sorulurken;
+          sorulurken = false;
+          denemeBeklerken = [] { sorulurken = odadaBekler(0); };
           ozCalistir(0);
+          bak("sent, and the same once more is being asked about: its text is one that was not sent", sorulurken);
           bak("sent, and the same once more is refused: the text waits, with that sentence", odadaBekler(0) && !isSozu(0, 0).empty() && isSozu(0, 0) == odaDurumYazi);
           odaIsler[0].clear();
           isVer(0, "send", 0, {L"ayse", L"50"});
@@ -3466,6 +3476,20 @@ static int kendiniDene(const std::wstring& yol) {
       }());
       const std::wstring kur = anaDugmeYazisi();
       agMaden = 1;
+      {
+        const int bekler0 = agBekler, hiz0 = agHiz;
+        agBekler = 1;
+        agHiz = 5;
+        const std::wstring fare = kaziyorNotu();
+        std::map<std::string, std::string> d = jsonAlanlar("{\"mining\":true,\"miningHeld\":5}");
+        madenOku(d);
+        const std::wstring ag = kaziyorNotu();
+        d = jsonAlanlar("{\"mining\":true}");
+        madenOku(d);
+        bak("mining waits for the network: said in place of the mouse and of the speed", ag == D(L"Kazma açık, ağı bekliyor: düğüm en yeni bloğa yetişince kazar.") && ag != fare && kaziyorNotu() == fare && fare == D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar."));
+        agBekler = bekler0;
+        agHiz = hiz0;
+      }
       bak("no wallet: the button of the mining tab says what it does", kur == D(L"Cüzdan kur") && anaDugmeYazisi() == std::wstring(D(L"Kazmayı durdur")));
       agMaden = 0;
       {
