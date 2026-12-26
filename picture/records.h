@@ -187,6 +187,7 @@ static void resimUcBak(int mx, int my) { // mx < 0: the mouse has left the pictu
   SetWindowPos(ipucuPencere, HWND_TOPMOST, p.x + olc(14), p.y - y - olc(10), g, y, SWP_NOACTIVATE | SWP_SHOWWINDOW);
   InvalidateRect(ipucuPencere, nullptr, TRUE);
 }
+static void zincirHaber();
 static void kayitDongu() { // records are read every four seconds, waiting transactions every second
   std::map<std::string, bool> gi, gt;
   bool ilk = true;
@@ -194,6 +195,7 @@ static void kayitDongu() { // records are read every four seconds, waiting trans
     if (agVar && !uclar.empty()) {
       kayitOku(gi, gt, ilk);
       ilk = false;
+      zincirHaber();
     }
     for (int k = 0; k < 4 && calisiyor; k++) {
       for (int i = 0; i < 10 && calisiyor; i++)

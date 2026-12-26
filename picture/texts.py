@@ -168,7 +168,7 @@ ONLY = {
     ('bilinenAglar', 'agListe'): 'the one read for the menu and for the warning about a borrowed name', ('bilinenAglar', 'agListeKilit'): 'the same',
     ('kapiAnahtari', 'agListe'): 'the key file of the node at the port that is given', ('kapiAnahtari', 'agListeKilit'): 'the same', ('kapiAnahtari', 'kapiAnahtarYolu'): 'the check build',
     ('ozCalistir', 'agKapi'): 'the address of a page that is opened in the browser', ('agSecMenusu', 'agKapi'): 'the tick in the menu', ('klasorEkle', 'agKlasor'): 'the check build', ('bilgi', 'agKlasor'): 'the check build',
-    ('kaziyorNotu', 'agBekler'): 'the note beside the button', ('kaziyorNotu', 'agHiz'): 'the note beside the button', ('cuzdanYap', 'ciktiGizli'): 'keeps secrets out of the log',
+    ('kaziyorNotu', 'agBekler'): 'the note beside the button', ('kaziyorNotu', 'agKazmaBekler'): 'the note beside the button', ('kaziyorNotu', 'agHiz'): 'the note beside the button', ('cuzdanYap', 'ciktiGizli'): 'keeps secrets out of the log',
     ('odaOnde', 'sahne'): 'which window owns the new one', ('odaOnde', 'odaHazir'): 'the same', ('odaOnde', 'denemeArkada'): 'the check build',
     ('panelOlcek', 'yuk'): 'a parameter of its own has this name', ('panelAc', 'yuk'): 'the same', ('radyal', 'PW'): 'the size of the picture', ('radyal', 'PH'): 'the size of the picture',
     ('kapanDursunMu', 'agAciliyor'): 'can only refuse: a node that still opens takes no order to stop',
