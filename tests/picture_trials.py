@@ -1453,13 +1453,13 @@ def unread_said():
     return len(re.findall(r'(?:kutu: okunmamis|inbox:) [1-9]', written()))
 
 
-def as_the_notice_comes(p, node, mine, sender):
+def as_the_notice_comes(p, node, mine, sender, moments=(0, 0.02, 0.05, 0.15, 0.3, 0.6)):
     """the menu is opened as early as it can be, and a little later each time: while Windows is still putting the notice there. None may stay beside the open menu"""
     if NOT_TRIED:  # this Windows shows none
         return
     there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
     stayed, tried = [], 0
-    for after in (0, 0.02, 0.05, 0.15, 0.3, 0.6):
+    for after in moments:
         step(p, 'no notice is on the screen', lambda: not there(), 40)
         h, before, begun, failed = body(p), unread_said(), len(written()), []
         at = c.place(h, True)
@@ -1511,7 +1511,8 @@ def as_the_notice_comes(p, node, mine, sender):
         o = room(p, 1)  # read: only then the next message is said again
         read_box(p, o)
         leave(p, o)
-    c.said(tried >= 4, 'the menu was opened that early at least four times', f'{tried} of 6')
+    print(f'    {len(stayed)} of {tried} menus had a notice beside them 4 s after the click: {stayed}', flush=True)
+    c.said(tried >= len(moments) * 2 / 3, 'the menu was opened that early often enough', f'{tried} of {len(moments)}')
     if stayed:
         raise Red
 
@@ -2319,7 +2320,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
-                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
+                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), ('ten menus right after the notice was asked for', as_the_notice_comes, node, mine, sender, [0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.15]), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
                                ('the menu beside twenty notices', how_often, node, mine, sender),
                                ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
