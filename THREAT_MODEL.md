@@ -112,8 +112,13 @@ simulated. It has not been formally verified or reviewed by outsiders.
 | 6 | 5 | 1 |
 | 7 | 5 | 2 |
 
-With three or four members, one or two machines stop finality. A network that depends on finality should have at least five members,
-run by at least three operators.
+With three or four members, one or two machines stop finality. A network that depends on finality should have at least five members;
+the goal is that they are run by at least three operators.
+
+**At the start of a main network, if there is one, the members are nodes run by the author**, and a final block means that the
+author's nodes voted for it. Whoever holds the keys of these nodes can stop finality, or help a reorganisation by signing two
+conflicting votes, which leaves evidence. They cannot make coins, spend another's, or change a rule: every node checks those by itself.
+Any node that serves well becomes a member by the rule, so this ends as others join.
 
 **Finality can stop.** Members may be offline, and miners may leave votes out. The chain then goes on without new finals, and what
 was final stays final. Nodes warn after half an epoch (about 6 hours by default).

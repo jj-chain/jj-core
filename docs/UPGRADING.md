@@ -117,7 +117,7 @@ The order matters. Do not start a step before the one above it is confirmed.
    Every operator installs it with the **old** rules file. An older program drops peers that announce the pin, and would not apply it.
 2. **Check the version, node by node.** Every known node must show the release's number in `/status` `version`, and its operator
    confirms the commit from `jjnet --version` or the start log; the commit is not public. `peerVersionClaims` on your own node shows peers you may have forgotten. An unknown node is a reason to wait, not to assume.
-3. **Enough members.** At least 5 scored finality members, run by at least 3 operators. (The program needs 3; with 3 or 4, one or two silent nodes stop finality.)
+3. **Enough members.** At least 5 scored finality members. (The program needs 3; with 3 or 4, one or two silent nodes stop finality.) The goal is at least 3 operators; as long as one runs them all, a final says only that this operator's nodes voted for it.
 4. **The rules file with the pinned start block.** Choose S: an existing, recent block, final under the old rule, whose state has those members.
    `finalityV2Start` holds its height and hash. The node warns when the set at S has fewer members than `finalityMinMembers`.
 5. **The height in the future.** The same file sets `finalityV2Height` H, with time for every operator to install it, and `strictBlockHeight`
