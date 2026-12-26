@@ -354,6 +354,11 @@ mod tests {
             // whoever has stopped does not go on with the handshake
             if shaken.is_some() { assert_eq!(told.recv().ok(), shaken, "{most}"); }
         }
+        // the answer to the upgrade has 5 s of its own. A byte of it now and then does not hold whoever has to be done sooner
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || for mut c in l.incoming().flatten() { std::thread::spawn(move || while c.write_all(b"x").is_ok() { std::thread::sleep(Duration::from_millis(250)); }); });
+        assert!((0..10).any(|_| { let t = Instant::now(); assert!(ask(Kind::Noise, &url, Duration::from_millis(500)).is_none()); t.elapsed() < Duration::from_secs(4) }));
         // the end that the loop over all peers uses, and the longer one for when all are slow
         assert!(SLOW_TIP < TIP_MOST && TIP_MOST < TIP_ALONE);
     }
