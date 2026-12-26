@@ -2707,6 +2707,18 @@ static bool isimVar() {
   std::lock_guard<std::mutex> kl(isimKilit);
   return !isimSonuc.empty();
 }
+// How work of this room ended waits to be read: the room was left, or stands behind another program, or a name was bought meanwhile
+static bool odaHaberi(int renk) {
+  if (std::any_of(odaKalan.begin(), odaKalan.end(), [&](const OdaKalan& k) { return k.oda == renk; })) return true;
+  if (ozPencere && ozRenk == renk && odaGorulmedi && !odaDurumYazi.empty()) return true;
+  return renk == 3 && isimVar();
+}
+static std::wstring odaYeni(int renk, const wchar_t* ara) { // on the right of its row: how many are unread, and that there is news from the wallet
+  const int k = renk == 1 || renk == 2 ? yeniKutu[renk - 1].load() : 0;
+  std::wstring y = k > 0 ? std::to_wstring(k) + D(L" yeni") : std::wstring();
+  if (odaHaberi(renk)) y += (y.empty() ? L"" : L" \u00B7 ") + std::wstring(D(L"haber var"));
+  return y.empty() ? y : ara + y;
+}
 static void taslakVerilen(int renk);
 static bool isimSonucAl(std::string& c, DWORD& k) {
   OdaYine biten;
