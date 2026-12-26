@@ -654,13 +654,25 @@ mod tests {
         assert!(w.peers["h"].given.get() < 120, "{}", w.peers["h"].given.get());
         // of a few blocks only the highest quarter goes at once: the lowest ones are needed next
         let mut s = Store::with(60_000, 100);
-        let few = chain("f", 40, 2_000);
+        let few = chain("f", 30, 2_000);
         for (i, (h, b)) in few.iter().enumerate().rev() { s.put(*h, i as i64 + 1, few.get(i.wrapping_sub(1)).map_or(ZERO, |x| x.0), b.to_string(), "f", None); }
-        assert!(s.bytes > 30_000 && s.bodies.contains_key(&few[0].0) && s.bodies.contains_key(&few[9].0), "{} bytes, {} blocks", s.bytes, s.count());
+        assert!(s.bytes > 40_000 && s.bodies.contains_key(&few[0].0) && s.bodies.contains_key(&few[9].0), "{} bytes, {} blocks", s.bytes, s.count());
         // one block that is larger than everything
         let mut s = Store::with(1_000, 100);
         s.put(c[0].0, 1, ZERO, c[0].1.to_string(), "h", None);
         assert_eq!(s.count(), 1);
+    }
+    /// Many may wait before it: its blocks stay as long as it waits, and an hour longer
+    #[test]
+    fn what_was_brought_stays_as_long_as_its_peer_waits() {
+        let (c, now) = (chain("a", 1, 500), Instant::now());
+        let mut f = Fetching::default();
+        f.store.put(c[0].0, 1, ZERO, c[0].1.to_string(), "a", None);
+        for i in 0..=90 { let t = now + S(120 * i); f.lane.waits("a", t); f.clear(t); }
+        f.clear(now + S(120 * 90 + 3600));
+        assert_eq!(f.store.count(), 1);
+        f.clear(now + S(120 * 90 + 3600 + 300));
+        assert_eq!(f.store.count(), 0);
     }
     /// A turn of more than an hour, and then the turn of another peer: what the first one brought is still there. An hour later it is not
     #[test]
