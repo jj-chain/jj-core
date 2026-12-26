@@ -1448,6 +1448,74 @@ def beside_a_notice(p, node, mine, sender, name, age=0):
     read(room(p, 1))
 
 
+def unread_said():
+    """how many times the program has written that something is unread: right after it asked its other thread for the notice"""
+    return len(re.findall(r'(?:kutu: okunmamis|inbox:) [1-9]', written()))
+
+
+def as_the_notice_comes(p, node, mine, sender):
+    """the menu is opened as early as it can be, and a little later each time: while Windows is still putting the notice there. None may stay beside the open menu"""
+    if NOT_TRIED:  # this Windows shows none
+        return
+    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    stayed, tried = [], 0
+    for after in (0, 0.02, 0.05, 0.15, 0.3, 0.6):
+        step(p, 'no notice is on the screen', lambda: not there(), 40)
+        h, before, begun, failed = body(p), unread_said(), len(written()), []
+        at = c.place(h, True)
+        user.SetCursorPos(*at)
+
+        def send():
+            try:
+                from_outside(sender, node, mine, f'early {after}')
+            except BaseException as e:  # noqa: B036  said below, by the thread that counts
+                failed.append(repr(e))
+        sends = threading.Thread(target=send, daemon=True)
+        sends.start()
+        end, looked = time.time() + 90, time.time()
+        while unread_said() == before and time.time() < end and not failed and p.ended() is None:
+            if time.time() - looked > 0.1:  # the pixel under the mouse moves on
+                looked = time.time()
+                if user.WindowFromPoint(w.POINT(*at)) != h:
+                    at = c.place(h, True)
+                    user.SetCursorPos(*at)
+            time.sleep(0.002)
+        if not c.said(unread_said() > before, f'the message is there, the menu {after} s after it', '; '.join(failed)):
+            raise Red
+        t = time.time()
+        time.sleep(after)
+        user.mouse_event(0x8, 0, 0, 0, None)
+        user.mouse_event(0x10, 0, 0, 0, None)
+        opened_, seen = None, []  # seen: at each change, whether a notice is there
+        while time.time() - t < after + 4:
+            now = round(time.time() - t, 3)
+            if opened_ is None and c.MENU in c.windows(p.pid):
+                opened_ = now
+            if not seen or seen[-1][1] != there():
+                seen.append((now, there()))
+            time.sleep(0.01)
+        lines = ' / '.join(written()[begun:].splitlines())
+        print(f'    the menu was open after {opened_} s; a notice was there: {seen}; its log: {lines}', flush=True)
+        if opened_ is None:
+            print('    the click found no pixel of the picture', flush=True)
+        else:
+            tried += 1
+            if not c.said(not there(), f'no notice stays beside the menu that opened {after} s after the message', f'the program wrote: {lines}'):
+                shot()
+                stayed.append(after)
+            esc_held()
+            gone(p, c.MENU)
+        sends.join(30)
+        if there():
+            clear_the_screen()
+        o = room(p, 1)  # read: only then the next message is said again
+        read_box(p, o)
+        leave(p, o)
+    c.said(tried >= 4, 'the menu was opened that early at least four times', f'{tried} of 6')
+    if stayed:
+        raise Red
+
+
 def keyboard_with_a_notice(p, click=False):
     """a notice of another program stands there and has the keyboard, given to it with Windows' own keys (Windows, Shift and V); then a right click on the picture. Esc closes the menu,
     and so does a click beside it"""
@@ -2173,6 +2241,9 @@ def trial(what, f, *args):
         print(f'    {time.time() - t:.0f} s', flush=True)
 
 
+FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
+
+
 def rooms(node, words, keystore, mine, other, sender, watched):
     """one picture for all of it, while blocks come: what an earlier window leaves behind meets the next one"""
     p = picture('--ag', node.port, '--izle-adres', watched)
@@ -2183,11 +2254,20 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
+                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
                                ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
                                ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
             if not went:  # what a red one left open is not in the way of the next
+                p.stop()
+                clear_the_screen()
+                p = picture('--ag', node.port, '--izle-adres', watched)
+            if what == FIRST and not NOT_TRIED:
+                before = unread_said()
+                from_outside(sender, node, mine, 'left unread')
+                c.said(bool(c.until(p, lambda: unread_said() > before, 90)), 'a message is left unread, and the picture is started anew')
+                time.sleep(2)
                 p.stop()
                 clear_the_screen()
                 p = picture('--ag', node.port, '--izle-adres', watched)
