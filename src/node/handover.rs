@@ -15,6 +15,8 @@ pub(super) trait Way {
     /// Is it among the peers now? Blocks go only to those that get every new block too (`broadcast`): asked before each one.
     fn still_peer(&self) -> bool;
     fn peer_tip(&self) -> Option<String>;
+    /// blocks of the peer below this one, the newest first
+    fn below(&self, tip: &str) -> Vec<String>;
     /// `after` for the own chain
     fn next(&self, from: &str) -> Option<(i64, Vec<String>)>;
     fn own(&self, hash: &str) -> Option<Value>;
@@ -43,7 +45,10 @@ pub(super) fn hand_over(w: &dyn Way) -> usize {
         if !w.still_peer() { return given; }
         // from the peer's newest block on, or from the last one it took: on another branch its newest block changes only when ours has more work
         let Some(tip) = w.peer_tip() else { return given };
-        let Some((_, l)) = [Some(tip), last.clone()].into_iter().flatten().filter_map(|h| w.next(&h)).max_by_key(|x| x.0) else { return given };
+        let known = [Some(tip.clone()), last.clone()].into_iter().flatten().filter_map(|h| w.next(&h)).max_by_key(|x| x.0);
+        // Its newest block may be a new one of another miner, on a branch with less work than ours. As long as those keep coming, no moment is the right one to ask:
+        // so the newest block that both have is looked for. If the peer is only ahead, there is nothing to give
+        let Some((_, l)) = known.or_else(|| w.below(&tip).iter().find_map(|h| w.next(h))) else { return given };
         if l.is_empty() { return given; }
         let full = l.len() == BATCH;
         for h in l {
@@ -71,6 +76,10 @@ struct Peer { main_: mpsc::Sender<Event>, peers: Peers, peer: String, self_addr:
 impl Way for Peer {
     fn still_peer(&self) -> bool { self.peers.lock().unwrap().contains(&self.peer) }
     fn peer_tip(&self) -> Option<String> { peer_json(&format!("{}/tip", self.peer), 5000)?["tepe"].as_str().filter(|h| lower_hex(h, 64)).map(String::from) }
+    fn below(&self, tip: &str) -> Vec<String> {
+        let l = peer_json(&format!("{}/blocks/{}", self.peer, tip), 5000);
+        l.iter().filter_map(|l| l.as_array()).flatten().filter_map(|b| b["onceki"].as_str()).filter(|h| lower_hex(h, 64)).map(String::from).collect()
+    }
     fn next(&self, from: &str) -> Option<(i64, Vec<String>)> {
         let (g, a) = mpsc::channel();
         let from = from.to_string();
@@ -210,14 +219,15 @@ mod tests {
         assert!(warnings(&names[1..].to_vec()).is_empty() && warnings(&names).is_empty(), "a peer that is gone is forgotten");
     }
     /// own blocks 1..=tip, and a peer that has those in `has`; `branch`: its newest block is one of its own, on top of that number
-    struct Two { tip: Cell<usize>, has: RefCell<Vec<usize>>, branch: bool, grows: Cell<usize>, busy: Cell<usize>, refuses: Option<&'static str>, silent: bool, breaks: usize, pushes: Cell<usize>, leaves_after: usize, pauses: Cell<usize>, liar: bool }
+    struct Two { tip: Cell<usize>, has: RefCell<Vec<usize>>, branch: bool, grows: Cell<usize>, busy: Cell<usize>, refuses: Option<&'static str>, silent: bool, breaks: usize, pushes: Cell<usize>, leaves_after: usize, pauses: Cell<usize>, liar: bool, others: usize }
     fn h(n: usize) -> String { format!("{:064x}", n) }
     fn n(h: &str) -> usize { usize::from_str_radix(h, 16).unwrap() }
     impl Two { fn top(&self) -> usize { self.has.borrow().last().copied().unwrap_or(0) } }
     impl Way for Two {
         fn still_peer(&self) -> bool { self.has.borrow().len() < self.leaves_after }
-        fn peer_tip(&self) -> Option<String> { if self.silent { None } else if self.liar || (self.branch && self.top() < self.tip.get()) { Some(h(5)) } else { Some(h(self.top())) } }
-        fn next(&self, from: &str) -> Option<(i64, Vec<String>)> { let f = n(from); Some((f as i64, (f + 1..=self.tip.get().min(f + BATCH)).map(h).collect())) }
+        fn peer_tip(&self) -> Option<String> { if self.others > 0 && self.top() < self.tip.get() { return Some(format!("f{:063}", self.others)); } if self.silent { None } else if self.liar || (self.branch && self.top() < self.tip.get()) { Some(h(5)) } else { Some(h(self.top())) } }
+        fn below(&self, tip: &str) -> Vec<String> { let i: usize = tip[1..].parse().unwrap(); (1..i).rev().map(|i| format!("f{:063}", i)).chain((0..=5).rev().map(h)).collect() }
+        fn next(&self, from: &str) -> Option<(i64, Vec<String>)> { if from.starts_with('f') { return None; } let f = n(from); Some((f as i64, (f + 1..=self.tip.get().min(f + BATCH)).map(h).collect())) }
         fn own(&self, x: &str) -> Option<Value> { Some(json!({ "hash": x })) }
         fn push(&self, b: &Value) -> Option<Option<String>> {
             self.pushes.set(self.pushes.get() + 1);
@@ -234,7 +244,7 @@ mod tests {
         }
         fn pause(&self, t: Duration) { if t == PAUSE { self.pauses.set(self.pauses.get() + 1); } }
     }
-    fn two(tip: usize, has: usize) -> Two { Two { tip: Cell::new(tip), has: RefCell::new((1..=has).collect()), branch: false, grows: Cell::new(0), busy: Cell::new(0), refuses: None, silent: false, breaks: 0, pushes: Cell::new(0), leaves_after: usize::MAX, pauses: Cell::new(0), liar: false } }
+    fn two(tip: usize, has: usize) -> Two { Two { tip: Cell::new(tip), has: RefCell::new((1..=has).collect()), branch: false, grows: Cell::new(0), busy: Cell::new(0), refuses: None, silent: false, breaks: 0, pushes: Cell::new(0), leaves_after: usize::MAX, pauses: Cell::new(0), liar: false, others: 0 } }
 
     /// 472 is the gap of a test network on 21.12.2026, after two days in which nobody looked
     #[test]
@@ -261,6 +271,14 @@ mod tests {
     fn a_peer_on_another_branch() {
         let t = Two { branch: true, ..two(1000, 5) };
         assert_eq!((hand_over(&t), t.top()), (995, 1000));
+    }
+    /// Two miners at home, and between them a node to which the other one gives block after block: found by the nightly suite. `others`: so many of its newest blocks
+    /// are not known here; below them is block 5
+    #[test]
+    fn a_peer_whose_newest_blocks_are_not_known_here() {
+        for others in [1, 40] { let t = Two { others, ..two(1000, 5) }; assert_eq!((hand_over(&t), t.top()), (995, 1000), "{others}"); }
+        let t = Two { others: 3, ..two(5, 5) };
+        assert_eq!((hand_over(&t), t.pushes.get()), (0, 0), "it has all of ours, and more");
     }
     /// A peer that this node drops, or that a partition takes away, gets no further block, in the middle of a batch too
     #[test]
