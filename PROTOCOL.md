@@ -151,6 +151,8 @@ The prober does not have to trust this answer: a record for a wrong list is refu
 | `jj mailbox epoch` | HMAC label that derives an epoch mailbox key from the seed (input: `<account>\|<epoch>`) |
 | `jj-mail-day\|{}\|{}` | daily mail tag input of an epoch mailbox (mailbox key, UNIX day) |
 | `jj-mesaj\|{}\|{}` | message tag input |
+| `jj giden etiketi` | HMAC label that derives the secret of the copies' tags from a mailbox secret |
+| `jj-giden\|{}\|{}\|{}` | tag input of a copy of a sent message (that secret as hex, UNIX day, number) |
 | `JJ noise static\n{}\n{}` | node-to-node transport: the node identity signs (network root, Noise static public key hex) |
 | `jj-noise/1\|{}` | node-to-node transport: Noise prologue (network root); also the HTTP Upgrade token `jj-noise/1` |
 
@@ -186,6 +188,70 @@ padding byte and text that is not UTF-8; it does not check the bucket. Bucket si
 node settings (`wallet::Padding`, node `--mail-envelope-max` / `--message-envelope-max`), not consensus parameters:
 envelopes never enter the chain. A wallet older than format 1 cannot open a padded envelope.
 
+## Messages
+
+Network: between wallets, through nodes. `src/messages.rs`, `src/wallet_cli/post.rs`.
+
+The plaintext of a message's envelope is `{"ic":"<record>","imza":"<signature>"}`: the record is a text, and the signature is the one of the account key over exactly
+its bytes. The record holds `kimden` (the sender's address), `kime` (the mailbox key that it is sealed to), `konu` (empty), `metin`, `zaman` (UNIX ms), and in a copy also `alici`.
+
+**The sender's copy.** Once the node holds a message, the sender's wallet makes a second record with the same text and time: `kime` is the sender's own mailbox key of the present
+epoch, `alici` the address that the message went to. It is signed and stamped like a message, and sealed to that own key. Each copy lies under a tag of its own, which only the
+sender can compute:
+
+    K = first 32 bytes of HMAC-SHA512(key "jj giden etiketi", the mailbox secret of the epoch)
+    tag(day, n) = first 24 hex digits of sha256("jj-giden|" + hex(K) + "|" + day + "|" + n)          day = UNIX ms / 86,400,000
+
+`n` is the first number of the day with nothing under its tag. A reader asks from 0 on and stops after four empty tags in a row, since a node may have missed a copy. A message to
+the own address has no copy.
+
+**What a reader takes for true.** For every envelope under one of its tags:
+
+1. `zaman` lies on the day of the tag, or in the last hour of the day before. A signed message can be posted again by anybody under a later day's tag.
+2. `kime` is the mailbox key that opened the envelope, and `imza` holds for `kimden`. If 1 or 2 fails the message is shown as "signature invalid".
+3. A record with `alici` counts only under a copy's tag, only if this account signed it, and is not shown at all otherwise; one without it only under a public tag.
+4. A message is known by its `id`, the first 16 hex digits of sha256 of the record. Of two envelopes with the same record one is shown, the one that holds.
+5. An envelope whose `gecici` has its top bit set (the first bit of the last byte) is not opened: X25519 ignores that bit, so there would be two spellings.
+6. A plaintext with a third field `izin` is shown as "signature invalid": a later wallet may sign with another key and say so there.
+
+**Size.** A message to a mailbox with `pad1` and its copy are padded to the same size. It is computed from the longest record that a text can have, so what can be sent can be kept. The
+longest text has about 8 KB; one that does not fit is refused before anything goes out.
+
+**Sent means held.** After posting, the wallet asks the node for the tag and looks for its envelope. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
+without keeping it.
+
+**How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, and the key that its
+published manifest names, however old that one is.
+
+### For a program that calls the wallet
+
+`msg-read --as lines` prints one JSON object per line, each at most 1 MB: `{"mesajlar":[…]}`, the newest message first. The last line has also `"son":true`, `adres` (the account
+that was read), `kutu`, `enCok` (the longest text in bytes, if it has no quotation marks, backslashes, line breaks or control characters), `gosterilmeyen` (the `gecici` of envelopes that are not
+shown), `gidenEksik` (true: the node did not answer for the copies) and `dahaVar` (true: there is more than was given). If it fails the only line is `{"hata":"<code>"}`.
+A message: `id`, `gecici`, `yon` (`gelen` it came in, `giden` this account wrote it), `kisi` (the other side's address, empty if there is none), `kisiJj`, `kisiAd` (its name,
+empty if there is none), `metin`, `zaman`, `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key).
+
+`kutu` says which mailbox of the account the node has: `yeni` the one of this epoch, `eski` an earlier one (messages still arrive), `yok` none (nobody can write to it).
+
+`msg-send <address> <text> --as json` takes a full address only and prints one object: `{"tamam":true,"alici":…,"zaman":…,"kopya":true|false,"id":<of the copy, or null>,"kutu":…}` or `{"tamam":false,"hata":"<code>"}`,
+with `enCok` for `uzun`:
+
+| Code | Meaning | Did it go out? |
+|---|---|---|
+| `parola` | wrong password | no |
+| `kasa` | the keystore cannot be read, or does not have this account | no |
+| `ag` | the node, the keystore and what the caller expects are not of one network | no |
+| `adres` | the recipient is not a full address, or there is no text | no |
+| `uzun` | the text is too long | no |
+| `kutu-yok` | the recipient has no mailbox, or its key cannot be used | no |
+| `saat` | the clock of this computer has jumped | no |
+| `dugum` | the node did not answer before anything was posted | no |
+| `ret` | the node refused the message | no |
+| `dolu` | the node said yes and does not hold it | not known: other nodes may have it |
+| `bilinmiyor` | the node did not answer after it was posted, and could not be asked | not known |
+
+A caller treats a code that it does not know like the last two.
+
 ## Epoch mailboxes and capabilities
 
 Network: between wallets, through nodes.
@@ -200,6 +266,8 @@ without it still verifies, and an older node stores and relays a manifest with i
 
 Without `caps` the sender seals to `kutu` with the constant tag `jj-mail|<kutu>` and pads only if its own default says so.
 Messages keep their daily tag `jj-mesaj|<kutu>|<day>`.
+
+A wallet that announces a new key gives its manifest a `surum` above the published one, reads it back, and says so if the node does not have it.
 
 - **Epoch key.** HMAC-SHA512 with the label `jj mailbox epoch` over the seed and `<account>|<epoch>`, first 32 bytes as an
   X25519 key; epoch = UNIX ms / 30 days. The epoch length is a wallet setting (`EPOCH_MS`): senders take the key from the
@@ -337,7 +405,12 @@ These names are used in transaction and block bodies, data files, the keystore, 
 |---|---|
 | `ad` | name |
 | `bos` | free |
+| `dahaVar` | there is more |
+| `enCok` | at most |
 | `fiyat` | price |
+| `gidenEksik` | sent ones missing |
+| `gosterilmeyen` | not shown |
+| `imzaTuru` | kind of signature |
 | `kazmaGucu` | mining power |
 | `kazanAdresSon1000` | miner addresses of the last 1000 blocks |
 | `adres` | address |
@@ -441,13 +514,18 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `kimdenJj` | sender JJ address |
 | `kime` | to |
 | `kimlik` | identity |
+| `kisi` | person: the other side |
+| `kisiAd` | name of the other side |
+| `kisiJj` | JJ address of the other side |
 | `komut` | command |
 | `konu` | subject |
 | `kopru` | bridge |
+| `kopya` | copy |
 | `kova` | bucket |
 | `kural` | rules |
 | `kutu` | mailbox |
 | `id` | node-to-node transport binding: the node identity address |
+| `mesajlar` | messages |
 | `sig` | node-to-node transport binding: the identity's signature over the Noise static key |
 | `caps` | capabilities a mailbox manifest announces: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1 (optional) |
 | `mailEtiketi` | mail tag |
@@ -483,6 +561,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `sira` | sequence number |
 | `siteIstek` | site request |
 | `siteSayisi` | site count |
+| `son` | last |
 | `sonBloklar` | last blocks |
 | `sonIsim` | last name |
 | `sonuc` | result |
@@ -512,6 +591,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `yetki` | authorization |
 | `yok` | none |
 | `yol` | path |
+| `yon` | direction |
 | `yukseklik` | height |
 | `zaman` | time |
 | `zarf` | envelope |

@@ -32,6 +32,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/pmap.rs` | The map the states of the last blocks are kept in: what they have in common is in memory once. |
 | `src/node.rs` | The node: storage, sync, block and tx relay, finality votes, mining, sites, mail, names, HTTP API, site gateway. |
 | `src/wallet.rs`, `src/wallet_cli.rs` | Keystore (24 words, scrypt + AES-256-GCM), key derivation, encrypted envelopes, the wallet commands. |
+| `src/messages.rs` | Messages between accounts: the sender's copy, where it lies, and what a reader takes for true. |
 | `src/hidden_input.rs` | Turns the terminal echo off while a secret is typed. |
 | `src/services.rs` | Sites, mailboxes, files, work stamps. |
 | `src/bridge.rs` | Reads names on other networks (ENS, Base, Kaia, Unstoppable Domains, Solana Name Service) that their owners bound to JJ. |
