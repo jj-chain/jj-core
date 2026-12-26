@@ -670,12 +670,12 @@ mod tests {
         let c = chain("a", 4000, 1_000);
         // 12,000 of them: the list of hashes is cut down to what is still here
         let long = chain("a", 12_000, 250);
-        for (c, old, most, sent) in [(&c, false, 300_000, 8_000), (&c, true, 1_000_000, 12_000), (&long, false, 300_000, 26_000)] {
+        for (c, old, most, sent) in [(&c, false, 300_000, 8_000), (&c, true, 1_000_000, 12_000), (&long, false, 1_000_000, 26_000)] {
             let w = world(vec![("a", Line { old, ..line(c, 50, 1_000_000) })]);
             w.all.lock().unwrap().store = Store::with(most, 1000);
             w.until("a", S(600));
             println!("{} blocks sent, {} bytes held, {} hashes in the list", w.peers["a"].given.get(), w.most_held.get(), w.most_path.get());
-            assert!(w.most_path.get() <= 11 * RUN, "{}", w.most_path.get());
+            assert!(w.most_path.get() <= 11 * RUN && (c.len() < 12_000 || w.most_path.get() > 10 * RUN), "{}", w.most_path.get());
             assert!(w.peers["a"].given.get() <= sent && w.most_held.get() <= most && w.most_held.get() > most / 2);
             let a = w.all.lock().unwrap();
             assert_eq!((a.store.bytes, a.store.bodies.len(), a.store.marks.len(), a.store.owners.len()), (0, 0, 0, 0));
