@@ -576,6 +576,8 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Yine de ağı değiştir", L"Change it anyway" },
   { L"Bir ödeme gönderiliyor", L"A payment is being sent" },
   { L"Bir isim devrediliyor", L"A name is being handed over" },
+  { L"Yazdığın gönderiliyor", L"What you wrote is being sent" },
+  { L"Gönderme başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse gidip gitmediği burada gösterilmez, yazı da burada kalmaz.", L"Sending has started, and its result is not known yet. If the program closes now or the network changes, it is not shown here whether it went, and the text does not stay here." },
   { L"İşlem başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse işlem geri alınmış olmaz, sonucu da burada gösterilmez. Yeniden denemeden önce Hareketler'e bak.", L"It has started, and its result is not known yet. If the program closes now or the network changes, that does not take it back, and the result is not shown here. Look at History before you try again." },
   { L"Bir takas sürüyor. Bilgisayar kapanırsa takas ilerlemez, para kaybedilebilir.", L"A swap is under way. If the computer is switched off it does not go on, and money can be lost." },
   { L"Bir isim alınıyor. Yarıda kalırsa depozito yanabilir.", L"A name is being registered. If it stops halfway, the deposit can be burned." },
