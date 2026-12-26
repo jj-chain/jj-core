@@ -1417,7 +1417,7 @@ def keyboard_with_a_notice(p, by_key, click=False):
             if by_key:
                 together(0x5B, 0x10, 0x56)
             else:
-                key(0x1B)
+                print(f'    {esc_held()}', flush=True)
                 gone(p, 'JJTepsi')
             has = c.until(p, lambda: user.GetForegroundWindow() in there(), 3)
         print(f'    {"the keys were pressed" if by_key else "the window of the icon was closed"}; the keyboard at each change: {k.seen}; notices: {[whose(h) for h in there()]}', flush=True)
@@ -1430,7 +1430,7 @@ def keyboard_with_a_notice(p, by_key, click=False):
             press_at(*at)
             gone(p, c.MENU)
         else:
-            menu_once(p)
+            menu_once(p, True)
         c.said(True, f'{"a click beside it" if click else "Esc"} closes the menu, {"although a notice had the keyboard" if has else "but no notice had the keyboard"}')
     finally:
         own.kill()
@@ -2022,6 +2022,15 @@ class Keyboard:
         self.looks.join(5)
 
 
+def esc_held():
+    """Esc as a finger presses it, about a tenth of a second: a program that has to ask whether the key is down can miss a shorter one, and that would say nothing about a user"""
+    user.keybd_event(0x1B, 0, 0, 0)
+    begun = time.perf_counter()
+    time.sleep(0.1)
+    user.keybd_event(0x1B, 0, 2, 0)
+    return f'Esc was held for {(time.perf_counter() - begun) * 1000:.0f} ms'
+
+
 def menu_watched(p):
     """the menu, and who had the keyboard: right before the click, once the menu is seen, and at each change between. Said when it is not as it should be or a notice stands there"""
     notices = [whose(h) for h, t in core_windows() if t in NOTICE]
@@ -2034,16 +2043,18 @@ def menu_watched(p):
     return lines
 
 
-def menu_once(p):
+def menu_once(p, tell=False):
     lines = menu_watched(p)
-    key(0x1B)
+    held = esc_held()
     try:
         gone(p, c.MENU)
     except Red:
-        key(0x1B)
+        again = esc_held()
         time.sleep(1)
-        print(f'    after one more Esc the menu is {"still there" if c.MENU in c.windows(p.pid) else "closed"}', flush=True)
+        print(f'    {held}; once more: {again}, and the menu is {"still there" if c.MENU in c.windows(p.pid) else "closed"}', flush=True)
         raise
+    if tell:
+        print(f'    {held}', flush=True)
     return lines
 
 
