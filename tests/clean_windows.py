@@ -62,7 +62,7 @@ def registry(path, name):
 # ---- Defender
 def defender():
     """its state; True if a scan can be made without a file leaving this computer"""
-    services = asked("Get-Service WinDefend, WdNisSvc, wscsvc -ErrorAction SilentlyContinue | % { $h=@{} } { $h[$_.Name]=[string]$_.Status } { [pscustomobject]$h }")
+    services = asked("Get-Service | ? { $_.Name -in 'WinDefend','WdNisSvc','wscsvc' } | % { $h=@{} } { $h[$_.Name]=[string]$_.Status } { [pscustomobject]$h }")
     say('1 Defender, its services:', services)
     state = asked('Get-MpComputerStatus | select AMRunningMode,AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,BehaviorMonitorEnabled,IoavProtectionEnabled,OnAccessProtectionEnabled,'
                   'AntivirusSignatureVersion,AntivirusSignatureAge,AMEngineVersion,IsTamperProtected')
@@ -132,12 +132,14 @@ def mining(exe, work, tool):
     jjnet({'parola': 'trial pass 1', 'kalan': ['restore'], 'sec': {'file': str(words), 'keystore': str(keys), 'network': 'clean-windows'}})
     address = jjnet({'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(keys)}}).strip()
     folder.mkdir()
-    (folder / 'rules.json').write_text(json.dumps(dict(network='clean-windows', timedHeight=1, blockTime=1000, window=20, initialWork=256, p2pEncryption='require')))
+    (folder / 'rules.json').write_text(json.dumps(dict(  # as in picture_trials.py
+        network='clean-windows', timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1, transferHeight=1, nameCommitHeight=1,
+        swapHeight=1, blockLimitHeight=1, p2pEncryption='require')))
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         port = s.getsockname()[1]
     out = open(work / 'node.txt', 'wb')
-    p = subprocess.Popen([str(exe), 'node', '--port', str(port), '--data', str(folder), '--name', 'trial', '--discovery', '0', '--reward', address], stdout=out, stderr=out, stdin=subprocess.DEVNULL,
+    p = subprocess.Popen([str(exe), 'node', '--port', str(port), '--data', str(folder), '--name', 'trial', '--discovery', '0', '--rate', '4000', '--reward', address], stdout=out, stderr=out, stdin=subprocess.DEVNULL,
                          creationflags=NO_WINDOW | IDLE, env=env)
 
     def height():
@@ -151,6 +153,8 @@ def mining(exe, work, tool):
             time.sleep(1)
         first = height()
         say(f'2 the node mines: {first} blocks' if first >= 5 else f'2 the node did NOT mine: {first} blocks, ended {p.poll()}: ' + (work / 'node.txt').read_text(errors='replace')[-300:].replace('\n', ' | '))
+        if first < 5:
+            return  # the scans would say nothing about a program that mines
         if tool:
             scan(tool, '2 the program, while it mines', exe)
         time.sleep(30)
@@ -217,44 +221,93 @@ def smartscreen():
         f'Smart App Control: {registry(r"SYSTEM\CurrentControlSet\Control\CI\Policy", "VerifiedAndReputablePolicyState")}; SEE_MASK_NOZONECHECKS: {os.environ.get("SEE_MASK_NOZONECHECKS", "not set")}')
 
 
-def double_click(source, work, mark):
+def in_the_window(h, wanted=None):
+    """what stands in a window that draws its parts itself (no messages reach them), by UI Automation: all their names, or the middle of the one that is wanted"""
+    out = powershell('Add-Type -A UIAutomationClient,UIAutomationTypes;'
+                     f'[Windows.Automation.AutomationElement]::FromHandle([IntPtr]{h}).FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)'
+                     ' | % { $c=$_.Current; $r=$c.BoundingRectangle; if ($c.Name -and $r.Width -gt 0 -and $r.Width -lt 10000) { "$([int]($r.X+$r.Width/2)) $([int]($r.Y+$r.Height/2)) $($c.Name -replace \'\\s+\',\' \')" } }; exit 0')
+    parts = [x.split(' ', 2) for x in out.splitlines() if x.count(' ') >= 2]
+    if wanted is None:
+        return list(dict.fromkeys(x[2] for x in parts))
+    return next(((int(x), int(y)) for x, y, name in parts if name.replace('\u2019', "'").strip() == wanted), None)
+
+
+def press(what, h, name):
+    """the mouse itself, as a user does it"""
+    end = time.time() + 10
+    while not (at := in_the_window(h, name)):
+        if time.time() > end:
+            say(f'{what}: "{name}" was NOT found in the window; there stands: {in_the_window(h)}')
+            return False
+        time.sleep(0.5)
+    user.SetCursorPos(*at)
+    time.sleep(0.3)
+    for flag in 0x2, 0x4:
+        user.mouse_event(flag, 0, 0, 0, None)
+        time.sleep(0.05)
+    say(f'{what}: "{name}" pressed')
+    return True
+
+
+def double_click(source, work, name, what, mark, anyway=False):
     """through the desktop's own Explorer, as a double-click goes; without anything behind the name, so it opens what a new user sees"""
-    folder = work / ('downloaded' if mark else 'not-marked')
+    folder = work / name
     folder.mkdir()
     exe = pathlib.Path(shutil.copyfile(source, folder / 'jjnet.exe'))
-    what = '3 with the mark of a download' if mark else '3 without the mark, to compare'
+    what = f'3 {what}'
     if mark:
         with open(f'{exe}:Zone.Identifier', 'w', newline='') as f:
             f.write('[ZoneTransfer]\r\nZoneId=3\r\n')
         with open(f'{exe}:Zone.Identifier') as f:
             say(f'{what}: the mark on the file reads {f.read().split()}')
-    ours = lambda: {i: p for i, p in running().items() if os.path.normcase(p) == os.path.normcase(str(exe))}  # noqa: E731
-    before, screens = windows(), {i for i, p in running().items() if p.lower().endswith('smartscreen.exe')}
-    begun, seen, started, asked_screen = time.time(), {}, None, None
+    ours = lambda: [i for i, p in running().items() if os.path.normcase(p) == os.path.normcase(str(exe))]  # noqa: E731
+    others = lambda n: {i for i, p in running().items() if p.lower().endswith(n)}  # noqa: E731
+    before, screens, browsers = windows(), others('smartscreen.exe'), others('msedge.exe')
+    begun, seen, started, asked_screen, warning, pressed, page = time.time(), {}, None, None, None, False, False
     subprocess.Popen(['explorer.exe', str(exe)])
-    pictures = [5, 25]
-    while time.time() - begun < 30:
+    pictures, end = [5, 25], begun + 30
+    while time.time() < end:
         now = time.time() - begun
         for h, x in windows().items():
             if h not in before and seen.get(h) != x:
                 seen[h] = x
+                page = page or 'JJ setup' in x or 'JJ kurulum' in x
                 say(f'{what}: after {now:.1f} s a new window: {x}')
-        processes = running()
-        if started is None and any(os.path.normcase(p) == os.path.normcase(str(exe)) for p in processes.values()):
+                if warning is None and x.startswith('ApplicationFrameWindow') and ' of explorer.exe' in x:
+                    warning = h
+        if started is None and ours():
             started = now
-            say(f'{what}: after {now:.1f} s the program RUNS')
-        if asked_screen is None and any(p.lower().endswith('smartscreen.exe') and i not in screens for i, p in processes.items()):
+            say(f'{what}: after {now:.1f} s the program RUNS{" (after Run anyway)" if pressed else ""}')
+        if asked_screen is None and others('smartscreen.exe') - screens:
             asked_screen = now
             say(f'{what}: after {now:.1f} s the program of SmartScreen was started')
+        if warning and anyway and not pressed:
+            pressed = True
+            time.sleep(2)  # it slides in
+            say(f'{what}: the warning says: {in_the_window(warning)}')
+            shot(f'{name}-1-warning')
+            if press(what, warning, 'More info'):
+                time.sleep(1.5)
+                say(f'{what}: after More info it says: {in_the_window(warning)}')
+                shot(f'{name}-2-more-info')
+                press(what, warning, 'Run anyway')
+            pictures, end = [time.time() - begun + 5, time.time() - begun + 25], time.time() + 30
         if pictures and now > pictures[0]:
-            shot(f'{"marked" if mark else "not-marked"}-{pictures.pop(0)}s')
+            pictures.pop(0)
+            shot(f'{name}-{"last" if not pictures else "first"}')
         time.sleep(0.3)
-    left = ours()
-    say(f'{what}: IN SHORT: the program {"never ran" if started is None else f"ran after {started:.1f} s and " + ("still runs" if left else "had ended")}; new windows: {len(seen)}; '
-        f'SmartScreen {"was started" if asked_screen is not None else "was already running" if screens else "was not started: that no warning came says nothing about a user"}; the file {"is there" if exe.exists() else "IS GONE"}')
-    for i in left:
+    left, still = ours(), warning is not None and warning in windows()
+    say(f'{what}: IN SHORT: Windows {"WARNED first" if warning else "showed no warning"}; the program {"did NOT run" if started is None else f"RAN after {started:.1f} s and " + ("still runs" if left else "had ended")}; '
+        f'its setup page {"came up in the browser" if page else "was not seen"}; the file {"is there" if exe.exists() else "IS GONE"}')
+    if still:  # so that the next start is seen by itself
+        say(f'{what}: the warning still stands there: {in_the_window(warning)}')
+        press(what, warning, "Don't run")
+        time.sleep(2)
+        if warning in windows():
+            say(f'{what}: READ THIS: the warning did not go; it stands in the pictures of the next start too')
+    for i in left + sorted(others('msedge.exe') - browsers):  # only what this start has opened
         subprocess.run(['taskkill', '/F', '/T', '/PID', str(i)], capture_output=True, creationflags=NO_WINDOW)
-    time.sleep(2)
+    time.sleep(3)
 
 
 def main():
@@ -262,7 +315,7 @@ def main():
         sys.exit('only on a computer that GitHub lends for one job')
     user.SetProcessDPIAware()
     threading.Timer(1500, lambda: (say('something took too long: the rest was not looked at'), os._exit(0))).start()
-    source, work, tool = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(tempfile.mkdtemp(prefix='clean-windows-')), None
+    source, work, tool = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix='clean-windows-'))), None  # the long path: Windows names a running program by it, and TEMP is a short one here
     exe = pathlib.Path(shutil.copyfile(source, work / 'jjnet.exe'))
 
     def first():
@@ -274,7 +327,10 @@ def main():
             scanner_works(tool, work)
             scan(tool, '1 the program, never run here', exe)
         threat_list('1')
-    for what, f in (('1', first), ('2', lambda: mining(exe, work, tool)), ('3', smartscreen), ('3', lambda: double_click(source, work, True)), ('3', lambda: double_click(source, work, False))):
+    for what, f in (('1', first), ('2', lambda: mining(exe, work, tool)), ('3', smartscreen),
+                    ('3', lambda: double_click(source, work, 'marked', 'with the mark of a download', True)),
+                    ('3', lambda: double_click(source, work, 'not-marked', 'without the mark, to compare', False)),
+                    ('3', lambda: double_click(source, work, 'run-anyway', 'with the mark, More info and Run anyway', True, True))):
         try:
             f()
         except Exception as e:  # a first look: what broke is said, and the next part goes on
