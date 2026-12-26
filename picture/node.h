@@ -141,6 +141,15 @@ static void minerOku(const std::string& c, size_t kok) {
   agHiz = jsonAdet(hz.substr(0, hz.find('.')));
 }
 // 1 / 0: this chain without a name does or does not begin with the first block of the real one · -1: no answer. "No" only from a node that was asked for the block and answered without it
+static std::atomic<bool> agKazildi{false}; // this node has found a block since the last look (notices.h)
+static void kazilanOku(int n, const std::string& kim) { // what the first answer of a node counts is no news
+  static std::string once;
+  static int son = 0;
+  if (kim == once && n > son) agKazildi = true;
+  once = kim;
+  son = n;
+}
+static bool kazmaKivilcimi() { return agMaden == 1 ? !agKazmaBekler : agMaden < 0 && agKazdigi > 0; } // with a node, only if this node mines (has found a block); single attempts cannot be seen
 static void madenOku(std::map<std::string, std::string>& d) {
   agMaden = d["mining"] == "true" ? 1 : d["mining"] == "false" ? 0 : -1;
   agKazmaBekler = agMaden == 1 && !d["miningHeld"].empty();
@@ -190,6 +199,7 @@ static void agDongu() {
       agKesin = !kesin.empty() && isdigit((unsigned char)kesin[0]) ? jsonTam(kesin) : -1;
       agArz = std::max(0LL, jsonTam(d["arz"]));
       agKazdigi = jsonAdet(d["kazdigi"]);
+      kazilanOku(agKazdigi, std::to_string(agKapi) + "|" + d["rulesHash"]);
       if (kazmaAcik) {
         minerSor();
         kazmaOku();
@@ -381,6 +391,6 @@ static void olaylar(float dt) {
     if (olay.sayi() < dt * 0.5) mailGitti();
     if (olay.sayi() < dt * 0.35) siteIstendi();
   }
-  if ((!canli || (agMaden == 1 && !agKazmaBekler) || (agMaden < 0 && agKazdigi > 0)) && olay.sayi() < dt * 0.8)
+  if ((!canli || kazmaKivilcimi()) && olay.sayi() < dt * 0.8)
     kivilcim(0); // amber spark: mining. With a node, only if this node mines (has found a block); single attempts cannot be seen
 }

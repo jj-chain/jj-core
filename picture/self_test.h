@@ -2317,7 +2317,10 @@ static int kendiniDene(const std::wstring& yol) {
       anaIslem(nullptr, WM_APP + 12, n, 0);
       kartSaat();
     };
-    auto tikla = [](int i) { SendMessageW(kartPen[i], WM_LBUTTONUP, 0, 0); };
+    auto tikla = [](int i) {
+      SendMessageW(kartPen[i], WM_LBUTTONDOWN, 0, 0);
+      SendMessageW(kartPen[i], WM_LBUTTONUP, 0, 0);
+    };
     kartSira.clear();
     std::fill(kartIsik, kartIsik + 4, false);
     kartT = -1;
@@ -2327,6 +2330,60 @@ static int kendiniDene(const std::wstring& yol) {
     haber(1);
     bak("card: a message in the wallet, and no notice of Windows", gorunur(4) && !haberVar && kartSira.size() == 1 && kartSira[0].renk == 1 && kartSira[0].alt == kenarAdi(1));
     bak("card: it never takes the keyboard", kartPen[4] && (GetWindowLongW(kartPen[4], GWL_EXSTYLE) & WS_EX_NOACTIVATE) && SendMessageW(kartPen[4], WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
+    { // its time
+      bak("card: seven seconds", KART_SURE == 7000);
+      auto gecer = [&] { // how much of its time went by in a moment
+        const double once = kartT;
+        Sleep(20);
+        kartSaat();
+        return kartT - once;
+      };
+      const POINT fare = denemeFare;
+      const RECT r = kartYer(0, 1, kartBoy[4].cx, kartBoy[4].cy);
+      const POINT ust{r.left + 5, r.top + 5}, dis{r.left - 5, r.top + 5};
+      double g = gecer();
+      bak("card: its time runs", g > 5 && g <= 100);
+      kartT = KART_GELIS + 1;
+      kartSaat();
+      bak("card: and it is there in full", kartKoyu == 1);
+      denemeFare = ust;
+      bak("card: under a mouse that was moved over it its time stands still", gecer() == 0);
+      denemeFare = dis;
+      bak("card: beside it, it runs on", gecer() > 5);
+      denemeFare = ust;
+      kartTutulan = KART_TUT;
+      bak("card: nor is it held for ever", gecer() > 5);
+      kartTutulan = 0;
+      kartFare = ust;
+      bak("card: a mouse that lay there before it came holds nothing", gecer() > 5);
+      denemeFare = fare;
+      kartT = 1000;
+    }
+    { // a click is a press and a release on the same card
+      const HWND once = ozPencere;
+      SendMessageW(kartPen[4], WM_LBUTTONUP, 0, 0);
+      const bool yalniz = !akisVar() && ozPencere == once && kartSira.size() == 1;
+      SendMessageW(kartPen[4], WM_LBUTTONDOWN, 0, 0);
+      SendMessageW(kartPen[4], WM_LBUTTONUP, 0, MAKELPARAM(-5, 5));
+      const bool yaninda = !akisVar() && kartSira.size() == 1;
+      SendMessageW(kartPen[4], WM_LBUTTONDOWN, 0, 0);
+      kartBasRenk = 2; // another card has taken its place meanwhile
+      SendMessageW(kartPen[4], WM_LBUTTONUP, 0, 0);
+      bak("card: let go over it, pressed elsewhere, or let go beside it: no click", yalniz && yaninda && !akisVar() && kartSira.size() == 1 && ozPencere == once);
+    }
+    { // while a job is waited for
+      MSG t{};
+      t.hwnd = kartPen[4];
+      t.message = WM_LBUTTONDOWN;
+      const Sayan is(beklenen);
+      const HWND once = ozPencere;
+      const bool bir = beklerkenIletisi(t);
+      t.message = WM_LBUTTONUP;
+      const bool iki = beklerkenIletisi(t);
+      bak("card: a click while a job is waited for is answered: the room says where the news is", bir && iki && ozPencere == once && !akisVar() && odaBaska == 2 && odaBaskaYazi().find(OZELLIK[1].baslik) != std::wstring::npos && kartIsik[1]);
+      odaBaska = 0;
+    }
+    haber(1);
     haber(2);
     bak("card: one at a time, the next one waits with its light", kartSira.size() == 2 && kartSira[0].renk == 1 && gorunur(2) && !gorunur(1));
     kartT = KART_SURE + KART_GIDIS;
@@ -2389,9 +2446,15 @@ static int kendiniDene(const std::wstring& yol) {
     gir(2);
     bak("card: the light of the room that is visited is out, the other stays", !kartIsik[2] && !gorunur(2) && gorunur(1) && kartSira.empty() && !gorunur(4));
     kartIsik[0] = false;
-    agKazdigi = agKazdigi + 1;
+    agKazildi = false;
+    kazilanOku(57, "a");
+    kazilanOku(90, "b"); // another node
+    kazilanOku(0, "b");  // it was started anew
     kartSaat();
-    bak("card: a mined block is only a light", gorunur(0) && !gorunur(4));
+    bak("card: what a node had found before is no news", !kartIsik[0] && !agKazildi);
+    kazilanOku(1, "b");
+    kartSaat();
+    bak("card: a mined block is only a light", gorunur(0) && !gorunur(4) && !agKazildi);
     tikla(1);
     bak("card: a click on a light goes there", varsin() && ozRenk == 1);
     denemeHiz = 1;
@@ -2399,7 +2462,16 @@ static int kendiniDene(const std::wstring& yol) {
     denemeHaberOnde = true;
     haber(1);
     denemeHaberOnde = false;
-    bak("card: nothing about the room one is in", kartSira.empty() && !kartIsik[1]);
+    bak("card: nothing about the room one is in", kartSira.empty() && !kartIsik[1] && !haberVar);
+    bak("card: nor what comes from the blocks", kartVer(1) && kartSira.empty() && !kartIsik[1]);
+    odaSonuyor = true; // it is just being left
+    odaHazir = false;
+    kartVer(1);
+    kartSaat();
+    odaSonuyor = false;
+    odaHazir = true;
+    bak("card: what comes while the room is being left keeps its light", kartIsik[1]);
+    kartIsik[1] = false;
     { // from the blocks
       const std::string B = std::string(88, 'b'), C = std::string(88, 'c'), Y = std::string(88, 'd');
       auto tx = [](const std::string& tur, const std::string& gon, const std::string& ek, const std::string& imza) {
@@ -2407,19 +2479,25 @@ static int kendiniDene(const std::wstring& yol) {
       };
       const std::string blok = "{\"txler\":[" + tx("para", Y, "\"al\":\"" + B + "\",\"miktar\":200000000", "1") + "," + tx("para", B, "\"al\":\"" + C + "\",\"miktar\":7", "2") + "," +
                                tx("para", B, "\"al\":\"" + Y + "\",\"miktar\":7", "3") + "," + tx("para", Y, "\"al\":\"" + Y + "\",\"miktar\":7", "4") + "," +
-                               tx("isim", C, "\"isim\":\"defne\"", "5") + "," + tx("isim", Y, "\"isim\":\"baska\"", "6") + "," + tx("devir", Y, "\"al\":\"" + B + "\",\"isim\":\"deniz\"", "7") + "," +
+                               tx("isim", C, "\"isim\":\"defne\"", "5") + "," + tx("isim", C, "\"isim\":\"eski\"", "9") + "," + tx("isim", Y, "\"isim\":\"baska\"", "6") + "," + tx("devir", Y, "\"al\":\"" + B + "\",\"isim\":\"deniz\"", "7") + "," +
                                tx("para", Y, "\"al\":\"" + B + "\",\"miktar\":-5", "8") + "]}";
       std::map<std::string, bool> g;
       ZincirHaber h;
-      blokHaberi(blok, {B, C}, g, h);
-      bak("blocks: only what came from others", h.para == 200000000 && h.isim == std::vector<std::string>({"defne", "deniz"}));
-      blokHaberi(blok, {B, C}, g, h);
+      blokHaberi(blok, {B, C}, {"eski"}, g, h);
+      bak("blocks: only what came from others, and no name that is extended", h.para == 200000000 && h.isim == std::vector<std::string>({"defne", "deniz"}));
+      blokHaberi(blok, {B, C}, {"eski"}, g, h);
       bak("blocks: nothing is said twice", h.para == 200000000 && h.isim.size() == 2);
       zincirGelen = ZincirHaber{h.para, {"defne"}};
       anaIslem(nullptr, WM_APP + 15, 0, 0);
       kartSaat();
       bak("blocks: JJ in amber, the name in violet", gorunur(4) && kartSira.size() == 2 && kartSira[0].renk == 0 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(200000000)) && kartSira[1].renk == 3 &&
                                                           kartSira[1].ust == yerKoy(D(L"{1} artık senin"), L"defne.jj"));
+    }
+    { // what comes before the card is over is added to it
+      zincirGelen = ZincirHaber{300000000, {"defne", "deniz"}};
+      anaIslem(nullptr, WM_APP + 15, 0, 0);
+      bak("card: the next amount and the next name are added", kartSira.size() == 2 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(500000000)) && kartSira[1].ust == yerKoy(D(L"{1} isim artık senin"), L"2"));
+      bak("card: less than is written gives no amount", kartYazi(0, 999999, {}) == D(L"JJ geldi") && kartYazi(0, 1000000, {}) == yerKoy(D(L"{1} geldi"), jjYaz(1000000)));
     }
     { // notices are off
       const auto sira = kartSira;
@@ -2431,11 +2509,25 @@ static int kendiniDene(const std::wstring& yol) {
       bak("card: with the notices off there is only the light", kartSira.empty() && kartIsik[3]);
       haberAcik = acik;
       kartSira = sira;
+      const auto isik = std::vector<bool>(kartIsik, kartIsik + 4);
+      menuYap(14, POINT{});
+      bak("card: switched off, those that wait go and their lights stay", kartSira.empty() && !gorunur(4) && !haberAcik && std::equal(isik.begin(), isik.end(), kartIsik));
+      menuYap(14, POINT{});
+      haberAcik = acik;
+      kartVer(0, 5);
+      kartVer(2);
+      kartIsik[3] = true;
+      anaIslem(nullptr, WM_APP + 15, 1, 0);
+      const bool zincir = kartSira.size() == 1 && kartSira[0].renk == 2 && !kartIsik[0] && !kartIsik[3] && kartIsik[2];
+      yeniKutu[0] = yeniKutu[1] = 0;
+      anaIslem(nullptr, WM_APP + 12, 0, 3);
+      bak("card: another wallet: what was said about the old one goes", zincir && kartSira.empty() && !kartIsik[1] && !kartIsik[2]);
+      kartSira = sira;
     }
     { // places: every room, every colour, several screens
       const int w0 = penW, h0 = penH;
       const float s0 = penS;
-      bool form = true, icinde = true, sigar = true, isik = true, zit = true;
+      bool form = true, icinde = true, adlar = true, yer = true, sigar = true, isik = true, zit = true;
       auto kes = [](const RECT& a, const RECT& b) {
         RECT c;
         return IntersectRect(&c, &a, &b) != 0;
@@ -2458,6 +2550,12 @@ static int kendiniDene(const std::wstring& yol) {
               const RECT r = kartYer(oda, renk, o.w, o.h);
               RECT u;
               form &= !kes(r, f) && !kes(r, c);
+              adlar &= !kes(r, RECT{ow(154), penH - ow(72), penW - ow(154), penH - ow(40)}); // the state of the network
+              int dx, dy;
+              kartYon(oda, renk, dx, dy);
+              const int ox2 = r.left + r.right - penW, oy2 = r.top + r.bottom - penH;
+              yer &= (dx || dy) && (dx < 0 ? KOMSU[oda][SOL] == renk || dy : dx > 0 ? KOMSU[oda][SAG] == renk || dy : KOMSU[oda][dy < 0 ? UST : ALT] == renk);
+              yer &= (dx >= 0 || ox2 < 0) && (dx <= 0 || ox2 > 0) && (dy >= 0 || oy2 < 0) && (dy <= 0 || dx > 0 || oy2 > 0); // lower right it stands above the form
               icinde &= UnionRect(&u, &r, &ekran) && EqualRect(&u, &ekran);
               const POINT p = kartIsikYer(oda, renk);
               const int y = ow(24);
@@ -2468,6 +2566,7 @@ static int kendiniDene(const std::wstring& yol) {
                   RECT ad = kenarYaziYeri(yon);
                   if (yon == UST || yon == ALT) ad = RECT{penW / 2 - kartAdEni(k2) / 2, ad.top, penW / 2 + kartAdEni(k2) / 2, ad.bottom};
                   isik &= !kes(q, ad);
+                  adlar &= !kes(r, ad);
                 }
               }
             }
@@ -2481,6 +2580,8 @@ static int kendiniDene(const std::wstring& yol) {
         zit &= 1.05f / (isiklilik(z.GetR(), z.GetG(), z.GetB()) + 0.05f) >= 4.5f;
       }
       bak("card: never over the form or the way out", form);
+      bak("card: nor over the name of a room at an edge or the state of the network", adlar);
+      bak("card: on the side of its room", yer);
       bak("card: on the screen", icinde);
       bak("card: its text stands there to its end", sigar);
       bak("card: the light neither", isik);
@@ -2493,19 +2594,21 @@ static int kendiniDene(const std::wstring& yol) {
     kapa();
     kartSira.clear();
     std::fill(kartIsik, kartIsik + 4, false);
-    gir(3);
-    haber(3);
-    bak("card: a light never lies on a card", gorunur(4) && kartSira[0].renk == 1 && gorunur(2));
-    kartSira.erase(kartSira.begin());
-    kartCizili = false;
+    gir(0);
+    kartVer(2);
+    kartSira[0].ust = std::wstring(60, L'm'); // so wide that it ends beside the name of the room above, where the light of that one is
+    kartIsik[3] = kartIsik[1] = true;
     kartSaat();
-    bak("card: the light below it waits", gorunur(4) && kartSira[0].renk == 2 && !gorunur(1));
+    bak("card: a light never lies on a card, the others stay", gorunur(4) && !gorunur(3) && gorunur(1));
+    kartSil(1 << 2, true);
+    kartSaat();
+    bak("card: that light comes when the card is gone", !gorunur(4) && gorunur(3));
     kapa();
     bak("card: gone with the room", !kartPen[4] && !kartPen[0] && !kartPen[1]);
     kartSira.clear();
     std::fill(kartIsik, kartIsik + 4, false);
     yeniKutu[0] = yeniKutu[1] = 0;
-    agKazdigi = 0;
+    agKazildi = false;
     haberVar = haberVerildi = false;
     kutuDendi[0] = kutuDendi[1] = 0;
     denemeKay = 0;
@@ -3265,6 +3368,8 @@ static int kendiniDene(const std::wstring& yol) {
             dene(L"HATA: iki");
             bak("perhaps sent, and the next attempt refused by the wallet: both are said, and once", dur && isSozu(0, 0) == L"HATA: iki\n" + belki && odaDurumYazi == isSozu(0, 0));
             const std::wstring iki = isSozu(0, 0);
+            isVer(0, "send", 0, {L"ayse", L"50"});
+            bak("and both are kept for a room that was left", isBit(0, "send", 1, L"HATA: iki") == iki);
             const auto kalan = odaKalan;
             odaKalan.clear();
             odaDurum(L"");
@@ -3495,8 +3600,10 @@ static int kendiniDene(const std::wstring& yol) {
         std::map<std::string, std::string> d = jsonAlanlar("{\"mining\":true,\"miningHeld\":5}");
         madenOku(d);
         const std::wstring ag = kaziyorNotu();
+        const bool durur = !kazmaKivilcimi();
         d = jsonAlanlar("{\"mining\":true}");
         madenOku(d);
+        bak("mining waits for the network: no sparks meanwhile", durur && kazmaKivilcimi());
         bak("mining waits for the network: said in place of the mouse and of the speed", ag == D(L"Kazma açık, ağı bekliyor: düğüm en yeni bloğa yetişince kazar.") && ag != fare && kaziyorNotu() == fare && fare == D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar."));
         agBekler = bekler0;
         agHiz = hiz0;

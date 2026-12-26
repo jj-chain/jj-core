@@ -325,6 +325,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Şimdiki ağın düğümü durdurulamadı, ağ değişmedi.", L"The node of the current network could not be stopped; the network was not changed." },
   { L"Yeni mesaj", L"New message" },
   { L"Yeni mail", L"New mail" },
+  { L"JJ geldi", L"JJ arrived" },
   { L"{1} geldi", L"{1} arrived" },
   { L"{1} artık senin", L"{1} is yours now" },
   { L"{1} isim artık senin", L"{1} names are yours now" },

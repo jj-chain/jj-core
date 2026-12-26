@@ -1865,26 +1865,45 @@ def news():
 
 
 def income():
-    """JJ and a name that come in while the picture runs are read from the blocks; not what was there before, and no name that the node gives to another"""
-    ours, other, tips = 'A' * 88, 'C' * 88, [0]
+    """JJ and a name that come in while the picture runs are read from the blocks, also after a long gap; not what was there before, not for another wallet, no name that is extended or that the node gives to another"""
+    ours, other, second = 'A' * 88, 'C' * 88, 'D' * 88
     keys = work / 'income.json'
     keys.write_text(json.dumps({'adresler': [ours]}))
-    pays = lambda sig: {'tur': 'para', 'gon': other, 'al': ours, 'miktar': 100, 'imza': sig}
-    names = [{'tur': 'isim', 'gon': ours, 'isim': n, 'imza': n} for n in ('defne', 'baska')]
-    chain = [{'hash': str(i) * 64, 'onceki': str(i - 1) * 64, 'yukseklik': i + 1, 'txler': t} for i, t in enumerate(([pays('old')], [pays('new')], names))]
+    pays = lambda sig, to=ours: {'tur': 'para', 'gon': other, 'al': to, 'miktar': 734512345678, 'imza': sig}
+    names = [{'tur': 'isim', 'gon': ours, 'isim': n, 'imza': n} for n in ('defne', 'baska', 'eski')]
+    now = int(time.time() * 1000)
+    digest = lambda i: hashlib.sha256(str(i).encode()).hexdigest()
+    block = lambda i, inside, at, parent=None: {'hash': digest(i), 'onceki': digest(i - 1 if parent is None else parent), 'yukseklik': 1 + (i if parent is None else parent + 1), 'zaman': at, 'txler': inside}
+    chain = [block(0, [pays('long ago')], now - 9000000), block(1, [pays('old')], now - 60000), block(2, [pays('older end')], now - 30000)]
+    # block 2 is replaced, and 450 blocks come at once
+    chain.append(block(3, [pays('new'), pays('older end'), pays('for another', second)], now, 1))
+    chain += [block(i, [], now) for i in range(4, 453)] + [block(453, names, now)]
+    blocks = {'/block/' + b['hash']: b for b in chain}
+    tips, asked, first = [0], [0], [0]
 
     def answers(h, path, body):
         if path == '/tip':
             tips[0] += 1
-            return {'tepe': chain[0 if tips[0] < 2 else 2]['hash']}
-        for b in chain:
-            if path == '/block/' + b['hash']:
-                return b
-        return {'/rules': {'network': NET}, '/status': status(kural={'network': NET}), '/name/defne': {'sahip': ours}, '/name/baska': {'sahip': other}}.get(path, {})
+            return {'tepe': digest(2 if tips[0] < 4 else 453)}
+        if path in blocks:
+            return blocks[path]
+        if path == '/names/' + ours:
+            return ['eski'] if tips[0] < 4 else ['eski', 'defne']
+        if path.startswith('/names/'):
+            first[0] = first[0] or time.time()
+            return []
+        if path == '/name/defne':
+            asked[0] += 1
+            if asked[0] == 1:
+                return b''  # it is busy just then
+            threading.Timer(3, lambda: keys.write_text(json.dumps({'adresler': [second]}))).start()
+        return {'/rules': {'network': NET}, '/status': status(kural={'network': NET}, agSaati=now), '/name/defne': {'sahip': ours}, '/name/baska': {'sahip': other}}.get(path, {})
 
-    code, log = picture(Node(answers).port, '--takas-tam', 1, '--takas-dene', 'bekle:20000', '--kasa-yolu', keys, seconds=60)
+    code, log = picture(Node(answers).port, '--takas-tam', 1, '--takas-dene', 'bekle:14000;' + 'oda:1;' * 4 + 'bekle:12000', '--kasa-yolu', keys, seconds=150)
     said = [line.split('zincir haberi: ')[1].strip() for line in log.splitlines() if 'zincir haberi: ' in line]
-    check('income: once, only what is new and ours', code == 0 and tips[0] >= 3 and said == ['JJ 1, isim 1'], f'{code} {tips} {said} {log[-500:]}')
+    check('income: once, only what is new and ours, after 450 blocks and an answer that did not come', code == 0 and asked[0] >= 2 and said == ['JJ 1, isim 1'], f'{code} {tips} {asked} {said} {log[-1500:]}')
+    check('and nothing for another wallet that is looked at later', first[0] > 0 and len(said) == 1, f'{first} {said}')
+    check('no name and no amount stands in the log', not [w for w in ('defne', 'baska', '734512345678', '7.345,12', '7,345.12') if w in log], log[-900:])
 
 
 def planted_libraries():
