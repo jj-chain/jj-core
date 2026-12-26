@@ -71,8 +71,9 @@ is set once two peers have answered (the highest answer counts), or one after 10
 
 ## Bonded membership
 
-Before `bondHeight` is set, a network should run at least 5 members, run by at least 3 operators. This is a readiness gate, not a
-consensus rule. The reason: a member restored without its newest votes is silent for at least 2E blocks (see `votes-of` above), and a set
+A network should have at least 5 members before `bondHeight` is set. That they are run by at least 3 operators is a goal for the time
+after the start, not a gate before it: at the start of a main network, if there is one, the members are at least 5 nodes run by the
+author, and others become members by the rule. Neither is a consensus rule. The reason for 5: a member restored without its newest votes is silent for at least 2E blocks (see `votes-of` above), and a set
 needs more than 2/3 of its votes and at least `finalityMinMembers` (3) members. Measured with the finality rules (L = 2E; silent
 until a block more than 2E above the restore is justified):
 
