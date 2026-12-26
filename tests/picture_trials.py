@@ -1117,24 +1117,7 @@ def core_windows():
     return out
 
 
-# Windows 11 and Server 2025: "Do not disturb" in the list of notices (Windows and N). It is on there by itself on a new computer, and then no notice comes to the screen
-QUIET = r'''Add-Type -A UIAutomationClient, UIAutomationTypes
-$all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)
-$seen = @()
-foreach ($top in $all) {
-  if ($top.Current.ClassName -notin 'Windows.UI.Core.CoreWindow', 'XamlExplorerHostIslandWindow', 'ApplicationFrameWindow') { continue }
-  foreach ($e in $top.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
-    $n = $e.Current.Name; $seen += "$($e.Current.ControlType.ProgrammaticName -replace 'ControlType.') '$n' $($e.Current.AutomationId)"
-    $p = $null
-    if ("$n $($e.Current.AutomationId)" -match 'disturb|DoNotDisturb|QuietHours' -and $e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$p)) {
-      $was = $p.Current.ToggleState
-      if ($was -eq 'On') { $p.Toggle(); Start-Sleep -Milliseconds 500 }
-      "do not disturb: $was, now $($p.Current.ToggleState)"; exit
-    }
-  }
-}
-"no switch for it among: " + ($seen -join '; ')
-'''
+NOT_TRIED = []  # what this computer cannot show, with its reason: said at the end, whatever the rest came to
 OWN = """Add-Type -A System.Windows.Forms, System.Drawing
 $i = New-Object Windows.Forms.NotifyIcon; $i.Icon = [Drawing.SystemIcons]::Information; $i.Visible = $true
 $i.ShowBalloonTip(5000, 'trial', 'A notice of the trial itself', 'None')
@@ -1156,37 +1139,56 @@ def notices_on_the_screen(sentence, others):
         others.append(readings[0])
 
 
+def list_of_notices():
+    for up in (0, 2):
+        for vk in ((0x5B, 0x4E) if not up else (0x4E, 0x5B)):  # Windows and N
+            user.keybd_event(vk, 0, up, 0)
+            time.sleep(0.05)
+    time.sleep(3)
+
+
 def shows_notices(p):
-    """whether this Windows shows any notice: "Do not disturb" is turned off as a user does it, and one of our own must come. Otherwise nothing is known about those of the program"""
-    state = ctypes.c_int()
-    ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
-    print(f'    Windows says {state.value} (5: nothing is held back, 6: the first hour of a user; Server 2022 shows notices then too)', flush=True)
-    if sys.getwindowsversion().build >= 22000:
-        for up in (0, 2):
-            for vk in ((0x5B, 0x4E) if not up else (0x4E, 0x5B)):  # Windows and N
-                user.keybd_event(vk, 0, up, 0)
-                time.sleep(0.05)
-        time.sleep(3)
-        print('    ' + windows_says(QUIET)[-1500:], flush=True)
+    """whether this Windows shows any notice: one of the trial's own must come, otherwise nothing is known about those of the program. On a new computer Windows 11 and Server 2025
+    have "Do not disturb" on by themselves; it is turned off as a user does it, in the list of notices, whose switch for it has the keyboard when the list opens"""
+    new, state, others = sys.getwindowsversion().build >= 22000, ctypes.c_int(), []
+    if new:
+        list_of_notices()
+        on = lambda: max(alike('Do not disturb is on', x) for x in on_screen()) >= 0.85  # noqa: E731  # Windows itself speaks English on the runners
+        was = on()
+        if was:
+            key(0x20)
+            time.sleep(1.5)
+        print(f'    do not disturb was {"on" if was else "off, or not found"}, now {"on" if on() else "off"}', flush=True)
         shot()
         key(0x1B)
         time.sleep(1.5)
-    others = []
+    ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+    print(f'    Windows says {state.value} (5: nothing is held back, 6: the first hour of a new user; Server 2022 shows notices then too)', flush=True)
     own = subprocess.Popen(['powershell', '-NoProfile', '-Command', OWN.replace('SECONDS', '25')], creationflags=NO_WINDOW)
+    seen, what = lambda: notices_on_the_screen('A notice of the trial itself', others), 'this Windows shows notices: one of the trial itself is seen'
     try:
-        step(p, 'this Windows shows notices: one of the trial itself is seen', lambda: notices_on_the_screen('A notice of the trial itself', others), 24)
-    except Red:
-        print('    not tried: the notices of the program, since this Windows shows none. Others:', others[:5], '; windows of Windows:', core_windows(), flush=True)
-        raise
+        if not new:
+            step(p, what, seen, 24)
+        elif not c.until(p, seen, 24):
+            answers(p, 'no notice was seen')
+            c.said(own.poll() is None, 'and the trial had given one to Windows', f'its program ended with {own.poll()}')
+            NOT_TRIED.append(f'the notices of the program: this Windows shows none, not even one of the trial itself (state {state.value})')
+            print('    not tried:', NOT_TRIED[-1], '; others:', others[:5], '; windows of Windows:', core_windows(), flush=True)
+            shot()
+            return False
+        else:
+            c.said(True, what)
     finally:
         own.kill()
-    step(p, 'and it goes', lambda: not notices_on_the_screen('A notice of the trial itself', others), 40)
+    step(p, 'and it goes', lambda: not seen(), 40)
+    return True
 
 
 def notice(p, node, mine, sender):
     """what Windows shows beside the clock, and a click on it: the room of the message opens"""
     sentence, others = {'tr': 'Yeni mesaj var.', 'en': 'There is a new message.'}[language], []
-    shows_notices(p)
+    if not shows_notices(p):
+        return
     from_outside(sender, node, mine, 'with a notice')
     try:
         h = step(p, f'Windows shows "{sentence}"', lambda: notices_on_the_screen(sentence, others), 90)
@@ -2054,5 +2056,7 @@ if __name__ == '__main__':
         trial('what was logged', nothing_swallowed)
     finally:
         tidy()
+    for x in NOT_TRIED:
+        print(f'::warning title=not tried::{x}', flush=True)
     print(f'all went well in {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
     sys.exit(bool(c.bad))
