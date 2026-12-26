@@ -9,6 +9,8 @@ along the web to the next colour; the desktop is not shown in between.
 
 - It holds no key. Everything that needs the wallet is done by `jjnet`, started for one job at a time; the password goes to it through a pipe, never on a command line,
   and is wiped after use. Only `jjnet` opens the keystore.
+- The room of messages keeps the texts that were read, received and sent, in its memory until it is left, and then wipes them. Nothing of them is written to the disk; what is kept
+  there is only which envelopes were read. Who wrote a message is told by the full address; one whose signature does not hold stands in no conversation (`messages.h`).
 - Before anything is sent the full terms are shown and the amount (or the name) has to be typed again (`confirm.h`, `swaps.h`). What is signed is what was shown.
 - What others can see: while a swap or an offer is open in the room, the node asks its peers for new words every few seconds. A peer can tell from this that somebody
   at this node waits for a word about an offer, but not for which address (`src/node/offers.rs`).
@@ -77,6 +79,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `gateway.h` | requests of sites to the wallet, warnings of the node |
 | `records.h` | real records at the tips |
 | `passage.h`, `room.h` | going into a colour, the room, choosing a network |
+| `messages.h`, `conversation.h` | messages as the wallet program gives them · the room of messages: people, and the conversation with one of them |
 | `session.h` | messages that stay open for a while: the process of the wallet program that goes on without the password, its lines, and the one way it ends |
 | `edges.h` | from room to room: the edges, the way over the seam, the text that waits |
 | `news.h` | notices of Windows: one way for all of them, one at a time; the title is JJ, the text one short sentence that says what has happened |

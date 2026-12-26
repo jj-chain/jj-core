@@ -32,16 +32,16 @@ static const Ozellik OZELLIK_TR[4] = {
      "balance"},
     {L"Turkuaz · mesaj",
      L"Şifreli kısa mesaj. Yalnız sen ve alıcı açabilir; mesajlar bir hafta saklanır.",
-     L"Mesajlar",
+     L"Mesajlar   \u00B7   son 7 gün",
      {L"Kime (isim ya da jj1 adres)", L"Mesaj", nullptr},
      -1,
      1,
-     {L"Mesaj yaz", L"Gelenler", nullptr},
-     {L"Mesajı gönder", L"Gelenleri oku", nullptr},
+     {L"Mesaj yaz", L"Konuşmalar", nullptr},
+     {L"Mesajı gönder", L"Mesajları oku", nullptr},
      {"msg-send", "msg-read", nullptr},
      {"01", "", ""},
      {true, true, false},
-     {L"Ağdaki düğümler içeriği de göndereni de göremez.", L"Son bir haftanın mesajları açılır.", nullptr},
+     {L"Düğümler içeriği ve göndereni göremez; alıcının kutusunu görür.", L"Gelenler de gönderdiklerin de açılır.", nullptr},
      nullptr},
     {L"Yeşil · mail",
      L"Şifreli mail: konulu, uzun, otuz gün saklanır. Yalnız JJ ağı içinde gider.",
@@ -229,6 +229,23 @@ static void kutuOkundu(int n) {
   kutuYaz();
   kutuSay();
   if (ana) PostMessageW(ana, WM_APP + 12, 0, n + 1); // its notice goes
+}
+static bool kutuOkunduMu(const std::string& zarf) {
+  std::lock_guard<std::mutex> k(kutuKilit);
+  return kutuOkunan[0].count(kutuIz(zarf)) != 0;
+}
+static void kutuZarf(const std::vector<std::pair<std::string, long long>>& l, bool okundu) { // messages one by one: they stand in the room and are no news any more; okundu: they were read, too. Beside each the time it was signed with
+  const long long gun = _time64(nullptr) / 86400;
+  std::lock_guard<std::mutex> k(kutuKilit);
+  for (const auto& z : l) {
+    if (z.first.empty()) continue;
+    const uint64_t iz = kutuIz(z.first);
+    kutuBilinen[0].insert(iz);
+    if (okundu) kutuOkunan[0][iz] = z.second > 0 ? std::min(z.second / 86400000, gun) : gun;
+  }
+  if (okundu && !l.empty()) kutuYaz();
+  kutuSay();
+  if (ana) PostMessageW(ana, WM_APP + 12, 0, 1); // its notice goes
 }
 static bool kutuGetir(const char* yol, const std::string& etiket, long long gun, std::map<uint64_t, long long>& out) {
   const std::string c = agIstek(L"GET", yolu(ham(yol + etiket)), "");
@@ -497,8 +514,8 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
     kod = 1;
     return D("HATA: Odadan çıktın. Hiçbir şey gönderilmedi.\r\n");
   }
-  const bool okuma = kalan[0] == "msg-read" || kalan[0] == "mail-read"; // asked for as data: a text of somebody else can then not look like another message
-  const int kutu = yer.hesap ? -1 : kalan[0] == "msg-read" ? 0 : kalan[0] == "mail-read" ? 1 : -1;
+  const char* bicim = kalan[0] == "msg-read" ? ",\"as\":\"lines\"" : kalan[0] == "mail-read" || kalan[0] == "msg-send" ? ",\"as\":\"json\"" : ""; // asked for as data: a text of somebody else can then not look like another message
+  const int kutu = yer.hesap ? -1 : kalan[0] == "mail-read" ? 1 : -1; // messages count one by one (kutuZarf)
   if (kutu >= 0) kutuBasla(kutu);
   struct Son {
     int k;
@@ -507,9 +524,22 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
       if (k >= 0 && !kod) kutuOkundu(k);
     }
   } son{kutu, kod};
-  std::string c = cuzdanUcretli(cuzdanGirdi(kalan, parola, okuma ? ek + ",\"as\":\"json\"" : ek, yer), kod, para ? para : gonderi,
+  std::string c = cuzdanUcretli(cuzdanGirdi(kalan, parola, ek + bicim, yer), kod, para ? para : gonderi,
                                 [&](const std::wstring& u) { return ek.empty() && odaDuruyor(oda.no, oda.p) && ucretSor(ozPencere, ozRenk, u, ucretIsi(kalan)); });
-  return turkceCikti(kalan[0], c, kod, belirsiz);
+  if (std::string y; kalan[0] == "msg-send" && mesajSonucu(c, kod, y, belirsiz)) return y;
+  if (kalan[0] == "msg-read") {
+    size_t i = 0;
+    const std::string s = mesajSatiri(c, i);
+    if (kod && jsonDogru(s) && !jsonAlan(s, 0, "hata").empty()) return s; // refused with a word: the room says it (mesajListeKur)
+    if (!kod) return s.empty() ? dar(L"HATA: " + std::wstring(D(L"Mesajların tamamı okunamadı; yeniden dene."))) : c; // it ended well: only its lines are an answer, and nothing else that it wrote is shown
+  }
+  std::string y = turkceCikti(kalan[0], c, kod, belirsiz);
+  if (!kod && kalan[0] == "msg-send") { // it ended well and did not say what became of the message
+    kod = 1;
+    if (belirsiz) *belirsiz = true;
+    y = D("HATA: Cüzdan programı sonucu söylemedi.");
+  }
+  return y;
 }
 // makes a wallet from a file with the 24 words; if kasa is not empty, there instead of the usual place
 static std::string kasaGeriYukle(const std::wstring& dosya, const std::string& parola, const KasaYeri& yer, DWORD& kod) {
@@ -901,6 +931,7 @@ struct KimeBag {
 };
 static KimeBag kimeBag;
 static const std::wstring& odaDurumBu();
+static void mesajEkle(const std::string& jj, const std::string& metin, const KasaYeri& yer);
 static void odaIsSozuAlta(int sekme);
 static bool kimeBagTutar(const std::string& yazilan, const KasaYeri& yer) { // the address of this name stands on the screen, for this place
   return !kimeBag.soz.empty() && kimeBag.yazilan == yazilan && kimeBag.yer == yer && odaDurumBu().compare(0, kimeBag.soz.size(), kimeBag.soz) == 0 &&
@@ -1297,7 +1328,10 @@ static void ozCalistir(int i) {
   if (!parola.empty() && no == odaNo) SetWindowTextW(ozParola, L""); // after every piece of work the password is asked again
   if (!kod && (komut == "msg-send" || komut == "mail-send")) {
     c = dar(saatDakika(_time64(nullptr) * 1000)) + "   \u00B7   " + c;
-    if (no == odaNo) gidenSil(kalan);
+    if (no == odaNo) {
+      gidenSil(kalan);
+      if (komut == "msg-send") mesajEkle(kalan[1], kalan[2], yer);
+    }
   }
   if (kod && (komut == "msg-send" || komut == "mail-send")) c = gonderiSozu(c, belirsiz);
   if (!kod && komut == "name-transfer") odaYineEkle({isimSade(kalan[1]), "", true, 5});

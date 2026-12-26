@@ -95,8 +95,9 @@ struct OdaSatir {
   std::wstring konu, metin, adres;
   int tur = 0;
   bool uyari = false;
+  int yeni = 0;
 }; // kind 3: a record of two lines (account, transaction): konu = the state at the lower right, adres = what a click copies
-static std::vector<OdaSatir> odaSatirlar; // tur: 0 one line (account, name) · 1 message · 2 mail; uyari: the signature does not match
+static std::vector<OdaSatir> odaSatirlar; // tur: 0 one line (account, name) · 1 a person in the room of messages (yeni: so many not read) · 2 mail; uyari: the signature does not match
 struct OdaSatirYer {
   RECT r;
   int i;

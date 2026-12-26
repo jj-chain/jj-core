@@ -2,7 +2,7 @@
 // The picture starts the opener, a short run of jjnet: it gets the password, makes a key that can sign messages only and hands it to a second process, which has no way to the account key.
 // From then on JSON line by line (PROTOCOL.md, "Messages that stay open"): every line of ours has a number (nr), every answer says which one it is for (to); the program does one at a time.
 // Both processes belong to a job object of ours. It is closed together with the pipe, in one function (moKapat), and with the end of the picture: nothing stays that could still sign.
-// What is not known is said so: a message counts as not sent only when the program says so with a code that stands in the list of moKesin, or when it was never given to the program.
+// What is not known is said so: a message counts as not sent only when the program says so with a code that stands in the list of mesajGitmedi, or when it was never given to the program.
 enum MoNeden { MO_ISTEK = 1, MO_AYRILDI, MO_YER, MO_BOS, MO_SURE, MO_SAAT, MO_AG, MO_COKTU, MO_SUSTU, MO_ACILMADI }; // why a session ended
 enum MoTur { MO_OKU = 1, MO_GONDER, MO_BURADA };
 enum MoOlan { MO_ACIK = 1, MO_OKUNDU, MO_OKUNAMADI, MO_GITTI, MO_GITMEDI, MO_BILINMEZ, MO_KOPYA, MO_KAPANDI };
@@ -47,15 +47,6 @@ static bool moAl(MoHaber& h) {
 }
 static bool moVar() { return moYaz != nullptr; }                                   // it is open or being opened
 static bool moAcik(const KasaYeri& y) { return moHazir && moVar() && moYeri == y; } // for this wallet: no password is asked
-static bool moKesin(const std::string& k) { // a message was refused with this word: nothing has gone out, for certain. Any other word, also one that we do not know: it may have gone out
-  for (const char* x : {"parola", "saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres"})
-    if (k == x) return true;
-  return false;
-}
-static bool moKelime(const std::string& k) { // a word of the program goes to the log only if it looks like one
-  return !k.empty() && k.size() <= 20 && k.find_first_not_of("abcdefghijklmnopqrstuvwxyz-") == std::string::npos;
-}
-static bool moTamAdres(const std::string& a) { return a.size() == 88 && a.find_first_not_of("0123456789abcdef") == std::string::npos; }
 // ---- the texts between the threads: the message to the window carries only a number, and what is in here goes with the session
 static std::mutex moPostaKilit;
 static std::map<LPARAM, std::string> moPostasi;
@@ -91,7 +82,7 @@ static void moKapat(int neden, const std::string& kod = "", bool hicbiri = false
   moKutu.clear();
   moBiter = moBosluk = 0;
   moEnCok = 0;
-  kayit("mesaj oturumu kapandi, neden %d %s", neden, moKelime(kod) ? kod.c_str() : "");
+  kayit("mesaj oturumu kapandi, neden %d %s", neden, mesajKelime(kod) ? kod.c_str() : "");
   for (MoHaber& h : moHaberler) // a reading that was not shown yet goes with the session
     if (h.olan == MO_OKUNDU) {
       for (std::string& m : h.mesaj) sil(m);
@@ -167,7 +158,7 @@ static int moOku(bool kullanici, ULONGLONG simdi) { // kullanici: the user has a
   return moIste(MO_OKU, "\"oku\"");
 }
 static int moGonder(const std::string& kime, const std::string& metin, ULONGLONG simdi) { // kime: the whole address, the one that was shown
-  if (!moTamAdres(kime) || metin.empty()) return 0;
+  if (!tamAdres(kime) || metin.empty()) return 0;
   std::string m = jsonMetin(metin), g;
   Silen mSil(m), gSil(g);
   g.reserve(m.size() + 200);
@@ -199,7 +190,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     moBiter = jsonTam(d["biter"]);
     moBosluk = jsonTam(d["bosluk"]);
     moEnCok = jsonAdet(d["enCok"]);
-    if (!tamam || !moTamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
+    if (!tamam || !tamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
     moHazir = true;
     moSon = moKullanim = simdi;
     kayit("mesaj oturumu acildi");
@@ -218,8 +209,8 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     if (!tamam) return false;
   } else if (d.count("hata")) {
     h.kod = jsonCoz(d["hata"]);
-    if (!moKelime(h.kod) || i.gitti) return false;
-    h.olan = i.tur == MO_OKU ? MO_OKUNAMADI : moKesin(h.kod) ? MO_GITMEDI : MO_BILINMEZ;
+    if (!mesajKelime(h.kod) || i.gitti) return false;
+    h.olan = i.tur == MO_OKU ? MO_OKUNAMADI : mesajGitmedi(h.kod) ? MO_GITMEDI : MO_BILINMEZ;
     gunluk("oturum: %d: %s", i.tur, h.kod.c_str());
   } else if (i.tur == MO_OKU) {
     i.gelen += s.size();
