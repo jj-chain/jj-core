@@ -118,6 +118,9 @@ try {
   const page = async (path) => { try { const r = await fetch(D + path); return { code: r.status, type: r.headers.get('content-type'), text: await r.text() }; } catch { return { code: 0 }; } };
   const p1 = await page('/s/rustwallet/'), p2 = await page('/s/rustwallet/css/style.css'), p3 = await page('/s/rustwallet/.hidden');
   check('the site folder was published (3 files; the hidden file left out); it opens by name, a file in a subfolder comes with the right type', sp.code === 0 && /3 files/.test(sp.output) && /rustwallet\.jj\.localhost/.test(sp.output) && p1.text === index && p2.text === style && /text\/css/.test(p2.type || '') && p3.code === 404, sp.output.slice(-200) + ' ' + p1.code + ' ' + p2.code + ' ' + p3.code);
+  const alone = join(temp, 'alone.html'); writeFileSync(alone, '<!doctype html><title>one page</title><h1>One file</h1>');
+  const sa = rc('rust.json', 'site-publish', alone), p5 = await page('/s/rustwallet/');
+  check('one html file is published as a page', sa.code === 0 && /Your page is live\. Address: /.test(sa.output) && !/files?,/.test(sa.output) && p5.text.includes('<h1>One file</h1>'), sa.output.slice(-200));
   const pw = rc('rust.json', 'page-write', 'Title <b> & "quote"', 'first paragraph\nsecond paragraph: äßéñåø'), p4 = await page('/s/rustwallet/');
   check('page-write: markup in the title was made harmless, paragraphs were split, it replaced the old site', pw.code === 0 && p4.text.includes('<h1>Title &lt;b&gt; &amp; &quot;quote&quot;</h1>') && p4.text.includes('<p>first paragraph</p>') && p4.text.includes('<p>second paragraph: äßéñåø</p>') && p4.text.includes('rustwallet.jj'), pw.output.slice(-200));
   const nl = rc('rust.json', 'names');
