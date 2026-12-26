@@ -4,7 +4,7 @@
 //! installed yet, and `read_rules_plain`, which can read one thing only: a peer's public /rules.
 use super::{parse_parts, private_address, trusted, INCOMING, OUTGOING, PUBLIC_MODE};
 use crate::names::{Missing, Names};
-use crate::p2p::{self, Context, Outcome, Plan};
+use crate::p2p::{self, Context, Outcome, Plan, Span};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -33,33 +33,38 @@ fn request_text(method: &str, server: &str, path_: &str, body: &str) -> String {
     format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path_, server, body.len(), body)
 }
 /// One plain HTTP exchange. Callers: `send` (an old peer, when the mode allows it) and `read_rules_plain`; nothing else.
-fn exchange_plain(address: &SocketAddr, request: &str, duration: Duration, whole: Option<Instant>) -> Option<(u16, Vec<u8>)> {
-    exchange_within(address, request, duration, p2p::time_to_send(request.len(), duration * 2), whole)
+fn exchange_plain(address: &SocketAddr, request: &str, duration: Duration, span: Span) -> Option<(u16, Vec<u8>)> {
+    exchange_within(address, request, duration, p2p::time_to_send(request.len(), duration * 2), span)
 }
 /// `sending`: for the whole request, as between nodes that speak encrypted (`p2p::request`). `p2p::SLOWEST_LINE` holds for this part only: the answer has
-/// its own time from the moment the system has the last piece, not from the moment the peer has it. `whole`: the end of everything together
-fn exchange_within(address: &SocketAddr, request: &str, duration: Duration, sending: Duration, whole: Option<Instant>) -> Option<(u16, Vec<u8>)> {
-    let within = |d: Duration| { let end = Instant::now() + d; whole.map_or(end, |w| w.min(end)) };
+/// its own time from the moment the system has the last piece, not from the moment the peer has it.
+fn exchange_within(address: &SocketAddr, request: &str, duration: Duration, sending: Duration, span: Span) -> Option<(u16, Vec<u8>)> {
+    let within = |d: Duration| span.within(d);
     let mut b = p2p::Timed::new(TcpStream::connect_timeout(address, within(duration).saturating_duration_since(Instant::now())).ok()?, duration, within(sending));
     b.write_all(request.as_bytes()).ok()?;
     OUTGOING.fetch_add(request.len() as u64, Ordering::Relaxed);
     // response: total time limit (twice the requested duration) and 32 MB limit. A server that trickles or never ends the response cannot hold the thread.
     let (mut response, mut part) = (Vec::new(), [0u8; 65536]);
-    b.limit(duration, within(duration * 2));
+    span.answer(&mut b, duration, duration * 2);
     loop {
-        if response.len() > HTTP_RESPONSE_LIMIT { return None; }
+        if response.len() > span.bytes(HTTP_RESPONSE_LIMIT) { return None; }
         match b.read(&mut part) { Ok(0) => break, Ok(n) => response.extend_from_slice(&part[..n]), Err(_) => return None }
     }
     INCOMING.fetch_add(response.len() as u64, Ordering::Relaxed);
     parse_response(&response)
 }
-/// status and body of a raw HTTP response
+/// status and body of a raw HTTP response. None if it was cut off: the connection of a plain answer can end anywhere
 fn parse_response(response: &[u8]) -> Option<(u16, Vec<u8>)> {
     let separator = response.windows(4).position(|w| w == b"\r\n\r\n")?;
     let start = String::from_utf8_lossy(&response[..separator]).to_string();
     let code_: u16 = start.split_whitespace().nth(1)?.parse().ok()?;
     let mut body = response[separator + 4..].to_vec();
-    if start.to_ascii_lowercase().contains("transfer-encoding: chunked") { body = parse_parts(&body)?; }
+    let start = start.to_ascii_lowercase();
+    if start.contains("transfer-encoding: chunked") { body = parse_parts(&body)?; }
+    else if let Some(n) = start.lines().filter_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).max() {
+        if body.len() < n { return None; }
+        body.truncate(n);
+    }
     Some((code_, body))
 }
 fn json_of(reply: Option<(u16, Vec<u8>)>) -> Option<Value> {
@@ -70,16 +75,16 @@ fn json_of(reply: Option<(u16, Vec<u8>)>) -> Option<Value> {
 fn send(ctx: Option<&Context>, method: &str, url: &str, body: Option<&str>, duration_ms: u64) -> Option<(u16, Vec<u8>)> {
     let ctx = ctx?;         // before the name is looked up: that is a packet too
     let duration = Duration::from_millis(duration_ms);
-    send_at(ctx, target(&ctx.names, url, duration)?.2, method, url, body, duration, None)
+    send_at(ctx, target(&ctx.names, url, duration)?.2, method, url, body, duration, Span::Parts)
 }
 /// `send` to an address that was looked up before
-fn send_at(ctx: &Context, address: SocketAddr, method: &str, url: &str, body: Option<&str>, duration: Duration, whole: Option<Instant>) -> Option<(u16, Vec<u8>)> {
+fn send_at(ctx: &Context, address: SocketAddr, method: &str, url: &str, body: Option<&str>, duration: Duration, span: Span) -> Option<(u16, Vec<u8>)> {
     let (server, path_) = parts(url)?;
     let request = request_text(method, server, path_, body.unwrap_or(""));
     let base = format!("http://{}", server);
     let plan = ctx.pins.lock().unwrap().plan(&base, ctx.mode, super::local_time());
     if plan == Plan::Noise {
-        match p2p::request_until(ctx, &address, server, &base, request.as_bytes(), duration, whole) {
+        match p2p::request_until(ctx, &address, server, &base, request.as_bytes(), duration, span) {
             Outcome::Response(r) => {
                 OUTGOING.fetch_add(request.len() as u64, Ordering::Relaxed);
                 INCOMING.fetch_add(r.len() as u64, Ordering::Relaxed);
@@ -89,14 +94,14 @@ fn send_at(ctx: &Context, address: SocketAddr, method: &str, url: &str, body: Op
             Outcome::Plain => {}
         }
     }
-    exchange_plain(&address, &request, duration, whole)
+    exchange_plain(&address, &request, duration, span)
 }
 
 /// sends a request to a peer, `http://host:port/path`; returns (status code, body)
 pub(super) fn peer_http(method: &str, url: &str, body: Option<&str>, duration_ms: u64) -> Option<(u16, Vec<u8>)> { send(p2p::context(), method, url, body, duration_ms) }
 pub(super) fn peer_json(url: &str, duration_ms: u64) -> Option<Value> { json_of(peer_http("GET", url, None, duration_ms)) }
 /// GET from a peer whose address is known (`peer_address`)
-pub(super) fn json_at(ctx: &Context, address: SocketAddr, url: &str, duration_ms: u64) -> Option<Value> { json_of(send_at(ctx, address, "GET", url, None, Duration::from_millis(duration_ms), None)) }
+pub(super) fn json_at(ctx: &Context, address: SocketAddr, url: &str, duration_ms: u64) -> Option<Value> { json_of(send_at(ctx, address, "GET", url, None, Duration::from_millis(duration_ms), Span::Parts)) }
 /// The tip a peer names, and whether it took long over it (`SLOW_TIP`). One thread asks all peers for it, one after the other: with the name, the connection and
 /// the handshake it takes `TIP_MOST` at most. `all_slow`: every peer is slow or silent, so it is the own line, and each has `TIP_ALONE`: else none of them would
 /// count as answering, and all would be dropped
@@ -106,7 +111,7 @@ const TIP_ALONE: Duration = Duration::from_secs(15);
 const SLOW_TIP: Duration = Duration::from_secs(3);
 pub(super) fn tip_of(ctx: &Context, peer: &str, most: Duration) -> Option<(Value, bool)> {
     let (begin, url, duration) = (Instant::now(), format!("{}/tip", peer), Duration::from_secs(3));
-    let answer = json_of(send_at(ctx, target(&ctx.names, &url, duration)?.2, "GET", &url, None, duration, Some(begin + most)))?;
+    let answer = json_of(send_at(ctx, target(&ctx.names, &url, duration)?.2, "GET", &url, None, duration, Span::Whole(begin + most)))?;
     Some((answer, begin.elapsed() > SLOW_TIP))
 }
 /// GET over Noise only, with the identity that answered (None: no Noise answer, whatever the mode allows otherwise)
@@ -128,6 +133,12 @@ pub(super) fn peer_binary(url: &str, duration_ms: u64) -> Option<Vec<u8>> {
     let (code_, body) = peer_http("GET", url, None, duration_ms)?;
     if (200..300).contains(&code_) { Some(body) } else { None }
 }
+/// GET of blocks: the answer goes on as long as bytes come at the rate of the slowest line, up to the time that a block of `block` bytes needs
+pub(super) fn peer_bytes(url: &str, duration: Duration, block: usize, limit: usize) -> Option<Vec<u8>> { bytes_of(p2p::context()?, url, duration, Span::Grows { block, limit }) }
+fn bytes_of(ctx: &Context, url: &str, duration: Duration, span: Span) -> Option<Vec<u8>> {
+    let (code_, body) = send_at(ctx, target(&ctx.names, url, duration)?.2, "GET", url, None, duration, span)?;
+    (200..300).contains(&code_).then_some(body)
+}
 /// The one plain read of a peer: its public /rules, as any client reads them. Needed because the network root is in the Noise
 /// prologue: a node joining for the first time does not know the root before it has the rules, and a node of another network
 /// can never complete our handshake, so the network check could not recognise it. What is read is checked against --rules-hash or
@@ -137,7 +148,7 @@ pub(super) fn read_rules_plain(peer: &str, duration_ms: u64) -> Option<Value> {
     let duration = Duration::from_millis(duration_ms);
     let (server, path_, address) = target(&crate::names::system(), &url, duration)?;
     if path_ != "/rules" { return None; }
-    json_of(exchange_plain(&address, &request_text("GET", server, path_, ""), duration, None))
+    json_of(exchange_plain(&address, &request_text("GET", server, path_, ""), duration, Span::Parts))
 }
 /// The same read for the setup (setup.rs), which checks the rules against a hash, or shows theirs, before a node exists
 pub fn read_rules(peer: &str) -> Option<Value> { read_rules_plain(peer, 3000) }
@@ -165,7 +176,7 @@ mod tests {
     use crate::p2p::{Local, Mode, PinStore};
     use crate::services::Identity;
     use std::net::TcpListener;
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
     use std::sync::{Arc, Mutex};
 
     fn ctx(mode: Mode) -> Context {
@@ -294,67 +305,124 @@ mod tests {
         std::thread::spawn(move || { let (mut s, _) = l.accept().unwrap(); let mut part = vec![0u8; 1 << 17]; while let Ok(n) = s.read(&mut part) { if n == 0 { return; } std::thread::sleep(Duration::from_millis(100)); } });
         let request = request_text("POST", "x", "/block", &"x".repeat(24 << 20));
         let t = Instant::now();
-        assert!(exchange_within(&address, &request, Duration::from_secs(10), Duration::from_secs(3), None).is_none());
+        assert!(exchange_within(&address, &request, Duration::from_secs(10), Duration::from_secs(3), Span::Parts).is_none());
         assert!(t.elapsed() > Duration::from_millis(2500) && t.elapsed() < Duration::from_secs(8), "{:?}", t.elapsed());
+    }
+    /// 40 kB in two seconds: far longer than the 0.6 s for a small answer, and faster than the slowest line. Encrypted and in plain
+    #[test]
+    fn an_answer_with_blocks_goes_on_as_long_as_it_comes() {
+        for mode in [Mode::Require, Mode::Off] {
+            let c = ctx(mode);
+            let other = Arc::new(Local::new(&Identity::new_(), [2; 32], "0"));
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/block/x", l.local_addr().unwrap());
+            // `x` pieces of `size` bytes, one each 200 ms, each connection in a thread of its own; `still`: before the third one it stands still for so long
+            let (put, take) = std::sync::mpsc::channel::<(usize, usize, u64, Arc<AtomicBool>)>();
+            std::thread::spawn(move || for (mut s, (x, size, still, begun)) in l.incoming().flatten().zip(take) { let other = other.clone(); std::thread::spawn(move || {
+                let head = |s: &mut TcpStream| { let (mut h, mut one) = (Vec::new(), [0u8; 1]); while !h.ends_with(b"\r\n\r\n") { if s.read(&mut one).unwrap_or(0) == 0 { return; } h.push(one[0]); } };
+                head(&mut s);
+                let mut answer = [&b"HTTP/1.1 200 OK\r\n\r\n"[..], &vec![b'x'; x * size]].concat();
+                if mode == Mode::Require {
+                    let _ = s.write_all(p2p::UPGRADE_RESPONSE.as_bytes());
+                    let Ok((mut ch, _)) = p2p::respond(&mut s, &other) else { return };
+                    if ch.recv_message(&mut s, 1 << 16, Instant::now() + Duration::from_secs(5)).is_err() { return; }
+                    let mut sealed = Vec::new();
+                    ch.send_message(&mut sealed, &answer).unwrap();
+                    answer = sealed;
+                }
+                begun.store(true, Ordering::SeqCst);
+                for (i, p) in answer.chunks(size).enumerate() { if i == 2 { std::thread::sleep(Duration::from_millis(still)); } if s.write_all(p).is_err() { break; } std::thread::sleep(Duration::from_millis(200)); }
+            }); });
+            let c = &c;
+            let ask = |x, size, still, step, span| {
+                let begun = Arc::new(AtomicBool::new(false));
+                put.send((x, size, still, begun.clone())).unwrap();
+                let b = bytes_of(c, &url, Duration::from_millis(step), span).map(|b| b.len());
+                assert!(begun.load(Ordering::SeqCst), "the question did not arrive");
+                b
+            };
+            // a small answer has 2 s
+            assert_eq!(ask(20, 4_000, 0, 1000, Span::Grows { block: 80_000, limit: 80_000 }), Some(80_000), "{}", mode.as_str());
+            assert_eq!(ask(20, 4_000, 0, 1000, Span::Parts), None);
+            // it stands still for longer than one read may take, but what came before makes up for it
+            assert_eq!(ask(4, 40_000, 2000, 1000, Span::Grows { block: 160_000, limit: 160_000 }), Some(160_000));
+            assert_eq!(ask(4, 40_000, 2000, 1000, Span::Parts), None);
+            // not beyond the time that a block of that size needs; not if it only trickles; and not more than allowed
+            assert_eq!(ask(40, 4_000, 0, 1000, Span::Grows { block: 8_000, limit: 160_000 }), None);
+            assert_eq!(ask(20, 100, 0, 1000, Span::Grows { block: 1 << 20, limit: 1 << 20 }), None);
+            assert_eq!(ask(1, 100_000, 0, 1000, Span::Grows { block: 1 << 20, limit: 1000 }), None);
+        }
+    }
+    /// The connection of an answer without encryption can end anywhere: half an answer is none. What comes after its end is no part of it
+    #[test]
+    fn half_an_answer_is_none() {
+        let with = |head: &str| parse_response(format!("HTTP/1.1 200 OK\r\n{head}\r\n12345").as_bytes()).map(|r| r.1.len());
+        assert_eq!(["Content-Length: 5\r\n", "content-length:4\r\n", "content-length: 6\r\n", "Content-Length: 500\r\n", ""].map(with), [Some(5), Some(4), None, None, Some(5)]);
     }
     /// It gives a little all the time, so that no single read waits for long: in the answer to the upgrade, and in the one to the question itself
     #[test]
     fn a_tip_that_comes_slowly_has_one_end_for_everything() {
-        let trickle = |pause: u64| {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}", l.local_addr().unwrap());
-            std::thread::spawn(move || for c in l.incoming().flatten() { std::thread::spawn(move || {
-                let mut c = c;
-                let (mut head, mut one) = (Vec::new(), [0u8; 1]);
-                while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { return; } head.push(one[0]); }
-                // an old node: only the question itself is answered slowly
-                if pause > 0 && head.starts_with(b"GET /p2p ") { std::thread::sleep(Duration::from_millis(2500)); let _ = c.write_all(b"HTTP/1.1 404 Status\r\ncontent-length: 2\r\n\r\n{}"); return; }
-                for b in b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"tepe\":\"x\"}" { if c.write_all(&[*b]).is_err() { return; } std::thread::sleep(Duration::from_millis(pause)); }
-            }); });
-            url
-        };
-        let ask = |mode: Mode, pause: u64| { let (c, url, t) = (ctx(mode), trickle(pause), Instant::now()); (tip_of(&c, &url, TIP_MOST).map(|x| x.1), t.elapsed()) };
-        assert_eq!(ask(Mode::Off, 0).0, Some(false));
-        let (slow, took) = ask(Mode::Off, 70);
-        assert!(slow == Some(true) && took > SLOW_TIP, "{took:?}");
-        // 2.5 s for the upgrade, and then the answer would take its own 6 s
-        let (none, took) = ask(Mode::Prefer, 200);
-        assert!(none.is_none() && took > Duration::from_secs(5) && took < Duration::from_millis(7500), "{took:?}");
-        // 4.5 s for the upgrade, and then nothing: the handshake would wait 3 s for it
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", l.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let (mut c, _) = l.accept().unwrap();
-            let (first, rest) = p2p::UPGRADE_RESPONSE.as_bytes().split_at(9);
-            for part in [first, rest] { std::thread::sleep(Duration::from_millis(2250)); let _ = c.write_all(part); }
-            std::thread::sleep(Duration::from_secs(20));
-        });
-        let (c, t) = (ctx(Mode::Require), Instant::now());
-        assert!(tip_of(&c, &url, TIP_MOST).is_none());
-        assert!(t.elapsed() > Duration::from_secs(5) && t.elapsed() < Duration::from_millis(7000), "{:?}", t.elapsed());
-        // 2.5 s for the upgrade, a quick handshake, and then the encrypted answer byte by byte, 6 s in all. With the longer end it counts, as slow
-        struct Drip(TcpStream);
-        impl Write for Drip {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { std::thread::sleep(Duration::from_millis(60)); self.0.write(&b[..1]) }
+        // Nothing here asks how fast this computer is. A pause is never shorter than it says, so what must not come before an end cannot come, and that an answer
+        // can come at all is asked more than once
+        const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"tepe\":\"x\"}";
+        /// Waits before the first piece that it writes
+        struct Late(TcpStream, u64);
+        impl Read for Late { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { self.0.read(b) } }
+        impl Write for Late {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { std::thread::sleep(Duration::from_millis(std::mem::take(&mut self.1))); self.0.write(b) }
             fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
         }
+        #[derive(Clone, Copy, PartialEq)]
+        enum Kind { Plain, Old, Noise }
+        // In twelve pieces or a few more, with `pause` ms before each. The answer to the upgrade comes after 4 of them, that to the handshake after 5. The channel tells of each connection whether its
+        // handshake was brought to its end
+        let node = |kind: Kind, pause: u64| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let (tell, told) = std::sync::mpsc::channel();
+            let local = Arc::new(Local::new(&Identity::new_(), [2; 32], "0"));
+            std::thread::spawn(move || for mut c in l.incoming().flatten() { let (tell, local) = (tell.clone(), local.clone()); std::thread::spawn(move || {
+                let drip = |c: &mut TcpStream, b: &[u8]| for p in b.chunks(b.len() / 12) { std::thread::sleep(Duration::from_millis(pause)); if c.write_all(p).is_err() { return; } };
+                let (mut head, mut one) = (Vec::new(), [0u8; 1]);
+                while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { return; } head.push(one[0]); }
+                if !head.starts_with(b"GET /p2p ") { return drip(&mut c, ANSWER); }
+                std::thread::sleep(Duration::from_millis(4 * pause));
+                if kind == Kind::Old { let _ = c.write_all(b"HTTP/1.1 404 Status\r\ncontent-length: 2\r\n\r\n{}"); return; }
+                let _ = c.write_all(p2p::UPGRADE_RESPONSE.as_bytes());
+                let mut late = Late(c, 5 * pause);
+                let done = p2p::respond(&mut late, &local);
+                let _ = tell.send(done.is_ok());
+                let Ok((mut ch, _)) = done else { return };
+                if ch.recv_message(&mut late, 1 << 16, Instant::now() + Duration::from_secs(60)).is_err() { return; }
+                let mut sealed = Vec::new();
+                ch.send_message(&mut sealed, ANSWER).unwrap();
+                drip(&mut late.0, &sealed);
+            }); });
+            (url, told)
+        };
+        let mode = |kind| match kind { Kind::Plain => Mode::Off, Kind::Old => Mode::Prefer, Kind::Noise => Mode::Require };
+        let ask = |kind: Kind, url: &str, most: Duration| tip_of(&ctx(mode(kind)), url, most).map(|x| x.1);
+        let far = Duration::from_secs(60);
+        // with a far end it counts, as slow (3 s for the pieces alone); a quick one is not slow
+        for kind in [Kind::Plain, Kind::Old, Kind::Noise] {
+            let (slow, quick) = (node(kind, 250), node(kind, 0));
+            assert!((0..10).any(|_| { let x = ask(kind, &slow.0, far); assert_ne!(x, Some(false)); x.is_some() }), "a slow answer never came");
+            assert!((0..10).any(|_| ask(kind, &quick.0, far) == Some(false)), "a quick answer was always slow");
+        }
+        // the end falls into the answer, into the one after an old node's word (1 s), into the wait for the upgrade (1 s), for the handshake (1.25 s more), and into the encrypted answer
+        for (kind, most, shaken) in [(Kind::Plain, 2000, None), (Kind::Old, 2500, None), (Kind::Noise, 500, Some(false)), (Kind::Noise, 1600, Some(false)), (Kind::Noise, 4000, None)] {
+            let (url, told) = node(kind, 250);
+            assert_eq!(ask(kind, &url, Duration::from_millis(most)), None, "{most}");
+            // whoever has stopped does not go on with the handshake
+            if shaken.is_some() { assert_eq!(told.recv().ok(), shaken, "{most}"); }
+        }
+        // the answer to the upgrade has 5 s of its own. A byte of it now and then does not hold whoever has to be done sooner
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let local = Local::new(&Identity::new_(), [2; 32], "0");
-        std::thread::spawn(move || for mut c in l.incoming().flatten() {
-            let (mut head, mut one) = (Vec::new(), [0u8; 1]);
-            while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { break; } head.push(one[0]); }
-            std::thread::sleep(Duration::from_millis(2500));
-            let _ = c.write_all(p2p::UPGRADE_RESPONSE.as_bytes());
-            let Ok((mut ch, _)) = p2p::respond(&mut c, &local) else { continue };
-            if ch.recv_message(&mut c, 1 << 16, Instant::now() + Duration::from_secs(5)).is_ok() { let _ = ch.send_message(&mut Drip(c), b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n{\"tepe\":\"x\"}"); }
-        });
-        for (most, counts) in [(TIP_MOST, false), (TIP_ALONE, true)] {
-            let t = Instant::now();
-            let tip = tip_of(&c, &url, most);
-            assert_eq!(tip.map(|x| x.1), counts.then_some(true), "{:?}", t.elapsed());
-            assert!(t.elapsed() > Duration::from_millis(5500) && t.elapsed() < Duration::from_secs(if counts { 12 } else { 8 }), "{:?}", t.elapsed());
-        }
+        std::thread::spawn(move || for mut c in l.incoming().flatten() { std::thread::spawn(move || while c.write_all(b"x").is_ok() { std::thread::sleep(Duration::from_millis(250)); }); });
+        assert!((0..10).any(|_| { let t = Instant::now(); assert!(ask(Kind::Noise, &url, Duration::from_millis(500)).is_none()); t.elapsed() < Duration::from_secs(4) }));
+        // the end that the loop over all peers uses, and the longer one for when all are slow
+        assert!(SLOW_TIP < TIP_MOST && TIP_MOST < TIP_ALONE);
     }
     /// Somebody asks for something large and takes it as slowly as each single write allows
     #[test]

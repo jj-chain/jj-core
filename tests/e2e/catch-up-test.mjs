@@ -1,4 +1,4 @@
-// A node that was off for a long time comes back by itself (sync_chain in src/node.rs), over a line like the one between a home and a rented server: 60 ms
+// A node that was off for a long time comes back by itself (src/node/fetching.rs), over a line like the one between a home and a rented server: 60 ms
 // each way, and now and then a connection that breaks. On 21.12.2026 a node on such a line needed more than two minutes for 476 blocks and said nothing.
 // Usage: node tests/e2e/catch-up-test.mjs   (about 3 minutes; program: target/release/jjnet, or JJNET)
 import { spawn } from 'node:child_process';
