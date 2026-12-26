@@ -1864,6 +1864,85 @@ def news():
     check('nor is one lost when the date was put right before the first count', code == 0 and asked and min(asked) < 20 and rounds[0] > 1 and said == ['2'], f'{code} {asked[:3]} {rounds} {said} {log[-700:]}')
 
 
+def income():
+    """JJ and a name that come in while the picture runs are read from the blocks, also after a long gap; not what was there before, not for another wallet, no name that is extended or that the node gives to another"""
+    ours, other, second = 'A' * 88, 'C' * 88, 'D' * 88
+    keys = work / 'income.json'
+    keys.write_text(json.dumps({'adresler': [ours]}))
+    pays = lambda sig, to=ours: {'tur': 'para', 'gon': other, 'al': to, 'miktar': 734512345678, 'imza': sig}
+    names = [{'tur': 'isim', 'gon': ours, 'isim': n, 'imza': n} for n in ('defne', 'baska', 'eski')]
+    now = int(time.time() * 1000)
+    digest = lambda i: hashlib.sha256(str(i).encode()).hexdigest()
+    block = lambda i, inside, at, parent=None: {'hash': digest(i), 'onceki': digest(i - 1 if parent is None else parent), 'yukseklik': 1 + (i if parent is None else parent + 1), 'zaman': at, 'txler': inside}
+    chain = [block(0, [pays('long ago')], now - 9000000), block(1, [pays('old')], now - 60000), block(2, [pays('older end')], now - 30000)]
+    # block 2 is replaced, and 450 blocks come at once
+    chain.append(block(3, [pays('new'), pays('older end'), pays('for another', second)], now, 1))
+    chain += [block(i, [], now) for i in range(4, 453)] + [block(453, names, now)]
+    blocks = {'/block/' + b['hash']: b for b in chain}
+    tips, asked, first = [0], [0], [0]
+
+    def answers(h, path, body):
+        if path == '/tip':
+            tips[0] += 1
+            return {'tepe': digest(2 if tips[0] < 4 else 453)}
+        if path in blocks:
+            return blocks[path]
+        if path == '/names/' + ours:
+            return ['eski'] if tips[0] < 4 else ['eski', 'defne']
+        if path.startswith('/names/'):
+            first[0] = first[0] or time.time()
+            return []
+        if path == '/name/defne':
+            asked[0] += 1
+            if asked[0] == 1:
+                return b''  # it is busy just then
+            threading.Timer(3, lambda: keys.write_text(json.dumps({'adresler': [second]}))).start()
+        return {'/rules': {'network': NET}, '/status': status(kural={'network': NET}, agSaati=now), '/name/defne': {'sahip': ours}, '/name/baska': {'sahip': other}}.get(path, {})
+
+    code, log = picture(Node(answers).port, '--takas-tam', 1, '--takas-dene', 'bekle:14000;' + 'oda:1;' * 4 + 'bekle:12000', '--kasa-yolu', keys, seconds=150)
+    said = [line.split('zincir haberi: ')[1].strip() for line in log.splitlines() if 'zincir haberi: ' in line]
+    check('income: once, only what is new and ours, after 450 blocks and an answer that did not come', code == 0 and asked[0] >= 2 and said == ['JJ 1, isim 1'], f'{code} {tips} {asked} {said} {log[-1500:]}')
+    check('and nothing for another wallet that is looked at later', first[0] > 0 and len(said) == 1, f'{first} {said}')
+    check('no name and no amount stands in the log', not [w for w in ('defne', 'baska', '734512345678', '7.345,12', '7,345.12') if w in log], log[-900:])
+
+    keys.write_text(json.dumps({'adresler': [ours]}))
+
+    def watch(chain, tip, clock=now, names=None, seconds=30):
+        """what is said while the end of this chain is tip(how many blocks were asked for, how often the end was asked for)"""
+        blocks, asked, ends = {'/block/' + b['hash']: b for b in chain}, [0], [0]
+
+        def answers(h, path, body):
+            if path == '/tip':
+                ends[0] += 1
+                return {'tepe': tip(asked[0], ends[0])}
+            if path in blocks:
+                asked[0] += 1
+                return blocks[path]
+            if path.startswith('/names/'):
+                return names(ends[0]) if names else []
+            return {'/rules': {'network': NET}, '/status': status(kural={'network': NET}, agSaati=clock)}.get(path, {})
+
+        code, log = picture(Node(answers).port, '--takas-tam', 1, '--takas-dene', f'bekle:{seconds}000', '--kasa-yolu', keys, seconds=seconds + 60)
+        return [line.split('zincir haberi: ')[1].strip() for line in log.splitlines() if 'zincir haberi: ' in line], asked[0], f'{code} {asked} {ends} {log[-700:]}'
+
+    three = [block(0, [], now - 90000), block(1, [], now - 60000), block(2, [pays('new')], now)]
+    said, read, more = watch(three, lambda _, n: digest(1 if n < 4 else 2), clock=now + 3 * 3600000)
+    check('income: the clock of this computer is three hours fast: said all the same', said == ['JJ 1, isim 0'], f'{said} {more}')
+    said, read, more = watch(three, lambda _, n: digest(1 if n < 4 else 2), names=lambda n: b'')
+    check('income: the names of this wallet are never given: JJ is said all the same', said == ['JJ 1, isim 0'], f'{said} {more}')
+    # a wallet looks at a node that has yet to catch up: what it gets then is years old. The last blocks say their time, the old ones do not
+    old = [block(0, [], now - 10 ** 11)] + [block(i, [pays(f'old {i}')], 0) for i in range(1, 30)] + [block(30, [], now - 5000)]
+    for b in old[1:30]:
+        del b['zaman']
+    said, read, more = watch(old, lambda _, n: digest(0 if n < 4 else 30))
+    check('income: old blocks that say no time are no news', said == [] and read > 1, f'{said} {more}')
+    # while the blocks of a long gap are read, the chain changes its end: what we were paid is on the branch that was left
+    gap = [block(0, [], now - 60000)] + [block(i, [pays('left')] if i == 440 else [], now) for i in range(1, 451)]
+    gap += [block(451, [], now, 300)] + [block(i, [], now) for i in range(452, 602)]
+    said, read, more = watch(gap, lambda n, ends: digest(0 if ends < 4 else 450 if n < 260 else 601))
+    check('income: nothing from a branch that was left while it was read', said == [] and read > 800, f'{said} {more}')
+
+
 def planted_libraries():
     """a download folder can hold a library that is no library of ours"""
     d = work / 'downloads'
@@ -1887,7 +1966,7 @@ def planted_libraries():
 
 
 try:
-    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, closing, the_icon, while_it_works):
+    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, closing, the_icon, while_it_works):
         if len(sys.argv) < 3 or attack.__name__ in sys.argv[2:]:
             attack()
 finally:

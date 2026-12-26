@@ -79,6 +79,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `passage.h`, `room.h` | going into a colour, the room, choosing a network |
 | `edges.h` | from room to room: the edges, the way over the seam, the text that waits |
 | `news.h` | notices of Windows: one way for all of them, one at a time; the title is JJ, the text one short sentence that says what has happened |
+| `notices.h` | news of another room inside a room: card and light; JJ and names that come in |
 | `panels.h` | look and parts of the small windows |
 | `wallet_window.h` | making a wallet, the 24 words |
 | `confirm.h` | request of a site, fee, last check before sending |

@@ -370,6 +370,7 @@ static bool kapanisIletisi(MSG& m) {
 // What is let through while a job is waited for: the question before closing; leaving a room or a window with Esc, except where that would hide how the job ends; hiding the desk; moving and sizing
 // the picture; in the window of the icon the rows for size, place, waves, always on top, the watched address, the two logs and closing (which asks); the key Tab in a room; and letters for a room that
 // is only reading its list. None of it begins a job; whoever waits looks afterwards whether his window and his room are still there
+static bool kartMi(HWND h);
 static bool beklerkenIletisi(MSG& m) {
   if (kapanisIletisi(m) || (m.message == WM_NCMOUSEMOVE && kapanPencere && m.hwnd == kapanPencere)) return true;
   const bool tus = m.message == WM_KEYDOWN || m.message == WM_KEYUP || m.message == WM_CHAR || m.message == WM_DEADCHAR,
@@ -381,6 +382,7 @@ static bool beklerkenIletisi(MSG& m) {
     DispatchMessageW(&m);
     return true;
   };
+  if (!tus && kartMi(m.hwnd)) return gonder(); // a card or a light of another room: a click there begins no job (haberAc)
   if (!tus && ((ana && m.hwnd == ana) || (perde && m.hwnd == perde))) return gonder();
   if (m.message == WM_MOUSEWHEEL) return false;
   if (tus && icinde(ozPencere) && odaTusu(m)) return true; // held down since before the room was there; and every key counts for the edges, as in the main loop

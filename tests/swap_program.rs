@@ -59,8 +59,9 @@ fn answer(mut s: TcpStream, o: &Other) -> Option<()> {
 }
 
 // ---------------------------------------------------------------- JJ and the two people
-struct World { dir: PathBuf, port: u16, other: Arc<Other>, other_url: String, node: Option<Program> }
-impl Drop for World { fn drop(&mut self) { self.node = None; pause(300); let _ = std::fs::remove_dir_all(&self.dir); } }
+/// `slowest`: the longest that the node took for an answer, and to what
+struct World { dir: PathBuf, port: u16, other: Arc<Other>, other_url: String, node: Option<Program>, slowest: Mutex<(Duration, String)> }
+impl Drop for World { fn drop(&mut self) { if std::thread::panicking() { println!("{}", self.about_node()); } self.node = None; pause(300); let _ = std::fs::remove_dir_all(&self.dir); } }
 impl World {
     fn new() -> World {
         let dir = std::env::temp_dir().join(format!("jj-swap-program-{}", std::process::id()));
@@ -71,19 +72,38 @@ impl World {
         std::fs::write(dir.join("node").join("rules.json"), rules.to_string()).unwrap();
         let port = common::node_port();
         let (other, other_url) = other_chain();
-        World { dir, port, other, other_url, node: None }
+        World { dir, port, other, other_url, node: None, slowest: Default::default() }
     }
     /// killed, not asked to stop, and started again; `ahead`: how far its clock is ahead
     fn restart_node(&mut self, reward: &str, ahead: i64) {
         self.node = None;
         let d = self.dir.join("node");
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("node.log")).unwrap();
         let c = Command::new(env!("CARGO_BIN_EXE_jjnet"))
             .args(["node", "--name", "swap", "--discovery", "0", "--mine", "1", "--rate", "20000", "--reward", reward, "--port", &self.port.to_string(), "--clock-offset", &ahead.to_string(), "--data"]).arg(&d)
-            .env("JJ_DATA", &d).env_remove("JJ_INPUT").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            .env("JJ_DATA", &d).env_remove("JJ_INPUT").stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap();
         self.node = Some(Program(c));
         until("the node answers", 60, || self.get("/tip").is_some());
     }
     fn url(&self) -> String { format!("http://127.0.0.1:{}", self.port) }
+    /// For a failure: does the node still run, how slow was it, and its last lines
+    fn about_node(&mut self) -> String {
+        let runs = match self.node.as_mut().map(|n| n.0.try_wait()) { None => "was not started".into(), Some(Ok(None)) => "still runs".into(), Some(x) => format!("has ended: {x:?}") };
+        let t = Instant::now();
+        let answers = self.get("/rules").is_some();
+        let log = String::from_utf8_lossy(&std::fs::read(self.dir.join("node.log")).unwrap_or_default()).to_string();
+        let l: Vec<&str> = log.lines().collect();
+        format!("the node {runs}; /rules now: {} after {:?}; its slowest answer: {:?}; its last lines:\n{}", if answers { "answered" } else { "no answer" }, t.elapsed(), self.slowest.lock().unwrap(), l[l.len().saturating_sub(40)..].join("\n"))
+    }
+    /// An answer, however long the node is busy. Silence is no answer, and must not be read as one
+    fn sure(&self, path: &str) -> Value {
+        let t = Instant::now();
+        loop {
+            if let Some(v) = self.get(path) { let mut s = self.slowest.lock().unwrap(); if t.elapsed() > s.0 { *s = (t.elapsed(), path.into()); } return v; }
+            assert!(t.elapsed().as_secs() < 60, "the node does not answer: {path}");
+            pause(200);
+        }
+    }
     fn get(&self, path: &str) -> Option<Value> {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).ok()?;
         s.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
@@ -93,7 +113,7 @@ impl World {
         let t = String::from_utf8_lossy(&t).to_string();
         serde_json::from_str(t.split_once("\r\n\r\n")?.1).ok()
     }
-    fn jj(&self, who: &str) -> i64 { self.get(&format!("/balance/{}", self.address(who))).and_then(|b| b["bakiye"].as_i64()).unwrap_or(0) }
+    fn jj(&self, who: &str) -> i64 { self.sure(&format!("/balance/{}", self.address(who)))["bakiye"].as_i64().unwrap_or(0) }
     fn nim(&self, address: &str) -> u64 { self.other.nim.lock().unwrap().balance.get(address).copied().unwrap_or(0) }
     fn address(&self, who: &str) -> String { serde_json::from_slice::<Value>(&std::fs::read(self.dir.join(who).join("cuzdan.json")).unwrap()).unwrap()["adresler"][0].as_str().unwrap().into() }
     fn start(&self, who: &str, args: &[&str], input: &str) -> Program {
@@ -133,7 +153,7 @@ impl World {
         until("the JJ are locked", 60, || self.locked(&lock));
         (answer, lock, pays_from)
     }
-    fn locked(&self, lock: &str) -> bool { self.get(&format!("/swap/{}", lock)).map_or(false, |v| v["lock"].is_object()) }
+    fn locked(&self, lock: &str) -> bool { self.sure(&format!("/swap/{}", lock))["lock"].is_object() }
     /// changes the only file of this wallet in which `which` is true
     fn change(&self, who: &str, which: impl Fn(&Kept) -> bool, f: impl FnOnce(&mut Kept)) {
         let read = |p: &Path| Kept::read(&serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap()).unwrap();
@@ -227,4 +247,5 @@ fn killed_programs_and_people_who_walk_away() {
     let lost = before - w.jj("seller");
     assert!((0..=FEES).contains(&lost), "only the fees of the two locks: {}", lost);
     assert_eq!(std::fs::read_dir(w.dir.join("seller").join("takas")).unwrap().count(), 0, "nothing is open");
+    println!("the slowest answer of the node: {:?}", w.slowest.lock().unwrap());
 }

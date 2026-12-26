@@ -1203,8 +1203,10 @@ def violet(p, node, mine, other):
     told(p, name)
     list_has_lines(p, o, 'the name comes into the list by itself')
     by_name, by_address = (f'{x}.localhost:{node.port + 10}' for x in (f'{name}.jj', mine))
-    # a page that was typed goes out as a site of one file, with the same sentence: the number says which of the two it is
-    online = lambda files: says(p, 'and the program that published it ended well', {'tr': f'Siten yayında ({files} dosya, ', 'en': f'Your site is online ({files} files, '}[language])  # noqa: E731
+    # a folder is a site, with the number of its files; a page that was typed (None) is called a page
+    online = lambda files: says(p, 'and the program that published it ended well', {  # noqa: E731
+        'tr': 'Sayfan yayında. Adresi: ' if files is None else f'Siten yayında ({files} dosya, ',
+        'en': 'Your page is online. Its address: ' if files is None else f'Your site is online ({files} file{"s" * (files != 1)}, '}[language])
     tab(p, o, 2, 'folder')
     main_button(p, o, 'a folder, without the password')
     (site_folder / 'look').mkdir(parents=True)
@@ -1234,7 +1236,7 @@ def violet(p, node, mine, other):
     press(p, o, MAIN, 'publish')
     typed = lambda site: all(x in page(node, site) for x in ('Deneme ığüşöç', 'second line'))  # noqa: E731
     step(p, 'under the name stands what was typed', lambda: typed(by_name), 90)
-    online(1)
+    online(None)
     answers(p, 'after publishing')
     c.said(typed(by_address), 'under the address too', page(node, by_address)[:300])
     tab(p, o, 3, 'open my site')
