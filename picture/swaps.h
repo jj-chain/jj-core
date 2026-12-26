@@ -1463,7 +1463,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
     const std::wstring ne = a.substr(0, k), v = k == std::wstring::npos ? L"" : a.substr(k + 1);
     gunluk("takas-dene: %s", ne == L"yaz" || ne == L"oturumac" || ne == L"oturumyaz" ? dar(ne).c_str() : dar(a).c_str());
     if (ne == L"kapat") PostMessageW(ana, WM_APP + 11, 0, 0);
-    else if (ne.rfind(L"oturum", 0) == 0) { // the messages that stay open: oturumac:<password>, oturumoku, oturumyaz:<text>, oturumbekle:<what is to happen>, oturumkilit (Windows is locked), oturumkapat
+    else if (ne != L"oturum" && ne.rfind(L"oturum", 0) == 0) { // the messages that stay open: oturumac:<password>, oturumoku, oturumyaz:<text>, oturumbekle:<what is to happen>, oturumkilit (Windows is locked), oturumkapat
       static std::vector<int> olanlar;
       auto al = [] {
         for (MoHaber h; moAl(h);) {
