@@ -3436,7 +3436,9 @@ static int ozellikDene(int renk, const std::wstring& png,
       cikti.Save(png.c_str(), &c);
     }
   }
+#ifdef JJ_DENETIM
   if (denemeOda == 1 || ozRenk == 1) gunluk("%s", mesajDurumu().c_str());
+#endif
   if (denemeOda >= 0) gunluk("oda %d: parola %d harf; soz: %s", ozRenk, ozParola ? GetWindowTextLengthW(ozParola) : -1, dar(odaDurumYazi).c_str());
   if (denemeCikis && sahne) {
     odaKapat();
