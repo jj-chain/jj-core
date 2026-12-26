@@ -189,7 +189,7 @@ pub const DATA_FIELDS: &[(&str, &str)] = &[
     ("kutu", "mailbox"),
     ("id", "node-to-node transport binding: the node identity address"),
     ("sig", "node-to-node transport binding: the identity's signature over the Noise static key"),
-    ("caps", "capabilities a mailbox manifest announces: \"epoch1\" epoch keys and daily mail tags, \"pad1\" padding format 1 (optional)"),
+    ("caps", "capabilities a mailbox manifest announces: \"epoch1\" epoch keys and daily mail tags, \"pad1\" padding format 1, \"izin1\" messages with a permission (optional)"),
     ("mailEtiketi", "mail tag"),
     ("maili", "the mail"),
     ("mailler", "mails"),

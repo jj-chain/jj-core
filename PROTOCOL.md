@@ -151,6 +151,8 @@ The prober does not have to trust this answer: a record for a wrong list is refu
 | `jj mailbox epoch` | HMAC label that derives an epoch mailbox key from the seed (input: `<account>\|<epoch>`) |
 | `jj-mail-day\|{}\|{}` | daily mail tag input of an epoch mailbox (mailbox key, UNIX day) |
 | `jj-mesaj\|{}\|{}` | message tag input |
+| `jj giden etiketi` | HMAC label that derives the secret of the copies' tags from a mailbox secret |
+| `jj-giden\|{}\|{}\|{}` | tag input of a copy of a sent message (that secret as hex, UNIX day, number) |
 | `JJ noise static\n{}\n{}` | node-to-node transport: the node identity signs (network root, Noise static public key hex) |
 | `jj-noise/1\|{}` | node-to-node transport: Noise prologue (network root); also the HTTP Upgrade token `jj-noise/1` |
 
@@ -186,6 +188,143 @@ padding byte and text that is not UTF-8; it does not check the bucket. Bucket si
 node settings (`wallet::Padding`, node `--mail-envelope-max` / `--message-envelope-max`), not consensus parameters:
 envelopes never enter the chain. A wallet older than format 1 cannot open a padded envelope.
 
+## Messages
+
+Network: between wallets, through nodes. `src/messages.rs`, `src/wallet_cli/post.rs`.
+
+The plaintext of a message's envelope is `{"ic":"<record>","imza":"<signature>"}`: the record is a text, and the signature is the one of the account key over exactly
+its bytes. The record holds `kimden` (the sender's address), `kime` (the mailbox key that it is sealed to), `konu` (empty), `metin`, `zaman` (UNIX ms), and in a copy also `alici`.
+
+**The sender's copy.** Once the node holds a message, the sender's wallet makes a second record with the same text and time: `kime` is the sender's own mailbox key of the present
+epoch, `alici` the address that the message went to. It is signed and stamped like a message, and sealed to that own key. Each copy lies under a tag of its own, which only the
+sender can compute:
+
+    K = first 32 bytes of HMAC-SHA512(key "jj giden etiketi", the mailbox secret of the epoch)
+    tag(day, n) = first 24 hex digits of sha256("jj-giden|" + hex(K) + "|" + day + "|" + n)          day = UNIX ms / 86,400,000
+
+`n` is a number of the day with nothing under its tag and with fewer than four empty ones in a row below it: a reader asks from 0 on and stops after four, since a node may have
+missed a copy. The numbers of a day end at 1999; after that no copy is kept. A message to the own address has no copy.
+
+For the mailbox secret `07` × 32: K = `357007c83d0bac23e453e282444e720415592a84e480868e3cb3796d8d2351cc`, tag(20800, 3) = `8ab0e2252a20f1eda73ea87a`.
+
+**What a reader takes for true.** For every envelope under one of its tags:
+
+1. `zaman` lies on the day of the tag, or in the last hour of the day before. A signed message can be posted again by anybody under a later day's tag.
+2. `kime` is the mailbox key that opened the envelope, and `imza` holds for `kimden`. If 1 or 2 fails the message is shown as "signature invalid".
+3. A record with `alici` counts only under a copy's tag, only if this account signed it and 1 and 2 hold, and is not shown at all otherwise; one without it only under a public tag.
+   Under a mail tag it is no mail.
+4. A message is known by its `id`: a text of hex digits, at most 64 of them, that others only compare. Today it is the first 32 of sha256 of the record. Of two envelopes with
+   the same record one is shown, the one that holds.
+5. An envelope whose `gecici` has its top bit set (the first bit of the last byte) is not opened: X25519 ignores that bit, so there would be two spellings.
+6. An envelope or a record with a key that stands in it twice or is written with an escape, and an envelope larger than a node takes, is not opened.
+7. A plaintext with a third field `izin` is signed by another key, which the account permits. See "A permitted key".
+
+A mail and a message are signed in the same form. Nothing that is signed says which of the two it is, so anybody who has the envelope can lay it under the tag of the other, also
+without being able to open it, and there it holds, a message only on its day.
+
+**Size.** A message to a mailbox with `pad1` and its copy are padded to the same size. It is computed from the longest record that a text can have, so what can be sent can be kept. The
+longest text has 9,215 bytes in UTF-8, less with characters that JSON writes longer; one that does not fit is refused before anything goes out.
+
+**Sent means held.** Before posting, the wallet compares its clock with the node's `/time`: more than an hour apart, nothing is sent, since nobody would ask for the day. A node on the same
+computer has the same clock, so the wallet also takes what that node says of its peers' clocks (`needed` in the same answer: at least two of them answered, and most agree that its clock is wrong; from a node that does not have it, `clockWarning` in `/status`, if that
+answer has at most 2 MB). By such a clock no
+mailbox is announced either. If the node does not say its time, the message is sent all the same; and with fewer than two peers a node on this computer cannot know that the clock is wrong. After
+posting, it asks the node for the tag and looks for its envelope, up to three times. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
+without keeping it.
+
+**How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, the key that its
+published manifest names, however old that one is, and those of the epochs in its `onceki`.
+It asks for what came in on all eight days first, and then for the copies. A reading ends at about 12 MB of text, after 300 seconds, or when the node gives no answer for three tags in a row, and what was read until
+then is given. What came in takes at most 10 MB and 240 seconds of that, so a full box leaves room for the copies.
+
+`dahaVar` is true if what came in was not read to the end; if one of its tags was not answered or too large; if a tag is full (200 envelopes: nobody knows what was dropped); if the text of the copies goes over the
+12 MB, or a day has 2000 of them; if the wallet does not know which earlier keys the published manifest names (the first case of `bilinmiyor` below); if its clock is wrong, since the days are then
+the wrong ones; and if the answer would be larger than it may be (14 MB, or 5000 names in `gosterilmeyen`). A copy that was not asked for, or not answered, sets `gidenEksik`, and that alone.
+
+Except for that last reason, a record whose only fault is the day is neither shown nor named when `dahaVar` is true: the right one may lie under a day that was not reached. And if not every tag of what came in was
+read, or could be known, `gosterilmeyen` is empty: anybody can post something with the `gecici` of a message that was not reached, and a program would take that message for read.
+
+A node drops each envelope a week after its time. So on the last of the eight days the first copies go first, and a reader that finds four of them gone stops there: in its last hours a copy can stay
+unfound though the node still has it.
+
+### For a program that calls the wallet
+
+`msg-read --as lines` prints one JSON object per line, each at most 1 MB: `{"mesajlar":[…]}`, the newest message first (by `zaman`; as its
+sender claims it, so also one that is still to come). The last line has also `"son":true`, `adres` (the account
+that was read), `kutu`, `enCok` (the longest text in bytes, if it has no quotation marks, backslashes, line breaks or control characters), `gosterilmeyen` (the `gecici` of envelopes that are not
+shown, at most 5000), `gidenEksik` (true: not all copies were asked for or answered) and `dahaVar` (true: there is, or may be, more than was given). It is all there is only if both are false. If it fails the only line is `{"hata":"<code>"}`. No line at all, or no last one, means that nothing is known. All lines together have at most 15 MB.
+A message: `id`, `gecici`, `yon` (`gelen` it came in, `giden` this account wrote it), `kisi` (the other side's address, empty if there is none), `kisiJj`, `kisiAd` (its name,
+empty if there is none, or if the node did not say it in time, 60 seconds for all names of an answer: keep a name that is known), `metin` (a `konu` that is not empty is its first line), `zaman` (as it was signed, 0 if it is no whole number), `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key, `izin`: with a permitted key).
+If `imzaTamam` is false nothing in it is proved, not even `kisi`: do not put it into a conversation with that address, and do not answer it.
+
+`kutu` says which mailbox of the account the node has: `yeni` the one of this epoch, `eski` an earlier one (messages still arrive), `yok` none (nobody can write to it), `bilinmiyor` the
+node did not say. Either it did not at the beginning: then the wallet announces nothing, since a new manifest would forget the `onceki` of the one that is there, and this reading does not ask with the
+earlier keys that it names. Or it did not after it was given a new one: then it may have that.
+
+`msg-send <address> <text> --as json` takes a full address only and prints one object: `{"tamam":true,"alici":…,"zaman":…,"kopya":true|false,"id":<see below>,"kutu":…}` or `{"tamam":false,"hata":"<code>"}`,
+with `enCok` for `uzun`. `kopya`: the node holds a copy. `id`: what a reading will call the own message, that is the copy, or the message itself if it went to the own address; null if
+there is none. With `kopya` false and an `id` the node did not say whether it holds the copy. No object on stdout means that nothing is known: the message may have gone out.
+
+| Code | Meaning | Did it go out? |
+|---|---|---|
+| `kayit` | what the caller piped in is no JSON object with a command, or a key stands in it twice. The command is not known then, so also a reading gets the object of `msg-send` | no |
+| `parola` | wrong password | no |
+| `kasa` | the keystore cannot be read, or does not have this account | no |
+| `ag` | the node, the keystore and what the caller expects are not of one network | no |
+| `adres` | the recipient is not a full address, or there is no text | no |
+| `uzun` | the text is too long | no |
+| `kutu-yok` | the recipient has no mailbox, or its key cannot be used | no |
+| `saat` | the clock of this computer has jumped, or is more than an hour from the node's or its peers' | no |
+| `dugum` | the node did not answer before anything was posted | no |
+| `ret` | the node refused the message, in one of its own words and with the status that belongs to it | no |
+| `dolu` | the node said yes and does not hold it | not known: other nodes may have it |
+| `bilinmiyor` | the node did not say, after it was posted, what became of it, and does not show it | not known |
+
+A caller treats a code that it does not know like the last two.
+
+### A permitted key
+
+An account can let another key sign its messages for a while. For that it signs these bytes once, a line break after the first line and none at the end, without spaces in the second:
+
+    JJ mesaj izni
+    {"ag":"<name of the network, empty for the chain without one>","anahtar":"<the key, 64 hex digits>","baslar":<ms>,"biter":<ms>,"sahip":"<address of the account, 88 hex digits>"}
+
+A message that this key signs carries beside `ic` and `imza` the field `izin` = `{"anahtar":…,"baslar":…,"biter":…,"imza":…}`, exactly these four. The text itself is not carried: the reader makes it
+from the message and from the name of its own network. The message holds if `imza` of the permission holds for `kimden` over that text, `biter` is later than `baslar` and by at most
+3,600,000, `zaman` lies between them, and `imza` of the message holds for `anahtar`; and the rules above hold too. So a permission is good for no other network, no other account and no other time, and
+nothing else that an account signs begins like it. A mail with `izin` is shown as "signature invalid".
+
+A wallet that knows this has `izin1` among the `caps` of its mailbox. To a mailbox without it no such message is sent.
+
+### A session
+
+`msg-room` lets a program with a window read and send for an hour without asking for the password again. It is called with the record of `JJ_INPUT=json` in one line that ends with a line break
+(`"kalan":["msg-room"]`), and the pipe stays open; nothing more is written before the first answer. That comes within 75 seconds:
+
+    {"tamam":true,"biter":<ms>,"bosluk":<ms>,"enCok":…,"kutu":…,"adres":…}      or      {"tamam":false,"hata":"<code>"}
+
+`biter`: the session ends then at the latest. `bosluk`: or after so long without use. The codes: `parola`, `kasa`, `dugum`, `ag` as above, `kayit`, and `surec`: the second process could not be started.
+
+The first process opens the keystore, makes a random key, lets the account permit it for this hour, starts a second process and ends. The second one goes on with the same input and output. It has the new key,
+the permission and the mailbox secrets of this epoch and the one before, handed over through a pipe of its own; not the password, the words, the seed or the account key. So it can write and read
+messages, and can neither pay nor give another permission. The session is over when the output ends, not when the first process does.
+
+Then one JSON object in each line, both ways. Every question has a whole number `nr`, every answer names it as `to`. They are answered one after the other. A line has at most 100,000 bytes.
+
+| Question | Answer |
+|---|---|
+| `{"nr":1,"is":"oku"}` | the lines of `msg-read --as lines`, each with `to`; `hata` `dugum` if the node did not answer. Only the keys of the present and the previous epoch are asked with: what was sealed to an older one, or to the constant one, is in `msg-read` only |
+| `{"nr":2,"is":"gonder","kime":"<address, 88 hex digits>","metin":"…"}` | first `{"to":2,"tamam":true,"alici":…,"zaman":…}` when the node holds the message, then `{"to":2,"kopya":…,"id":…}`; or one `{"to":2,"hata":"<code>"}` |
+| `{"nr":3,"is":"burada"}` | `{"to":3,"tamam":true}`: the user is there |
+| `{"nr":4,"is":"bitir"}` | none, the session ends |
+
+The codes of `gonder` are those of `msg-send`, and two more, with which nothing went out: `eski-cuzdan` (the recipient's mailbox has no `izin1`: send this one with the password) and `bitti` (the session is about to end).
+A line that cannot be read gets `kayit`, with `to` null if it has no `nr`. The next line of an answer comes within 90 seconds, or something is wrong.
+
+Before the process ends by itself it prints `{"bitti":"<why>"}`: `bos` (15 minutes without `gonder` or `burada`; a reading does not count, and a line counts when it comes), `sure` (the hour is over), `istek` (`bitir`), `saat` (the
+clock was set back), `ag` (the node is on another network now; it is asked before every `oku` and `gonder`). A message that is on its way gets its first answer before that. An output that ends without `bitti` is a crash.
+It also ends when its input closes, then without a word.
+
 ## Epoch mailboxes and capabilities
 
 Network: between wallets, through nodes.
@@ -197,14 +336,22 @@ without it still verifies, and an older node stores and relays a manifest with i
 |---|---|
 | `epoch1` | `kutu` is the current epoch key; file mail under the daily tag `jj-mail-day\|<kutu>\|<day>` (day = UNIX ms / 86,400,000) |
 | `pad1` | the recipient opens padding format 1: pad, whatever the sender's local default |
+| `izin1` | the recipient knows messages that a permitted key signs ("A permitted key") |
 
 Without `caps` the sender seals to `kutu` with the constant tag `jj-mail|<kutu>` and pads only if its own default says so.
 Messages keep their daily tag `jj-mesaj|<kutu>|<day>`.
 
+A wallet that announces a new key gives its manifest as `surum` the start of the epoch in ms plus the number of entries in `onceki`, or the published one plus 1 if that is not
+lower. So it does not say when the account was used; and of two manifests that two computers made in one epoch the one that knows more wins on every node. A node keeps the one with the highest `surum`. The wallet
+reads it back, and says so if the node does not have it. The new manifest names in
+`onceki` the epochs (at most four, each once) whose keys were published before it: the one it replaces, and of those that one named each for 30 days after the end of the epoch that replaced it, as long as
+nodes keep mail. A node that has just started and has not asked its peers yet says that there is none; a manifest made then names no earlier epoch. A wallet has no other memory of them, and what was sealed to
+those keys still lies on the nodes. So the wallet reads with those keys too. Other programs ignore the field.
+
 - **Epoch key.** HMAC-SHA512 with the label `jj mailbox epoch` over the seed and `<account>|<epoch>`, first 32 bytes as an
   X25519 key; epoch = UNIX ms / 30 days. The epoch length is a wallet setting (`EPOCH_MS`): senders take the key from the
-  manifest and never compute an epoch. 30 days because nodes keep mail 30 days, so at most two epoch keys are live and a reader
-  polls at most two; each epoch costs one stamped manifest on every node; and a leaked device key exposes at most one epoch
+  manifest and never compute an epoch. 30 days because nodes keep mail 30 days, so usually two epoch keys are live, and a reader
+  polls them and at most five that were published out of turn; each epoch costs one stamped manifest on every node; and a leaked device key exposes at most one epoch
   plus the retention period.
 - **Reader.** The wallet announces the current epoch key at the start of each epoch. It reads the daily tags of each held epoch
   key over the days the nodes still keep, plus the constant tag of each epoch key (older senders), plus the constant tag of the
@@ -337,7 +484,12 @@ These names are used in transaction and block bodies, data files, the keystore, 
 |---|---|
 | `ad` | name |
 | `bos` | free |
+| `dahaVar` | there is more |
+| `enCok` | at most |
 | `fiyat` | price |
+| `gidenEksik` | sent ones missing |
+| `gosterilmeyen` | not shown |
+| `imzaTuru` | kind of signature |
 | `kazmaGucu` | mining power |
 | `kazanAdresSon1000` | miner addresses of the last 1000 blocks |
 | `adres` | address |
@@ -441,15 +593,20 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `kimdenJj` | sender JJ address |
 | `kime` | to |
 | `kimlik` | identity |
+| `kisi` | person: the other side |
+| `kisiAd` | name of the other side |
+| `kisiJj` | JJ address of the other side |
 | `komut` | command |
 | `konu` | subject |
 | `kopru` | bridge |
+| `kopya` | copy |
 | `kova` | bucket |
 | `kural` | rules |
 | `kutu` | mailbox |
 | `id` | node-to-node transport binding: the node identity address |
+| `mesajlar` | messages |
 | `sig` | node-to-node transport binding: the identity's signature over the Noise static key |
-| `caps` | capabilities a mailbox manifest announces: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1 (optional) |
+| `caps` | capabilities a mailbox manifest announces: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1, "izin1" messages with a permission (optional) |
 | `mailEtiketi` | mail tag |
 | `maili` | the mail |
 | `mailler` | mails |
@@ -465,7 +622,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `odeme` | payouts |
 | `odul` | reward |
 | `odulAdres` | reward address |
-| `onceki` | previous block |
+| `onceki` | previous block; in a mailbox manifest earlier epochs |
 | `ozet` | hash |
 | `ozetler` | hashes |
 | `para` | transfer |
@@ -483,6 +640,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `sira` | sequence number |
 | `siteIstek` | site request |
 | `siteSayisi` | site count |
+| `son` | last |
 | `sonBloklar` | last blocks |
 | `sonIsim` | last name |
 | `sonuc` | result |
@@ -512,6 +670,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `yetki` | authorization |
 | `yok` | none |
 | `yol` | path |
+| `yon` | direction |
 | `yukseklik` | height |
 | `zaman` | time |
 | `zarf` | envelope |
@@ -1061,6 +1220,8 @@ timestamp can only shift the span by the future limit; "later than the parent" k
 (`--clock-max-correction <seconds>`, a node setting). If the median is beyond the cap, the node applies the capped value,
 stops producing blocks (own mining and the miner endpoint), and warns in the log and in `/status` under `clockWarning`
 (`needed`, `cap`, `applied`, `producing`) until a measurement is within the cap again. The key is absent while the clock is fine.
+
+`GET /time` has `needed` too, null while the clock is fine.
 
 **Program version.** The answer to `GET /time` also has `version`, the release number (for example `0.1.0`), and `/status` has `version`
 and `peerVersionClaims` (peer URL -> what it said, or null if that is not three numbers with dots). They are for operators. The commit

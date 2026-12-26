@@ -888,7 +888,7 @@ HTTP with JSON bodies, between nodes inside the encrypted transport of PROTOCOL.
 | `GET /blocks/<hash>` | array: this block and its ancestors, highest first, at most 500 and about 4 MB |
 | `GET /chain` | array: all blocks from the first to the tip |
 | `GET /rules` | the rules file |
-| `GET /time` | `{ "saat": <UNIX ms>, "version": <text> }` |
+| `GET /time` | `{ "saat": <UNIX ms>, "version": <text>, "needed": <ms> or null }` |
 | `GET /peers`, `GET /pending` | array of addresses; array of waiting transactions (at most 500) |
 | `GET /finality-votes?after=<height>` | the newest final blocks of section 15 above the height with their signatures, at most 4: `[{ "ozet", "yukseklik", "imzalar": [{ "adres", "imza" }] }]` |
 | `GET /votes-of?voter=<address>` | `oy` records of one voter, at most 64 |

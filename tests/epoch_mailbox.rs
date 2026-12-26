@@ -68,8 +68,8 @@ fn caps_field_is_optional_and_checked_when_present() {
     let (_, p) = wallet::derive_epoch_mailbox(&b.seed, 0, 694);
     let m = wallet::mailbox_manifest_caps(&b.account, &p, 5, &OWN_CAPS);
     assert_eq!(verify_mailbox_manifest(&m), Ok((b.account.address.clone(), 5)));
-    assert_eq!(mailbox_caps(&m), [CAP_EPOCH, CAP_PAD]);
-    assert_eq!(body(&m)["caps"], json!(["epoch1", "pad1"]));
+    assert_eq!(mailbox_caps(&m), [CAP_EPOCH, CAP_PAD, wallet::CAP_PERMIT]);
+    assert_eq!(body(&m)["caps"], json!(["epoch1", "pad1", "izin1"]));
     let signed = |caps: Value| { let g = json!({ "tur": "kutu", "sahip": b.account.address, "kutu": p, "surum": 6, "caps": caps }).to_string(); json!({ "govde": g, "imza": b.account.sign_(g.as_bytes()) }) };
     assert!(verify_mailbox_manifest(&signed(json!([]))).is_ok(), "an empty list is fine");
     assert!(verify_mailbox_manifest(&signed(json!(["future9"]))).is_ok(), "an unknown capability is ignored by senders, not refused");
@@ -136,6 +136,21 @@ fn a_sender_takes_the_current_epoch_key_and_daily_tag_from_the_manifest() {
     let prev = ring.public(ring.epochs()[0]).unwrap();
     let late = wallet::write_mail_padded(&a.account, &prev, "s", "stale manifest", T, None).unwrap();
     assert_eq!(ring.open_mail(&late).unwrap().text, "stale manifest");
+}
+
+/// Mail that was sealed to a key which was published long ago, or too early, is asked for on every day that the nodes keep
+#[test]
+fn a_published_key_is_read_on_every_day() {
+    let b = person(2);
+    let e = wallet::epoch_of(T, EPOCH_MS);
+    for epoch in [e - 5, e + 1] {
+        let mut ring = EpochKeyring::from_seed(&b.seed, 0, T, EPOCH_MS, KEY_RETENTION_MS);
+        let key = wallet::derive_epoch_mailbox(&b.seed, 0, epoch).1;
+        let asked = |ring: &EpochKeyring, d: i64| ring.tags_to_read(T, 30).iter().any(|(t, _)| *t == wallet::mail_tag_day(&key, d));
+        assert!(!asked(&ring, day(T)));
+        assert_eq!(ring.add_published(&b.seed, &key, T), Some(epoch));
+        assert!(asked(&ring, day(T)) && asked(&ring, day(T) - 30), "{epoch}");
+    }
 }
 
 #[test]
