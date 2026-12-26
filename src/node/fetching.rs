@@ -652,6 +652,11 @@ mod tests {
         w.limit.set(S(200));
         assert_eq!(w.turn("h"), End::Here);
         assert!(w.peers["h"].given.get() < 120, "{}", w.peers["h"].given.get());
+        // of a few blocks only the highest quarter goes at once: the lowest ones are needed next
+        let mut s = Store::with(60_000, 100);
+        let few = chain("f", 40, 2_000);
+        for (i, (h, b)) in few.iter().enumerate().rev() { s.put(*h, i as i64 + 1, few.get(i.wrapping_sub(1)).map_or(ZERO, |x| x.0), b.to_string(), "f", None); }
+        assert!(s.bytes > 30_000 && s.bodies.contains_key(&few[0].0) && s.bodies.contains_key(&few[9].0), "{} bytes, {} blocks", s.bytes, s.count());
         // one block that is larger than everything
         let mut s = Store::with(1_000, 100);
         s.put(c[0].0, 1, ZERO, c[0].1.to_string(), "h", None);
