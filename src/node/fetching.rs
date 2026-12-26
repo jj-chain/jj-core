@@ -657,6 +657,14 @@ mod tests {
         let few = chain("f", 30, 2_000);
         for (i, (h, b)) in few.iter().enumerate().rev() { s.put(*h, i as i64 + 1, few.get(i.wrapping_sub(1)).map_or(ZERO, |x| x.0), b.to_string(), "f", None); }
         assert!(s.bytes > 40_000 && s.bodies.contains_key(&few[0].0) && s.bodies.contains_key(&few[9].0), "{} bytes, {} blocks", s.bytes, s.count());
+        // the highest ones go down to it, on another branch than most: it stays
+        let mut s = Store::with(0, 100);
+        let (low, high) = (chain("low", 8, 2_000), chain("high", 2, 100));
+        for (i, (h, b)) in low.iter().enumerate() { s.most = usize::MAX; s.put(*h, i as i64 + 1, ZERO, b.to_string(), "h", None); }
+        s.put(high[1].0, 20, high[0].0, high[1].1.to_string(), "h", None);
+        s.most = s.bytes;
+        s.put(high[0].0, 19, ZERO, high[0].1.to_string(), "h", None);
+        assert!(s.bodies.contains_key(&high[0].0) && !s.bodies.contains_key(&high[1].0));
         // one block that is larger than everything
         let mut s = Store::with(1_000, 100);
         s.put(c[0].0, 1, ZERO, c[0].1.to_string(), "h", None);
@@ -911,6 +919,8 @@ mod tests {
     }
     #[test]
     fn how_many_blocks_are_asked_for_at_once() {
+        // a peer puts the 4 MB of a run together before the first byte leaves; from a slow disk that takes seconds, and one block does not
+        assert!(measure(true, 1_000_000).0 >= S(15) && measure(false, 1_000_000).0 <= S(5));
         let mut p = Pace::default();
         p.came(true, 100, S(5));
         assert_eq!(p.n, 400);
