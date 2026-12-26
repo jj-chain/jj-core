@@ -342,7 +342,38 @@ def window(p, name, seconds=20):
 
 
 def gone(p, name, seconds=20):
-    step(p, f'  {name} is closed', lambda: name not in c.windows(p.pid), seconds)
+    closed = lambda: name not in c.windows(p.pid)  # noqa: E731
+    try:
+        step(p, f'  {name} is closed', closed, seconds)
+    except Red:
+        in_the_way(p, None, closed)
+        raise
+
+
+def whose(h):
+    """a window as a report names it: its class, title and place, and the program that it belongs to"""
+    if not h:
+        return 'nothing'
+    b, pid, r = ctypes.create_unicode_buffer(80), w.DWORD(), w.RECT()
+    user.GetClassNameW(h, b, 80)
+    user.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    user.GetWindowRect(h, ctypes.byref(r))
+    return f'{b.value} "{text(h)}" of {pid.value} at {r.left},{r.top},{r.right},{r.bottom}'
+
+
+def in_the_way(p, d, good):
+    """after a red step, for the report alone: what lies over the part d that could not be pressed, who has the keyboard, and whether it is good after all while the mouse
+    moves. Windows does not count the time of a notice while nobody uses the computer, and a trial that only waits looks like that"""
+    if p.ended() is not None:
+        return
+    if d:
+        print(f'    at the middle of what was to be pressed lies {whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*middle(d))), 2))}; it is {"enabled" if user.IsWindowEnabled(d) else "grey"}', flush=True)
+    print(f'    the program is {p.pid}; the keyboard is with {whose(user.GetForegroundWindow())}; windows of Windows: {[whose(h) for h, _ in core_windows()]}', flush=True)
+    begun = time.time()
+    while not (well := good()) and time.time() - begun < 30:
+        user.mouse_event(1, 2 if int(time.time() * 4) % 2 else -2, 0, 0, None)  # MOUSEEVENTF_MOVE
+        time.sleep(0.25)
+    print(f'    with a mouse that moves: {f"good after {time.time() - begun:.0f} s" if well else "not within 30 s"}; windows of Windows: {[t for _, t in core_windows()]}', flush=True)
 
 
 # ---- mouse and keyboard
@@ -381,7 +412,12 @@ def pressable(h, no):
 
 
 def control(p, h, no, what='', seconds=30):
-    return step(p, f'  {what or no} can be pressed', pressable(h, no), seconds)
+    ready = pressable(h, no)
+    try:
+        return step(p, f'  {what or no} can be pressed', ready, seconds)
+    except Red:
+        in_the_way(p, user.GetDlgItem(h, no), ready)
+        raise
 
 
 def press(p, h, no, what='', seconds=30):
@@ -1117,6 +1153,7 @@ def core_windows():
     return out
 
 
+NOTICE = 'New notification', 'Yeni bildirim'  # the title of a notice's window
 NOT_TRIED = []  # what this computer cannot show, with its reason: said at the end, whatever the rest came to
 OWN = """Add-Type -A System.Windows.Forms, System.Drawing
 $i = New-Object Windows.Forms.NotifyIcon; $i.Icon = [Drawing.SystemIcons]::Information; $i.Visible = $true
@@ -1131,7 +1168,7 @@ def notices_on_the_screen(sentence, others):
         user.GetWindowRect(h, ctypes.byref(r))
         x, y = max(r.left, 0), max(r.top, 0)
         width, height = min(r.right, user.GetSystemMetrics(0)) - x, min(r.bottom, user.GetSystemMetrics(1)) - y
-        if title not in ('New notification', 'Yeni bildirim') or min(width, height) < 50:
+        if title not in NOTICE or min(width, height) < 50:
             continue
         readings = on_screen(x, y, width, height)
         if max(alike(sentence, x) for x in readings) >= 0.85:
@@ -1139,9 +1176,9 @@ def notices_on_the_screen(sentence, others):
         others.append(readings[0])
 
 
-def list_of_notices():
+def list_of_notices(letter=0x4E):
     for up in (0, 2):
-        for vk in ((0x5B, 0x4E) if not up else (0x4E, 0x5B)):  # Windows and N
+        for vk in ((0x5B, letter) if not up else (letter, 0x5B)):  # Windows and N
             user.keybd_event(vk, 0, up, 0)
             time.sleep(0.05)
     time.sleep(3)
@@ -1731,6 +1768,19 @@ class Gate:
             pass
 
 
+def result_said(p, to, amount, fee):
+    """nobody has seen how the payment ended, for its room was left: the program says it before it closes. It names this payment, and how it ended"""
+    h = window(p, '#32770')
+    t = text(user.GetDlgItem(h, 0xFFFF))  # the text of a message box
+    head = {'tr': 'Bıraktığın işin sonucu:', 'en': 'How the work you left ended:'}[language]
+    line = {'tr': 'Gönderildi: {} JJ, alıcı {}. Ağ ücreti {} JJ. Bir sonraki blokta işlenir.', 'en': 'Sent: {} JJ to {}. Network fee {} JJ. It is processed in the next block.'}[language]
+    parts = re.fullmatch(re.escape(head) + r'\s+' + re.escape(line).replace(r'\{\}', '{}').format(re.escape(amount), r'(\w+)(?:\.\.\.|…)(\w+)', re.escape(fee)), t.strip())
+    c.said(parts and to.startswith(parts[1]) and to.endswith(parts[2]) and len(parts[1]) > 7 and len(parts[2]) > 5, 'it says how the payment ended: this amount, to this address', f'{t!r}, to {to}')
+    seen = []
+    step(p, '  and it can be read on the screen', lambda: readable(t.replace('\r', '').replace('\n\n', '\n'), seen) or time.sleep(0.5), 20)
+    press(p, h, 2, 'OK')  # a box with OK alone gives it the number of "cancel"
+
+
 def closing_while_paying(node, other):
     """the payment has left the wallet and the node has not answered: closing asks first, and the question goes when the answer has come"""
     gate = Gate(node.port)
@@ -1760,7 +1810,8 @@ def closing_while_paying(node, other):
         by_block(p, node, 'the payment arrives', lambda: node.has(other) == before + 100000000)
         answers(p, 'and the picture is still there')
         press(p, icon(p), ICON + 9, 'close')
-        ended(p, 'now it closes without a question')
+        result_said(p, other, '1.00', '0.001')
+        ended(p, 'after that it closes, and asks nothing')
     finally:
         gate.go.set()
         gate.door.close()
@@ -1844,8 +1895,15 @@ def offer_taken(node, mine, other, sender):
 
 def menu_once(p):
     lines = menu(p)[1]
+    keyboard = whose(user.GetForegroundWindow())
     key(0x1B)
-    gone(p, c.MENU)
+    try:
+        gone(p, c.MENU)
+    except Red:
+        key(0x1B)
+        time.sleep(1)
+        print(f'    at the first Esc the keyboard was with {keyboard}; after one more the menu is {"still there" if c.MENU in c.windows(p.pid) else "closed"}', flush=True)
+        raise
     return lines
 
 
@@ -1934,6 +1992,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
             if not went:  # what a red one left open is not in the way of the next
                 p.stop()
+                clear_the_screen()
                 p = picture('--ag', node.port, '--izle-adres', watched)
             went = trial(what, f, p, *more)
         if went:
@@ -1943,6 +2002,16 @@ def rooms(node, words, keystore, mine, other, sender, watched):
         pass
     finally:
         p.stop()
+
+
+def clear_the_screen():
+    """a notice of a program that a red trial left goes on standing there, over the windows of the next one. As a user takes it away: the list of notices, opened and closed"""
+    if not any(t in NOTICE for _, t in core_windows()):
+        return
+    list_of_notices(0x4E if sys.getwindowsversion().build >= 22000 else 0x41)  # before Windows 11 it opens with A
+    key(0x1B)
+    time.sleep(2)
+    print('    a notice was left on the screen;', 'it is still there' if any(t in NOTICE for _, t in core_windows()) else 'it is gone', flush=True)
 
 
 def close_all():
@@ -2042,8 +2111,10 @@ def all_trials():
         node.mines(True, mine)
         for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore),
                               ('closing during a payment', closing_while_paying, other), ('an offer is taken', offer_taken, mine, other, sender), ('start with Windows', with_windows)):
-            trial(what, f, node, *more)
+            went = trial(what, f, node, *more)
             close_all()
+            if not went:
+                clear_the_screen()
         c.said(node.p.poll() is None, 'the node ran all the time', f'{node.p.poll()}')
     finally:
         node.stop()
