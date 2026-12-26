@@ -36,14 +36,10 @@ static std::vector<TepsiSatir> tepsiSatirlari() {
   }
   auto ac = [](bool a) { return a ? 6 : 5; };
   std::vector<TepsiSatir> s;
-  s.push_back({20, 10, D(L"Cüzdan ve kazma"), false});
-  auto yeni = [](int n) {
-    const int k = yeniKutu[n];
-    return k > 0 ? L"\t" + std::to_wstring(k) + D(L" yeni") : std::wstring();
-  };
-  s.push_back({21, 11, D(L"Mesajlar") + yeni(0), false});
-  s.push_back({22, 12, D(L"Mailler") + yeni(1), false});
-  s.push_back({23, 13, D(L"Site ve isim"), false});
+  s.push_back({20, 10, D(L"Cüzdan ve kazma") + odaYeni(0), false});
+  s.push_back({21, 11, D(L"Mesajlar") + odaYeni(1), false});
+  s.push_back({22, 12, D(L"Mailler") + odaYeni(2), false});
+  s.push_back({23, 13, D(L"Site ve isim") + odaYeni(3), false});
   if (takasAcikMasa)
     s.push_back({24, 10, D(L"Takas masası") + (takasSayi ? L"\t" + std::to_wstring(takasSayi.load()) + D(L" süren takas") : std::wstring()), false});
   s.push_back({8, 4, D(L"Ağın durumu") + (notlar ? L"\t" + std::to_wstring(notlar) + D(L" not") : std::wstring()), true});
@@ -175,6 +171,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   case WM_CLOSE: DestroyWindow(h); return 0;
   case WM_DESTROY:
+    if (tepsiPencere) haberSal();
     tepsiPencere = nullptr;
     tepsiUzerinde = nullptr;
     panelKapat(tepsiPan);
@@ -197,6 +194,7 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
   tepsiKose = f;
   if (!panelAc(tepsiPan, L"JJTepsi", korunan<tepsiIslem>, L"JJ", 380, yuk, 3, tepsiCizim, &f)) return;
   tepsiPencere = tepsiPan.p;
+  haberCek(tepsiPencere);
   tepsiAcildi = GetTickCount();
   SetWindowLongPtrW(tepsiPencere, GWL_EXSTYLE, (GetWindowLongPtrW(tepsiPencere, GWL_EXSTYLE) & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
   float y = 104;

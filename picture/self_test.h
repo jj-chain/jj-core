@@ -1798,6 +1798,101 @@ static int kendiniDene(const std::wstring& yol) {
     for (const ULONGLONG son = GetTickCount64() + 20000; !odaKalan.empty() && GetTickCount64() < son; Sleep(2))
       while (GetTickCount64() < son && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
     bak("a click opens it, and there it stands", ozPencere && ozRenk == 2 && odaDurumYazi == L"z");
+    // a notice lies over the lowest rows of the icon's window: it goes when that one opens
+    {
+      kapa();
+      temiz();
+      odaKalan.clear();
+      odaDurumYazi.clear();
+      haberCekilen = 0;
+      auto satir = [](int is) { // what stands on the right of a row of the window
+        wchar_t y[120] = L"";
+        GetWindowTextW(GetDlgItem(tepsiPencere, KT_BAS + is), y, 120);
+        const wchar_t* const t = wcschr(y, L'\t');
+        return std::wstring(t ? t + 1 : L"");
+      };
+      auto menude = [](int is) {
+        wchar_t y[200] = L"";
+        const HMENU m2 = menuKur();
+        GetMenuStringW(m2, is, y, 200, MF_BYCOMMAND);
+        DestroyMenu(m2);
+        const wchar_t* const t = wcsstr(y, L" \u00B7 ");
+        return std::wstring(t ? t + 3 : L"");
+      };
+      auto ac = [] { tepsiPenceresiAc(POINT{0, 0}, false); };
+      auto kapat_ = [] {
+        if (tepsiPencere) DestroyWindow(tepsiPencere);
+      };
+      auto geriAlindi = [] { return haberSon.uFlags == NIF_INFO && !*haberSon.szInfo && !*haberSon.szInfoTitle; };
+      const std::wstring var = D(L"haber var");
+      const int kutu0 = yeniKutu[0].exchange(0), kutu1 = yeniKutu[1].exchange(0);
+      wcscpy_s(haberSon.szInfo, L"-");
+      ac();
+      bak("the window of the icon opens and no notice of ours is out: Windows is told nothing", tepsiPencere && haberSon.szInfo == std::wstring(L"-") && satir(20).empty() && satir(22).empty() && menude(22).empty());
+      kapat_();
+      odaBitti(odaNo - 1, "mail-send", "z", 1, simdikiKasa());
+      const bool vardi = hedef() == 2 && !geriAlindi();
+      ac();
+      bak("a notice is out when it opens: it is taken back", vardi && !haberVar && haberSira.empty() && geriAlindi());
+      wcscpy_s(haberSon.szInfo, L"-");
+      ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
+      const bool gec = geriAlindi();
+      wcscpy_s(haberSon.szInfo, L"-");
+      ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
+      bak("Windows shows it only after that: taken back once more, and no more than that", gec && !geriAlindi());
+      bak("and the row of its room says that there is news, in the menu too", satir(22) == var && menude(22) == var && satir(20).empty() && satir(21).empty() && satir(23).empty());
+      haberVer(-1, L"x", L"y");
+      haberBak(GetTickCount64() + 60000);
+      bak("one that comes while it is open waits", !haberVar && haberSira.size() == 1);
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("until it is closed. The one that was taken back does not come again", haberVar && hedef() == -1 && haberSira.empty() && haberDuruyor(HB_SONUC, 2));
+      temiz();
+      bak("its room says it nevertheless", gir(2) && odaKalan.empty() && odaDurumYazi.rfind(L"z", 0) == 0 && !odaHaberi(2) && !haberDuruyor(HB_SONUC, 2));
+      kapa();
+      odaBitti(odaNo - 1, "mail-send", "z", 1, simdikiKasa());
+      ac();
+      kapat_();
+      bak("and so it is when the program closes", odaKalanAl() == L"z" && !odaHaberi(2));
+      temiz();
+      yeniKutu[0] = 3;
+      ileti(WM_APP + 12, 1, 0);
+      const bool mesaj = hedef() == 1;
+      const ULONGLONG dendi = kutuDendi[0];
+      ac();
+      bak("one about a message goes too: its row has the count", mesaj && !haberVar && geriAlindi() && satir(21) == L"3" + std::wstring(D(L" yeni")) && menude(21) == satir(21));
+      bak("it was not read by that", dendi && kutuDendi[0] == dendi);
+      kapat_();
+      yeniKutu[0] = kutu0;
+      yeniKutu[1] = kutu1;
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      ac();
+      const bool soru = !haberVar && haberSira.size() == 1;
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("a question of the swap desk is given again when it is closed", soru && haberVar && haberBu.kutu == HB_SORU && haberSira.empty());
+      ac();
+      haberGeri(HB_SORU);
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("but not if it was answered meanwhile", !haberVar && haberSira.empty() && !haberDurur);
+      if (kosucu()) { // the menu itself opens only where nobody sits
+        haberVer(3, L"x", L"y");
+        static bool cekildi;
+        cekildi = false;
+        const UINT_PTR s = SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR no, DWORD) {
+          cekildi = !haberVar && haberDurur == 1;
+          KillTimer(nullptr, no);
+          EndMenu();
+        });
+        menuAc(true);
+        KillTimer(nullptr, s);
+        bak("the menu of the icon takes it back as well", cekildi && !haberDurur);
+      }
+      odaKalan.clear();
+      haberCekilen = 0;
+    }
     // the user went to another program while the room was being entered
     kapa();
     temiz();

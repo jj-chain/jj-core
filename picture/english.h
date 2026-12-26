@@ -36,6 +36,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L" yeni mesaj", L" new messages" },
   { L" yeni mail", L" new mail" },
   { L" yeni", L" new" },
+  { L"haber var", L"news" },
   { L"Cüzdan ve kazma", L"Wallet and mining" },
   { L"Site ve isim", L"Sites and names" },
   { L"Yazdıkların silinecek", L"What you wrote will be deleted" },
