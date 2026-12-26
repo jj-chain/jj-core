@@ -937,6 +937,10 @@ def closing():
         how['free'] = job == 'name-register'
         code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', f'baskaoda:{job},{address}', *sending, '--cuzdan-programi', wallet_that_says('ERROR: x'))
         check(f'another room is open when the question is answered with yes: it is done ({job})', code == 0 and 'simdi oda 1' in log and done().count(job) == 1, f'{code} {done()} {log[-900:]}')
+    # and another name is being bought by then: this one is refused, its room is told, and the one that runs is not taken for refused
+    (work / 'jobs.txt').unlink(missing_ok=True)
+    code, log = picture(names.port, '--takas-tam', 1, '--takas-dene', 'baskaoda:name-register,zaten', *sending, '--dil', 'tr', '--cuzdan-programi', wallet_that_says('ERROR: x'))
+    check('a second name gets its yes while the first is being bought, and its room was left: refused, and the first goes on', code == 0 and 'oteki isim suruyor 1, oda soz: HATA: Bir isim zaten al' in log and not done().count('name-register'), f'{code} {done()} {log[-900:]}')
     # another window waits inside the last check: every question keeps its own answer
     def nested(steps, node=names.port, seconds=90):
         for x in ('jobs.txt', 'whole.txt'):

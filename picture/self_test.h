@@ -270,6 +270,31 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     oldu &= !odaTusu(m);
     m.lParam = 1 | 1 << 30;
     bak("a key held since before the room was there does nothing in it, until it is pressed again", oldu && !odaTusu(m));
+    { // the same while the room reads its list: then the keys come another way (beklerkenIletisi)
+      const std::wstring once = alanHam(ozAlan[1]);
+      SetWindowTextW(ozAlan[1], L"yazi");
+      SendMessageW(ozAlan[1], EM_SETSEL, 4, 4);
+      odaTusBekle = odaOkuyor = true;
+      m.hwnd = ozAlan[1];
+      m.message = WM_CHAR;
+      m.wParam = VK_BACK;
+      oldu = beklerkenIletisi(m) && alanOku(ozAlan[1]) == "yazi";
+      m.message = WM_KEYDOWN;
+      m.wParam = VK_ESCAPE;
+      oldu &= beklerkenIletisi(m) && ozPencere && !odaSonuyor;
+      bak("nor while the room reads its list", oldu);
+      sonTus = 0;
+      m.wParam = VK_SHIFT;
+      m.lParam = 1;
+      beklerkenIletisi(m);
+      oldu = sonTus && !odaTusBekle;
+      m.message = WM_CHAR;
+      m.wParam = VK_BACK;
+      beklerkenIletisi(m);
+      bak("pressed again it writes there, and the edge waits for it", oldu && alanOku(ozAlan[1]) == "yaz");
+      odaOkuyor = false;
+      SetWindowTextW(ozAlan[1], once.c_str());
+    }
     sonTus = 0;
     gir(2);
   }
@@ -519,6 +544,10 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     kasaBittiGoster(L"tamam");
     DestroyWindow(kasaPencere);
     bak("and after a new wallet was made", odaDurumYazi.rfind(L"HATA: belki gitti", 0) == 0);
+    odaSusSon = L"the node does not answer"; // a press meanwhile, and then the node answers again
+    odaDurum(odaSusSon);
+    odaSustu = true;
+    bak("and after the sentence that the node does not answer", don([] { return !odaSustu; }, 5000) && odaDurumYazi.rfind(L"HATA: belki gitti", 0) == 0);
     SetWindowTextW(ozAlan[0], L"");
     SetWindowTextW(ozAlan[1], L"");
     odaIsler[0].clear();
@@ -568,6 +597,15 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     biter("#sayfa", 1, {L"", L"baslik", L"yazi"});
     SetWindowTextW(ozAlan[1], L"baska"); // the same page once more, with another title
     bak("the title of a page that was published is changed: all of it is a new text", yaziBekler() && git() && durur3("", "baska", "yazi"));
+    odaIsler[3].clear();
+    yaz({L"", L"baslik", L"yazi"});
+    biter("#sayfa", 1, {L"", L"baslik", L"yazi"});
+    odaSekmeSec(4);
+    SetWindowTextW(ozAlan[1], L"yeni"); // its title made room for an owner
+    odaSekmeSec(1);
+    SetWindowTextW(ozAlan[1], L"baska"); // and is written anew for the page
+    odaSekmeSec(0);
+    bak("also when another tab had used that field meanwhile, whichever tab is open at the end", yaziBekler() && git() && durur3("", "baska", "yazi"));
     yaz({L"", L"", L""});
     odaIsler[3].clear();
     odaTaslak[3] = OdaTaslak{};
@@ -684,6 +722,7 @@ static int kendiniDene(const std::wstring& yol) {
   FILE* f = _wfopen(yol.c_str(), L"wb");
   if (!f) return 2;
   int kotu = 0;
+  denemeKendi = true;
   const ULONGLONG basladi = GetTickCount64();
   auto bak = [&](const char* ne, bool iyi) {
     fprintf(f, "%s: %s\n", iyi ? "ok" : "BAD", ne);
@@ -2424,6 +2463,7 @@ static int kendiniDene(const std::wstring& yol) {
     denemeArkada = true;
     odaKalan.assign(1, {1, L"done one"}); // the room has shown the one before
     odaSonuc("msg-send", "done three", 1, simdikiKasa());
+    odaKalanSatiri(3); // that there is news in another room is no result
     bak("the program closes while a room is behind another program: what waits and what stands there are both said, once", hazir && odaKalanAl() == L"done one\ndone three" && odaKalanAl().empty());
     odaKalan.assign(1, {3, L"done one"});
     denemeArkada = false;

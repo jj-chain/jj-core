@@ -490,6 +490,7 @@ static void kapanBitti();     // tray.h: no question stands any more, so the wis
 static int denemeEvet = -1; // check build: the answer to the questions about a folder (klasorIzni, kendiSor)
 #ifdef JJ_DENETIM
 static std::function<void()> denemeSoruda; // check build: what happens while the question about a folder stands there
+static bool denemeKendi = false; // check build: the self-trial runs (kendiniDene)
 static int denemeIzin = 0; // check build: how often it was asked whether the node of a folder may start
 static int denemeMesgul = 0; // check build: a job of this many ms is waited for when the question at the start is due
 #endif
@@ -664,6 +665,9 @@ static void agGec(const AgSecenek& a) {
     if (isDurdurur(&a)) return; // it began while that question stood there
   }
   if (takasDurdurur(&a)) return;
+#ifdef JJ_DENETIM
+  if (denemeKendi) return; // it starts no other program: that one would write its own results over these
+#endif
   const std::wstring benim = baslattigim();
   std::wstring birakilan;
   AgSecenek eski{};
@@ -1840,10 +1844,10 @@ static std::wstring odaSozu(const std::string& c, DWORD kod) {
 }
 static std::vector<std::wstring> odaYazilan; // what was done, while its room still reads its list again: nobody has seen the sentence yet
 static std::wstring odaKalanAl() { // how work ended that nobody has seen: of rooms that were left, below the button of a room that is behind another program, and of a name
+  if (ozPencere) odaGorulmeyen();
   std::wstring y;
   for (const OdaKalan& k : odaKalan) y += (y.empty() ? L"" : L"\n") + k.yazi;
   odaKalan.clear();
-  if (ozPencere && odaGorulmedi && !odaDurumYazi.empty()) y += (y.empty() ? L"" : L"\n") + odaDurumYazi;
   odaGorulmedi = false;
   for (const std::wstring& bu : odaYazilan)
     if (y.find(bu) == std::wstring::npos) y += (y.empty() ? L"" : L"\n") + bu;
@@ -2566,7 +2570,10 @@ static void odaSaat() {
   odaIsikCiz(0.033f);
   if (odaSustu && (!agSessiz() || odaSusSon != odaSusYazi())) { // the node answers again, or something else is the matter now: the sentence is no longer true
     odaSustu = false;
-    if (odaDurumYazi == odaSusSon) odaDurum(L"");
+    if (odaDurumYazi == odaSusSon) {
+      odaDurum(L"");
+      odaIsSozu(); // it had taken the place of what became of the text that stands there
+    }
   }
   kenarSaat();
   if (!odaHazir) return; // it led on

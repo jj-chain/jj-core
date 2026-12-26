@@ -1569,7 +1569,8 @@ static int takasAdimlar(const std::wstring& adimlar) {
       SetWindowTextW(ozAlan[0], is == L"send" || ne == L"evette" ? kime.c_str() : L"abcde");
       if (is != L"name-register") SetWindowTextW(ozAlan[1], is == L"send" ? L"1.5" : kime.c_str());
       SetWindowTextW(ozParola, denemeParola.c_str());
-      static bool soruldu, oldu, yolda;
+      static bool soruldu, oldu, yolda, zaten;
+      zaten = kime == L"zaten"; // baskaoda:name-register,zaten: and another name is being bought by the time of the yes
       static wchar_t neZaman;
       soruldu = oldu = yolda = false;
       neZaman = ne == L"bitince" ? L'B' : ne[0];
@@ -1581,13 +1582,23 @@ static int takasAdimlar(const std::wstring& adimlar) {
         KillTimer(nullptr, no);
         oldu = true;
         if (neZaman == L'e' || neZaman == L'B') PostMessageW(ana, WM_APP + 11, 0, 0);
-        else if (neZaman == L'b') ozellikAc(1);
+        else if (neZaman == L'b') {
+          if (zaten) {
+            isVer(3, "name-register", 0, {L"fghij"});
+            isimSuruyor = true;
+          }
+          ozellikAc(1);
+        }
         else odaKapat();
       });
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
       if (!oldu || soruldu == (ne == L"okurken")) return 15;
       don(2500);
       gunluk("takas-dene: simdi oda %d", ozPencere ? ozRenk : -1);
+      if (zaten) {
+        gunluk("takas-dene: oteki isim suruyor %d, oda soz: %s", odaIsler[3].size() == 1 && odaIsler[3][0].surer && odaIsler[3][0].soz.empty(), dar(odaDurumYazi).c_str());
+        isimSuruyor = false;
+      }
     } else if (ne == L"icice") { // <evet|hayir>,<send|name-register>,<first>,<second>: the last check of the first stands, a word opens above it, the first is answered, the second is begun, and the word is closed last
       std::vector<std::wstring> p;
       for (size_t a0 = 0, b0; a0 <= v.size(); a0 = b0 + 1) {

@@ -372,6 +372,7 @@ static bool beklerkenIletisi(MSG& m) {
   };
   if (!tus && ((ana && m.hwnd == ana) || (perde && m.hwnd == perde))) return gonder();
   if (m.message == WM_MOUSEWHEEL) return false;
+  if (tus && icinde(ozPencere) && odaTusu(m)) return true; // held down since before the room was there; and every key counts for the edges, as in the main loop
   if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE)
     for (HWND p : {ozPencere, durumPencere, tepsiPencere, takasPencere})
       if (icinde(p)) {

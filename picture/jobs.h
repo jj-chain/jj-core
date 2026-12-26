@@ -576,6 +576,7 @@ static std::string kapiAnahtari(int kapi);
 static const wchar_t* odaAlanEtiketi(int i);
 static void odaDurum(const std::wstring& y);
 static void odaSonucYaz(const std::wstring& y);
+static void odaKalanVer(int renk, const std::wstring& y);
 static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer, bool arkadan = false, bool dendi = false);
 static void odaBitti(int no, const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer);
 // Work that sends out JJ or a name (send, buy a name, hand over a name): the full terms are shown and the amount (for a name, the name) is typed again (onayAl). If the jjnet next to us does not know "resolve" and "fee-exact"
@@ -1221,7 +1222,7 @@ static void ozCalistir(int i) {
       "name-register") { // with the two-step rule for names it waits a few blocks: the work goes on in the background and the window does not freeze (WM_APP + 5 brings the result)
     if (isimSuruyor.exchange(true)) {
       if (no == odaNo) odaDurum(isimSuruyorSozu());
-      else odaBitti(no, komut, dar(D(L"HATA: Bir isim zaten alınıyor. Bu istek gönderilmedi.")), 1, yer);
+      else odaKalanVer(renk, D(L"HATA: Bir isim zaten alınıyor. Bu istek gönderilmedi.")); // not odaBitti: the record of a purchase is that of the one that runs
       return;
     }
     {
