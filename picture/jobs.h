@@ -898,7 +898,8 @@ struct KimeBag {
 static KimeBag kimeBag;
 static const std::wstring& odaDurumBu();
 static bool kimeBagTutar(const std::string& yazilan, const KasaYeri& yer) { // the address of this name stands on the screen, for this place
-  return !kimeBag.soz.empty() && kimeBag.yazilan == yazilan && kimeBag.yer == yer && odaDurumBu() == kimeBag.soz;
+  return !kimeBag.soz.empty() && kimeBag.yazilan == yazilan && kimeBag.yer == yer && odaDurumBu().compare(0, kimeBag.soz.size(), kimeBag.soz) == 0 &&
+         (odaDurumBu().size() == kimeBag.soz.size() || odaDurumBu()[kimeBag.soz.size()] == L'\n'); // news from another room may stand below it
 }
 static std::wstring kimeSoz(const std::string& yazilan, const std::string& adres, const KasaYeri& yer) {
   return yerKoy(D(L"{1} şu adres:\n"), genis(yazilan)) + genis(adres) + L"\n" + agYazi(yer) + D(L"\nAlıcının sana verdiği adresle karşılaştır. Aynıysa kasa parolanı yaz ve düğmeye bir daha bas.");
@@ -982,11 +983,84 @@ static bool parolaYerDegisti() {
   odaDurum(D(L"HATA: Bu sırada ağ ya da hesap değişti. Hiçbir şey yapılmadı. Parolanın altındaki yeni haline bak, sonra yeniden dene."));
   return true;
 }
+// What a job was given from the fields of a room (its colour): a record for each job, for the purchase of a name goes on while a page is published. It goes when one of these fields is changed.
+// As long as the job runs, and when it is done, the text does not wait. When it was not done, or nobody knows, the text waits, and the sentence that says so stays bound to it
+struct OdaIs {
+  std::string komut;
+  int sekme;
+  std::array<std::wstring, 3> alan; // empty: not one of its fields
+  bool surer = true;
+  std::wstring soz; // it was not done, or that is not known
+  std::array<bool, 3> baska{}; // done, and this field was used for another tab since then: that says nothing about the other fields
+};
+static std::vector<OdaIs> odaIsler[4];
+static void isVer(int renk, const char* komut, int sekme, const std::array<std::wstring, 3>& alan) { // a job starts: what was said about these fields before is over
+  std::vector<OdaIs>& l = odaIsler[renk];
+  for (OdaIs& s : l)
+    for (int i = 0; i < 3; i++) s.baska[i] |= s.komut != komut && !s.surer && s.soz.empty() && !s.alan[i].empty() && !alan[i].empty();
+  l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) {
+            bool ortak = s.komut == komut;
+            for (int i = 0; i < 3; i++) ortak |= !s.surer && !s.baska[i] && !s.alan[i].empty() && !alan[i].empty();
+            return ortak;
+          }), l.end());
+  l.push_back({komut, sekme, alan});
+}
+static void isBit(int renk, const std::string& komut, DWORD kod, const std::wstring& soz) {
+  for (OdaIs& s : odaIsler[renk])
+    if (s.komut == komut && s.surer) {
+      s.surer = false;
+      if (kod) s.soz = soz;
+    }
+}
+static void isAlan(int renk, int i, const std::wstring& yazi, int sekme) { // this field was changed in this tab, or (-1) a new one stands there with this text
+  std::vector<OdaIs>& l = odaIsler[renk];
+  for (OdaIs& s : l)
+    if (sekme >= 0 && sekme != s.sekme && !s.surer && s.soz.empty() && !s.alan[i].empty() && s.alan[i] != yazi) s.baska[i] = true;
+  l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) { return !s.alan[i].empty() && (s.baska[i] ? s.sekme == sekme : s.alan[i] != yazi); }), l.end());
+}
+enum { IS_BITTI, IS_SURER, IS_YENI };
+// Of each field: empty or done with, given to a job that still runs, or not sent. A job has its fields as long as all of its tab stand there as it was given them: if one is another one it is a new
+// text, and the others belong to it. The tabs of the room of the names share their fields: what the open tab (sekme) needs for a text that was not sent stays too
+static std::array<int, 3> isAlanlari(int renk, const std::array<std::wstring, 3>& alan, int sekme) {
+  std::array<int, 3> y;
+  for (int i = 0; i < 3; i++) y[i] = alan[i].empty() ? IS_BITTI : IS_YENI;
+  for (const OdaIs& s : odaIsler[renk]) {
+    bool ayni = s.soz.empty();
+    for (const char* a = OZELLIK[renk].alanlar[s.sekme]; *a; a++) ayni &= s.baska[*a - '0'] || alan[*a - '0'] == s.alan[*a - '0'];
+    if (!ayni) continue;
+    for (int i = 0; i < 3; i++)
+      if (!s.alan[i].empty() && !s.baska[i]) y[i] = s.surer || y[i] == IS_SURER ? IS_SURER : IS_BITTI;
+  }
+  const char* const bu = OZELLIK[renk].alanlar[sekme];
+  bool yeni = false;
+  for (const char* a = bu; *a; a++) yeni |= y[*a - '0'] == IS_YENI;
+  for (const char* a = bu; yeni && *a; a++)
+    if (!alan[*a - '0'].empty()) y[*a - '0'] = IS_YENI;
+  return y;
+}
+static bool isBekler(int renk, const std::array<std::wstring, 3>& alan, int sekme) { // something there was not sent
+  const std::array<int, 3> y = isAlanlari(renk, alan, sekme);
+  return std::count(y.begin(), y.end(), (int)IS_YENI) > 0;
+}
+static std::wstring isSozu(int renk, int sekme) { // what became of the text that stands in this tab
+  for (const OdaIs& s : odaIsler[renk])
+    if (s.sekme == sekme && !s.soz.empty()) return s.soz;
+  return L"";
+}
+static std::wstring alanHam(HWND a) { // the text of a field as it stands there
+  std::wstring s((size_t)(a ? GetWindowTextLengthW(a) : 0) + 1, 0);
+  s.resize(a ? (size_t)GetWindowTextW(a, &s[0], (int)s.size()) : 0);
+  return s;
+}
 // A message or mail has gone: its text leaves the fields, the recipient stays. Only what was sent goes. Keys are dropped while the wallet works (beklerkenCiz), so nothing
 // is typed meanwhile; the comparison is a guard for a text that has come into the field in another way
 static void gidenSil(const std::vector<std::string>& giden) { // command, recipient, the fields after it
   for (size_t k = 1; k + 1 < giden.size() && k < 3; k++)
-    if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) SetWindowTextW(ozAlan[k], L"");
+    if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) {
+      for (OdaIs& s : odaIsler[ozRenk])
+        if (s.komut == giden[0]) s.alan[k].clear(); // the same text, written once more, is a new one
+      SetWindowTextW(ozAlan[k], L"");
+    }
 }
 static int odaIste = 0, odaIsteNo = 0; // a job has the password it needs, and in which room (odaNo) it began: the field there is empty because of that, and nothing is asked for
 static int isteBasla() { // gives back what isteBitti puts there again
@@ -1035,7 +1109,7 @@ static void ozCalistir(int i) {
   std::string komut = o.komut[i];
   DWORD kod = 0;
   const OdaYeri oda = odaYeri(); // before anything is waited for
-  const int no = oda.no;
+  const int no = oda.no, renk = ozRenk;
   if (komut == "#ac") { // open the site in the browser: every site has its own address (by name if one was typed, otherwise by the wallet's address)
     std::string ad = alanOku(ozAlan[0]);
     if (ad.empty()) {
@@ -1097,7 +1171,9 @@ static void ozCalistir(int i) {
     return;
   }
   std::vector<std::string> kalan{komut};
+  std::array<std::wstring, 3> verilen;
   for (const char* a = o.alanlar[i]; *a; a++) {
+    verilen[*a - '0'] = alanHam(ozAlan[*a - '0']);
     std::string v = alanOku(ozAlan[*a - '0']);
     if (v.empty()) {
       odaDurum(std::wstring(odaAlanEtiketi(*a - '0')) + D(L": boş bırakılamaz."));
@@ -1115,8 +1191,16 @@ static void ozCalistir(int i) {
     return;
   }
   const Iste iste;
+  { // refused at the last check, it was not given to anything; what is said about one that was not done stays until the next one starts
+    std::vector<OdaIs>& l = odaIsler[renk];
+    l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) { return s.komut == komut && !s.surer && s.soz.empty(); }), l.end());
+  }
   std::string ek;
   std::optional<ParaYolda> yolda;
+  auto olmadi = [&](const std::string& c) { // it was refused before the wallet got it
+    if (isSozu(renk, i).empty()) isVer(renk, komut.c_str(), i, verilen); // one of which nobody knows whether it went is more than one that was refused
+    odaBitti(no, komut, c, 1, yer);
+  };
   if (paraIsi(komut.c_str())) {
     SetWindowTextW(ozParola, L"");
     std::wstring hata;
@@ -1124,8 +1208,8 @@ static void ozCalistir(int i) {
     odaDurum(okunuyor);
     bool vazgecti = false;
     if (!onayAl(kalan, ek, hata, ozPencere, ozRenk, yer, yolda, L"", &vazgecti)) {
-      if (!vazgecti) odaBitti(no, komut, dar(hata), 1, yer); // refused after the yes: said like any other result, wherever the user is by now
-      else if (no == odaNo) {
+      if (!vazgecti) return olmadi(dar(hata)); // refused after the yes: said like any other result, wherever the user is by now
+      if (no == odaNo) {
         if (!hata.empty()) odaSonucYaz(hata); // a name whose purchase ended meanwhile is said above it, and does not take its place
         else if (odaDurumBu() == okunuyor) odaDurum(D(L"Vazgeçildi.")); // another question was answered meanwhile, and what it did is said elsewhere
         odaYenile();
@@ -1145,6 +1229,7 @@ static void ozCalistir(int i) {
       isimAdi = kalan[1];
     }
     yolda.reset(); // isimSuruyor says it from here on
+    isVer(renk, "name-register", i, verilen);
     if (no == odaNo) odaDurum(isimSurerYazi());
     const auto g = std::make_shared<std::string>(cuzdanGirdi(kalan, parola, ek, yer)); // one copy, whoever holds the work
     if (no == odaNo) SetWindowTextW(ozParola, L"");
@@ -1163,10 +1248,11 @@ static void ozCalistir(int i) {
         isimBiten = biten;
       }
       kayit("isim alma bitti, kod %lu", k);
-      if (ana) PostMessageW(ana, WM_APP + 8, 0, 0); // isimBitti: shown, or said where to look
+      if (ana) PostMessageW(ana, WM_APP + 13, 0, 0); // whichever room is open by now, or none (isimBitti)
     });
     return;
   }
+  if (*o.alanlar[i]) isVer(renk, komut.c_str(), i, verilen);
   if (no == odaNo) odaDurum(D(L"Çalışıyor, birkaç saniye sürer…"));
   HCURSOR imlec = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
   std::string c = komut == "#sayfa" ? sayfaYayinla(kalan[1], kalan[2], parola, kod, yer, oda) : cuzdanKomutu(kalan, parola, kod, ek, yer, oda);

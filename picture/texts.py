@@ -152,6 +152,8 @@ ALLOW = {
     'odaSonucSoz odaIsimListe odaYine isimBiten': 'what stands below the button and which name the list is read again for: shown afterwards, never signed',
     'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
     'sorPan sorPencere sorEvet sorCevap sorKime sorOkundu sorBaslik sorEvetYazi sorYuk sorTam sorKay sorTeker sorYazi sorSonra': 'the window of the question about a folder: its text is given to it',
+    'odaTaslak': 'whether something written waits in a room: asked about before the program closes',
+    'odaIsler': 'and whether it was sent already',
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
     'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
     'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi': 'the program: its main window, its language, and the switches of the check build',
@@ -323,6 +325,15 @@ bad += [f'on the list of what is kept, but not there: {x}' for x in sorted(set(K
 bad += [f'{x} is passed over, but is no function' for x in sorted(set(PASS) | set(CAPTURE)) if x not in bodies]
 bad += [f'table not found: {x}' for x in TABLES if x not in found]
 bad += [f'not used any more: {tr}' for wide, tr in entries if (wide, tr) not in used]
+# ---- why a file with the 24 words is refused: the sentences that self_test.h gives to the picture are those of the wallet program, letter for letter
+wallet = (here.parent / 'src' / 'wallet_cli.rs').read_text(encoding='utf-8')
+trial = (here / 'self_test.h').read_text(encoding='utf-8')
+reasons = re.findall(r'(?m)^ +"((?:[^"\\]|\\.)*)",$', re.search(r'(?s)neden\[\] = \{(.*?)\n +\};', trial)[1])
+if len(reasons) != 10:
+    bad.append(f'self_test.h: {len(reasons)} reasons for a refused file, not 10')
+for x in reasons + ['Compare it with your address if you know it: other words, or another order, make another wallet.']:
+    if x not in trial or f'"{re.sub(r"(?<=[ ])7(?=[ .])", "{}", x)}"' not in wallet:
+        bad.append(f'wallet_cli.rs does not say: {x}')
 print(f'{len(entries)} texts:', 'all fine' if not bad else '')
 print('\n'.join(bad))
 sys.exit(bool(bad))

@@ -19,6 +19,7 @@ static std::string kelimeAl(int n) {
 static void kelimeSil() {
   sil(kasaKelime);
 }
+static const float KASA_SOZ = 104, KASA_DUGME = 602; // so high is the place of the sentence below the fields: four lines, on a small screen with a large scale too; and where the buttons stand
 static void kasaCizim(Panel& P, Gdiplus::Graphics& g) {
   Gdiplus::FontFamily aile(L"Segoe UI");
   Gdiplus::SolidBrush soluk(Gdiplus::Color(212, 255, 255, 255)), acik(Gdiplus::Color(236, 255, 255, 255));
@@ -83,7 +84,7 @@ static void kasaCizim(Panel& P, Gdiplus::Graphics& g) {
     panelEtiket(P, g, D(L"PAROLAYI BİR DAHA YAZ"), 388);
     panelGirdiKutu(P, g, 56, 664, 410);
   }
-  g.DrawString(P.durum.c_str(), -1, &fDurum, Gdiplus::RectF(F(56), F(kasaAdimi == 1 ? 546.f : 514.f), F(608), F(kasaAdimi == 1 ? 52.f : 66.f)), &sf, &acik);
+  g.DrawString(P.durum.c_str(), -1, &fDurum, Gdiplus::RectF(F(56), F(kasaAdimi == 1 ? 546.f : 497.f), F(608), F(kasaAdimi == 1 ? 52.f : KASA_SOZ)), &sf, &acik);
 }
 static void kasaDurum() {
   if (!kasaPencere || (kasaAdimi != 2 && kasaAdimi != 3 && kasaAdimi != 4)) return;
@@ -137,9 +138,9 @@ static void kasaAdim(int n) {
   }
   gor(kSec, n == 0 || n == 4);
   gor(kVazgec, n != 5);
-  if (n == 0) MoveWindow(kSec, pw(P, 306), pw(P, 584), pw(P, 206), pw(P, 52), FALSE);
+  if (n == 0) MoveWindow(kSec, pw(P, 306), pw(P, KASA_DUGME), pw(P, 206), pw(P, 52), FALSE);
   else MoveWindow(kSec, pw(P, 544), pw(P, 228), pw(P, 120), pw(P, 40), FALSE);
-  MoveWindow(kVazgec, pw(P, n == 0 ? 532.f : 306.f), pw(P, 584), pw(P, n == 2 ? 200.f : 132.f), pw(P, 52), FALSE);
+  MoveWindow(kVazgec, pw(P, n == 0 ? 532.f : 306.f), pw(P, KASA_DUGME), pw(P, n == 2 ? 200.f : 132.f), pw(P, 52), FALSE);
   const wchar_t* const ana[] = {D(L"Yeni cüzdan"), D(L"Yazdım"), D(L"Devam"), D(L"Cüzdanı kur"), D(L"Cüzdanı kur"), D(L"Tamam")};
   SetWindowTextW(kKur, ana[n]);
   SetWindowTextW(kSec, n == 0 ? D(L"24 kelimem var") : D(L"Dosya seç"));
@@ -194,6 +195,7 @@ static void kasaBittiGoster(const std::wstring& sonuc) { // the result stands in
       odaListeGetir("balance");
       if (no != odaNo) return;
       odaDurum(L"");
+      odaIsSozu(); // the payment whose fields still stand there
     }
     odaYenile();
   } // the wallet room behind it shows the new wallet
@@ -356,9 +358,9 @@ static void kasaPenceresiAc() {
   kP1 = panelGirdi(P, WS_TABSTOP | ES_PASSWORD, K_P1, 56, 664, 322);
   kP2 = panelGirdi(P, WS_TABSTOP | ES_PASSWORD, K_P2, 56, 664, 410);
   kGoster = panelDugme(P, D(L"Yazdığımı göster"), K_GOSTER, 2, 56, 466, 230, 30);
-  kKur = panelDugme(P, L"", K_KUR, 1, 56, 584, 230, 52);
+  kKur = panelDugme(P, L"", K_KUR, 1, 56, KASA_DUGME, 230, 52);
   kSec = panelDugme(P, L"", K_SEC, 0, 544, 235, 120, 40);
-  kVazgec = panelDugme(P, L"", K_VAZGEC, 0, 306, 584, 132, 52);
+  kVazgec = panelDugme(P, L"", K_VAZGEC, 0, 306, KASA_DUGME, 132, 52);
   SendMessageW(kP1, EM_SETPASSWORDCHAR, 0x25CF, 0);
   SendMessageW(kP2, EM_SETPASSWORDCHAR, 0x25CF, 0);
   SendMessageW(kP1, EM_LIMITTEXT, 200, 0);
