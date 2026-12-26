@@ -36,14 +36,10 @@ static std::vector<TepsiSatir> tepsiSatirlari() {
   }
   auto ac = [](bool a) { return a ? 6 : 5; };
   std::vector<TepsiSatir> s;
-  s.push_back({20, 10, D(L"Cüzdan ve kazma"), false});
-  auto yeni = [](int n) {
-    const int k = yeniKutu[n];
-    return k > 0 ? L"\t" + std::to_wstring(k) + D(L" yeni") : std::wstring();
-  };
-  s.push_back({21, 11, D(L"Mesajlar") + yeni(0), false});
-  s.push_back({22, 12, D(L"Mailler") + yeni(1), false});
-  s.push_back({23, 13, D(L"Site ve isim"), false});
+  s.push_back({20, 10, D(L"Cüzdan ve kazma") + odaYeni(0), false});
+  s.push_back({21, 11, D(L"Mesajlar") + odaYeni(1), false});
+  s.push_back({22, 12, D(L"Mailler") + odaYeni(2), false});
+  s.push_back({23, 13, D(L"Site ve isim") + odaYeni(3), false});
   if (takasAcikMasa)
     s.push_back({24, 10, D(L"Takas masası") + (takasSayi ? L"\t" + std::to_wstring(takasSayi.load()) + D(L" süren takas") : std::wstring()), false});
   s.push_back({8, 4, D(L"Ağın durumu") + (notlar ? L"\t" + std::to_wstring(notlar) + D(L" not") : std::wstring()), true});
@@ -112,6 +108,105 @@ static void tepsiYenile() {
     }
   panelCiz(tepsiPan);
 }
+// ---- a menu or the window of the icon is open. Windows gives the keyboard to one of its notices, and then to nobody who asks for it: Esc and a click elsewhere do not come to us, and neither would ever
+// close. So as long as one is open and the keyboard is not with this program, it looks itself. The arrow keys and Enter do nothing in a menu then; the mouse does
+struct AcikGirdi {
+  HWND onde = nullptr;                                             // the window that has the keyboard
+  bool bizde = true, bildirim = false;                             // it is ours · it is a notice of Windows, or there is none
+  bool esc = false, fare = false, escArada = false, fareArada = false; // down now · went down since the last look (Windows does not promise that one)
+  bool icinde = false;                                             // the mouse is over what is open
+};
+static HWND acikPencere = nullptr, acikOnde = nullptr;
+static int acikMenu = 0, acikKac = 0; // acikKac: for how many looks acikOnde has had the keyboard
+static bool acikEsc = false, acikFare = false; // they were down at the last look
+static UINT_PTR acikSaat = 0;
+#ifdef JJ_DENETIM
+static const AcikGirdi* denemeAcik = nullptr; // check build: what is seen there; it never looks at the keys of whoever sits here
+static int denemeIstendi = 0;                 // how often the keyboard was asked for
+#endif
+static bool bildirimMi(HWND h) {
+  DWORD kim = 0;
+  if (!h || !GetWindowThreadProcessId(h, &kim)) return true;
+  wchar_t yol[MAX_PATH] = L"";
+  DWORD n = MAX_PATH;
+  if (const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, kim)) {
+    if (!QueryFullProcessImageNameW(p, 0, yol, &n)) *yol = 0;
+    CloseHandle(p);
+  }
+  const wchar_t* const ad = wcsrchr(yol, L'\\');
+  return ad && !_wcsicmp(ad + 1, L"ShellExperienceHost.exe");
+}
+static AcikGirdi acikOku() {
+#ifdef JJ_DENETIM
+  if (denemeAcik) return *denemeAcik;
+#endif
+  AcikGirdi g;
+  if (denemeKay) return g;
+  DWORD kim = 0;
+  g.onde = GetForegroundWindow();
+  g.bizde = g.onde && GetWindowThreadProcessId(g.onde, &kim) && kim == GetCurrentProcessId();
+  g.bildirim = !g.bizde && g.onde == acikOnde && acikKac == 1 && bildirimMi(g.onde); // asked only when it counts (acikBak)
+  const SHORT e = GetAsyncKeyState(VK_ESCAPE);
+  g.esc = e < 0;
+  g.escArada = e & 1;
+  for (const int k : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON}) {
+    const SHORT f = GetAsyncKeyState(k);
+    g.fare |= f < 0;
+    g.fareArada |= (f & 1) != 0;
+  }
+  POINT p;
+  if (GetCursorPos(&p))
+    if (const HWND u = WindowFromPoint(p); u && GetWindowThreadProcessId(u, &kim) && kim == GetCurrentProcessId()) {
+      wchar_t s[16] = L"";
+      g.icinde = acikMenu ? GetClassNameW(u, s, 16) && !wcscmp(s, L"#32768") : GetAncestor(u, GA_ROOT) == acikPencere;
+    }
+  return g;
+}
+static bool acikBak() { // true: it is closed by this
+  const AcikGirdi g = acikOku();
+  const bool esc = !std::exchange(acikEsc, g.esc) && (g.esc || g.escArada), fare = !std::exchange(acikFare, g.fare) && (g.fare || g.fareArada); // one that is held since before is no press
+  acikKac = std::exchange(acikOnde, g.onde) == g.onde ? acikKac + 1 : 0;
+  if (g.bizde) return false;
+  if (acikMenu) { // while a menu is open Windows gives the keyboard to nobody: not asked for
+    if (!esc && !(fare && !g.icinde)) return false;
+    EndMenu();
+    return true;
+  }
+  if (!acikPencere) return false;
+  if (esc || (fare && !g.icinde && GetTickCount() - tepsiAcildi >= ciftSure())) { // not the second half of the double click that opened it
+    tepsiKapandi = GetTickCount();
+    PostMessageW(acikPencere, WM_CLOSE, 0, 0);
+    return true;
+  }
+  if (acikKac == 2 && g.bildirim) { // once each time, for a taskbar button would flash with every one that is refused; and not at once, for between two programs nobody has it for a moment
+#ifdef JJ_DENETIM
+    denemeIstendi++;
+#endif
+    if (!denemeKay) SetForegroundWindow(acikPencere);
+  }
+  return false;
+}
+static void acikBasla(HWND pencere) {
+  haberCek();
+  if (pencere) acikPencere = pencere;
+  else acikMenu++;
+  const AcikGirdi g = acikOku();
+  acikEsc = g.esc;
+  acikFare = g.fare;
+  acikOnde = (HWND)INVALID_HANDLE_VALUE; // whoever has the keyboard now is new
+  if (!acikSaat) acikSaat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR, DWORD) {
+    haberTekrar(GetTickCount64());
+    acikBak();
+  }); // it goes on in the loop of a menu too
+}
+static void acikBitti() {
+  if (acikMenu) acikMenu--;
+  else acikPencere = nullptr;
+  haberSal();
+  if (acikMenu || acikPencere) return;
+  if (acikSaat) KillTimer(nullptr, acikSaat);
+  acikSaat = 0;
+}
 static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == WM_NCHITTEST) return HTCLIENT; // stays in its place, cannot be moved
   LRESULT s;
@@ -175,6 +270,7 @@ static LRESULT CALLBACK tepsiIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   case WM_CLOSE: DestroyWindow(h); return 0;
   case WM_DESTROY:
+    if (tepsiPencere) acikBitti();
     tepsiPencere = nullptr;
     tepsiUzerinde = nullptr;
     panelKapat(tepsiPan);
@@ -197,6 +293,7 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
   tepsiKose = f;
   if (!panelAc(tepsiPan, L"JJTepsi", korunan<tepsiIslem>, L"JJ", 380, yuk, 3, tepsiCizim, &f)) return;
   tepsiPencere = tepsiPan.p;
+  acikBasla(tepsiPencere);
   tepsiAcildi = GetTickCount();
   SetWindowLongPtrW(tepsiPencere, GWL_EXSTYLE, (GetWindowLongPtrW(tepsiPencere, GWL_EXSTYLE) & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW);
   float y = 104;
@@ -215,6 +312,13 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
 }
 // What must not be cut off without a question, besides a locked swap: a name that is being bought (1) and money that is on its way (2)
 static int surenIs() { return (isimSuruyor || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
+// Closing the program also takes what was written in a room and not sent (4). So does another network: the program begins anew there
+static int birakilan() { return surenIs() | (yaziBekler() ? 4 : 0); }
+static std::wstring kapanYazi; // the texts of which it was said that they may go
+static int kapanKalan() {        // and is not agreed to yet. The yes for the texts was for those: one that was written after it is asked about like any other
+  if ((kapanEvet & 4) && yaziHepsi() != kapanYazi) kapanEvet &= ~4;
+  return birakilan() & ~kapanEvet;
+}
 static int kapanIs = 0;       // the one that the window asks about
 static bool kapanDevir = false, kapanGec = false; // the money is a name that is handed over; after the yes to the network kapanAg, otherwise the program closes
 static AgSecenek kapanAg;
@@ -239,6 +343,11 @@ static void kapanCizim(Panel& P, Gdiplus::Graphics& g) {
     panelBaslik(P, g, D(L"İŞ SÜRÜYOR"), kapanDevir ? D(L"Bir isim devrediliyor") : D(L"Bir ödeme gönderiliyor"));
     g.DrawString(D(L"İşlem başladı, sonucu daha gelmedi. Program şimdi kapanırsa ya da ağ değişirse işlem geri alınmış olmaz, sonucu da burada gösterilmez. Yeniden denemeden önce Hareketler'e bak."), -1,
                  &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
+    return;
+  }
+  if (kapanIs == 4) {
+    panelBaslik(P, g, kapanGec ? D(L"AĞ DEĞİŞİYOR") : D(L"JJ KAPANIYOR"), D(L"Yazdıkların silinecek"));
+    g.DrawString(yerKoy(kapanGec ? D(L"Ağ değişince yazıp göndermediklerin silinir. Beklediği yer: {1}.") : D(L"Yazıp göndermediklerin yalnız program açıkken durur. Beklediği yer: {1}."), kapanAd).c_str(), -1, &f, Gdiplus::RectF(F(56), F(146), F(608), F(130)), &sf, &soluk);
     return;
   }
   if (kapanIs) {
@@ -270,6 +379,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_COMMAND:
     if (LOWORD(w) == KP_BIRAK) {
       kapanEvet |= kapanIs;
+      if (kapanIs == 4) kapanYazi = yaziHepsi();
       const KapanSoz soz;
       const bool gec = kapanGec;
       const AgSecenek ag = kapanAg;
@@ -279,7 +389,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (gec) agGec(ag);
       else kapatSur();
       kapanBitti();
-    } else if ((LOWORD(w) == KP_KALSIN || LOWORD(w) == KP_DURSUN) && (surenIs() & ~kapanEvet)) { // it began while the question about the node stood here
+    } else if ((LOWORD(w) == KP_KALSIN || LOWORD(w) == KP_DURSUN) && kapanKalan()) { // it began while the question about the node stood here
       const KapanSoz soz;
       DestroyWindow(h);
       soz.geri();
@@ -309,7 +419,7 @@ static LRESULT CALLBACK kapanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     } else if (LOWORD(w) == KP_VAZGEC || LOWORD(w) == IDCANCEL) DestroyWindow(h);
     return 0;
   case WM_TIMER:
-    if (kapanIs && !(surenIs() & kapanIs)) DestroyWindow(h); // it is done meanwhile: the question is no longer true
+    if (kapanIs && !(birakilan() & kapanIs)) DestroyWindow(h); // it is done meanwhile: the question is no longer true
     else if (!kapanIs) kapanDursunMu();
     return 0;
   case WM_CLOSE: DestroyWindow(h); return 0;
@@ -365,6 +475,11 @@ static bool beklerkenIletisi(MSG& m) {
   };
   if (!tus && ((ana && m.hwnd == ana) || (perde && m.hwnd == perde))) return gonder();
   if (m.message == WM_MOUSEWHEEL) return false;
+  if (tus && icinde(ozPencere) && odaTusu(m)) return true; // held down since before the room was there; and every key counts for the edges, as in the main loop
+  if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE && sahne && m.hwnd == sahne) { // on the way the keys are there (sahneIslem)
+    odaKapat();
+    return true;
+  }
   if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE)
     for (HWND p : {ozPencere, durumPencere, tepsiPencere, takasPencere})
       if (icinde(p)) {
@@ -394,26 +509,27 @@ static const wchar_t* kapanmaz() {
 }
 // While such work runs, closing and changing the network ask first. true: not now. ag: the network to go to, nothing: the program closes
 static bool isDurdurur(const AgSecenek* ag) {
-  const int kalan = surenIs() & ~kapanEvet;
+  const int kalan = kapanKalan();
   if (!kalan) return false;
   const KapanSoz soz;
   if (kapanPencere) DestroyWindow(kapanPencere);
   soz.geri();
-  kapanIs = kalan & 1 ? 1 : 2;
+  kapanIs = kalan & 1 ? 1 : kalan & 2 ? 2 : 4;
   kapanDevir = !paraYolda[1];
-  {
+  if (kapanIs == 4) kapanAd = yaziYeri();
+  else {
     std::lock_guard<std::mutex> k(isimKilit);
     kapanAd = isimYaz(isimAdi);
   }
   kapanGec = ag != nullptr;
   if (ag) kapanAg = *ag;
-  if (!panelAc(kapanPan, L"JJKapanis", korunan<kapanIslem>, D(L"JJ: iş sürüyor"), 720, 392, 0, kapanCizim)) {
+  if (!panelAc(kapanPan, L"JJKapanis", korunan<kapanIslem>, kapanIs != 4 ? D(L"JJ: iş sürüyor") : ag ? D(L"JJ: ağ değişiyor") : D(L"JJ kapanıyor"), 720, 392, 0, kapanCizim)) {
     kapanIs = 0;
     kapanBitti();
     return true;
   }
   kapanPencere = kapanPan.p;
-  HWND v = panelDugme(kapanPan, D(L"Bitmesini bekle"), KP_VAZGEC, 1, 56, 290, 200, 52);
+  HWND v = panelDugme(kapanPan, kapanIs == 4 ? D(L"Vazgeç") : D(L"Bitmesini bekle"), KP_VAZGEC, 1, 56, 290, 200, 52);
   panelDugme(kapanPan, ag ? D(L"Yine de ağı değiştir") : D(L"Yine de kapat"), KP_BIRAK, 0, 272, 290, 210, 52);
   panelCiz(kapanPan);
   panelGoster(kapanPan);

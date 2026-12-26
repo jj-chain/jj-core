@@ -331,7 +331,7 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
         break;
       }
       if (m.message == WM_KEYDOWN && m.wParam == 'C' && GetKeyState(VK_CONTROL) < 0 && GetAncestor(m.hwnd, GA_ROOT) == sorPencere) panoyaKoy(sorPencere, satirlar(sorYazi)); // a refusal names a command
-      else if (!sorTus(m) && !pencereIletisi(sorPencere, m)) {
+      else if (!odaTusu(m) && !sorTus(m) && !pencereIletisi(sorPencere, m)) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
       }

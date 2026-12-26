@@ -399,6 +399,8 @@ static void kutuHaber(int ne);
 enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk
 static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
 static bool haberGeri(int kutu, int oda = -1);
+static void acikBasla(HWND pencere), acikBitti(); // tray.h: a menu (nullptr) or the window of the icon opens · it is closed
+static std::wstring odaYeni(int renk, const wchar_t* ara = L"\t"); // room.h: what a row that leads to this room says of it; in a menu a tab is no more than a space (menuYazi)
 static void haberGeldi();
 static void odaSec(int renk);
 static bool haberTiklandi(UINT ne);
@@ -442,11 +444,17 @@ static bool izleniyor();
 static void izleBirak();
 static void izleYeniden();
 static void menuYap(int c, POINT p);
+static int secimSuruyor = 0; // a notice or a row of the menu is being followed: the mouse at an edge of a room means nothing then
+struct Sayan { // counts as long as it is there
+  int& n;
+  explicit Sayan(int& sayi) : n(sayi) { n++; }
+  ~Sayan() { n--; }
+};
 static void takasAc();
 static void tepsiPenceresiAc(POINT f, bool dugme);
 #ifdef JJ_DENETIM
-static bool denemeFare = false; // check build: where the mouse is when the menu opens; on a desktop that nobody sees it is nowhere
-static POINT denemeFareYer{0, 0};
+static bool denemeMenu = false; // check build: where the mouse is when the menu opens; on a desktop that nobody sees it is nowhere
+static POINT denemeMenuYer{0, 0};
 #endif
 static HMENU menuKur() {
   const bool mesgul = beklenen > 0; // what would begin a second job waits until the first is done
@@ -502,10 +510,10 @@ static HMENU menuKur() {
   else wcscpy(s, D(L"Ağın durumu…"));
   menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 8, s);
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 20, D(L"Kehribar: cüzdan ve kazma…"));
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 21, D(L"Turkuaz: mesaj…"));
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 22, D(L"Yeşil: mail…"));
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 23, D(L"Menekşe: site ve isim…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 20, (D(L"Kehribar: cüzdan ve kazma…") + odaYeni(0, L" \u00B7 ")).c_str());
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 21, (D(L"Turkuaz: mesaj…") + odaYeni(1, L" \u00B7 ")).c_str());
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 22, (D(L"Yeşil: mail…") + odaYeni(2, L" \u00B7 ")).c_str());
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 23, (D(L"Menekşe: site ve isim…") + odaYeni(3, L" \u00B7 ")).c_str());
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   menuEkle(m, MF_STRING, 4, D(L"Büyüt"));
   menuEkle(m, MF_STRING, 5, D(L"Küçült"));
@@ -528,11 +536,14 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
   POINT p{merkezX, merkezY};
   GetCursorPos(&p);
 #ifdef JJ_DENETIM
-  if (denemeFare) p = denemeFareYer;
+  if (denemeMenu) p = denemeMenuYer;
 #endif
+  const Sayan secim(secimSuruyor); // while it stands open too
   const HMENU m = menuKur();
-  SetForegroundWindow(ana);
+  acikBasla(nullptr);
+  SetForegroundWindow(ana); // refused while a notice of Windows has the keyboard: the menu opens without it then (acikBak)
   int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, ana, nullptr);
+  acikBitti();
   DestroyMenu(m);
   if (simge) p = POINT{merkezX, merkezY}; // the mouse is beside the clock: the picture grows where it stands and does not wander towards that corner
   menuYap(c, p);
@@ -540,6 +551,7 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
 static bool isBaslatir(int c) { return c == 6 || c == 8 || c == 10 || c >= 20; } // the rows that open a window with work of its own (8 asks jjnet for its version; 10 a box if Windows refuses, and with a box every window takes presses): not while a job is waited for
 static void menuYap(int c, POINT p) { // the right-click menu and the window of the icon do the same things
   if (beklenen > 0 && isBaslatir(c)) return; // a job began while the menu was open
+  const Sayan secim(secimSuruyor);
   if (c == 2) ustte = !ustte;
   if (c == 14) {
     haberAcik = !haberAcik;
@@ -625,12 +637,12 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_WTSSESSION_CHANGE: ayrilisBak(m, w); return 0;
   case WM_POWERBROADCAST: ayrilisBak(m, w); return TRUE;
   case WM_APP + 4: kapiPenceresiAc(); return 0;
-  case WM_APP + 8: isimBitti(); return 0; // the name bought in the background is done
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
   case WM_APP + 12: // a message or mail has come (w), or was read, or another wallet is looked at (l): said by kutuDongu and kutuOkundu
     if (l & 3) haberGeri((int)l & 3);
     kutuHaber((int)w);
     return 0;
+  case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;

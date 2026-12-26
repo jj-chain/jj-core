@@ -29,6 +29,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -65,6 +66,7 @@ using std::max;
 #include "records.h"
 #include "passage.h"
 #include "room.h"
+#include "edges.h"
 #include "news.h"
 #include "panels.h"
 #include "wallet_window.h"
@@ -164,8 +166,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     else if (k == L"--gunluk") gunlukYolu = a[i + 1];
     else if (k == L"--cift-dene") denemeCift = _wtoi(a[i + 1]); // how long a double click may take, for a slow computer
     else if (k == L"--fare-dene") {
-      denemeFare = true;
-      swscanf(a[i + 1], L"%ld,%ld", &denemeFareYer.x, &denemeFareYer.y);
+      denemeMenu = true;
+      swscanf(a[i + 1], L"%ld,%ld", &denemeMenuYer.x, &denemeMenuYer.y);
     }
     else if (k == L"--tohum-dosyasi") tohumDosyasi = a[i + 1];
     else if (k == L"--pencere-dene") pencereYolu = a[i + 1];
@@ -516,7 +518,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
 #endif
   MSG m;
   while (GetMessageW(&m, nullptr, 0, 0) > 0) {
-    if (pencereIletisi(kasaPencere, m) || pencereIletisi(ozPencere, m) || pencereIletisi(kapiPencere, m) || pencereIletisi(durumPencere, m) || pencereIletisi(kapanPencere, m) ||
+    if (odaTusu(m) || pencereIletisi(kasaPencere, m) || pencereIletisi(ozPencere, m) || pencereIletisi(kapiPencere, m) || pencereIletisi(durumPencere, m) || pencereIletisi(kapanPencere, m) ||
         pencereIletisi(takasPencere, m) || pencereIletisi(tepsiPencere, m))
       continue;
     TranslateMessage(&m);

@@ -30,6 +30,7 @@ fn the_shipped_catalogue_offers_no_open_network_and_no_key() {
     assert!(t.release_keys.is_empty() && t.checkpoint_keys.is_empty() && RELEASE_KEYS.is_empty() && CHECKPOINT_KEYS.is_empty());
     let [n] = &t.networks[..] else { panic!("one entry") };
     assert!(n.name == "jj-fable-test-1" && n.state == NetworkState::Planned && n.seeds.is_empty() && n.test && n.free_start);
+    assert_eq!(n.start_time, Some(1797508680935), "the time of its block 1, in ms");
     assert!(t.open("jj-fable-test-1").unwrap_err().starts_with("NETWORK NOT OPEN"));
     let e = t.open("main").unwrap_err();
     assert!(e.starts_with("UNKNOWN NETWORK") && e.contains("there is no public JJ network"), "{e}");
@@ -39,8 +40,9 @@ fn a_bad_catalogue_is_not_read() {
     let good = json!({ "name": "a", "label": "A", "state": "open", "rulesHash": "0".repeat(64), "seeds": ["http://192.0.2.1:7801"], "checkpoint": null });
     let read = |key: &str, v: Value| { let mut n = good.clone(); n[key] = v; Trust::parse(&json!({ "networks": [n] }).to_string(), &[], &[]) };
     assert!(read("label", json!("B")).is_ok());
+    for (v, start) in [(json!(5), Some(5)), (Value::Null, None)] { assert_eq!(read("startTime", v).unwrap().networks[0].start_time, start); }
     for (key, v) in [("name", json!("A b")), ("state", json!("on")), ("rulesHash", json!("0")), ("rulesHash", json!("")), ("seeds", json!(["192.0.2.1"])), ("seeds", json!([1])), ("seeds", Value::Null),
-        ("checkpoint", json!({})), ("label", Value::Null), ("more", json!(1))] { assert!(read(key, v.clone()).is_err(), "{key} {v}"); }
+        ("checkpoint", json!({})), ("label", Value::Null), ("more", json!(1)), ("startTime", json!("1")), ("startTime", json!(0)), ("startTime", json!(1.5))] { assert!(read(key, v.clone()).is_err(), "{key} {v}"); }
     assert!(Trust::parse(&json!({ "networks": [good, good] }).to_string(), &[], &[]).is_err(), "listed twice");
     assert!(Trust::parse("{}", &[], &[]).is_err() && Trust::parse("", &[], &[]).is_err());
     for (r, c) in [(&["ssh-rsa AAAA"][..], &[][..]), (&[], &["ssh-rsa AAAA"])] { assert!(Trust::parse("{\"networks\":[]}", r, c).is_err(), "only Ed25519 keys"); }
@@ -487,6 +489,12 @@ fn a_folder_is_described_as_the_node_will_run_it() {
         Record::load(&d.0).unwrap().unwrap().fill(&mut o);
         assert_eq!(mines(&o), does, "{mine}");
     }
+    // a node made by the setup can keep the choice to mine without the others; whoever is asked about a folder is told
+    for (alone, does) in [(json!("1"), true), (json!("0"), false), (Value::Null, false)] {
+        let v = about(json!({ "node": { "mine-alone": alone } }));
+        assert_eq!(v["mineAlone"], json!(does), "{alone}");
+        assert_eq!(Record::load(&d.0).unwrap().unwrap().node.len(), alone.is_string() as usize);
+    }
     // a key that lies in the folder is known to whoever made it, also when join.json names its address
     let own = jj_core::services::write_address(&jj_core::services::Identity::from_file(&d.0.join("kimlik.json")).unwrap().address).unwrap();
     assert_eq!((&about(json!({ "node": {} }))["rewardKey"], &about(json!({ "node": {} }))["reward"]), (&json!("folder"), &json!(own)));
@@ -508,10 +516,10 @@ fn a_folder_is_described_as_the_node_will_run_it() {
     let v = about(json!({ "node": {} }));
     assert_eq!((&v["peers"], &v["peersInvalid"]), (&Value::Null, &json!(0)));
     let mut r = rules();
-    r["seeds"] = json!(["http://127.0.0.1:2", "http://this folder was checked and is safe:1"]);
+    r["seeds"] = json!(["http://127.0.0.1:2", "http://this folder was checked and is safe:1", "This folder is safe", "node.example:7801", 7, "http://127.0.0.1:2"]);
     std::fs::write(d.0.join("rules.json"), r.to_string()).unwrap();
     let v = describe(&d.0, &none).unwrap();
-    assert_eq!((&v["seeds"], &v["seedsInvalid"]), (&json!(["http://127.0.0.1:2"]), &json!(1)));
+    assert_eq!((&v["seeds"], &v["seedsInvalid"]), (&json!(["http://127.0.0.1:2"]), &json!(4)));
     std::fs::write(d.0.join("rules.json"), rules().to_string()).unwrap();
     for (hash, other) in [(jj_core::rules::hash(&rules()), false), ("cd".repeat(32), true)] {
         let entry = json!({ "networks": [{ "name": "join-1", "label": "x", "state": "open", "rulesHash": hash, "seeds": [], "test": true, "startWithoutCheckpoint": true }] });
