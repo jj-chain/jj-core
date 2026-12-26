@@ -8,7 +8,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 type Hash = [u8; 32];
-fn key(h: &str) -> Option<Hash> { if !lower_hex(h, 64) { return None; } hex::decode(h).ok()?.try_into().ok() }
+pub(super) fn key(h: &str) -> Option<Hash> { if !lower_hex(h, 64) { return None; } hex::decode(h).ok()?.try_into().ok() }
 /// What the first block of a network without a name follows on: "0"
 const ZERO: Hash = [0; 32];
 /// 64 zeros are no hash, and no other way to write "0"
@@ -127,9 +127,10 @@ impl Pace {
 /// `waiting`: peers that named a block we do not have while another one was asked for its chain, and when. `turns`: when each had its last one, or
 /// first waited for one: whoever comes under a new name stands behind all who wait already. So also one that left the list and comes back, and its place need not be
 /// remembered. `chosen`: the one that `next_` named, and since when it waited. `on`: the one that has its turn.
-/// `bare`: the block that it named and has not given yet. `missed`: who had a turn and did not give it, and which block; the thread that asks for the tips counts it (`Turns::asked`)
+/// `bare`: the block that it named without giving it, and whether it has come in the turn. `gave`: who had such a turn, which block, and whether it came; the thread that asks for the
+/// tips counts it (`Turns::asked`)
 #[derive(Default)]
-pub(super) struct Lane { chosen: Option<(String, Instant)>, on: Option<String>, bare: Option<Hash>, pub(super) missed: Vec<(String, String)>, waiting: HashMap<String, Instant>, turns: HashMap<String, Instant>, resting: HashMap<String, Instant>, paces: HashMap<String, Pace> }
+pub(super) struct Lane { chosen: Option<(String, Instant)>, on: Option<String>, bare: Option<(Hash, bool)>, pub(super) gave: Vec<(String, String, bool)>, waiting: HashMap<String, Instant>, turns: HashMap<String, Instant>, resting: HashMap<String, Instant>, paces: HashMap<String, Pace> }
 impl Lane {
     /// So long a name counts. The tips of all peers are asked for in this time
     const NAMED: Duration = Duration::from_secs(300);
@@ -186,7 +187,7 @@ fn open(a: &mut Fetching, peer: &str, named: &mut Named, limits: &Limits, now: I
     a.lane.turns.insert(peer.into(), now);
     a.lane.waiting.remove(peer);
     a.lane.on = Some(peer.into());
-    a.lane.bare = named.block.is_none().then_some(named.hash);
+    a.lane.bare = (named.block.is_none() && !a.store.has(&named.hash)).then_some((named.hash, false));
     let Some((prev, text)) = named.block.take() else { return true };
     let good = text.len() <= (limits.size)(named.height);
     if good { a.store.put(named.hash, named.height, prev, text, peer, limits.pin.as_ref().filter(|p| !p.2).map(|p| p.0)); }
@@ -335,7 +336,9 @@ fn fetch(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, begin: Instant, (want, 
             let good = b["hash"].as_str() == Some(&hash) && height_of(&b) == Some(y) && (crate::chain::block_hash(&b) == hash || block_hash_legacy(&b) == hash);
             let text = if good { b.to_string() } else { String::new() };
             let Some(prev) = before(&b).filter(|_| good && text.len() <= (limits.size)(y)) else { bad = true; return false };
-            all.lock().unwrap().store.put(next, y, prev, text, peer, alone);
+            let mut a = all.lock().unwrap();
+            a.store.put(next, y, prev, text, peer, alone);
+            if let Some(x) = a.lane.bare.as_mut().filter(|x| x.0 == next) { x.1 = true; }
             (next, y, n) = (prev, y - 1, n + 1);
             true
         });
@@ -429,13 +432,18 @@ pub(super) fn start(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, all: Arc<
 /// `peer` named a block that is none: with 64 zeros before it, or a hash that is no hash
 fn unusable(a: &mut Fetching, peer: &str, now: Instant) -> String {
     a.lane.turns.insert(peer.into(), now);
-    format!("the block that {} names is refused (format): it is not asked for blocks for {} s", peer, a.lane.rest(peer, None, false, now).as_secs())
+    // a longer rest that is under way goes on
+    let before = a.lane.resting.get(peer).copied();
+    let until = before.max(Some(now + a.lane.rest(peer, None, false, now))).unwrap();
+    a.lane.resting.insert(peer.into(), until);
+    format!("the block that {} names is refused (format): it is not asked for blocks for {} s", peer, until.saturating_duration_since(now).as_secs())
 }
 /// What follows from the end of a turn, and the line about it. `said`: the log has the beginning
 fn close(a: &mut Fetching, peer: &str, end: &End, took: Duration, now: Instant, said: bool) -> Option<String> {
     a.lane.turns.insert(peer.into(), now);
     a.lane.on = None;
-    if let Some(h) = a.lane.bare.take().filter(|h| matches!(end, End::Broke | End::Over) && !a.store.has(h)) { a.lane.missed.push((peer.into(), hex::encode(h))); }
+    // `Here` without it: somebody else has brought it meanwhile
+    if let Some((h, came)) = a.lane.bare.take().filter(|x| x.1 || !matches!(end, End::Here)) { a.lane.gave.push((peer.into(), hex::encode(h), came)); }
     if let End::OtherChain = end { a.store.forget(peer); }
     let kept = a.store.count();
     match end {
@@ -603,13 +611,23 @@ mod tests {
     #[test]
     fn a_turn_without_the_named_block_is_a_miss() {
         let c = chain("a", 30, 500);
-        let missed = |w: &World| std::mem::take(&mut w.all.lock().unwrap().lane.missed);
+        let gave = |w: &World| std::mem::take(&mut w.all.lock().unwrap().lane.gave).into_iter().map(|x| { assert_eq!((x.0.as_str(), x.1), ("a", hex::encode(c[29].0))); x.2 }).collect::<Vec<_>>();
         let w = world(vec![("a", Line { lost: Box::new(|_| true), ..line(&c, 50, 100_000) })]);
-        assert_eq!((w.turn_with("a", false), missed(&w)), (End::Broke, vec![("a".to_string(), hex::encode(c[29].0))]));
-        assert_eq!((w.turn("a"), missed(&w)), (End::Broke, vec![]));
-        assert_eq!((w.turn_with("a", false), missed(&w)), (End::Broke, vec![]), "it is here");
+        assert_eq!((w.turn_with("a", false), gave(&w)), (End::Broke, vec![false]));
+        assert_eq!((w.turn("a"), gave(&w)), (End::Broke, vec![]));
+        assert_eq!((w.turn_with("a", false), gave(&w)), (End::Broke, vec![]), "it is here");
         let w = world(vec![("a", Line { lost: Box::new(|i| i > 1), ..line(&c, 50, 100_000) })]);
-        assert_eq!((w.turn_with("a", false), missed(&w)), (End::Broke, vec![]), "it came in the turn");
+        assert_eq!((w.turn_with("a", false), gave(&w)), (End::Broke, vec![true]), "it came in the turn");
+        let w = world(vec![("a", line(&c, 50, 100_000))]);
+        assert_eq!((w.turn_with("a", false), gave(&w)), (End::Here, vec![true]));
+        // something else instead of it, and a height that ends the turn before anything is asked for
+        let mut l = line(&c, 50, 100_000);
+        l.blocks.insert(c[29].0, c[28].1.clone());
+        let w = world(vec![("a", l)]);
+        assert!(matches!(w.turn_with("a", false), End::Refused(_)) && gave(&w) == [false]);
+        let mut w = world(vec![("a", line(&c, 50, 100_000))]);
+        w.floor = 30;
+        assert_eq!((w.turn_with("a", false), gave(&w)), (End::Floor, vec![false]));
     }
     /// A peer of before sends its 500 blocks whatever it is asked for
     #[test]
@@ -992,6 +1010,8 @@ mod tests {
         assert_eq!((next(&mut f, true).as_str(), next(&mut f, false).as_str()), ("usual", "a"));
         assert_eq!(unusable(&mut f, "a", now + S(2)), "the block that a names is refused (format): it is not asked for blocks for 5 s");
         f.lane.waits("b", now + S(3));
+        f.lane.rest("c", Some(S(600)), true, now);
+        assert!(unusable(&mut f, "c", now + S(9)).ends_with("591 s") && f.lane.rests("c", now + S(599)) && !f.lane.rests("c", now + S(600)));
         assert!(f.lane.rests("a", now + S(6)) && !f.lane.may("a", now + S(8)) && f.lane.may("b", now + S(8)));
         l.waits("a", now);
         assert!(!l.may("a", now) && !l.waiting.contains_key("a") && l.rests("a", now + S(4)) && !l.rests("a", now + S(5)));

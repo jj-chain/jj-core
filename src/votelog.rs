@@ -395,7 +395,8 @@ impl VoteLog {
         if single_peer && !why.contains(SINGLE_PEER) { why = format!("{} ({})", why, SINGLE_PEER); }
         self.seen = Some(stored);
         // a peer named blocks above ours that never came. If they do come, this floor is too low: no vote before a recent tip, and then `at_tip` compares again
-        self.unchecked = reported > stored;
+        // This never ends a comparison that is still due: `at_tip` does, at a recent tip
+        self.unchecked |= reported > stored;
         let own = self.votes.iter().map(|l| l.target.height).max().unwrap_or(0);
         let floor = floor_of(stored, reported, own, epoch_blocks);
         let none = floor < first_target;

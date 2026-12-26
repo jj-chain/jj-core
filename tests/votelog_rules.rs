@@ -229,6 +229,16 @@ fn an_old_disk_image_is_noticed_by_the_tip() {
     assert!(!l.may_vote_from(5000 + 2 * E) && l.may_vote_from(5001 + 2 * E) && l.at_tip(5001, false, E) == AtTip::Go);
     let (_d, mut l) = missing("image5");
     assert_eq!((l.at_tip(101, true, E), l.at_tip(5000, false, E)), (AtTip::Go, AtTip::Go));
+    // a vote that the log lacks shows up while the comparison is still due, and nobody names a missing block: it stays due
+    let d = Dir::new("image6");
+    let mut l = node_with(&d, 5);
+    l.at_tip(100, true, E);
+    drop(l);
+    let mut l = open(&d);
+    assert!(l.learned(vec![link(50, 51)], E).is_some() && l.is_waiting());
+    l.synced(100, 0, E, false, 1);
+    assert_eq!((l.at_tip(110, false, E), l.at_tip(100 + 2 * E, false, E)), (AtTip::CatchingUp, AtTip::CatchingUp));
+    assert!(matches!(l.at_tip(101 + 2 * E, false, E), AtTip::Restored(_)));
     // the operator override skips this too; a new identity has nothing to compare with, also while it downloads the chain
     let f = Dir::new("image2");
     let mut l = node_with(&f, 2);

@@ -360,7 +360,8 @@ impl Turns {
             Some(Some("unknown-parent")) => self.about.entry(peer.into()).or_default().awaited = Some(tip.into()),
             // This node ends, or its clock is behind the one of the miner, or the block came from somebody else in the meantime (then only the hash in the
             // answer was looked at, and anybody can write that): it says nothing about the peer
-            Some(Some("closed" | "time-ahead" | "exists")) => {}
+            // It has its turn now, or waits for it: what came of that is told at the end of the turn
+            Some(Some("closed" | "time-ahead" | "exists" | "in-turn")) => {}
             _ => {
                 let a = self.about.entry(peer.into()).or_default();
                 if a.last_miss.map_or(true, |t| now.saturating_duration_since(t) >= Self::FORGOTTEN) { a.missed = 0; }
@@ -1094,8 +1095,9 @@ impl Node {
             if let Some(l) = self.too_high(height, ceiling, &peer) { self.write_(&l); }
             return "height";
         }
+        let good = fetching::key(&hash).is_some();
         self.fetch(peer, Err((hash, height)), true);
-        "unknown-parent"
+        if good { "in-turn" } else { "format" }
     }
     fn block_arrived(&mut self, b: &Value, sender: Option<&str>, propagate: bool) -> Option<String> { self.block_arrived_inner(b, sender, propagate, false, false) }
     fn block_arrived_inner(&mut self, b: &Value, sender: Option<&str>, propagate: bool, from_public: bool, fetched: bool) -> Option<String> {
@@ -2984,8 +2986,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 std::thread::sleep(Duration::from_millis(2500));
                 let list = peers1.lock().unwrap().clone();
                 turns.arrived(|h| ask(&main1, Query::BlockKnown(h.into())), Instant::now());
-                let missed = { let mut a = fetching1.lock().unwrap(); a.clear(Instant::now()); std::mem::take(&mut a.lane.missed) };
-                for (p, h) in missed { turns.asked(&p, &h, None, Instant::now()); }
+                let gave = { let mut a = fetching1.lock().unwrap(); a.clear(Instant::now()); std::mem::take(&mut a.lane.gave) };
+                for (p, h, came) in gave { turns.asked(&p, &h, came.then_some(Some("unknown-parent")), Instant::now()); }
                 let next = fetching1.lock().unwrap().next_(busy1.load(Ordering::SeqCst), &list, Instant::now(), || turns.next_(&list, &mut r, Instant::now()));
                 let Some(peer) = next else { continue };
                 let asked = Instant::now();
@@ -3644,7 +3646,8 @@ mod tests {
         d.busy.store(true, Ordering::SeqCst);
         let waits = |d: &Node, p: &str| { for _ in 0..100 { if d.fetching.lock().unwrap().lane.is_waiting(p, Instant::now()) { return true; } std::thread::sleep(Duration::from_millis(20)); } false };
         assert_eq!((d.fetch_named("http://a:1".into(), "ab".repeat(32), 9_000_000_000), d.height_logged.is_some()), ("height", true));
-        assert_eq!(d.fetch_named("http://b:1".into(), "cd".repeat(32), 900), "unknown-parent");
+        assert_eq!(d.fetch_named("http://b:1".into(), "cd".repeat(32), 900), "in-turn");
+        assert_eq!(d.fetch_named("http://c:1".into(), "no hash".into(), 900), "format");
         assert!(waits(&d, "http://b:1") && !waits(&d, "http://a:1"));
     }
     /// One network sends more announcements than are taken; another one is heard all the same
@@ -3716,7 +3719,7 @@ mod tests {
         assert_eq!(paused(None), (true, 2), "it did not come");
         for why in ["hash", "bad-pow", "settled", "time-far-ahead"] { assert_eq!(paused(Some(Some(why))), (true, 2), "refused: {why}"); }
         assert_eq!(paused(Some(None)), (false, 0), "a good one starts anew");
-        for why in ["time-ahead", "closed", "exists", "unknown-parent"] { assert_eq!(paused(Some(Some(why))), (false, 1), "{why} says nothing about the peer"); }
+        for why in ["time-ahead", "closed", "exists", "unknown-parent", "in-turn"] { assert_eq!(paused(Some(Some(why))), (false, 1), "{why} says nothing about the peer"); }
         // the chain below it is fetched: its block is remembered, and when it is here, the peer has served it
         let mut t = Turns::new(600_000);
         t.asked("x", "h", None, now);
@@ -3726,6 +3729,11 @@ mod tests {
         assert!(t.about["x"].awaited.is_some());
         t.arrived(|h| h == "tip", now);
         assert_eq!((&t.about["x"].awaited, t.about["x"].missed), (&None, 0));
+        // its turn has begun and it has given nothing: when somebody else brings the block, that is not its merit
+        let mut t = Turns::new(600_000);
+        t.served("good", now);
+        for _ in 0..2 { t.asked("x", "tip", Some(Some("in-turn")), now); t.arrived(|h| h == "tip", now); t.asked("x", "tip", None, now); t.arrived(|h| h == "tip", now); }
+        assert!(!t.may_fetch(&l, "x", now) && !t.about["x"].of_use(now));
     }
     /// Slow is not mute: the only peer that gives good blocks is asked in every round, and a quick one that lies does not lose its pause for it
     #[test]
