@@ -211,9 +211,9 @@ def start_with_windows(h):
         if t:
             break
         time.sleep(0.1)
-    user.PostMessageW(t, COMMAND, line_of_start(), 0)
+    user.PostMessageW(t, COMMAND, line(10), 0)
     time.sleep(1)
-    user.PostMessageW(user.GetDlgItem(t, line_of_start()), KEY_DOWN, ENTER, 0)  # Enter on a line presses that line
+    user.PostMessageW(user.GetDlgItem(t, line(10)), KEY_DOWN, ENTER, 0)  # Enter on a line presses that line
 
 
 def started_again(h):
@@ -225,9 +225,61 @@ def started_again(h):
     said(code == 0, 'a second start ends by itself', 'it goes on' if code is None else f'ended with {code:#x}')
 
 
-def line_of_start():
+def line(row):
     text = ''.join(f.read_text(encoding='utf-8') for f in pathlib.Path(__file__).parent.glob('*.h'))
-    return int(re.search(r'\bKT_BAS = (\d+)', text)[1]) + 10
+    return int(re.search(r'\bKT_BAS = (\d+)', text)[1]) + row
+
+
+def row(h, number):
+    """a row of the icon's window is pressed"""
+    icon(LEFT)(h)
+    for _ in range(100):
+        if t := user.FindWindowW('JJTepsi', None):
+            return user.PostMessageW(t, COMMAND, line(number), 0)
+        time.sleep(0.1)
+
+
+def passage(what, go):
+    """a room is open, and go(picture, middle of the screen) leads to another one: the room has another title then, and the picture did not come back in between"""
+    p = start()
+
+    def room():
+        text, h = ctypes.create_unicode_buffer(80), windows(p.pid).get(ROOM)
+        user.GetWindowTextW(h, text, 80)
+        return h and text.value
+
+    try:
+        h = until(p, lambda: windows(p.pid).get(main))
+        if h:
+            time.sleep(1.5)
+            row(h, 20)
+        first, seen = h and until(p, room), []
+        if first:
+            time.sleep(1.5)
+            if mouse:  # the click makes it the window that has the keys
+                press(2)
+                time.sleep(2.5)
+            go(h)
+        got = first and until(p, lambda: (seen.append(main in windows(p.pid)), (x := room()) and x != first and x)[1], 8)
+        good = bool(got) and not any(seen) and p.ended() is None
+        said(good, what, (f'{first} -> {got}' if got else f'still {first}') + (', the picture was there in between' if any(seen) else ''))
+    finally:
+        p.stop()
+
+
+def press(part, x=None):
+    """the mouse goes to x, or to the 1/part of the width, at half the height, and clicks"""
+    user.SetCursorPos(user.GetSystemMetrics(0) // part if x is None else x, user.GetSystemMetrics(1) // 2)
+    time.sleep(0.2)
+    for flag in (0x2, 0x4):
+        user.mouse_event(flag, 0, 0, 0, None)
+        time.sleep(0.05)
+
+
+def keys(h):
+    for key, up in ((0x12, 0), (0x25, 0), (0x25, 2), (0x12, 2)):  # Alt+left
+        user.keybd_event(key, 0, up | (key == 0x25), None)
+        time.sleep(0.05)
 
 
 MENU, NETWORK, ROOM, ICON_WINDOW = '#32768', 'JJDurum', 'JJOda', 'JJTepsi'
@@ -241,6 +293,11 @@ def clicks():
     trial('right click on the icon: the menu', icon(RIGHT), [MENU])
     trial('click on the icon: its window', icon(LEFT), [ICON_WINDOW])
     trial('the program is started again: the same window', started_again, [ICON_WINDOW])
+    passage('from the room of the wallet to another one, by a row of the icon', lambda h: row(h, 21))
+    if mouse:
+        passage('by the mouse that waits at the left edge', lambda h: user.SetCursorPos(0, user.GetSystemMetrics(1) // 2))
+        passage('by a click on the light there', lambda h: press(1, 40))
+        passage('by Alt+left', keys)
     if check_build:
         trial('start with Windows, on and off', start_with_windows, [ICON_WINDOW])
         text = (work / 'jj-gunluk.txt').read_text(encoding='utf-8', errors='replace')

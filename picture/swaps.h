@@ -521,10 +521,11 @@ static std::wstring ilanYazi(const TakasIlan& i) {
 static std::wstring soruYazi(const TakasSart& s) { return yerKoy(D(L"Kararını bekliyor: {1}"), tutarYaz(s.ver) + L" \u2192 " + tutarYaz(s.al)); }
 static std::wstring takasSoruHaberi() { return D(L"Bir takas kararını bekliyor."); }
 // A swap is open and the desk is not. What is at stake: 0 it only does not go on · 1 money, but there is time · 2 money, within three hours · 3 money, now: the secret has been shown, or the hour has passed.
-// That hour lies one before the first moment at which the lock on the JJ can end (swap_run.rs, back). Three hours after it, opening at once saves nothing any more; what is left then waits for its owner
+// That hour lies one before the first moment at which the lock on the JJ can end (swap_run.rs, back). Three hours after it, opening the desk
+// can normally save nothing any more. But a lock ends only when its height is reached too (swap.rs, release): with slow blocks it lasts longer, so the sentence stays, said once a day
 static const long long TAKAS_SON = 3 * 3600000LL;
 static int takasOnem(const TakasAcik& t, long long simdi) {
-  if (!t.kayip || (t.donus > 0 && simdi - t.donus >= TAKAS_SON)) return 0;
+  if (!t.kayip) return 0;
   if (t.donus <= simdi) return 3;
   return t.donus - simdi < 3 * 3600000LL ? 2 : 1;
 }
@@ -535,32 +536,30 @@ static std::wstring takasAcikHaberi(const TakasAcik& t, long long simdi) {
                  : std::wstring(D(L"Takas masası kapalı olduğu için açık takasın ilerlemiyor."));
 }
 struct TakasDendi {
-  int onem = -1;                // what was said about this swap, or less if less is at stake by now
+  int onem = -1;                // what was said about this swap; -1: nothing that still counts
   unsigned long long an = 0, ilk = 0; // when, and when it was first said that it is now. Of the clock that no date moves
 };
-static const unsigned long long TAKAS_YINE = 30 * 60000ULL; // money, now: said again so often while the desk is closed
+static const unsigned long long TAKAS_YINE = 30 * 60000ULL, TAKAS_GUN = 24 * 3600000ULL; // money, now: said again so often while the desk is closed; and so often after TAKAS_SON
 // Which swap is to be spoken of now, the most urgent first; -1: none. Each swap has its own: another one that is said, or was said before, takes nothing from it.
 // simdi: the date, for the hours of the swaps · an: GetTickCount64
 static int takasUyar(const std::vector<TakasAcik>& l, long long simdi, unsigned long long an, std::map<std::string, TakasDendi>& dendi) {
   for (auto d = dendi.begin(); d != dendi.end();) d = std::any_of(l.begin(), l.end(), [&](const TakasAcik& t) { return t.id == d->first; }) ? std::next(d) : dendi.erase(d);
-  auto onem = [&](const TakasAcik& t) { // the secret has been shown: no hour is known, but the lock on the coins is shorter than this (deal.rs, OTHER_LOCK_MS)
-    const TakasDendi& d = dendi[t.id];
-    const int o = takasOnem(t, simdi);
-    return o == 3 && t.donus <= 0 && d.ilk && an - (d.ilk - 1) >= (unsigned long long)TAKAS_SON ? 0 : o;
+  auto yine = [&](const TakasAcik& t, const TakasDendi& d) { // the secret has been shown: no hour is known, but the lock on the coins is shorter than TAKAS_SON (deal.rs, OTHER_LOCK_MS)
+    return (t.donus > 0 ? simdi - t.donus >= TAKAS_SON : d.ilk && an - (d.ilk - 1) >= (unsigned long long)TAKAS_SON) ? TAKAS_GUN : TAKAS_YINE;
   };
   int en = -1;
   for (int i = 0; i < (int)l.size(); i++) {
     TakasDendi& d = dendi[l[i].id];
-    const int o = onem(l[i]);
-    if (o < d.onem) d.onem = o; // the date was put right, or it is over: what comes later is said again
-    if (d.onem >= 0 && !(o >= 2 && o > d.onem) && !(o == 3 && an - d.an >= TAKAS_YINE)) continue;
-    const int e = en < 0 ? -1 : onem(l[en]);
+    const int o = takasOnem(l[i], simdi);
+    if (o < d.onem) d.onem = o ? -1 : 0; // the date was put right: the hour has not been said yet
+    if (d.onem >= 0 && !(o > d.onem && (o >= 2 || !d.onem)) && !(o == 3 && an - d.an >= yine(l[i], d))) continue;
+    const int e = en < 0 ? -1 : takasOnem(l[en], simdi);
     if (o > e || (o == e && o && l[i].donus < l[en].donus)) en = i;
   }
   if (en < 0) return -1;
-  const int o = onem(l[en]);
+  const int o = takasOnem(l[en], simdi);
   for (const TakasAcik& t : l)
-    if (t.id == l[en].id || ((o == 0 || o == 3) && onem(t) == o)) { // the same sentence says it for all of them
+    if (t.id == l[en].id || ((o == 0 || o == 3) && takasOnem(t, simdi) == o)) { // the same sentence says it for all of them
       TakasDendi& d = dendi[t.id];
       d.onem = o;
       d.an = an;
@@ -1385,7 +1384,7 @@ static std::wstring takasNotu() {
                                    : std::wstring(D(L"Takas masası açık."))
                        : std::wstring(D(L"JJ ile başka bir ağın parası, kimseye emanet edilmeden. Şimdilik yalnız deneme paraları."));
 }
-// while the desk is closed: if an open swap waits for the password a notice comes from the icon next to the clock (once at the start, once more in the last three hours, and again and again when money can be lost now)
+// while the desk is closed: if an open swap waits for the password a notice comes from the icon next to the clock (once at the start, once more in the last three hours, and again and again when money can be lost now, in the end once a day)
 static void takasDongu() {
   std::map<std::string, TakasDendi> dendi;
   for (int s = 0; calisiyor; s++) {
@@ -1499,6 +1498,8 @@ static int takasAdimlar(const std::wstring& adimlar) {
       PostMessageW(ana, WM_APP + 6, 0, 0);
     } else if (ne == L"oda") {
       ozellikAc(_wtoi(v.c_str()));
+      for (int k = 0; k < 200 && (!odaHazir || !odaYaziBitti); k++) don(50);
+      gunluk("takas-dene: oda %d burada", ozRenk); // what is to happen while it is open can wait for this
       don(5000);
       gunluk("takas-dene: oda soz: %s", dar(odaDurumYazi).c_str());
       odaKapat();
@@ -1570,7 +1571,9 @@ static int takasAdimlar(const std::wstring& adimlar) {
       SetWindowTextW(ozAlan[0], is == L"send" || ne == L"evette" ? kime.c_str() : L"abcde");
       if (is != L"name-register") SetWindowTextW(ozAlan[1], is == L"send" ? L"1.5" : kime.c_str());
       SetWindowTextW(ozParola, denemeParola.c_str());
-      static bool soruldu, oldu, yolda;
+      static bool soruldu, oldu, yolda, zaten, bitmis;
+      zaten = kime == L"zaten"; // baskaoda:name-register,zaten: and another name is being bought by the time of the yes
+      bitmis = kime == L"bitmis"; // or its purchase has ended, and nobody has taken the result yet
       static wchar_t neZaman;
       soruldu = oldu = yolda = false;
       neZaman = ne == L"bitince" ? L'B' : ne[0];
@@ -1582,13 +1585,32 @@ static int takasAdimlar(const std::wstring& adimlar) {
         KillTimer(nullptr, no);
         oldu = true;
         if (neZaman == L'e' || neZaman == L'B') PostMessageW(ana, WM_APP + 11, 0, 0);
-        else if (neZaman == L'b') ozellikAc(1);
+        else if (neZaman == L'b') {
+          if (zaten) {
+            isVer(3, "name-register", 0, {L"fghij"});
+            isimSuruyor = true;
+          }
+          if (bitmis) {
+            std::lock_guard<std::mutex> kl(isimKilit);
+            isimSonuc = "HATA: x";
+            isimKod = 1;
+          }
+          ozellikAc(1);
+        }
         else odaKapat();
       });
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
       if (!oldu || soruldu == (ne == L"okurken")) return 15;
       don(2500);
       gunluk("takas-dene: simdi oda %d", ozPencere ? ozRenk : -1);
+      if (zaten) {
+        gunluk("takas-dene: oteki isim suruyor %d, oda soz: %s", odaIsler[3].size() == 1 && odaIsler[3][0].surer && odaIsler[3][0].soz.empty(), dar(odaDurumYazi).c_str());
+        isimSuruyor = false;
+      }
+      if (bitmis) {
+        for (int k = 0; k < 100 && isimVar(); k++) don(50);
+        gunluk("takas-dene: isim suruyor %d, bekleyen %d, oda soz: %s", (int)isimSuruyor, (int)odaKalan.size(), dar(odaDurumYazi).c_str());
+      }
     } else if (ne == L"icice") { // <evet|hayir>,<send|name-register>,<first>,<second>: the last check of the first stands, a word opens above it, the first is answered, the second is begun, and the word is closed last
       std::vector<std::wstring> p;
       for (size_t a0 = 0, b0; a0 <= v.size(); a0 = b0 + 1) {
@@ -1670,6 +1692,32 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!d) return 10;
       PostMessageW(d, WM_KEYDOWN, VK_RETURN, 0);
       return 0;
+    } else if (ne == L"ode") { // a payment, to its end
+      ozellikAc(0);
+      don(2500);
+      if (!ozPencere || !ozAna) return 8;
+      SetWindowTextW(ozAlan[0], v.c_str());
+      SetWindowTextW(ozAlan[1], L"1.5");
+      SetWindowTextW(ozParola, denemeParola.c_str());
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+    } else if (ne == L"yine") { // the same payment once more in the room that is open, and a no to its question.
+      onayTur = L"vazgec";
+      SetWindowTextW(ozParola, denemeParola.c_str());
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+      std::wstring s = odaDurumYazi;
+      std::replace(s.begin(), s.end(), L'\n', L'|');
+      gunluk("takas-dene: yine, bekler %d, soz: %s", (int)yaziBekler(), dar(s).c_str());
+    } else if (ne == L"gecoda") { // a row of the icon; and what stands in that room then
+      odaSec(_wtoi(v.c_str()));
+      for (int k = 0; k < 200 && (akisVar() || !odaHazir || !odaYaziBitti); k++) don(50);
+      don(700);
+      gunluk("takas-dene: oda %d, alanlar [%s|%s], soz [%s]", ozPencere ? ozRenk : -1, alanOku(ozAlan[0]).c_str(), alanOku(ozAlan[1]).c_str(), dar(odaDurumYazi).c_str());
+    } else if (ne == L"cik") odaKapat();
+    else if (ne == L"sonarken") { // the purchase of a name ends while the fields of the room fade out: the message about it is there, and is read after that
+      for (int k = 0; k < 200 && (!odaHazir || !odaYaziBitti); k++) don(50);
+      for (int k = 0; k < 1000 && !isimVar(); k++) Sleep(20);
+      odaKapat();
+      if (!isimVar() || !odaSonuyor) return 13;
     } else if (ne == L"oturum") {
       if (SendMessageW(ana, WM_QUERYENDSESSION, 0, 0) != _wtoi(v.c_str())) return 11;
     } else if (ne == L"kapan") {
