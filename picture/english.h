@@ -1081,6 +1081,8 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "Bu sayfa bir sunucuda değil, JJ ağındaki düğümlerde duruyor", "This page is not on a server; it is kept by the nodes of the JJ network" },
   { "takas masasi kapandi", "swap desk closed" },
   { "takas haberi: %s", "notice: %s" },
+  { "bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", "notice taken back: after %d ms, Windows had shown it %d, accepted %d" },
+  { "bildirim: Windows dedi %d, %d ms sonra", "notice: Windows said %d, after %d ms" },
   { "deneme yapisi bu ekranda acilmaz", "a check build does not open on this screen" },
   { "kapi: %s: cuzdan programi sonucu soylemeden kapandi, cikis kodu 0x%08lx", "site request: %s: the wallet program closed without a result, exit code 0x%08lx" },
   { "takas masasi acildi", "swap desk open" },

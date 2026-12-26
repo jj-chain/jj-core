@@ -1149,6 +1149,9 @@ def comes_in(p, node, mine, sender):
     opened_letter(p, o, 'from outside')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
+    if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one
+        user.PostMessageW(c.windows(p.pid)['JJTepsi'], 0x10, 0, 0)
+        gone(p, 'JJTepsi')  # on Windows 11 and Server 2025 the next trial opens Windows' list of notices, which closes it as well: there it was never seen
 
 
 def from_outside(sender, node, to, t):
@@ -1351,7 +1354,44 @@ def click_the_icon(p, right=False):
         time.sleep(0.05)
 
 
-def beside_a_notice(p, node, mine, sender, name):
+def while_it_is_open(p, node, mine, sender):
+    """a message that comes while the window of the icon is open: its row says so, and no notice lies over the window. The notice comes when it is closed"""
+    if NOT_TRIED:  # this Windows shows none
+        return
+    there = lambda: any(t in NOTICE for _, t in core_windows())  # noqa: E731
+    step(p, 'no notice is on the screen', lambda: not there(), 40)
+    click_the_icon(p)
+    t = window(p, 'JJTepsi')
+    row = lambda: text(user.GetDlgItem(t, ICON + 21)).partition('\t')[2]  # noqa: E731
+    before, came, said_, begun = row(), [], [], time.time()
+    from_outside(sender, node, mine, 'while it is open')
+
+    def look():  # ten seconds longer than the row needs: the program looks after its notices every five
+        if there() and not came:
+            came.append(round(time.time() - begun, 1))
+            shot()
+        if row() != before and not said_:
+            said_.append(time.time())
+        return said_ and time.time() - said_[0] > 10
+    step(p, 'the row for messages says it, and the window stays open', look, 90)
+    print(f'    the row: "{before}", then "{row()}" after {said_[0] - begun:.1f} s; its log: {" / ".join(written().splitlines()[-6:])}', flush=True)
+    c.said(not came, 'no notice comes while the window is open', f'one came after {came} s')
+    key(0x1B)
+    gone(p, 'JJTepsi')
+    if came:
+        raise Red  # it is taken off the screen before the next trial
+    sentence, others = {'tr': 'Yeni mesaj var.', 'en': 'There is a new message.'}[language], []
+    try:
+        step(p, f'when it is closed Windows shows "{sentence}"', lambda: notices_on_the_screen(sentence, others), 40)
+    finally:
+        print('    other notices:', others[:5], '; its log:', ' / '.join(written().splitlines()[-6:]), flush=True)
+    step(p, 'and it goes', lambda: not there(), 40)
+    o = room(p, 1)
+    read_box(p, o)
+    leave(p, o)
+
+
+def beside_a_notice(p, node, mine, sender, name, age=0):
     """who opens the menu or the window of the icon while a notice of the program stands there: the program takes the notice back, nothing covers a row, the keyboard is there"""
     if NOT_TRIED:  # this Windows shows none
         return
@@ -1363,6 +1403,7 @@ def beside_a_notice(p, node, mine, sender, name):
         step(p, 'a notice has come', there, 90)
         now = time.time()
         print(f'    {[whose(h) for h, t in core_windows() if t in NOTICE]}; the keyboard is with {whose(user.GetForegroundWindow())}', flush=True)
+        time.sleep(age)
         return now
 
     def read(o):
@@ -1383,8 +1424,9 @@ def beside_a_notice(p, node, mine, sender, name):
             came, by_hand = comes(), False
             icon(p)  # once more, with the message that Windows sends for a click on the icon alone
         t = window(p, name)
-    opened_ = time.time()
+    opened_, clock = time.time(), time.strftime('%H:%M:%S')
     back = c.said(bool(c.until(p, lambda: not there(), 2)), 'the program takes its notice back', f'it is there 2 s after {name} opened, {opened_ - came:.1f} s after it had come')
+    print(f'    {name} opened at {clock}, looked at until {time.time() - opened_:.1f} s later; its log: {" / ".join(written().splitlines()[-8:])}', flush=True)
     print(f'    {opened_ - came:.1f} s after the notice came; the program is {p.pid}, the keyboard is with {whose(user.GetForegroundWindow())}', flush=True)
     if name != c.MENU:
         c.said('\t' in text(user.GetDlgItem(t, ICON + 21)), 'the row for messages says that there is one', text(user.GetDlgItem(t, ICON + 21)))
@@ -1399,30 +1441,22 @@ def beside_a_notice(p, node, mine, sender, name):
     read(room(p, 1))
 
 
-def keyboard_with_a_notice(p, by_key, click=False):
-    """a notice of another program stands there and has the keyboard; then a right click on the picture. Esc closes the menu, and so does a click beside it. Two ways to that state:
-    the window of the icon is closed while the notice stands there, and Windows gives the keyboard on; or by_key, with Windows' own keys for it (Windows, Shift and V). Not a room:
-    it fills the screen, and Windows shows no notice over it"""
+def keyboard_with_a_notice(p, click=False):
+    """a notice of another program stands there and has the keyboard, given to it with Windows' own keys (Windows, Shift and V); then a right click on the picture. Esc closes the menu,
+    and so does a click beside it"""
     if NOT_TRIED:  # this Windows shows none
         return
     there = lambda: [h for h, t in core_windows() if t in NOTICE]  # noqa: E731
     step(p, 'no notice is on the screen', lambda: not there(), 40)
-    if not by_key:
-        click_the_icon(p)
-        window(p, 'JJTepsi')
     own = subprocess.Popen(['powershell', '-NoProfile', '-Command', OWN.replace('SECONDS', '60')], creationflags=NO_WINDOW)
     try:
         step(p, 'a notice of the trial itself has come', there, 24)
         with Keyboard() as k:
-            if by_key:
-                together(0x5B, 0x10, 0x56)
-            else:
-                print(f'    {esc_held()}', flush=True)
-                gone(p, 'JJTepsi')
+            together(0x5B, 0x10, 0x56)
             has = c.until(p, lambda: user.GetForegroundWindow() in there(), 3)
-        print(f'    {"the keys were pressed" if by_key else "the window of the icon was closed"}; the keyboard at each change: {k.seen}; notices: {[whose(h) for h in there()]}', flush=True)
+        print(f'    the keys were pressed; the keyboard at each change: {k.seen}; notices: {[whose(h) for h in there()]}', flush=True)
         if not has:  # then this is only the menu as in every other trial
-            print(f'::warning title=not tried::the menu while a notice has the keyboard, {"with the keys" if by_key else "after the window of the icon was closed"}: this Windows did not give it to the notice', flush=True)
+            print('::warning title=not tried::the menu while a notice has the keyboard: this Windows did not give it to the notice', flush=True)
         if click:
             menu_watched(p)
             at = user.GetSystemMetrics(0) - 40, 40  # the empty desktop: not the menu, the picture or the notice, which would do something of their own
@@ -2140,9 +2174,9 @@ def rooms(node, words, keystore, mine, other, sender, watched):
         for what, f, *more in (('a new wallet', a_new_wallet, words, keystore), ('amber', amber, node, mine, other), ('turquoise', letters, node, 1, mine, 'zarf', ['hello ğüş']),
                                ('green', letters, node, 2, mine, 'mailSayisi', ['subject', 'one\ntwo']), ('a message comes in', comes_in, node, mine, sender),
                                ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
-                               ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'),
-                               ('the menu after a notice got the keyboard from a window', keyboard_with_a_notice, False), ('the menu after a notice got the keyboard by keys', keyboard_with_a_notice, True),
-                               ('a click beside that menu, from a window', keyboard_with_a_notice, False, True), ('a click beside that menu, by keys', keyboard_with_a_notice, True, True),
+                               ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
+                               ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
+                               ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
                                ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
