@@ -1344,7 +1344,7 @@ def to_a_name(p, node, mine, other):
     """money to a name that somebody else has by now; a message to one of our own: the first press shows whose it is and sends nothing"""
     o = room(p, 0)
     before = node.has(other)
-    if not c.said(owner(node, NAME) == raw[other], 'the name was handed over before', 'it was handed over, but another one has it: ' + str(owner(node, NAME)) if NAME in sent_on
+    if not c.said(owner(node, NAME) == raw[other], 'the name was handed over before', 'the hand-over was sent in "violet", but the name is at: ' + str(owner(node, NAME)) if NAME in sent_on
                   else 'not tried: the trial "violet" ended before it handed the name over. What is red there is the reason'):
         raise Red
     fill(p, o, FIELD, NAME, 'recipient')
