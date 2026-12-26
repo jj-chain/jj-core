@@ -1911,34 +1911,49 @@ static int kendiniDene(const std::wstring& yol) {
       bak("but not if it was answered meanwhile", !haberVar && haberSira.empty() && !haberDurur);
       // Windows says yes, and the notice stays all the same
       {
-        auto yine = [&](ULONGLONG ms) { // so long after it was taken back
-          wcscpy_s(haberSon.szInfo, L"-");
-          haberTekrar(haberCekAn + ms);
-          return geriAlindi();
+        auto kondu = [](ULONGLONG ms) { // the icon was put there anew so long after that
+          wcscpy_s(tepsi.szTip, L"x");
+          haberKaldir(haberCekAn + ms);
+          return !wcscmp(tepsi.szTip, L"JJ");
         };
+        denemeVar = true;
         haberVer(3, L"x", L"y");
         const bool vardi2 = haberVar;
         ac();
-        const bool dort = !yine(240) && yine(260) && !yine(270) && yine(510) && !yine(990) && yine(1010) && !yine(1990) && yine(2010) && !yine(60000);
-        bak("it is taken back four times more while the window is open", vardi2 && dort);
+        const bool once = kondu(200), bir = kondu(320), iki = kondu(200) || kondu(320) || kondu(640) || kondu(2000);
+        bak("it still stands there: it goes with its icon, once", vardi2 && !once && bir && !iki && !haberVar);
+        kapat_();
+        denemeVar = false;
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool yok = kondu(320) || kondu(600);
+        denemeVar = true; // it came up only after it was taken back
+        const bool gec2 = kondu(700);
+        kapat_();
+        denemeVar = false;
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool hic = kondu(320) || kondu(3100);
+        denemeVar = true; // that is another one
+        bak("the icon stays if the notice has gone, but not if it comes up late", !yok && gec2 && !hic && !kondu(3200) && !kondu(400));
         kapat_();
         haberVer(3, L"x", L"y");
         ac();
-        const bool ilk1 = yine(260);
         kapat_();
         haberVer(3, L"x", L"y");
-        bak("but not when it is closed: that would take back the next one", ilk1 && haberVar && !yine(510) && !yine(60000));
+        bak("and when it is closed again: that would take the next one", haberVar && !kondu(400));
         temiz();
         ac();
-        bak("nor when none was out as it opened", !yine(260) && !yine(60000));
+        bak("and when none of ours was out as it opened", !kondu(400) && !kondu(2000));
         kapat_();
         haberVer(3, L"x", L"y");
         ac();
-        wcscpy_s(haberSon.szInfo, L"-");
-        for (const ULONGLONG son = GetTickCount64() + 5000; !geriAlindi() && GetTickCount64() < son; Sleep(2))
+        for (const ULONGLONG son = GetTickCount64() + 5000; haberBakis == 1 && GetTickCount64() < son; Sleep(2))
           while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
-        bak("its own timer does that", geriAlindi() && haberTekrarNo > 0 && tepsiPencere);
+        bak("its own timer looks", haberBakis == 2 && tepsiPencere && tepsiVar);
         kapat_();
+        temiz();
+        denemeVar = haberSimge = false;
       }
       if (kosucu()) { // the menu itself opens only where nobody sits
         haberVer(3, L"x", L"y");

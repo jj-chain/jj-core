@@ -1085,6 +1085,8 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "takas haberi: %s", "notice: %s" },
   { "bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", "notice taken back: after %d ms, Windows had shown it %d, accepted %d" },
   { "bildirim: Windows dedi %d, %d ms sonra", "notice: Windows said %d, after %d ms" },
+  { "bildirim ekranda kaldi: simge kaldirildi ve yeniden kondu, kabul %d", "notice still on the screen: tray icon taken away and added again, accepted %d" },
+  { "bildirim: simge yenilendikten sonra ekranda %d", "notice: on the screen after the icon was added again %d" },
   { "deneme yapisi bu ekranda acilmaz", "a check build does not open on this screen" },
   { "kapi: %s: cuzdan programi sonucu soylemeden kapandi, cikis kodu 0x%08lx", "site request: %s: the wallet program closed without a result, exit code 0x%08lx" },
   { "takas masasi acildi", "swap desk open" },

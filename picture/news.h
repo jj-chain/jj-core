@@ -11,6 +11,7 @@ static Haber haberBu;                // Windows has this one
 static bool haberVar = false, haberVerildi = false, haberGoruldu = false; // haberBu can still be clicked · it is not over yet · Windows has shown it
 static ULONGLONG haberAn = 0, kutuDendi[2] = {0, 0}; // when it was given to Windows · when that a message (0) or a mail (1) has come was last said
 static int haberDurur = 0;      // the window or the menu of the icon is open: none is given
+static bool haberSimge = false; // the icon was taken away for a notice that stayed (haberKaldir): put back until Windows takes it
 static int haberCekilen = 0;    // of these rooms (a bit for each) the notice about a result was taken back for that: the row has said it
 static int kutuBorc = 0;                             // 1 a message, 2 a mail came within that time: said when it has passed, if it is not read by then
 static const ULONGLONG KUTU_ARA = 600000;            // the same is not said again before the box was read or this time has passed: anybody can write to an address
@@ -57,7 +58,7 @@ static void haberBak(ULONGLONG simdi) { // Windows does not always say that a no
   for (int n = 0; n < 2; n++)
     if (kutuBorc & (1 << n) && simdi - kutuDendi[n] >= KUTU_ARA) ne |= 1 << n;
   if (ne) kutuHaber(ne);
-  if (!tepsiVar && !haberSira.empty() && calisiyor) tepsiKoy();
+  if (!tepsiVar && (haberSimge || !haberSira.empty()) && calisiyor) tepsiKoy();
   haberIleri();
 }
 static bool haberDuruyor(int kutu, int oda) { // one of these waits, or was given and can still be clicked
@@ -67,17 +68,11 @@ static bool haberDuruyor(int kutu, int oda) { // one of these waits, or was give
 // Windows shows a notice for as long as nobody moves the mouse, and it lies over the lowest rows of the icon's window and menu. So ours goes when one of them opens, and none comes until it is closed.
 // Nothing is lost: the row of a room says what is new there, and a result itself waits on. Not haberGeri: nothing was read. When nothing of ours is out, Windows is told nothing
 static bool haberGec = false;    // it was taken back, but maybe before Windows had shown it
-static int haberTekrarNo = -1;   // how often it was said again; -1: nothing was taken back, or what was open is closed
-static ULONGLONG haberCekAn = 0; // when it was taken back
+static int haberBakis = 0;       // 1: looked for on the screen, for it was taken back · 2: it stood there all the same, and the icon was put there anew
+static ULONGLONG haberCekAn = 0; // since when
 static void haberBosalt() {
   const bool oldu = haberGonder(L"", L"");
   kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
-}
-static void haberTekrar(ULONGLONG simdi) { // Windows takes it, and now and then the notice stays all the same: said again a few times, but only as long as none of ours is given, for it would take back that one
-  static const int ara[] = {250, 500, 1000, 2000};
-  if (!haberDurur || haberTekrarNo < 0 || haberTekrarNo >= 4 || simdi - haberCekAn < (ULONGLONG)ara[haberTekrarNo]) return;
-  haberTekrarNo++;
-  haberBosalt();
 }
 static void haberCek() {
   haberDurur++;
@@ -87,12 +82,12 @@ static void haberCek() {
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
   haberVar = haberVerildi = false;
   haberGec = !haberGoruldu;
-  haberTekrarNo = 0;
+  haberBakis = 1;
   haberCekAn = GetTickCount64();
   haberBosalt();
 }
 static void haberSal() {
-  if (!--haberDurur) haberTekrarNo = -1;
+  if (!--haberDurur) haberBakis = 0;
 } // the next one comes with haberBak: what was just chosen may take it back
 static void haberKoy(const Haber& h) {
   auto ayni = [&](const Haber& o) { return o.kutu == h.kutu && o.oda == h.oda && o.ust == h.ust && o.yazi == h.yazi; };
