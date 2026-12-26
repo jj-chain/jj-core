@@ -25,7 +25,7 @@ static bool mesajKelime(const std::string& k) { // a word of the program: only w
   return !k.empty() && k.size() <= 20 && k.find_first_not_of("abcdefghijklmnopqrstuvwxyz-") == std::string::npos;
 }
 static bool mesajGitmedi(const std::string& k) { // a message was refused with this word: nothing has gone out, for certain. Any other word, also one that we do not know: it may have gone out
-  for (const char* x : {"parola", "saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres"})
+  for (const char* x : {"parola", "saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres", "kayit"})
     if (k == x) return true;
   return false;
 }
@@ -122,21 +122,23 @@ static std::vector<MesajKisi> mesajKisileri(const std::vector<Mesaj>& l, long lo
 struct MesajGitti {
   std::string alici, id;
   long long zaman = 0;
-  bool kopya = false;
+  bool kopya = false, kopyaBelli = true; // whether the node holds one is known
 };
 static MesajGitti sonGiden; // the last one that has gone
 static std::wstring kutuSozu(const std::string& kutu) { // whether answers can arrive
   return kutu == "yok" ? D(L"Posta kutun henüz ağda değil; sana mesaj yazılamaz.") : kutu == "eski" ? D(L"Posta kutun yenilenemedi; mesajlar şimdilik yine gelir.") : L"";
 }
-static bool mesajSonucu(const std::string& c, DWORD& kod, std::string& y, bool* belirsiz) { // false: there is no such object in it, and the output is read like that of other work
+static bool mesajSonucu(const std::string& c, DWORD& kod, std::string& y, bool* belirsiz, const std::string& kendi = "") { // false: there is no such object in it, and the output is read like that of other work
   size_t i = 0;
   const std::string s = mesajSatiri(c, i);
   if (s.empty() || !jsonDogru(s)) return false;
   std::map<std::string, std::string> d = jsonAlanlar(s);
   if (d["tamam"] == "true" && !kod) {
     sonGiden = {jsonCoz(d["alici"]), jsonCoz(d["id"]), jsonTam(d["zaman"]), d["kopya"] == "true"};
+    if (!kendi.empty() && sonGiden.alici == kendi) sonGiden.kopya = true; // to the own address: the message itself lies there, and has no copy
+    sonGiden.kopyaBelli = sonGiden.kopya || (sonGiden.id.empty() && d["kopya"] != "null"); // an id without a copy: the node did not say
     std::wstring w = D(L"Mesaj gönderildi.");
-    if (!sonGiden.kopya) w += std::wstring(L" ") + D(L"Kopyası saklanamadı; sonra yeniden okuyamazsın.");
+    if (!sonGiden.kopya) w += std::wstring(L" ") + (sonGiden.kopyaBelli ? D(L"Kopyası saklanamadı; sonra yeniden okuyamazsın.") : D(L"Kopyasının saklanıp saklanmadığı bilinmiyor."));
     if (const std::wstring k = kutuSozu(jsonCoz(d["kutu"])); !k.empty()) w += L"\n" + k;
     y = dar(w);
     return true;

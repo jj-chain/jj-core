@@ -495,6 +495,13 @@ static bool zincirAyni(const KasaYeri& yer) {
   return asil == 1;
 }
 static const char* ZINCIR_BASKA() { return D("HATA: Düğüm cevap vermiyor ya da başka bir zincirde. Hiçbir şey gönderilmedi.\r\n"); }
+static std::string kasaAdresi(const KasaYeri& yer) { // the own address, if it is plainly written in the wallet file; empty: not known
+  std::string k = yer.yol.empty() ? std::string() : jsonDosya(yer.yol), a;
+  const std::vector<std::string> l = k.empty() || k[0] != '{' ? std::vector<std::string>() : jsonDizi(jsonAlan(k, 0, "adresler"));
+  if (yer.hesap >= 0 && yer.hesap < (int)l.size()) a = jsonCoz(l[yer.hesap]);
+  sil(k);
+  return tamAdres(a) ? a : "";
+}
 // oda: the room of the press, taken before anything was waited for; a question about the fee is for that one only
 static std::string
 cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, DWORD& kod,
@@ -526,7 +533,7 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
   } son{kutu, kod};
   std::string c = cuzdanUcretli(cuzdanGirdi(kalan, parola, ek + bicim, yer), kod, para ? para : gonderi,
                                 [&](const std::wstring& u) { return ek.empty() && odaDuruyor(oda.no, oda.p) && ucretSor(ozPencere, ozRenk, u, ucretIsi(kalan)); });
-  if (std::string y; kalan[0] == "msg-send" && mesajSonucu(c, kod, y, belirsiz)) return y;
+  if (std::string y; kalan[0] == "msg-send" && mesajSonucu(c, kod, y, belirsiz, kasaAdresi(yer))) return y;
   if (kalan[0] == "msg-read") {
     size_t i = 0;
     const std::string s = mesajSatiri(c, i);

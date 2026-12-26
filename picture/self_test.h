@@ -3423,6 +3423,9 @@ static int kendiniDene(const std::wstring& yol) {
         bak("messages: people by their address, not by a name; the newest first, and a time that is still to come is now", k.size() == 3 && k[0].kisi == V && k[1].kisi == A);
         bak("messages: in the order of time, and of the id where two are equal", id(k[1]) == "012" && id(k[0]) == "39");
         bak("messages: a signature that does not hold stands in no conversation and moves nobody", k[2].kisi.empty() && k[2].jj.empty() && id(k[2]) == "84");
+        oku(okuma({kayit("7", "gelen", A, ayse, "", -86400000 * 3, "uc gun sonra"), kayit("8", "gelen", A, ayse, "", -86400000 * 2, "iki gun sonra")}), o);
+        const std::vector<MesajKisi> gelecek = mesajKisileri(o.l, simdi);
+        bak("messages: times that are still to come are all the same", gelecek.size() == 1 && o.l[gelecek[0].l[0]].id == "7");
       }
       // in the room
       std::map<uint64_t, long long> okunanlar;
@@ -3484,18 +3487,31 @@ static int kendiniDene(const std::wstring& yol) {
       mesajEkle(ayse, "simdi gitti", yer);
       bak("messages: what has gone stands there at once", konusma.size() == 4 && mesajlar.l[konusma.back().i].giden && mesajlar.l[konusma.back().i].metin == L"simdi gitti");
       mesajEkle(ayse, "simdi gitti", yer);
+      bak("messages: said twice it still stands there once", konusma.size() == 4);
       odaListeKur("msg-read", okuma({k1, k2, kayit("77", "giden", A, ayse, "", 0, "simdi gitti")}), yer);
       bak("messages: and once, also when its copy is read", konusma.size() == 3);
       sonGiden = {V, "", simdi, false};
       mesajEkle(veli, "kopyasiz", yer);
       bak("messages: to somebody new: a row of its own, and the open one stays", odaSatirlar.size() == 2 && mesajAcikKim() == A && mesajlar.l.back().kopyasiz);
+      bak("messages: without a copy, and not known whether there is one: two things", [&] {
+        const bool belli = mesajlar.l.back().kopyasiz;
+        const MesajOkuma eski = mesajlar;
+        sonGiden = {V, "99", simdi, false, false};
+        mesajEkle(veli, "belirsiz", yer);
+        const bool belirsiz = mesajlar.l.back().id == "99" && !mesajlar.l.back().kopyasiz;
+        const std::string kim = mesajAcikKim();
+        mesajlar = eski;
+        mesajSatirlari();
+        mesajYenidenAc(kim);
+        return belli && belirsiz;
+      }());
       KasaYeri baska = yer;
       baska.hesap = 1;
       sonGiden = {V, "88", simdi, true};
       mesajEkle(veli, "baska hesaptan", baska);
       bak("messages: not among those of another account", mesajlar.l.size() == 4);
-      odaListeKur("msg-read", hepsi, baska);
-      bak("messages: another account: no numbers, the counter does not know it", !konusmaAcik() && odaSatirlar.size() == 3 && !odaSatirlar[0].yeni && !odaSatirlar[1].yeni);
+      odaListeKur("msg-read", okuma({kayit("70", "gelen", A, ayse, "", 9, "x"), kayit("71", "gelen", V, veli, "", 5, "y")}), baska);
+      bak("messages: another account: no numbers, the counter does not know it", !konusmaAcik() && odaSatirlar.size() == 2 && !odaSatirlar[0].yeni && !odaSatirlar[1].yeni && !kutuOkunduMu("z70"));
       // a long one
       {
         std::string s = "{\"mesajlar\":[";
@@ -3508,6 +3524,15 @@ static int kendiniDene(const std::wstring& yol) {
         bak("messages: a long conversation opens at its newest end", sira && son.bottom <= konusmaAlt && son.bottom > konusmaAlt - ow(40));
         SendMessageW(ozPencere, WM_MOUSEWHEEL, MAKEWPARAM(0, 120), 0);
         bak("messages: the wheel moves it", balonYeri(konusma.back()).top > son.top);
+        bool altta = false;
+        for (int i = 0; i < 40 && !altta; i++) {
+          konusmaTeker(24);
+          for (const Balon& b : konusma) {
+            const RECT r = balonYeri(b);
+            altta |= r.top < konusmaAlt - 2 && r.bottom > konusmaAlt + 2 && konusmaBul({r.left + 3, konusmaAlt + 1}) == -1 && konusmaBul({r.left + 3, konusmaAlt - 1}) == b.i;
+          }
+        }
+        bak("messages: what is cut off below cannot be clicked", altta);
         for (int i = 0; i < 40; i++) konusmaTeker(120 * 100);
         const RECT ilk = balonYeri(konusma[0]);
         bak("messages: up to the oldest and no further", ilk.top >= konusmaUst && ilk.top < konusmaUst + ow(80) && konusmaKay == konusmaEnCok());
@@ -3532,7 +3557,20 @@ static int kendiniDene(const std::wstring& yol) {
       };
       bool b2 = false;
       bak("messages: it has gone", sonuc("{\"tamam\":true,\"alici\":\"x\",\"zaman\":5,\"kopya\":true,\"id\":\"9\"}\n", 0, b2) == "0" && sonGiden.id == "9" && sonGiden.kopya);
-      for (const char* k : {"parola", "saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres"})
+      {
+        const std::string yok = "{\"tamam\":true,\"alici\":\"" + A + "\",\"zaman\":5,\"kopya\":false,\"id\":", bos = yok + "null}\n", var = yok + "\"9\"}\n";
+        const std::wstring saklanmadi = D(L"Kopyası saklanamadı; sonra yeniden okuyamazsın."), belirsizdir = D(L"Kopyasının saklanıp saklanmadığı bilinmiyor.");
+        auto soz = [&](const std::string& c, const std::string& kendisi) {
+          std::string y;
+          DWORD kod = 0;
+          mesajSonucu(c, kod, y, nullptr, kendisi);
+          return genis(y, 500);
+        };
+        bak("messages: no copy", soz(bos, V).find(saklanmadi) != std::wstring::npos && sonGiden.kopyaBelli);
+        bak("messages: the node did not say whether it holds the copy", soz(var, V).find(belirsizdir) != std::wstring::npos && !sonGiden.kopya && !sonGiden.kopyaBelli);
+        bak("messages: to the own address: nothing is missing, and nothing is said", soz(var, A) == D(L"Mesaj gönderildi.") && sonGiden.kopya);
+      }
+      for (const char* k : {"parola", "saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres", "kayit"})
         for (DWORD kod : {0u, 1u}) bak("messages: refused, for certain", sonuc(("{\"tamam\":false,\"hata\":\"" + std::string(k) + "\"}\n").c_str(), kod, b2) == "1");
       for (const char* c : {"{\"tamam\":false,\"hata\":\"dolu\"}", "{\"tamam\":false,\"hata\":\"bilinmiyor\"}", "{\"tamam\":false,\"hata\":\"yeni\"}", "{\"tamam\":false}", "{}", "{\"tamam\":true}"})
         bak("messages: anything else: not known whether it went", sonuc(c, 1, b2) == "1?");

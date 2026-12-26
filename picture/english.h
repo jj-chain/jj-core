@@ -862,6 +862,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Mesaj kopyalandı.", L"Message copied." },
   { L"Mesaj gönderildi.", L"Message sent." },
   { L"Mesaj gönderilmedi.", L"The message was not sent." },
+  { L"Kopyasının saklanıp saklanmadığı bilinmiyor.", L"It is not known whether a copy was kept." },
   { L"Kopyası saklanamadı; sonra yeniden okuyamazsın.", L"No copy could be kept; you cannot read it again later." },
   { L"Posta kutun henüz ağda değil; sana mesaj yazılamaz.", L"Your mailbox is not on the network yet; nobody can write to you." },
   { L"Posta kutun yenilenemedi; mesajlar şimdilik yine gelir.", L"Your mailbox could not be renewed; messages still arrive for now." },

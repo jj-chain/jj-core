@@ -250,7 +250,7 @@ static void mesajEkle(const std::string& jj, const std::string& metin, const Kas
   m.metin = genisMetin(metin, 200000);
   m.zaman = g.zaman;
   m.giden = true;
-  m.kopyasiz = !g.kopya;
+  m.kopyasiz = !g.kopya && g.kopyaBelli;
   for (const Mesaj& x : mesajlar.l)
     if (x.id == m.id) return;
   const std::string kim = mesajAcikKim();
