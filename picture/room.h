@@ -2902,7 +2902,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
         odaYineKur();
       }
     } else
-      odaBosYaz();
+      odaBosBak(); // not over an answer that was faster than the room
     odaYenile();
     if (std::any_of(odaKalan.begin(), odaKalan.end(), [](const OdaKalan& k) { return k.oda == ozRenk || k.buraya; }) && !odaDurumYazi.empty()) { // before the warnings of the list
       odaKalan.insert(odaKalan.begin(), {ozRenk, odaDurumYazi}); // below them

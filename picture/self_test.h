@@ -3581,6 +3581,17 @@ static int kendiniDene(const std::wstring& yol) {
       odaAcikSatir = -1;
       odaDurumYazi.clear();
       {
+        const std::wstring once = genisMetin(alanOku(ozCikti));
+        SetWindowTextW(ozCikti, L"HATA: x");
+        SendMessageW(ozPencere, WM_APP + 2, 0, 0);
+        const bool kaldi = alanOku(ozCikti) == "HATA: x";
+        odaBosYaz();
+        SendMessageW(ozPencere, WM_APP + 2, 0, 0);
+        bak("messages: the room is there after the answer: the answer stays", kaldi && alanOku(ozCikti) == dar(odaBosSoz()));
+        SetWindowTextW(ozCikti, once.c_str());
+        odaDurumYazi.clear();
+      }
+      {
         std::lock_guard<std::mutex> kl(kutuKilit);
         okunanlar.swap(kutuOkunan[0]);
         kutuBilinen[0].clear();
