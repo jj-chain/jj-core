@@ -2542,61 +2542,51 @@ def closed_by_the_menu(p):
 
 
 def proof_natural(node, mine, sender, watched):
-    """throwaway: the program gives a notice a second after the start, so it gets the keyboard by itself; somebody clicks on the desktop, and then the menu opens. Which way takes it off the screen?"""
+    """throwaway: a program that closes right after it gave a notice leaves it on the screen, and no later program can take it away. Which way of closing leaves none?"""
     folder = ctypes.create_unicode_buffer(300)
     c.kernel.GetTempPathW(300, folder)  # asked as the program asks
-    flag, photos, came, end = pathlib.Path(folder.value) / 'jj-proof-way', 0, {}, time.time() + 23 * 60
-    start = lambda: picture('--ag', node.port, '--izle-adres', watched)
-
-    def cleared(p):
-        if notices_there():
-            clear_the_screen()
-        closed_by_the_menu(p)
-        if notices_there():
-            clear_the_screen()
-        time.sleep(1)
-    flag.write_text('0')  # no notice at the start
-    cleared(start())
-    rounds, n, broken = [(way, 1) for way in '0' + '0BCDEFGHK' * 3], 0, 0
-    while rounds and time.time() < end:
-        (way, tried), n = rounds.pop(0), n + 1
-        name, begun = f'round {n}, way {way}', len(written())
-        flag.write_text(way + 'N')  # with a notice a second after the start
-        p = start()
-        try:
-            step(p, 'a notice has come', notices_there, 20)
-            has = user.GetForegroundWindow() in notices_there()
-            print(f'    PROOF {name}: the notice has the keyboard by itself: {has}; it is with {whose(user.GetForegroundWindow())}', flush=True)
-            if not has and tried < 3:  # not the situation that is asked about: once more
-                rounds.insert(0, (way, tried + 1))
-            if way != 'G':
-                off_the_notice(p)
-            if way == 'H':
-                time.sleep(3)
-            menu_watched(p)
-            a = still(p, f'{name}: menu open', 5)
-            if a and photos < 4:
+    flag, photos, came, end, next_one = pathlib.Path(folder.value) / 'jj-proof-way', 0, {}, time.time() + 23 * 60, 0
+    rounds = [(way, moment) for _ in range(3) for way in 'OPQRST' for moment in '01234']
+    for n, (way, moment) in enumerate(rounds):
+        if time.time() > end:
+            print(f'    PROOF: not tried for want of time: {rounds[n:]}', flush=True)
+            break
+        name, begun, seen = f'round {n}, way {way}, moment {moment}', len(written()), []
+        flag.write_text(way + 'N' + moment)
+        p, t = c.run([str(exe), 'picture', '--ag', str(node.port), '--izle-adres', watched]), time.time()
+        opened.append(p)
+        closed = None
+        while time.time() - t < 30 and (closed is None or time.time() - closed < 9):  # a notice stands for 5 s
+            now = bool(notices_there()), user.GetForegroundWindow() in notices_there(), closed is not None
+            if not seen or seen[-1][1:] != now:
+                seen.append((round(time.time() - t, 2), *now))
+            if closed is None and p.ended() is not None:
+                closed = time.time()
+            if closed and time.time() - closed > 2.5 and not now[0]:
+                break
+            time.sleep(0.01)
+        stays = bool(notices_there())
+        print(f'    PROOF RESULT {name}: stays {stays}; (seconds, there, has the keyboard, the program has closed) {seen}; its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
+        came.setdefault(way + moment, []).append(stays)
+        if closed is None:
+            c.said(False, 'PROOF the program closes by itself')
+            p.stop()
+        if stays:
+            if photos < 3:
                 photos += 1
                 shot()
-            if a and way == 'K':
-                r = subprocess.run(['powershell', '-NoProfile', '-Command', HISTORY], capture_output=True, creationflags=NO_WINDOW, timeout=60)
-                print('    PROOF history:', (r.stdout + r.stderr).decode('utf-8', 'replace').replace('\r\n', ' / ')[:3000], flush=True)
-                a = still(p, f'{name}: after the history was cleared', 3)
-            key(0x1B)
-            gone(p, c.MENU)
-            b = still(p, f'{name}: menu closed', 4)
-            print(f'    PROOF RESULT {name}: by itself {has}, menu open {a}, closed {b}; its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
-            came.setdefault(way, []).append((has, a, b))
-            cleared(p)
-        except Red:
-            broken += 1
-            print(f'    PROOF {name}: broke off', flush=True)
-            p.stop()
+            if next_one < 2:  # what a later program can do about it
+                next_one += 1
+                flag.write_text('0')
+                begun = len(written())
+                p = picture('--ag', node.port, '--izle-adres', watched)
+                menu_watched(p)
+                a = still(p, f'{name}: the next program, menu open', 3)
+                key(0x1B)
+                print(f'    PROOF the next program: the notice is there {a}; its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
+                p.stop()
             clear_the_screen()
-            if broken == 4 and not came:
-                print('    PROOF: four rounds broke off and none was done: given up', flush=True)
-                break
-    print(f'    PROOF ALL (by itself, there with the menu open, there when it was closed): {came}; not tried for want of time: {rounds}', flush=True)
+    print(f'    PROOF ALL (way and moment: whether the notice stayed): {came}', flush=True)
     flag.unlink(missing_ok=True)
 
 

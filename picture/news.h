@@ -45,9 +45,9 @@ static UINT_PTR haberSaat = 0;     // the timer that looks
 static char ispatYol(char yoksa = '0', int kacinci = 0) { // THROWAWAY: which way out is tried, as the trial has written it into this file
   wchar_t y[MAX_PATH];
   const DWORD n = GetTempPathW(MAX_PATH, y);
-  char c[2] = {yoksa, yoksa};
+  char c[3] = {yoksa, yoksa, yoksa};
   if (FILE* f = n ? _wfopen((std::wstring(y) + L"jj-proof-way").c_str(), L"rb") : nullptr) {
-    if (fread(c, 1, 2, f) < 1) c[0] = yoksa;
+    if (fread(c, 1, 3, f) < 1) c[0] = yoksa;
     fclose(f);
   }
   return c[kacinci];
@@ -188,7 +188,26 @@ static void ispatHaberi() { // THROWAWAY: a notice a second after the start, as 
     KillTimer(nullptr, no);
     kayit("ispat: bildirim veriliyor");
     haberVer(1, L"JJ", L"A notice right after the start", 0);
+    static const int ms[] = {20, 100, 300, 700, 2000};
+    if (const char k = ispatYol('-', 2); k >= '0' && k <= '4') SetTimer(nullptr, 0, ms[k - '0'], [](HWND, UINT, UINT_PTR no, DWORD) {
+      KillTimer(nullptr, no);
+      DestroyWindow(ana);
+    });
   });
+}
+static void ispatKapan() { // THROWAWAY: what is done about the notice before the icon goes with the program
+  const char yol = ispatYol();
+  if (yol < 'P' || yol > 'T') return;
+  const ULONGLONG bas = GetTickCount64();
+  auto bekle = [&](bool olsun, ULONGLONG en) {
+    const ULONGLONG t = GetTickCount64();
+    while (bildirimVar() != olsun && GetTickCount64() - t < en) Sleep(10);
+    return (int)(GetTickCount64() - t);
+  };
+  const int cikti = yol == 'Q' || yol == 'R' || yol == 'T' ? bekle(true, 1000) : -1;
+  if (yol != 'R') haberGonder(L"", L"");
+  const int gitti = yol == 'Q' || yol == 'S' ? bekle(false, 2000) : -1;
+  kayit("ispat: kapanis %c, ekrana cikis %d ms, gidis %d ms, ekranda %d, toplam %d ms", yol, cikti, gitti, (int)bildirimVar(), (int)(GetTickCount64() - bas));
 }
 static void ilkAcilisHaberi() { // once, at the very first start. An icon that Windows does not take yet does not matter: the notice waits for it (haberBak)
   if (!ilkAcilis) return;

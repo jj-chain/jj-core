@@ -442,7 +442,7 @@ static void dilKur();
 static bool pencereAcik();
 static void isimBitti();
 static void kalanSoyle();
-static void haberKapan();
+static void haberKapan(), ispatKapan();
 static bool izleniyor();
 static void izleBirak();
 static void izleYeniden();
@@ -767,6 +767,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_DESTROY:
     haberKapan();
     kalanSoyle();
+    ispatKapan();
     if (tepsiVar) {
       tepsiGonder(NIM_DELETE, &tepsi);
       tepsiVar = false;
