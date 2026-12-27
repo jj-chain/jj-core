@@ -5,24 +5,13 @@ What it proves, with the mouse and the program's own node:
   the windows for a new wallet, for the last check and for closing are on the screen with every part that can be used, nothing lies over one, the main button and the way out can be read, and
   a payment goes through;
 - the size falls (1920x1080 to 1366x768) while one of the four rooms, the desk or the last check is open, or while only the picture is there; it rises again with the room Amber, the desk, the last
-  check or the picture alone. What is open can be left, what is wrong with it is KNOWN and nothing else is, and what is opened after that is as above;
+  check or the picture alone. What is open then has the whole screen if it is a room, all of it can be used and left, and what is opened after that is as above;
 - the scale rises from 100 to 150 per cent while a room is open: the same. For which scale the next window is made is written into the log.
-KNOWN is a fault of the program that these trials found on 27.12.2026: when the size falls from 1920x1080 to 1366x768, Windows makes the window of an open room smaller, and its parts stay where they
-were. Without the keyboard nobody gets out of such a room, and in three of them the work cannot be done:
-  every room           the way out (x 1586-1766) and the field for the account (1616-1766) are not on the screen. The other fields (872-1766) and the password (872-1580) run past the edge, their
-                       middle can be pressed. Esc leaves the room
-  Amber                "send" can be pressed. What the room says below that button begins at y 792 and is not seen: a payment that is refused looks as if nothing had happened. This part is drawn, no
-                       trial sees it. In the tab for mining most of "only while the computer is idle" (1343-1766) is outside, and in Turkish the last tab by 2 pixels
-  Turquoise            the button that sends the message (y 770-828) is below the screen
-  Green                the button that sends the mail (812-870) is below the screen
-  Violet               the button that publishes the page (770-828) is below the screen, and so is the last tab beside it: the fifth in Turkish (1374-1440), the fourth (1337-1458, all but its left
-                       edge) and the fifth in English. These tabs cannot be opened then, and what they show is not looked at
-  desk for swaps       its window ends at y 800, and its two buttons below (720-772) lose their last 4 pixels. The mouse reaches everything
-  below the desk and the last check: the room Amber, as above. The last check itself is moved by Windows and fits
-A room that is opened afterwards fits. What is on this list is a warning beside each run and not red. Red is any other part, any part that is covered or missing, one that the mouse must still reach and
-does not, and any other window. What is on the list and does not occur is said to be mended, and has to be taken out of it.
+KNOWN is empty. It held a fault of the program that these trials found on 27.12.2026: when the size fell, an open room kept the places of the larger screen, and its way out and three of the main
+buttons were outside. It is mended in picture/edges.h (odaYeniEkran) and picture/panels.h (panelYeniEkran). What is put on this list is a warning beside each run and not red; what is on it and does
+not occur is said to be mended, and has to be taken out of it.
 Limits, logged and not red. A program that runs does not notice another scale: from 100 to 150 per cent the window of the icon stays 380 wide, and started at 150 it has about 550. All of it can be
-used, and a new start mends it. And when the size rises, an open room keeps the places of the smaller screen.
+used, and a new start mends it.
 What it does not prove:
 - two screens, and a window that goes from one to the other;
 - 175 per cent and more, screens above 1920x1080, and 150 per cent at 1366x768, which Windows does not offer there;
@@ -207,22 +196,8 @@ def of_the_room(n, k):
     return FORMS[n][k] | {t.TAB + x for x in range(len(FORMS[n]))} | {t.MAIN, t.LEAVE}
 
 
-def fallen(n, k):
-    """KNOWN for a room that was made for 1920x1080 and stands on 1366x768: {a part that is outside: whether the mouse still has to reach its middle}"""
-    out = {t.LEAVE: False, READER: True}
-    out |= {x: x not in (ACCOUNT, t.SETTING + 2) for x in FORMS[n][k] - {t.SETTING, t.SETTING + 1}}
-    if (n, k) in ((1, 0), (2, 0), (3, 1)):
-        out[t.MAIN] = False
-    return out | {'tr': {0: {t.TAB + 4: True}, 3: {t.TAB + 4: False}}, 'en': {3: {t.TAB + 3: False, t.TAB + 4: False}}}[t.language].get(n, {})
-
-
 FALLS = ': the size falls while it is open'
-KNOWN = {  # (the trial, the window): its parts that are outside of the screen. To be taken out with the mend
-    **{(f'room {NAMES[n]}{FALLS}', f'tab {k + 1}, after'): fallen(n, k) for n in range(4) for k in range(len(FORMS[n])) if fallen(n, k).get(t.TAB + k) is not False},
-    (f'desk{FALLS}', 'desk, after'): {WINDOW: None, t.SWAP['main']: True, t.SWAP['hide']: True},
-    (f'desk{FALLS}', 'the room below it'): fallen(0, 4),
-    (f'last check{FALLS}', 'the room below it'): fallen(0, 0),
-}
+KNOWN = {}  # {(the trial, the window): {a part of it that is outside of the screen: whether the mouse still has to reach its middle}}
 looked = {}  # what was found at the places of KNOWN: (what is there, what is outside, what the mouse reaches)
 first_seen = {}  # {a window without a list above: the parts it had at the first screen}
 
@@ -481,8 +456,8 @@ def while_open(node, other, what, n, first, then):
         screen(*then)
         t.answers(p, 'the program heard of it and goes on')
         print(f'    {what}: {rect(h)} on a screen of {size()}', flush=True)
-        if h == o and rect(h) != (0, 0, *size()):
-            print('    LIMIT: the room does not have the whole screen', flush=True)
+        if h == o:
+            c.said(bool(c.until(p, lambda: rect(h) == (0, 0, *size()), 5)), 'the room has the whole screen', f'{rect(h)} of {size()}')
         fits(p, h, after, wanted)
         if h == o:  # its other tabs, and the first one again
             for k in [*range(1, len(FORMS[n])), 0]:
@@ -582,8 +557,8 @@ def all_trials():
 
 if __name__ == '__main__':
     begun = time.time()
-    print('This shows: started at 1366x768 or 1920x1080 with 100 to 150 %, the windows of the program are on the screen and can be used. When the size falls while a room or the desk is open that is NOT so:\n'
-          'a known fault of the program (KNOWN in this file), a warning here and not red. This run shows that nothing else is wrong then, and that Esc leads out. It does not show:\n'
+    print('This shows: started at 1366x768 or 1920x1080 with 100 to 150 %, the windows of the program are on the screen and can be used, also when the\n'
+          'size changes while a room, the desk or the last check is open. It does not show:\n'
           '- two screens; 175 % and more, 150 % at 1366x768; more than 1920x1080; a real screen with its driver, a lid that is closed, a remote session;\n'
           '- a change of the scale by the settings of Windows themselves: it is made by a call that is not documented;\n'
           '- a change while another window is open, or another tab of a room than its first; a rise with another room than Amber;\n'
@@ -597,5 +572,5 @@ if __name__ == '__main__':
         t.trial('what was logged', t.nothing_swallowed)
     finally:
         t.tidy()
-    print(f'nothing new is wrong; the known fault was met in {known} trials; {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
+    print(f'nothing is wrong{f'; a known fault was met in {known} trials' if known else ''}; {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
     sys.exit(bool(c.bad))
