@@ -1805,6 +1805,9 @@ def bought_meanwhile(p, node, mine):
     told(p, MEANWHILE)
     list_has_lines(p, o, 'its list has lines')
     leave(p, o)
+    # its room was opened, so the program took its notice back. One that stays lies over the lowest rows of every window after this, until somebody takes it away
+    c.said(bool(c.until(p, lambda: not notices_there(), 5)), 'the notice about it is gone', f'{[whose(h) for h in notices_there()]}; its log: {" / ".join(written().splitlines()[-4:])}')
+    clear_the_screen()
 
 
 BROKEN = 42
