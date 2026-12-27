@@ -123,8 +123,7 @@ static bool acikEsc = false, acikFare = false; // they were down at the last loo
 static UINT_PTR acikSaat = 0;
 #ifdef JJ_DENETIM
 static const AcikGirdi* denemeAcik = nullptr; // check build: what is seen there; it never looks at the keys of whoever sits here
-static bool denemeVar = false;                // a notice is on the screen, although it was taken back or is over
-static bool denemeEkran = true;               // the one that was just given is on the screen
+static bool denemeVar = false;                // a notice is on the screen
 static int denemeIstendi = 0;                 // how often the keyboard was asked for
 #endif
 static bool bildirimMi(HWND h) { // a notice of Windows, ours or another one. Its title is in the language of Windows, so it is known by its program and its size: the list of all notices is as high as the screen
@@ -140,6 +139,10 @@ static bool bildirimMi(HWND h) { // a notice of Windows, ours or another one. It
   const wchar_t* const ad = wcsrchr(yol, L'\\');
   return ad && !_wcsicmp(ad + 1, L"ShellExperienceHost.exe");
 }
+static bool gorunurMu(const RECT& r, const RECT& ekran) { // so much of it lies on the screen that it can be a notice. An empty one can stay beside it
+  RECT o;
+  return IntersectRect(&o, &r, &ekran) && o.right - o.left >= 50 && o.bottom - o.top >= 50;
+}
 static bool bildirimVar() { // one is on the screen
 #ifdef JJ_DENETIM
   if (denemeKay) return denemeVar;
@@ -150,25 +153,23 @@ static bool bildirimVar() { // one is on the screen
   for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"Windows.UI.Core.CoreWindow", nullptr)) != nullptr;) {
     DWORD gizli = 0;
     if (!IsWindowVisible(h) || !sor || sor(h, 14 /* DWMWA_CLOAKED: there, but not on the screen */, &gizli, sizeof gizli) || gizli) continue;
+    RECT r;
+    MONITORINFO mi{sizeof mi};
+    if (!GetWindowRect(h, &r) || !GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi) || !gorunurMu(r, mi.rcMonitor)) continue;
     if (bildirimMi(h)) return true;
   }
   return false;
 }
-static bool haberEkranda() { // the one that Windows says it shows
-#ifdef JJ_DENETIM
-  if (denemeKay) return denemeEkran;
-#endif
-  return bildirimVar();
-}
 // On Windows 10 and its servers a notice that was taken back stays now and then, and saying it again does nothing: for Windows it has gone. It goes with its icon. Once for each that was taken back, and only if one stands there
 static void haberKaldir(ULONGLONG simdi) {
   const ULONGLONG ms = simdi - haberCekAn;
+  if (haberVerildi && !haberGoruldu) return; // the next one was given and has not come up: it takes the place of this one, or is held up by it (20 s, haberBak)
   if (!haberBakis || ms < (haberDurur || haberBakis == 2 ? 300 : 1000)) return; // it needs a moment to go. Nothing is open that it lies over: more of it, for the icon is better left alone
   if (haberBakis == 2) {
     haberBakis = 0;
     kayit("bildirim: simge yenilendikten sonra ekranda %d", (int)bildirimVar());
-  } else if (ms > 3000) haberBakis = 0;
-  else if (bildirimVar()) {
+  } else if (haberBakildi && ms > 3000) haberBakis = 0;
+  else if (haberBakildi = true; bildirimVar()) {
     haberBakis = 2;
     haberCekAn = simdi;
     haberSimge = true;

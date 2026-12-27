@@ -20,50 +20,15 @@ static NOTIFYICONDATAW haberSon{}; // what Windows was given last
 static std::mutex haberKilit;
 static std::vector<Haber> haberGelen; // from other threads
 static bool denemeHaberOnde = false;                       // check build: its rooms are never really in front
-static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS); }
-static int haberRengi(const Haber& h) { return h.oda >= 0 && h.oda < 4 ? h.oda : takasMi(h) ? 0 : 4; } // the desk belongs to the amber room · 4: about no room, the mark in its own colours
-static HICON haberSimgesi(int renk) { // the mark of JJ in the colour of the room the notice is about: one arm in the colour itself, the other one lighter. nullptr: Windows takes the icon beside the clock
-  static HICON hazir[5] = {};
-  if (hazir[renk]) return hazir[renk];
-  const int g = GetSystemMetrics(SM_CXICON), y = GetSystemMetrics(SM_CYICON); // the only size that Windows takes as a large one
-  const HICON oz = (HICON)LoadImageW(ornek, MAKEINTRESOURCEW(1), IMAGE_ICON, g, y, 0);
-  if (!oz || renk == 4) return hazir[renk] = oz;
-  ICONINFO bilgi{};
-  if (GetIconInfo(oz, &bilgi)) {
-    BITMAPINFO b{};
-    b.bmiHeader.biSize = sizeof b.bmiHeader;
-    b.bmiHeader.biWidth = g;
-    b.bmiHeader.biHeight = -y;
-    b.bmiHeader.biPlanes = 1;
-    b.bmiHeader.biBitCount = 32;
-    std::vector<uint32_t> px((size_t)g * y);
-    const HDC dc = GetDC(nullptr);
-    if (bilgi.hbmColor && GetDIBits(dc, bilgi.hbmColor, 0, y, px.data(), &b, DIB_RGB_COLORS) == y) {
-      for (uint32_t& p : px) {
-        const float beyaz = (p >> 16 & 255) > (p & 255) ? 0.45f : 0; // the red arm of the mark, the blue one
-        uint32_t r = p & 0xFF000000;
-        for (int k = 0; k < 3; k++) r |= (uint32_t)lroundf(R4[renk][k] + (255 - R4[renk][k]) * beyaz) << (16 - 8 * k);
-        p = r;
-      }
-      if (SetDIBits(dc, bilgi.hbmColor, 0, y, px.data(), &b, DIB_RGB_COLORS) == y) hazir[renk] = CreateIconIndirect(&bilgi);
-    }
-    ReleaseDC(nullptr, dc);
-    if (bilgi.hbmColor) DeleteObject(bilgi.hbmColor);
-    if (bilgi.hbmMask) DeleteObject(bilgi.hbmMask);
-  }
-  DestroyIcon(oz);
-  return hazir[renk];
-}
-static void haberDoldur(NOTIFYICONDATAW& t, const std::wstring& ust, const std::wstring& y, int renk) {
+static void haberDoldur(NOTIFYICONDATAW& t, const std::wstring& ust, const std::wstring& y) {
   t = tepsi;
   t.uFlags = NIF_INFO;
   wcsncpy_s(t.szInfoTitle, ust.c_str(), _TRUNCATE);
   wcsncpy_s(t.szInfo, y.c_str(), _TRUNCATE); // empty: the notice is taken back
   t.dwInfoFlags = NIIF_USER;
-  if (renk >= 0 && (t.hBalloonIcon = haberSimgesi(renk)) != nullptr) t.dwInfoFlags |= NIIF_LARGE_ICON;
 }
-static bool haberGonder(const std::wstring& ust, const std::wstring& y, int renk = -1) {
-  haberDoldur(haberSon, ust, y, renk);
+static bool haberGonder(const std::wstring& ust, const std::wstring& y) {
+  haberDoldur(haberSon, ust, y);
   if (!tepsiVar) return false; // haberBak puts it there
   static bool once = true;
   const bool oldu = tepsiGonder(NIM_MODIFY, &haberSon);
@@ -73,31 +38,32 @@ static bool haberGonder(const std::wstring& ust, const std::wstring& y, int renk
 }
 static bool odaOnde();
 static void kutuKart(int& ne);
-static bool haberGec = false; // the one that was given last is to go, and Windows does not have it on the screen yet (haberCekBak)
-static ULONGLONG haberGorulduAn = 0; // when Windows said that it shows it
-static int haberBakis = 0;           // 1: looked for on the screen, for it was taken back · 2: it stood there all the same, and the icon was put there anew
-static ULONGLONG haberCekAn = 0;     // since when
+static int haberBakis = 0;         // 1: looked for on the screen, for it was taken back · 2: it stood there all the same, and the icon was put there anew
+static bool haberBakildi = false;  // it was looked at least once: a busy thread must not let the time pass unseen
+static ULONGLONG haberCekAn = 0;   // since when
+static UINT_PTR haberSaat = 0;     // the timer that looks
 static void haberIleri() { // the next one, if none is on the screen
-  if (haberDurur || haberVerildi || (haberGec && haberGoruldu)) return; // one that is about to go: a second at most
+  if (haberDurur || haberVerildi) return;
   while (!haberSira.empty() && haberSira[0].bekledi && (haberSira[0].kutu & (HB_MESAJ | HB_MAIL)) && odaOnde()) { // a room is in front by now: a message or a mail is said there, as if it had just come. Its own room needs nothing more
     int ne = haberSira[0].kutu;
     haberSira.erase(haberSira.begin());
     kutuKart(ne);
   }
-  if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi, haberRengi(haberSira[0]))) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
+  if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
   haberBu = haberSira[0];
   haberSira.erase(haberSira.begin());
   haberAn = GetTickCount64();
-  haberGoruldu = haberGec = false; // it takes the place of the one that was to go
-  haberBakis = 0;                  // what stands there from now on is this one
+  haberGoruldu = false;
+  // haberBakis stays: accepted is not shown, and until then the one before it can be what stands there (haberTiklandi, haberKaldir). Which of two Windows shows it does not say: the next to come is taken for this one
   haberVar = haberVerildi = true;
 }
-static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one. One of the swap desk is given again, for the desk says it only once
-  if (haberVerildi && haberVar && takasMi(haberBu)) {
+static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS); }
+static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one, and what Windows still held back too. One that nobody has seen is given again; of the others only one of the swap desk, for the desk says it only once
+  if (haberVar && (!haberGoruldu || (haberVerildi && takasMi(haberBu)))) {
     haberSira.insert(haberSira.begin(), haberBu);
     haberVar = false;
   }
-  haberVerildi = haberGec = false;
+  haberVerildi = false;
   haberIleri();
 }
 static void haberBak(ULONGLONG simdi) { // Windows does not always say that a notice is over, and in its quiet time it does not show one: that must not hold up the others
@@ -115,51 +81,43 @@ static bool haberDuruyor(int kutu, int oda) { // one of these waits, or was give
 }
 // Windows shows a notice for as long as nobody moves the mouse, and it lies over the lowest rows of the icon's window and menu. So ours goes when one of them opens, and none comes until it is closed.
 // Nothing is lost: the row of a room says what is new there, and a result itself waits on. Not haberGeri: nothing was read. When nothing of ours is out, Windows is told nothing
+static bool haberGec = false;    // Windows has not shown it yet: taken back before that it stayed for good on Windows 10. So it goes when it is shown, or with the closing
+static void haberKaldir(ULONGLONG simdi);
 static void haberBosalt() {
   haberGec = false;
+  haberBakildi = false;
   haberBakis = 1; // whatever it was taken back for: one that stays lies over everything that opens later, and over the next program
   haberCekAn = GetTickCount64();
+  if (!haberSaat) haberSaat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR no, DWORD) { // it goes on in the loop of a menu too
+    haberKaldir(GetTickCount64());
+    if (haberBakis) return;
+    KillTimer(nullptr, no);
+    haberSaat = 0;
+  });
   const bool oldu = haberGonder(L"", L"");
   kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
 }
-static bool bildirimVar(), haberEkranda(), bildirimMi(HWND);
-static bool ispatBekle() { // THROWAWAY: the trial puts this file there to have the program wait until the notice has lost the keyboard
-  wchar_t y[MAX_PATH];
-  const DWORD n = GetTempPathW(MAX_PATH, y);
-  return n && GetFileAttributesW((std::wstring(y) + L"jj-proof-wait").c_str()) != INVALID_FILE_ATTRIBUTES;
-}
-static void haberKaldir(ULONGLONG simdi);
-// One that was taken back before it was on the screen stayed for good on Windows 10, and Server 2025 says that it shows one up to 0.2 s before it does. So it goes when it is really there, or a second
-// after Windows has said so; and one that Windows shows only after the menu was closed goes then
-static void haberCekBak(ULONGLONG simdi) {
-  if (haberGec && haberGoruldu && (simdi - haberGorulduAn >= 1000 || haberEkranda()) && !(ispatBekle() && bildirimMi(GetForegroundWindow()))) haberBosalt();
-}
-static void haberGitsin() {
-  static UINT_PTR saat = 0;
-  haberGec = true;
-  haberCekBak(GetTickCount64());
-  if ((haberBakis || haberGoruldu) && !saat) saat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR no, DWORD) { // it goes on in the loop of a menu too
-    haberCekBak(GetTickCount64());
-    haberKaldir(GetTickCount64());
-    if (haberBakis || (haberGec && haberGoruldu)) return;
-    KillTimer(nullptr, no);
-    saat = 0;
-    haberIleri();
-  });
-}
+static bool bildirimVar();
+static bool haberBitmis() { return haberGoruldu && !haberVerildi && !bildirimVar(); } // it was shown and has left the screen, perhaps long ago: one that comes up from now on is somebody else's. If somebody else's stands there at this moment, it is taken for ours, and the icon is put there anew once for nothing: that Windows 10 calls one of ours over is no proof that it left the screen
 static void haberCek(bool resimde) { // resimde: the menu on the picture. Whoever opens the icon's own window or menu has found what the notice of the first start is about
   haberDurur++;
   auto ilk = [](const Haber& h) { return !h.kutu && h.oda < 0; };
   if (!resimde) haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), ilk), haberSira.end());
-  if (!haberVar) return; // one that was taken back a moment ago is looked for all the same (haberBakis)
+  if (!haberVar) return;
   const Haber h = haberBu;
-  if (takasMi(h) && haberGoruldu && !haberVerildi && !bildirimVar()) return; // it was seen and has left the screen: it stays in the list of Windows, where a click still leads to the desk
+  if (takasMi(h) && haberBitmis()) return; // it stays in the list of Windows, where a click still leads to the desk
   if (takasMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
+  const bool bitmis = haberBitmis();
   haberVar = haberVerildi = false;
-  haberGitsin();
+  haberGec = !haberGoruldu;
+  if (bitmis) haberGonder(L"", L"");
+  else if (!haberGec) haberBosalt();
 }
-static void haberSal() { haberDurur--; } // the next one comes with haberBak: what was just chosen may take it back
+static void haberSal() {
+  if (--haberDurur) return;
+  if (haberGec) haberBosalt();
+} // the next one comes with haberBak: what was just chosen may take it back
 static void haberKapan() { // the program closes: its last words stand in a box, and no notice comes up beside it
   haberDurur++;
   haberSira.clear();
@@ -229,8 +187,10 @@ static bool haberGeri(int kutu, int oda) { // true: there was one. It was read, 
   };
   haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), bitti), haberSira.end());
   if (haberVar && bitti(haberBu)) {
+    const bool bitmis = haberBitmis();
     haberVar = haberVerildi = false;
-    haberGitsin();
+    if (bitmis) haberGonder(L"", L""); // out of the list of Windows, and nothing to look for
+    else haberBosalt();
   }
   if (kutu & (HB_SORU | HB_TAKAS)) { // and what another thread has just said
     std::lock_guard<std::mutex> k(haberKilit);
@@ -365,8 +325,8 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
   if (ne == NIN_BALLOONSHOW || ne == NIN_BALLOONHIDE || ne == NIN_BALLOONTIMEOUT) kayit("bildirim: Windows dedi %d, %d ms sonra", (int)(ne - NIN_BALLOONSHOW), (int)(GetTickCount64() - haberAn)); // 0 shown, 1 gone, 2 its time was over
   if (ne == NIN_BALLOONSHOW) {
     haberGoruldu = true;
-    haberGorulduAn = GetTickCount64();
-    if (haberGec) haberGitsin(); // it comes up only now
+    if (!haberVar) haberBosalt(); // it comes up only now, however long ago it was taken back. The empty one is not said to be shown, so this does not go in a circle
+    else haberBakis = 0;          // what stands there from now on is this one
   }
   if ((ne == NIN_BALLOONTIMEOUT || ne == NIN_BALLOONHIDE) && haberGoruldu) { // one that was not shown yet is not over: this is said about the one before it
     haberVerildi = false;
@@ -375,7 +335,7 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
   if (ne != NIN_BALLOONUSERCLICK) return false;
   const Sayan secim(secimSuruyor);
   const Haber h = haberVar ? haberBu : Haber{};
-  haberVar = haberVerildi = false;
+  haberVar = haberVerildi = false; // one that was clicked is not looked for: Windows takes it away itself
   if (h.oda >= 0 || takasMi(h)) haberAc(h);
   haberIleri();
   return h.oda >= 0 || takasMi(h);

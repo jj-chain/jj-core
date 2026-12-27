@@ -57,8 +57,11 @@ fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
     let reply = reply.to_string();
     let wait = f.slow.filter(|(p, _)| post && *p == path).map_or(0, |x| x.1);
     drop(f);
-    std::thread::sleep(std::time::Duration::from_secs(wait));
-    s.write_all(format!("HTTP/1.0 {} OK\r\nContent-Length: {}\r\n\r\n{}", code, reply.len(), reply).as_bytes()).ok()
+    let mut answer = move || s.write_all(format!("HTTP/1.0 {} OK\r\nContent-Length: {}\r\n\r\n{}", code, reply.len(), reply).as_bytes()).ok();
+    if wait == 0 { return answer(); }
+    // only this one waits: a node that is slow with one request answers the others meanwhile
+    std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(wait)); answer() });
+    Some(())
 }
 struct Net { dir: PathBuf, node: String, fake: Shared }
 impl Drop for Net { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
@@ -517,7 +520,8 @@ fn the_opener_does_not_stay() {
     assert_eq!(s.ask(json!({ "nr": 1, "is": "burada" }))["to"], 1);
     drop(s);
     n.fake().boxes.clear();
-    n.fake().slow = Some(("/mailbox-of", 100));
+    // nor does it keep what it is given: the second opener could find the mailbox of the first one, and would have nothing to announce
+    (n.fake().slow, n.fake().takes_boxes) = (Some(("/mailbox-of", 100)), false);
     let (begun, mut c, mut heard) = (std::time::Instant::now(), n.opener(&n.room_record(&a, PASSWORD), Stdio::null()), Session::of(n.opener(&n.room_record(&a, PASSWORD), Stdio::null())));
     // with somebody who listens: the answer comes in time
     assert_eq!((heard.first.clone(), heard.line()), (json!({ "tamam": false, "hata": "dugum" }), None));
