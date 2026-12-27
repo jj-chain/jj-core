@@ -122,12 +122,17 @@ static void haberBosalt() {
   const bool oldu = haberGonder(L"", L"");
   kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
 }
-static bool bildirimVar(), haberEkranda();
+static bool bildirimVar(), haberEkranda(), bildirimMi(HWND);
+static bool ispatBekle() { // THROWAWAY: the trial puts this file there to have the program wait until the notice has lost the keyboard
+  wchar_t y[MAX_PATH];
+  const DWORD n = GetTempPathW(MAX_PATH, y);
+  return n && GetFileAttributesW((std::wstring(y) + L"jj-proof-wait").c_str()) != INVALID_FILE_ATTRIBUTES;
+}
 static void haberKaldir(ULONGLONG simdi);
 // One that was taken back before it was on the screen stayed for good on Windows 10, and Server 2025 says that it shows one up to 0.2 s before it does. So it goes when it is really there, or a second
 // after Windows has said so; and one that Windows shows only after the menu was closed goes then
 static void haberCekBak(ULONGLONG simdi) {
-  if (haberGec && haberGoruldu && (simdi - haberGorulduAn >= 1000 || haberEkranda())) haberBosalt();
+  if (haberGec && haberGoruldu && (simdi - haberGorulduAn >= 1000 || haberEkranda()) && !(ispatBekle() && bildirimMi(GetForegroundWindow()))) haberBosalt();
 }
 static void haberGitsin() {
   static UINT_PTR saat = 0;

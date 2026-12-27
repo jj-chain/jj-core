@@ -2473,6 +2473,83 @@ def how_often(p, node, mine, sender, times=3):
         raise Red
 
 
+def still(p, what, seconds):
+    """throwaway: whether a notice is there, at each change"""
+    begun, seen = time.time(), []
+    while time.time() - begun < seconds:
+        now = bool(notices_there()), user.GetForegroundWindow() in notices_there()
+        if not seen or seen[-1][1:] != now:
+            seen.append((round(time.time() - begun, 2), *now))
+        time.sleep(0.03)
+    print(f'    PROOF {what}: (seconds, there, has the keyboard) {seen}', flush=True)
+    return seen[-1][1]
+
+
+def proof_keyboard(p, node, mine, sender, rounds=5):
+    """throwaway: our own notice has the keyboard and the menu opens. With and without waiting for it to lose the keyboard"""
+    if NOT_TRIED:
+        return
+    folder = ctypes.create_unicode_buffer(300)
+    c.kernel.GetTempPathW(300, folder)  # asked as the program asks
+    flag = pathlib.Path(folder.value) / 'jj-proof-wait'
+    try:
+        for n in range(2 * rounds):
+            waits = n % 2 == 1
+            flag.write_text('') if waits else flag.unlink(missing_ok=True)
+            clear_the_screen()
+            time.sleep(1)
+            begun = len(written())
+            from_outside(sender, node, mine, f'proof {n}')
+            step(p, 'a notice has come', notices_there, 90)
+            time.sleep(1)
+            for _ in range(3):
+                together(0x5B, 0x10, 0x56)
+                if c.until(p, lambda: user.GetForegroundWindow() in notices_there(), 3):
+                    break
+            name = f'round {n}, {"waits" if waits else "at once"}'
+            menu_watched(p)
+            a = still(p, f'{name}: menu open', 4)
+            key(0x1B)
+            gone(p, c.MENU)
+            b = still(p, f'{name}: menu closed', 4)
+            press_at(user.GetSystemMetrics(0) - 40, 40)
+            d = still(p, f'{name}: after a click on the desktop', 6)
+            print(f'    PROOF RESULT {name}: menu open {a}, closed {b}, clicked elsewhere {d}; its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
+            if d:
+                shot()
+            clear_the_screen()
+            o = room(p, 1)  # until the box is read the program does not say the same again
+            read_box(p, o)
+            leave(p, o)
+    finally:
+        flag.unlink(missing_ok=True)
+    clear_the_screen()
+
+
+def proof_read(p, node, mine, sender, rounds=8):
+    """throwaway: a notice stands there, its room is opened with the mouse and left. None may stand there then"""
+    if NOT_TRIED:
+        return
+    stayed = 0
+    for n in range(rounds):
+        clear_the_screen()
+        time.sleep(1)
+        begun = len(written())
+        from_outside(sender, node, mine, f'proof read {n}')
+        step(p, 'a notice has come', notices_there, 90)
+        time.sleep(2.5)
+        o = room(p, 1)
+        read_box(p, o)
+        leave(p, o)
+        s = still(p, f'read, round {n}', 4)
+        stayed += s
+        print(f'    PROOF RESULT read {n}: stands {s}; its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
+        if s:
+            shot()
+    c.said(not stayed, 'no notice stays after its room was opened', f'{stayed} of {rounds}')
+    clear_the_screen()
+
+
 FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
 
 
@@ -2488,6 +2565,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
                                ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
                                ('the menu beside three notices', how_often, node, mine, sender),
+                               ('PROOF read', proof_read, node, mine, sender), ('PROOF keyboard', proof_keyboard, node, mine, sender),
                                ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('violet', violet, node, mine, other),
                                ('a name is bought meanwhile', bought_meanwhile, node, mine),
@@ -2651,6 +2729,8 @@ if __name__ == '__main__':
     try:
         trial('all', all_trials)
         trial('what was logged', nothing_swallowed)
+        others_red = c.bad
+        c.said(False, 'THROWAWAY: this run is always red, so that its screens are uploaded', f'everything else: {others_red} red')
     finally:
         tidy()
     for x in NOT_TRIED:
