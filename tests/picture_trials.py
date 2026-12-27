@@ -2542,7 +2542,7 @@ def closed_by_the_menu(p):
 
 
 def proof_natural(node, mine, sender, watched):
-    """throwaway: a message waits, so a notice comes a second after the start and gets the keyboard by itself; somebody clicks on the desktop, and then the menu opens. Which way takes it off the screen?"""
+    """throwaway: the program gives a notice a second after the start, so it gets the keyboard by itself; somebody clicks on the desktop, and then the menu opens. Which way takes it off the screen?"""
     folder = ctypes.create_unicode_buffer(300)
     c.kernel.GetTempPathW(300, folder)  # asked as the program asks
     flag, photos, came, end = pathlib.Path(folder.value) / 'jj-proof-way', 0, {}, time.time() + 23 * 60
@@ -2555,17 +2555,13 @@ def proof_natural(node, mine, sender, watched):
         if notices_there():
             clear_the_screen()
         time.sleep(1)
-    flag.write_text('0')
-    p, before = start(), unread_said()
-    from_outside(sender, node, mine, 'left unread')
-    c.said(bool(c.until(p, lambda: unread_said() > before, 90)), 'a message is left unread')
-    time.sleep(3)
-    cleared(p)
-    rounds, n = [(way, 1) for way in '0' + '0BCDEFGHK' * 3], 0
+    flag.write_text('0')  # no notice at the start
+    cleared(start())
+    rounds, n, broken = [(way, 1) for way in '0' + '0BCDEFGHK' * 3], 0, 0
     while rounds and time.time() < end:
         (way, tried), n = rounds.pop(0), n + 1
         name, begun = f'round {n}, way {way}', len(written())
-        flag.write_text(way)
+        flag.write_text(way + 'N')  # with a notice a second after the start
         p = start()
         try:
             step(p, 'a notice has come', notices_there, 20)
@@ -2593,9 +2589,13 @@ def proof_natural(node, mine, sender, watched):
             came.setdefault(way, []).append((has, a, b))
             cleared(p)
         except Red:
+            broken += 1
             print(f'    PROOF {name}: broke off', flush=True)
             p.stop()
             clear_the_screen()
+            if broken == 4 and not came:
+                print('    PROOF: four rounds broke off and none was done: given up', flush=True)
+                break
     print(f'    PROOF ALL (by itself, there with the menu open, there when it was closed): {came}; not tried for want of time: {rounds}', flush=True)
     flag.unlink(missing_ok=True)
 

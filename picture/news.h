@@ -42,15 +42,15 @@ static int haberBakis = 0;         // 1: looked for on the screen, for it was ta
 static bool haberBakildi = false;  // it was looked at least once: a busy thread must not let the time pass unseen
 static ULONGLONG haberCekAn = 0;   // since when
 static UINT_PTR haberSaat = 0;     // the timer that looks
-static char ispatYol() { // THROWAWAY: which way out is tried, as the trial has written it into this file
+static char ispatYol(char yoksa = '0', int kacinci = 0) { // THROWAWAY: which way out is tried, as the trial has written it into this file
   wchar_t y[MAX_PATH];
   const DWORD n = GetTempPathW(MAX_PATH, y);
-  char c = '0';
+  char c[2] = {yoksa, yoksa};
   if (FILE* f = n ? _wfopen((std::wstring(y) + L"jj-proof-way").c_str(), L"rb") : nullptr) {
-    if (fread(&c, 1, 1, f) != 1) c = '0';
+    if (fread(c, 1, 2, f) < 1) c[0] = yoksa;
     fclose(f);
   }
-  return c;
+  return c[kacinci];
 }
 static bool bildirimMi(HWND);
 static void haberBosalt();
@@ -182,6 +182,14 @@ static void haberGeldi() { // WM_APP + 14
 }
 // The texts: the title is JJ, and below it stands one short sentence that says what has happened. No second one, and nothing about what to do or to click
 static const wchar_t* kutuYazi(int ne) { return ne == 3 ? D(L"Yeni mesaj ve mail var.") : ne == 1 ? D(L"Yeni mesaj var.") : D(L"Yeni mail var."); }
+static void ispatHaberi() { // THROWAWAY: a notice a second after the start, as the one about a purchase that was cut off comes in step 4. Main has none that comes then
+  if (ispatYol('0', 1) != 'N') return;
+  SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR no, DWORD) {
+    KillTimer(nullptr, no);
+    kayit("ispat: bildirim veriliyor");
+    haberVer(1, L"JJ", L"A notice right after the start", 0);
+  });
+}
 static void ilkAcilisHaberi() { // once, at the very first start. An icon that Windows does not take yet does not matter: the notice waits for it (haberBak)
   if (!ilkAcilis) return;
   ilkAcilis = false;
