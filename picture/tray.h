@@ -173,7 +173,19 @@ static void haberKaldir(ULONGLONG simdi) {
     haberBakis = 2;
     haberCekAn = simdi;
     haberSimge = true;
-    tepsiKoy();
+    static ULONGLONG yeniAn = 0;
+    const char yol = ispatYol();
+    if (yol == 'C') haberGonder(L"", L"");
+    else if (yol == 'E') {
+      tepsiGonder(NIM_DELETE, &tepsi);
+      SetTimer(nullptr, 0, 1500, [](HWND, UINT, UINT_PTR no, DWORD) {
+        KillTimer(nullptr, no);
+        tepsiKoy();
+      });
+    } else if (yol == 'F' && simdi - yeniAn > 15000) { // as Windows says that it shows this one it is taken back (haberTiklandi)
+      yeniAn = simdi;
+      haberGonder(L"JJ", L"JJ");
+    } else tepsiKoy();
     kayit("bildirim ekranda kaldi: simge kaldirildi ve yeniden kondu, kabul %d", (int)tepsiVar);
   }
 }

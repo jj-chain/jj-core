@@ -2499,6 +2499,92 @@ def how_often(p, node, mine, sender, times=3):
         raise Red
 
 
+HISTORY = r"""
+$k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
+$h = [Windows.UI.Notifications.ToastNotificationManager]::History
+foreach ($i in (Get-ChildItem $k -ErrorAction SilentlyContinue).PSChildName) {
+  $n = '?'; try { $n = @($h.GetHistory($i)).Count } catch { $n = $_.Exception.Message }
+  $c = ''; if ($i -match 'jj|Explorer.Notification') { try { $h.Clear($i); $c = 'cleared' } catch { $c = $_.Exception.Message } }
+  "$i : $n $c"
+}"""
+
+
+def still(p, what, seconds):
+    """throwaway: whether a notice is there, at each change"""
+    begun, seen = time.time(), []
+    while time.time() - begun < seconds:
+        now = bool(notices_there()), user.GetForegroundWindow() in notices_there()
+        if not seen or seen[-1][1:] != now:
+            seen.append((round(time.time() - begun, 2), *now))
+        time.sleep(0.03)
+    print(f'    PROOF {what}: (seconds, there, has the keyboard) {seen}', flush=True)
+    return seen[-1][1]
+
+
+def closed_by_the_menu(p):
+    """so nobody has the keyboard, and the next notice gets it by itself"""
+    m, lines = menu(p)
+    choose(m, len(lines) - 1)
+    ended(p, 'closed by the menu')
+
+
+def proof_natural(node, mine, sender, watched):
+    """throwaway: a notice gets the keyboard by itself, somebody clicks on the desktop, and then the menu opens. Which way takes it off the screen?"""
+    folder = ctypes.create_unicode_buffer(300)
+    c.kernel.GetTempPathW(300, folder)  # asked as the program asks
+    flag, photos, came = pathlib.Path(folder.value) / 'jj-proof-way', 0, {}
+    start = lambda: picture('--ag', node.port, '--izle-adres', watched)
+    flag.write_text('0')
+    closed_by_the_menu(start())
+    for n, way in enumerate('0' + '0BCDEFGHK' * 3):
+        if notices_there() and not wait(lambda: not notices_there(), 30):
+            print(f'    PROOF before round {n}: the notice of the program that has ended stands there for 30 s', flush=True)
+            clear_the_screen()
+            closed_by_the_menu(start())
+        flag.write_text(way)
+        begun = len(written())
+        p = start()
+        try:
+            from_outside(sender, node, mine, f'natural {n}')
+            step(p, 'a notice has come', notices_there, 90)
+            time.sleep(1.2)
+            has = user.GetForegroundWindow() in notices_there()
+            print(f'    PROOF round {n}, way {way}: the notice has the keyboard by itself: {has}; it is with {whose(user.GetForegroundWindow())}', flush=True)
+            if way != 'G':
+                off_the_notice(p)
+            if way == 'H':
+                time.sleep(3)
+            menu_watched(p)
+            name = f'round {n}, way {way}'
+            a = still(p, f'{name}: menu open', 5)
+            if a and photos < 4:
+                photos += 1
+                shot()
+            if a and way == 'K':
+                r = subprocess.run(['powershell', '-NoProfile', '-Command', HISTORY], capture_output=True, creationflags=NO_WINDOW, timeout=60)
+                print('    PROOF history:', (r.stdout + r.stderr).decode('utf-8', 'replace').replace('\r\n', ' / ')[:3000], flush=True)
+                a = still(p, f'{name}: after the history was cleared', 3)
+            key(0x1B)
+            gone(p, c.MENU)
+            b = still(p, f'{name}: menu closed', 4)
+            print(f'    PROOF RESULT {name}: by itself {has}, menu open {a}, closed {b}; its log: {" / ".join(written()[begun:].splitlines())}', flush=True)
+            came.setdefault(way, []).append((has, a, b))
+            if notices_there():
+                p.stop()
+                print(f'    PROOF {name}: once the program has ended: {still(p, "stopped", 3)}', flush=True)
+                clear_the_screen()
+                closed_by_the_menu(start())
+            else:
+                closed_by_the_menu(p)
+        except Red:
+            p.stop()
+            clear_the_screen()
+            closed_by_the_menu(start())
+    print(f'    PROOF ALL (by itself, there with the menu open, there when it was closed): {came}', flush=True)
+    flag.unlink(missing_ok=True)
+
+
 FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
 
 
@@ -2509,15 +2595,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
         went = trial('beside a node', beside_a_node, p, node, mine, watched)
         for what, f, *more in (('a new wallet', a_new_wallet, words, keystore), ('amber', amber, node, mine, other), ('turquoise', letters, node, 1, mine, 'zarf', ['hello ğüş']),
                                ('green', letters, node, 2, mine, 'mailSayisi', ['subject', 'one\ntwo']), ('a message comes in', comes_in, node, mine, sender),
-                               ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
-                               ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
-                               ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
-                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
-                               ('the menu beside three notices', how_often, node, mine, sender),
-                               ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
-                               ('violet', violet, node, mine, other),
-                               ('a name is bought meanwhile', bought_meanwhile, node, mine),
-                               ('a purchase breaks down', breaks_down, node), ('to a name', to_a_name, node, mine, other), ('behind another program', behind)):
+                               ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon)):
             if not went:  # what a red one left open is not in the way of the next
                 p.stop()
                 clear_the_screen()
@@ -2661,8 +2739,7 @@ def all_trials():
             assert time.time() < end, 'the node finds no blocks'
             time.sleep(0.3)
         node.mines(True, mine)
-        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore),
-                              ('closing during a payment', closing_while_paying, other), ('an offer is taken', offer_taken, mine, other, sender), ('start with Windows', with_windows)):
+        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('PROOF natural', proof_natural, mine, sender, watched)):
             went = trial(what, f, node, *more)
             close_all()
             if not went:
@@ -2677,6 +2754,7 @@ if __name__ == '__main__':
     try:
         trial('all', all_trials)
         trial('what was logged', nothing_swallowed)
+        c.said(False, 'THROWAWAY: this run is always red, so that its screens are uploaded', f'everything else: {c.bad} red')
     finally:
         tidy()
     for x in NOT_TRIED:

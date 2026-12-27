@@ -42,6 +42,34 @@ static int haberBakis = 0;         // 1: looked for on the screen, for it was ta
 static bool haberBakildi = false;  // it was looked at least once: a busy thread must not let the time pass unseen
 static ULONGLONG haberCekAn = 0;   // since when
 static UINT_PTR haberSaat = 0;     // the timer that looks
+static char ispatYol() { // THROWAWAY: which way out is tried, as the trial has written it into this file
+  wchar_t y[MAX_PATH];
+  const DWORD n = GetTempPathW(MAX_PATH, y);
+  char c = '0';
+  if (FILE* f = n ? _wfopen((std::wstring(y) + L"jj-proof-way").c_str(), L"rb") : nullptr) {
+    if (fread(&c, 1, 1, f) != 1) c = '0';
+    fclose(f);
+  }
+  return c;
+}
+static bool bildirimMi(HWND);
+static void haberBosalt();
+static void ispatBak() { // way B: taken back as soon as the keyboard leaves it
+  static UINT_PTR saat = 0;
+  static bool onda = false;
+  onda = false;
+  if (ispatYol() == 'B' && !saat) saat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR no, DWORD) {
+    const bool simdi = bildirimMi(GetForegroundWindow());
+    if (onda && !simdi && haberVar) {
+      haberVar = haberVerildi = false;
+      haberBosalt();
+    }
+    onda = simdi;
+    if (haberVar) return;
+    KillTimer(nullptr, no);
+    saat = 0;
+  });
+}
 static void haberIleri() { // the next one, if none is on the screen
   if (haberDurur || haberVerildi) return;
   while (!haberSira.empty() && haberSira[0].bekledi && (haberSira[0].kutu & (HB_MESAJ | HB_MAIL)) && odaOnde()) { // a room is in front by now: a message or a mail is said there, as if it had just come. Its own room needs nothing more
@@ -56,6 +84,7 @@ static void haberIleri() { // the next one, if none is on the screen
   haberGoruldu = false;
   // haberBakis stays: accepted is not shown, and until then the one before it can be what stands there (haberTiklandi, haberKaldir). Which of two Windows shows it does not say: the next to come is taken for this one
   haberVar = haberVerildi = true;
+  ispatBak();
 }
 static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS); }
 static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one, and what Windows still held back too. One that nobody has seen is given again; of the others only one of the swap desk, for the desk says it only once
@@ -94,6 +123,7 @@ static void haberBosalt() {
     KillTimer(nullptr, no);
     haberSaat = 0;
   });
+  if (ispatYol() == 'D') tepsiGonder(NIM_SETFOCUS, &tepsi);
   const bool oldu = haberGonder(L"", L"");
   kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
 }
