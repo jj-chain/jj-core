@@ -79,6 +79,22 @@ on a runner (`CI=true`) or, for the picture, on a desktop of its own. Without `-
 **Give people only what `scripts/repro-build.sh` made** (`docs/RELEASING.md`): it builds a commit, never a changed folder, and never with the trial options. A file from
 `build.bat` or a plain `cargo build` is for the one who built it.
 
+## Options
+
+`jjnet picture` is the finished program, `jj.exe` is the one from `build.bat`, and both take the same three options.
+
+    jjnet picture --demo                      a show without a node
+    jj.exe --demo
+    jjnet picture --ag 7805                   listens to the node on another port
+    jj.exe --ag 7805
+    jjnet picture --izle-adres <address>      shows the blocks that are mined for an address
+    jj.exe --izle-adres <address>
+
+- `--demo`: a show without a node. The events and the numbers are made up. It takes no value.
+- `--ag <port>`: the port of the node on this computer that the picture listens to. Without it, `jjnet picture` and `jj.exe` use the network chosen last, or port 7801 if none was chosen. `--ag 0` means no node.
+- `--izle-adres <address>`: takes a JJ address, which begins with `jj1`. The picture shows the blocks that another computer mines for this address. It only reads and asks for no key.
+  It needs a running node, because it reads the blocks from the node on this computer. The address is remembered for its network. `--izle-adres` without an address, as the last word of the command, stops the watching.
+
 ## Files
 
 One program in parts. `jj.cpp` includes them in this order, and each uses what the ones above it have.
