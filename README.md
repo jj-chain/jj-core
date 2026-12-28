@@ -321,6 +321,7 @@ node tests/e2e/node-test.mjs        # and the other suites in tests/e2e
 - Some checks load a copy of an existing chain. Point `JJ_TEST_CHAIN` at a directory that holds `zincir.jsonl` and
   `kural.json` or `rules.json`. Without it, those checks are reported as skipped.
 - The bridge suites can also query real networks with `--live`.
+- [`tests/e2e/README.md`](tests/e2e/README.md) lists every suite: what it checks and its options.
 
 ### Long runs
 
