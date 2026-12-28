@@ -2779,6 +2779,57 @@ def how_often(p, node, mine, sender, times=3):
         raise Red
 
 
+def proof_next(node, watched):
+    """throwaway: how often a notice that follows another one stands on the screen, by the seconds between them"""
+    folder = ctypes.create_unicode_buffer(300)
+    c.kernel.GetTempPathW(300, folder)  # asked as the program asks
+    flag, end, n, out = pathlib.Path(folder.value) / 'jj-proof-next', time.time() + 24 * 60, 0, {}
+    flag.write_text('')
+    p = picture('--ag', node.port, '--izle-adres', watched)
+    shows_notices(p)
+    assert not NOT_TRIED, NOT_TRIED
+    cells = [(way, s) for s in (6, 3, 8, 1, 10, 12, 7, 5) for way in 'TR']
+    while time.time() < end:
+        way, s = cells[n % len(cells)]
+        n += 1
+        long_after_the_last(p)
+        if not c.until(p, lambda: not notices_there(), 30):
+            print('    PROOF a notice does not go', flush=True)
+            shot()
+            clear_the_screen()
+        begun, seen, read, t = len(written()), [], None, time.time()
+        flag.write_text(f'{n} {way} {s * 1000}.')
+        given = None
+        while time.time() - t < 45:
+            lines = written()[begun:]
+            if f'ispat: {n} bitti' in lines or f'ispat: {n} SONUC A' in lines:
+                break
+            if given is None and lines.count(f'ispat: {n} {way} {s * 1000}: verildi') > 1:
+                given = time.time()
+            now = bool(notices_there())
+            if not seen or seen[-1][1] != now:
+                seen.append((round(time.time() - (given or t), 2), now, 'B' if given else 'A'))
+            if read is None and given and time.time() - given > 2:
+                read = [x for x in ('A', 'B') if now and max(alike(f'Notice {x} of the proof', y) for y in on_screen(user.GetSystemMetrics(0) - 396, user.GetSystemMetrics(1) - 250, 396, 250)) >= 0.9]
+                if n < 4:
+                    shot()
+            time.sleep(0.02)
+        lines = written()[begun:]
+        first = re.search(r'SONUC \w \d+ ilk: Windows gosterdi (-?\d+), ekranda (-?\d+), Windows bitti dedi (-?\d+), ekrandan gitti (-?\d+), simdi ekranda (\d)', lines)
+        again = re.search(r'SONUC \w \d+ yine: Windows gosterdi (-?\d+), ekranda (-?\d+), Windows bitti dedi (-?\d+), ekrandan gitti (-?\d+), simdi ekranda (\d)', lines)
+
+        def stood(m):
+            shown, there, over, left, now = map(int, m.groups())
+            return there >= 0 and (left < 0 or left - there >= 2000)
+        word = 'no answer' if not first else 'stands' if stood(first) else 'gone, again ' + ('stands' if stood(again) else 'gone') if again else 'gone'
+        out.setdefault((s, way), []).append(word)
+        print(f'    PROOF RESULT {n} {way} {s} s: {word}; read on the screen 2 s after B: {read}; from outside: {seen}; its log: {" / ".join(lines.splitlines())}', flush=True)
+        c.said(True, f'PROOF round {n} is over')
+    for (s, way), l in sorted(out.items()):
+        print(f'    PROOF ALL {way} {s} s: {len([x for x in l if x == "stands"])} of {len(l)} stand; {l}', flush=True)
+    flag.unlink(missing_ok=True)
+
+
 FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
 
 
@@ -2941,8 +2992,7 @@ def all_trials():
             assert time.time() < end, 'the node finds no blocks'
             time.sleep(0.3)
         node.mines(True, mine)
-        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore), ('closing beside a notice', closing_beside_a_notice, mine, sender),
-                              ('closing during a payment', closing_while_paying, other), ('an offer is taken', offer_taken, mine, other, sender), ('start with Windows', with_windows)):
+        for what, f, *more in (('PROOF the next notice', proof_next, watched),):
             went = trial(what, f, node, *more)
             close_all()
             if not went:
@@ -2957,6 +3007,7 @@ if __name__ == '__main__':
     try:
         trial('all', all_trials)
         trial('what was logged', nothing_swallowed)
+        c.said(False, 'THROWAWAY: this run is always red, so that its screens are uploaded', f'everything else: {c.bad} red')
     finally:
         tidy()
     for x in NOT_TRIED:

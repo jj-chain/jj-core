@@ -504,6 +504,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   bekciKur(ana);
   tepsiKoy();
   ilkAcilisHaberi();
+  ispatBasla();
   kayit("basladi: merkez %d,%d · olcek %.3f · kaynak %s", merkezX, merkezY, ol, demo ? D("taklit (--demo)") : D("dugum"));
   surekli("saat", zamanDongu);
   if (agKapi) {

@@ -204,6 +204,72 @@ static void haberGeldi() { // WM_APP + 14
 }
 // The texts: the title is JJ, and below it stands one short sentence that says what has happened. No second one, and nothing about what to do or to click
 static const wchar_t* kutuYazi(int ne) { return ne == 3 ? D(L"Yeni mesaj ve mail var.") : ne == 1 ? D(L"Yeni mesaj var.") : D(L"Yeni mail var."); }
+// THROWAWAY: the trial writes "<number> <way> <ms>" into a file, and one round goes: notice A; way T: taken back 0.6 s after Windows has shown it; so many ms after it was shown notice B is given. Way R: A stands
+// until then and B takes its place, as isHaberVer does it. If Windows says within a second that B is over and it has gone, it is given once more
+static struct {
+  int no = 0, adim = 0, ms = 0;
+  char yol = 0;
+  ULONGLONG t = 0, a = 0, cekildi = 0, verildi = 0, gorundu = 0, ekranda = 0, gitti = 0, soz = 0;
+  bool yine = false;
+} isp;
+static void ispatVer(const wchar_t* y) {
+  haberVer(1, L"JJ", y, HB_SONUC);
+  isp.verildi = GetTickCount64();
+  isp.gorundu = isp.ekranda = isp.gitti = isp.soz = 0;
+  kayit("ispat: %d %c %d: verildi, A gorundukten %lld ms, geri alindiktan %lld ms sonra; sirada %d", isp.no, isp.yol, isp.ms, isp.a ? (long long)(isp.verildi - isp.a) : -1, isp.cekildi ? (long long)(isp.verildi - isp.cekildi) : -1, (int)haberSira.size());
+}
+static void ispatBak() {
+  const ULONGLONG s = GetTickCount64();
+  if (!isp.adim) {
+    static ULONGLONG son = 0;
+    if (s - son < 100) return;
+    son = s;
+    wchar_t y[MAX_PATH];
+    char c[60] = "";
+    if (FILE* f = GetTempPathW(MAX_PATH, y) ? _wfopen((std::wstring(y) + L"jj-proof-next").c_str(), L"rb") : nullptr) {
+      fread(c, 1, 59, f);
+      fclose(f);
+    }
+    int no = 0, ms = 0;
+    char yol = 0;
+    if (sscanf_s(c, "%d %c %d.", &no, &yol, 1, &ms) != 3 || no <= isp.no || !strchr(c, '.')) return;
+    isp = {};
+    isp.no = no, isp.yol = yol, isp.ms = ms, isp.adim = 1;
+    ispatVer(L"Notice A of the proof");
+    return;
+  }
+  if (isp.adim == 1) {
+    if (haberGoruldu && haberVar) isp.a = s, isp.adim = 2;
+    else if (s - isp.verildi > 12000) kayit("ispat: %d SONUC A hic gorunmedi", isp.no), haberGeri(HB_SONUC, 1), isp.adim = 0;
+    return;
+  }
+  if (isp.adim == 2) {
+    if (isp.yol == 'T' && !isp.cekildi && s - isp.a >= 600) haberGeri(HB_SONUC, 1), isp.cekildi = s;
+    if (s - isp.a < (ULONGLONG)isp.ms) return;
+    if (isp.yol == 'R') haberGeri(HB_SONUC, 1);
+    isp.adim = 3;
+    ispatVer(L"Notice B of the proof");
+    return;
+  }
+  const bool bizim = haberVar && haberSira.empty(), var = bildirimVar();
+  if (bizim && haberGoruldu && !isp.gorundu) isp.gorundu = s;
+  if (isp.gorundu && !haberVerildi && !isp.soz) isp.soz = s;
+  if (isp.gorundu && var) isp.ekranda = isp.ekranda ? isp.ekranda : s, isp.gitti = 0;
+  if (isp.ekranda && !var && !isp.gitti) isp.gitti = s;
+  const bool bitirildi = isp.soz && isp.soz - isp.gorundu < 1000 && !var && s - isp.soz > 300;
+  if (s - isp.verildi < 5000 && !(bitirildi && !isp.yine)) return;
+  auto ms = [](ULONGLONG x) { return x ? (long long)(x - isp.verildi) : -1; };
+  kayit("ispat: %d SONUC %c %d %s: Windows gosterdi %lld, ekranda %lld, Windows bitti dedi %lld, ekrandan gitti %lld, simdi ekranda %d", isp.no, isp.yol, isp.ms, isp.yine ? "yine" : "ilk", ms(isp.gorundu), ms(isp.ekranda), ms(isp.soz), ms(isp.gitti), (int)var);
+  if (bitirildi && !isp.yine) {
+    haberGeri(HB_SONUC, 1);
+    isp.yine = true;
+    return ispatVer(L"Notice B of the proof");
+  }
+  haberGeri(HB_SONUC, 1);
+  isp.adim = 0;
+  kayit("ispat: %d bitti", isp.no);
+}
+static void ispatBasla() { SetTimer(nullptr, 0, 10, [](HWND, UINT, UINT_PTR, DWORD) { ispatBak(); }); }
 static void ilkAcilisHaberi() { // once, at the very first start. An icon that Windows does not take yet does not matter: the notice waits for it (haberBak)
   if (!ilkAcilis) return;
   ilkAcilis = false;
