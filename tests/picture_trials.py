@@ -2779,6 +2779,293 @@ def how_often(p, node, mine, sender, times=3):
         raise Red
 
 
+WINDOW = """import tkinter as t
+r = t.Tk(); r.title('the film of this trial'); r.configure(bg='black'); SHAPE; r.mainloop()"""
+SHAPES = dict(film="r.attributes('-fullscreen', True); r.attributes('-topmost', True)", small="r.geometry('240x90+20+20')", large="r.state('zoomed')")
+BUTTONS = """Add-Type -A UIAutomationClient, UIAutomationTypes
+$e = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HANDLE)
+$e.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | % { $c = $_.Current; $r = $c.BoundingRectangle; "$($c.ControlType.ProgrammaticName)|$($c.AutomationId)|$($c.Name)|$($r.X),$($r.Y),$($r.Width),$($r.Height)" }"""
+
+
+def proof_owed(node, watched):
+    """throwaway: a notice that nobody could see is owed. Every row says itself whether it went as wanted"""
+    folder = ctypes.create_unicode_buffer(300)
+    c.kernel.GetTempPathW(300, folder)  # asked as the program asks
+    flag, end, out, new = pathlib.Path(folder.value) / 'jj-proof-owed', time.time() + 24 * 60, {}, sys.getwindowsversion().build >= 22000
+    flag.write_text('')
+    print(f'    PROOF KIND at first Windows says {windows_state()} (6: the first hour of a new user, 5: a computer in use)', flush=True)
+    p = picture('--ag', node.port, '--izle-adres', watched)
+    shows_notices(p)
+    assert not NOT_TRIED, NOT_TRIED
+    print(f'    PROOF KIND then {windows_state()}', flush=True)
+    now = dict(no=0, begun=0, window=None, room=None, cross=None)
+    films = []
+
+    def open_window(shape):
+        f = subprocess.Popen([sys.executable, '-c', WINDOW.replace('SHAPE', SHAPES[shape])], creationflags=NO_WINDOW)
+        films.append(f)
+        h = step(p, f'the window ({shape}) is there', lambda: user.FindWindowW(None, 'the film of this trial'), 30)
+        time.sleep(0.8)
+        press_at(*middle(h))
+        step(p, 'and in front', lambda: user.GetForegroundWindow() == h)
+        time.sleep(1)
+        return h
+
+    def close_window():
+        while films:
+            f = films.pop()
+            f.kill()
+            f.wait()
+
+    def begin(kind, h=0, ms=-1, look=1, short=1):  # kind 8: a question of the swap desk, 16: anything else of it
+        now['no'] += 1
+        now['begun'] = len(written())
+        flag.write_text(f'{now["no"]} {kind} {h or 0} {ms} {look} {short}.')
+        step(p, 'the program has begun the round', lambda: said_('basladi'), 10)
+
+    def events():
+        return [(int(a), b.strip()) for a, b in re.findall(rf'ispat: {now["no"]} \+(\d+) (.*)', written()[now['begun']:])]
+
+    def said_(what, times=1):
+        l = [t for t, x in events() if x.startswith(what)]
+        return l[times - 1] + 1 if len(l) >= times else 0
+
+    def stood():
+        """[(from, for how long)] each time one was on the screen"""
+        l, on = [], None
+        for t, x in events():
+            if x == 'ekran 1':
+                on = t
+            elif x == 'ekran 0' and on is not None:
+                l.append((on, t - on))
+                on = None
+        if on is not None:
+            l.append((on, 99999))
+        return l
+
+    def in_the_list():
+        list_of_notices()
+        time.sleep(1)
+        n = max(len(re.findall('(?i)quokka', x)) for x in on_screen())
+        shot()
+        key(0x1B)
+        time.sleep(1.5)
+        return n
+
+    def open_room():
+        now['room'] = room(p, 0)
+        return user.GetAncestor(now['room'], 2)
+
+    def close_room():
+        o, now['room'] = now['room'], None
+        leave(p, o)
+
+    def stands(seconds=12):
+        """within this time one stands on the screen, for 2 s"""
+        if not c.until(p, lambda: stood() and stood()[-1][1] == 99999, seconds):
+            return False
+        time.sleep(2.2)
+        return stood()[-1][1] == 99999
+
+    def lost(n, seconds):
+        return bool(c.until(p, lambda: said_('borc:', n), seconds))
+
+    # each row: what came, and whether that is as wanted
+    def while_the_room():
+        begin(16, open_room())
+        time.sleep(3)
+        before = len([1 for _, x in events() if x.startswith('verildi')])
+        close_room()
+        ok = stands()
+        gone_ = [t for t, x in events() if x == 'perde 0']
+        return not before and ok and not said_('borc:'), f'given {before} times while the room was there; on the screen {stood()[0][0] - gone_[-1] if stood() and gone_ else "never"} ms after the curtain'
+
+    def after_the_room(ms):
+        begin(16, open_room(), ms)
+        time.sleep(0.5)
+        close_room()
+        ok = stands()
+        gone_ = [t for t, x in events() if x == 'perde 0']
+        return ok and not said_('borc:'), f'on the screen {stood()[0][0] - gone_[-1] if stood() and gone_ else "never"} ms after the curtain'
+
+    def behind_the_room(shape):
+        """our room is open, and something else is in front: the window of another program, or the desktop after the room was minimised"""
+        h = open_window('small') if shape != 'none' else None
+        o = open_room() and now['room']
+        if h:
+            alt_tab()
+            step(p, 'the other program is in front', lambda: user.GetForegroundWindow() == h)
+            if shape == 'large':
+                user.ShowWindowAsync(h, 3)
+                step(p, 'it is maximised', lambda: user.IsZoomed(h) or time.sleep(0.3), 20)
+        else:
+            user.PostMessageW(o, 0x112, 0xF020, 0)  # WM_SYSCOMMAND, SC_MINIMIZE: as the button in the taskbar does it
+            time.sleep(1.5)
+            small = bool(user.IsIconic(o))
+            if not small:  # then all windows at once, by Windows and D
+                together(0x5B, 0x44)
+                time.sleep(1.5)
+            print(f'    PROOF minimised by its own command: {small}; after Windows and D: {bool(user.IsIconic(o))}', flush=True)
+        curtain = user.FindWindowW('JJSahne', None)
+        state = (f'in front: {whose(user.GetForegroundWindow())}; the room is {"minimised" if user.IsIconic(o) else "not minimised"}, its curtain {"is to be seen" if curtain and user.IsWindowVisible(curtain) else "is not to be seen"}, '
+                 f'in the middle of the screen lies {whose(user.GetAncestor(user.WindowFromPoint(w.POINT(user.GetSystemMetrics(0) // 2, user.GetSystemMetrics(1) // 2)), 2))}')
+        asked = user.GetForegroundWindow() != o
+        print(f'    PROOF {shape}: {state}', flush=True)
+        begin(16, look=0)  # it is given whatever Windows says: that is the question
+        ok = stands(6)
+        shot()
+        if h:
+            alt_tab()
+        else:
+            if small:
+                user.PostMessageW(o, 0x112, 0xF120, 0)  # SC_RESTORE
+            else:
+                together(0x5B, 0x44)
+            time.sleep(1)
+            if user.GetForegroundWindow() != o:
+                alt_tab()
+        step(p, 'the room is in front', lambda: user.GetForegroundWindow() == o)
+        close_window()
+        close_room()
+        return asked and ok and not said_('borc:'), state
+
+    def film_looked_at():
+        begin(16, open_window('film'))
+        time.sleep(12)
+        before = said_('verildi')
+        close_window()
+        ok = stands()
+        return not before and ok and not said_('borc:'), f'given while the film was there: {bool(before)}; on the screen {stood()[0][0] - said_("pencere gitti") if stood() else "never"} ms after it had gone'
+
+    def film_lost_twice():
+        begin(16, open_window('film'), look=0)
+        two = lost(2, 12)
+        close_window()
+        ok = stands()
+        time.sleep(1)
+        return two and ok and len([1 for _, x in events() if x.startswith('borc:')]) == 2, 'lost twice, then the film is closed; the third stands'
+
+    def back_by(way, close):
+        listed = in_the_list()
+        time.sleep(8)  # nothing by the clock any more
+        quiet = len([1 for _, x in events() if x.startswith('verildi')]) == 4
+        close()
+        time.sleep(1)
+        came = len(events())
+        if way == 'menu':
+            menu_once(p)
+        elif way == 'icon':
+            icon(p)
+            esc_held()
+            gone(p, 'JJTepsi')
+        else:
+            open_room()
+            close_room()
+        ok = stands()
+        return quiet and ok and listed <= 1, f'given four times and lost, then nothing for 8 s: {quiet}; in the list of Windows {listed}; the user comes back by the {way}, and it stands: {ok}; since then {events()[came:]}'
+
+    def question(way):
+        begin(8, open_window('film'), look=0)
+        four = lost(4, 25)
+        close_window()
+        ok, what = back_by(way, lambda: None)
+        return four and ok, what
+
+    def undisturbed():
+        do_not_disturb('on')
+        try:
+            begin(8)
+            four = lost(4, 25)
+            ok, what = back_by('menu', lambda: do_not_disturb('off'))
+        except (Red, SystemExit):
+            do_not_disturb('off')
+            raise
+        return four and ok, what
+
+    def closed_by_hand(fast):
+        begin(16)
+        h = step(p, 'it is there', notices_there, 10)[0]
+        r = w.RECT()
+        if not fast or not now['cross']:
+            x = subprocess.run(['powershell', '-NoProfile', '-Command', BUTTONS.replace('HANDLE', str(h))], capture_output=True, text=True, errors='replace', timeout=60, creationflags=NO_WINDOW).stdout
+            user.GetWindowRect(h, ctypes.byref(r))
+            if now['cross'] is None:
+                print('    what is in the notice:', x.strip().replace('\n', ' / '), f'its window {r.left},{r.top},{r.right},{r.bottom}', flush=True)
+            for l in x.splitlines():
+                kind, id_, name, at = l.rsplit('|', 3) if l.count('|') >= 3 else ('', '', '', '')
+                if 'Button' in kind and ('dismiss' in id_.lower() or 'close' in name.lower()  or 'dismiss' in name.lower() or 'move this' in name.lower()):
+                    a, b, width, height = map(float, at.split(','))
+                    now['cross'] = int(r.right - a - width / 2), int(b + height / 2 - r.top)
+        if not now['cross']:
+            return False, 'its X was not found'
+        user.GetWindowRect(h, ctypes.byref(r))
+        press_at(r.right - now['cross'][0], r.top + now['cross'][1])
+        went = c.until(p, lambda: not notices_there(), 3)
+        time.sleep(1)
+        user.SetCursorPos(200, 5)
+        time.sleep(12)
+        given = len([1 for _, x in events() if x.startswith('verildi')])
+        return bool(went) and given == 1 and not said_('borc:'), f'closed {[d for _, d in stood()][:1]} ms after it was on the screen; given {given} times in 12 s after that; Windows reported {[(t, x) for t, x in events() if x.startswith("ileti")]}'
+
+    def maximised():
+        open_window('large')
+        begin(16)
+        ok = stands(6)
+        close_window()
+        return ok and not said_('borc:'), 'a maximised window with a frame is in front, the taskbar is to be seen'
+
+    def by_the_clock():
+        begin(16, open_window('film'), look=0, short=0)
+        one = lost(1, 5)
+        close_window()
+        ok = stands(45)
+        given = [t for t, x in events() if x.startswith('verildi')]
+        return one and ok and len(given) == 2 and 29000 < given[1] - given[0] < 37000, f'the real first interval; given at {given}'
+    ways = ['menu', 'icon', 'room']
+    turn = 0
+    while time.time() < end:
+        way = ways[turn % 3]
+        rows = [('room there', while_the_room), ('film, looked at', film_looked_at), (f'question lost, back by {way}', question, way), ('X', closed_by_hand, False), ('room gone 0', after_the_room, 0), ('film, not looked at', film_lost_twice),
+                ('room behind a plain window', behind_the_room, 'small'), ('room behind a maximised window', behind_the_room, 'large'), ('room minimised', behind_the_room, 'none'), ('maximised window', maximised), ('X at once', closed_by_hand, True), ('room gone 300', after_the_room, 300), ('room gone 700', after_the_room, 700)]
+        if new:
+            rows.append(('do not disturb', undisturbed))
+        if turn < 2:
+            rows.append(('by the clock', by_the_clock))
+        turn += 1
+        for name, f, *more in rows:
+            if time.time() > end:
+                break
+            try:
+                if not c.until(p, lambda: not notices_there(), 20):
+                    print('    PROOF a notice does not go', flush=True)
+                    shot()
+                    clear_the_screen()
+                holds_nothing_back(p)
+                user.SetCursorPos(200, 5)
+                good, what = f(*more)
+            except (Red, SystemExit) as e:
+                good, what = False, f'the trial broke off: {e!r}'
+            log = ' / '.join(f'+{t} {x}' for t, x in events())
+            if not good:
+                shot()
+            print(f'    PROOF RESULT {now["no"]} {name}: {"as wanted" if good else "NOT AS WANTED"}; {what}; on the screen {stood()}; {log}', flush=True)
+            out.setdefault(name, []).append('ok' if good else 'NOT')
+            c.said(True, f'PROOF round {now["no"]} is over')
+            flag.write_text(f'{now["no"]} -1 0 0 0 0.')
+            c.until(p, lambda: said_('bitti'), 5)
+            close_window()
+            if what.startswith('the trial broke off'):  # what it left open is not in the way of the next
+                p.stop()
+                flag.write_text('')
+                now.update(no=0, room=None)
+                esc_held()
+                clear_the_screen()
+                p = picture('--ag', node.port, '--izle-adres', watched)
+    for name, l in out.items():
+        print(f'    PROOF ALL {name}: {l.count("ok")} of {len(l)} as wanted', flush=True)
+    flag.unlink(missing_ok=True)
+
+
 FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
 
 
@@ -2929,7 +3216,7 @@ def all_trials():
         address = jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(aside)}}).strip()
         raw[address] = json.loads(aside.read_text())['adresler'][0]
         return words, address, aside
-    (words, mine, _), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # three wallets: in no list of the first one does another address stand by itself. The last one found the first blocks and is watched
+    (words, mine, first), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # three wallets: in no list of the first one does another address stand by itself. The last one found the first blocks and is watched
     folder, keystore = home / 'by-hand', home / 'cuzdanlar' / f'{NET}.json'
     folder.mkdir(parents=True)
     rules = dict(network=NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1, transferHeight=1, nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')
@@ -2941,8 +3228,9 @@ def all_trials():
             assert time.time() < end, 'the node finds no blocks'
             time.sleep(0.3)
         node.mines(True, mine)
-        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore), ('closing beside a notice', closing_beside_a_notice, mine, sender),
-                              ('closing during a payment', closing_while_paying, other), ('an offer is taken', offer_taken, mine, other, sender), ('start with Windows', with_windows)):
+        keystore.parent.mkdir(parents=True, exist_ok=True)
+        keystore.write_bytes(first.read_bytes())
+        for what, f, *more in (('PROOF owed', proof_owed, watched),):
             went = trial(what, f, node, *more)
             close_all()
             if not went:
@@ -2957,6 +3245,7 @@ if __name__ == '__main__':
     try:
         trial('all', all_trials)
         trial('what was logged', nothing_swallowed)
+        c.said(False, 'THROWAWAY: this run is always red, so that its screens are uploaded', f'everything else: {c.bad} red')
     finally:
         tidy()
     for x in NOT_TRIED:

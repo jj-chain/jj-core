@@ -406,6 +406,7 @@ static void odaSec(int renk);
 static void zincirKart(bool baska);
 static void kartSil(int odalar, bool isikDa);
 static bool haberTiklandi(UINT ne);
+static void haberDondu(), haberSor(); // news.h: the user is back at this program · asks soon whether the screen is free
 enum { PAROLA_SAAT = 3 }; // timer of the main window: watch.h
 static void parolaBekci(ULONGLONG simdi, bool ayrildi);
 static void parolaBos();
@@ -722,6 +723,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
       surukleniyor = false;
       ReleaseCapture();
       if (abs(p.x - surukBas.x) + abs(p.y - surukBas.y) < 5) { // not dragged: a click. The feature of the colour that was clicked opens
+        haberDondu();
         if (merkezX != surukMX || merkezY != surukMY) {
           merkezX = surukMX;
           merkezY = surukMY;

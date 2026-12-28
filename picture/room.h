@@ -3000,6 +3000,8 @@ static LRESULT CALLBACK sahneIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     sahne = nullptr;
     if (ozPencere) DestroyWindow(ozPencere);
     odaAciliyor = odaKapaniyor = odaHazir = odaSonuyor = false;
+    haberDondu();
+    haberSor();
     odaIsiklar.clear();
     {
       std::lock_guard<std::mutex> k(odaKilit);
