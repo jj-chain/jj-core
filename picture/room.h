@@ -24,6 +24,7 @@ static int ow(float v) { return (int)lroundf(v * penS); }
 // size of text: never below 12 points on the screen (12 pixels at 96 dpi); at a scale of 150% that is 18 pixels
 static int denemeDpi = 0; // check build: another scale of the screen
 static int oyazi(float v) { return std::max(ow(v), MulDiv(12, denemeDpi ? denemeDpi : (int)GetDpiForSystem(), 96)); }
+static int odaTusYazi() { return std::max(ow(12), MulDiv(10, denemeDpi ? denemeDpi : (int)GetDpiForSystem(), 96)); } // the letters on a key
 static float isiklilik(float r, float g, float b) {
   auto d = [](float v) {
     v /= 255;
@@ -44,6 +45,21 @@ static const wchar_t* odaAlanEtiketi(int i) {
 // image of the desktop: made smaller, three box blurs, made larger again while mixed with the tint; fine grain on top
 static std::shared_ptr<const std::vector<float>> odaBulanik; // the desktop, small and blurred: every room that is entered before the view goes out again has it as its ground
 static std::vector<uint32_t> odaBoya(int renk, const std::vector<float>& a, int penW, int penH);
+static int bulanikEn(int n) { return (n + 7) / 8; } // of the small image of the desktop
+static std::vector<float> bulanikUydur(const std::vector<float>& a, int w0, int h0, int w, int h) { // the same image for another size: what lies behind an open window cannot be taken from the screen again
+  std::vector<float> b((size_t)w * h * 3);
+  for (int y = 0; y < h; y++) {
+    const float sy = std::clamp((y + 0.5f) * h0 / h - 0.5f, 0.f, h0 - 1.f), fy = sy - (int)sy;
+    const int j = (int)sy, j1 = std::min(h0 - 1, j + 1);
+    for (int x = 0; x < w; x++) {
+      const float sx = std::clamp((x + 0.5f) * w0 / w - 0.5f, 0.f, w0 - 1.f), fx = sx - (int)sx;
+      const int i = (int)sx, i1 = std::min(w0 - 1, i + 1);
+      auto p = [&](int s, int u, int k) { return a[((size_t)s * w0 + u) * 3 + k]; };
+      for (int k = 0; k < 3; k++) b[((size_t)y * w + x) * 3 + k] = (p(j, i, k) * (1 - fx) + p(j, i1, k) * fx) * (1 - fy) + (p(j1, i, k) * (1 - fx) + p(j1, i1, k) * fx) * fy;
+    }
+  }
+  return b;
+}
 static void odaEkranAl() {
   double t0 = simdiMs();
   const int K = 8, kw = (penW + K - 1) / K, kh = (penH + K - 1) / K;
@@ -175,12 +191,13 @@ struct YaziYeri {
 };
 static RECT odaIpucuYeri{0, 0, 0, 0}; // the text about the tip under the mouse
 static RECT odaBaskaYeri{0, 0, 0, 0}; // what odaBaskaYazi says
+static int odaCikEn = 0; // how wide the way out is (odaKalip)
 static std::vector<YaziYeri> odaYaziYerleri() {
   const int sol = ow(154), sag = penW - ow(154), sx = sag - ow(894), bosluk = ow(20);
   std::vector<YaziYeri> y;
   for (const RECT& r : {RECT{sol, ow(96), sx - ow(40), odaCiktiYeri.bottom}, // name of the colour, title, list
                         RECT{sx, ow(300), sag, penH - ow(76)},               // tabs, fields, button, what became of the work
-                        RECT{sag - ow(180), ow(54), sag, ow(98)},            // the way out
+                        RECT{sag - std::max(ow(180), odaCikEn), ow(54), sag, ow(98)}, // the way out
                         RECT{sol, penH - ow(72), sag, penH - ow(40)},        // state of the network
                         odaIpucuYeri, odaBaskaYeri})
     if (r.right > r.left) y.push_back({(float)(r.left - bosluk), (float)(r.top - bosluk), (float)(r.right + bosluk), (float)(r.bottom + bosluk)});
@@ -1215,6 +1232,57 @@ struct AcikSoz { // the sentence in place of the password, and where it stands
   Gdiplus::RectF yer;
   bool sigar = false;
 };
+static Gdiplus::RectF odaParolaAlti() { // the line below the password: at least as high as its letters, which do not get smaller with the screen
+  return Gdiplus::RectF((float)odaParolaYeri.left - ow(3), (float)(odaParolaYeri.bottom + ow(15)), (float)(penW - ow(154) - odaParolaYeri.left + ow(6)), std::max((float)ow(30), oyazi(14) * 1.4f));
+}
+// The rows of a list. The letters do not get smaller with the screen, so a line is at least as high as they are and what stands below it moves down
+struct SatirOlcu {
+  int bas = 0, basB = 0; // the first line of a person or a mail: the name, and the time beside it
+  int konu = 0, konuB = 0, metin = 0, metinB = 0, boy = 0; // from the top of the row: the subject (of a transaction the amount) · the last line
+};
+static int satirBoyu(float harf, float yer) { return std::max(ow(yer), (int)ceilf(oyazi(harf) * 1.4f)); }
+static SatirOlcu odaSatirOlcu(int tur) {
+  SatirOlcu o;
+  o.boy = ow(tur == 0 ? 62.f : tur == 3 ? 82.f : tur == 1 ? 104.f : 118.f);
+  o.bas = ow(8), o.basB = satirBoyu(13, 34);
+  const int ikinci = std::max(ow(44), o.bas + o.basB);
+  if (tur == 1) {
+    o.metin = ikinci, o.metinB = ow(52);
+    o.boy += ikinci - ow(44);
+  }
+  if (tur == 2) {
+    o.konu = ikinci, o.konuB = satirBoyu(17, 24);
+    o.metin = o.konu + std::max(ow(26), o.konuB + ow(2)), o.metinB = satirBoyu(15, 27);
+    o.boy = std::max(o.boy, o.metin + o.metinB + ow(20));
+  }
+  if (tur == 3) {
+    o.konu = ow(14), o.konuB = satirBoyu(17, 30);
+    o.metin = std::max(ow(48), o.konu + o.konuB), o.metinB = satirBoyu(13, 28);
+    o.boy = std::max(o.boy, o.metin + o.metinB + ow(5));
+  }
+  return o;
+}
+struct CikisOlcu {
+  int tus = 0, en = 0;
+};
+static CikisOlcu odaCikisOlcu(Gdiplus::Graphics& g) { // the way out: the key, and the whole button
+  Gdiplus::FontFamily aile(L"Segoe UI");
+  Gdiplus::Font f(&aile, (float)oyazi(15), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), fk(&aile, (float)odaTusYazi(), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+  Gdiplus::RectF a, b;
+  g.MeasureString(L"Esc", -1, &fk, Gdiplus::PointF(0, 0), &a);
+  g.MeasureString(D(L"Dışarı çık"), -1, &f, Gdiplus::PointF(0, 0), &b);
+  CikisOlcu c;
+  c.tus = std::max(ow(42), (int)ceilf(a.Width) + ow(6));
+  c.en = std::max(ow(180), (int)ceilf(b.Width) + ow(12) + c.tus);
+  return c;
+}
+struct CikisYeri {
+  Gdiplus::RectF yazi, tus;
+};
+static CikisYeri odaCikisYeri(Gdiplus::Graphics& g, int en, int yuk) { // where the words and the key stand in a button of this size
+  const int tus = odaCikisOlcu(g).tus;
+  return {Gdiplus::RectF(0, 0, (float)(en - tus - ow(12)), (float)yuk), Gdiplus::RectF((float)(en - tus - 2), yuk / 2.f - ow(12), (float)tus, (float)ow(24))};
+}
 static AcikSoz odaAcikSozu(Gdiplus::Graphics& g, const Gdiplus::Font& f) { // as much of it as there is room for, between the field above and the line with the place
   const std::wstring a = D(L"Mesajlar açık, parola gerekmiyor."), odeme = std::wstring(L" ") + D(L"Bu anahtarla ödeme yapılamaz."), bos = oturumBosDakika() ? L" " + yerKoy(D(L"{1} dakika kullanılmazsa kapanır."), std::to_wstring(oturumBosDakika())) : L"";
   const float ust = odaParolaYeri.top - oyazi(12) * 1.33f - ow(odaSik ? 9.f : 12.f), alt = (float)(odaParolaYeri.bottom + ow(11)), gen = (float)(odaParolaYeri.right - odaParolaYeri.left + ow(6));
@@ -1413,7 +1481,7 @@ static void odaStatikCiz() {
     const int ust0 = odaListeUst(), alt = odaCiktiYeri.bottom, adet = (int)odaSatirlar.size();
     odaSatirYeri.clear();
     odaGeriYeri = odaCevapYeri = RECT{0, 0, 0, 0};
-    auto boy = [&](const OdaSatir& r) { return ow(r.tur == 0 ? 62.f : r.tur == 3 ? 82.f : r.tur == 1 ? 104.f : 118.f); };
+    auto boy = [&](const OdaSatir& r) { return odaSatirOlcu(r.tur).boy; };
     if (ozRenk == 1 && !konusmaAcik()) mesajUyariCiz(g, (float)odaCiktiYeri.top, true);
     if (konusmaAcik()) konusmaCiz(g);
     else if (odaAcikSatir >= 0 &&
@@ -1462,6 +1530,7 @@ static void odaStatikCiz() {
         const int sy = boy(r);
         if (y + sy > sinir && k > odaListeBas) break;
         const float fy = (float)y;
+        const SatirOlcu so = odaSatirOlcu(r.tur);
         if (r.tur == 0) {
           Gdiplus::SolidBrush& ad = r.soluk ? soluk : beyaz;
           g.DrawString(r.ad.c_str(), -1, &fAd, Gdiplus::RectF((float)(sol - ow(5)), fy, gen * 0.50f, (float)sy), &sola, &ad);
@@ -1476,20 +1545,18 @@ static void odaStatikCiz() {
           Gdiplus::RectF od(0, 0, 0, 0);
           if (!r.konu.empty()) g.MeasureString(r.konu.c_str(), -1, &fKucuk, Gdiplus::PointF(0, 0), &od);
           g.DrawString(r.ad.c_str(), -1, &fKim, Gdiplus::RectF((float)(sol - ow(4)), fy + ow(10), gen * 0.62f, (float)ow(34)), &ust, &ad);
-          g.DrawString(r.sag.c_str(), -1, &fSag, Gdiplus::RectF(sol + gen * 0.55f, fy + ow(14), gen * 0.45f, (float)ow(30)), &sagUst, &ad);
-          g.DrawString(r.orta.c_str(), -1, &fKucuk, Gdiplus::RectF((float)sol, fy + ow(48), gen - od.Width - ow(16), (float)ow(28)), &ust, &soluk);
-          g.DrawString(r.konu.c_str(), -1, &fKucuk, Gdiplus::RectF(sol + gen * 0.3f, fy + ow(48), gen * 0.7f, (float)ow(28)), &sagUst, &soluk);
+          g.DrawString(r.sag.c_str(), -1, &fSag, Gdiplus::RectF(sol + gen * 0.55f, fy + so.konu, gen * 0.45f, (float)so.konuB), &sagUst, &ad);
+          g.DrawString(r.orta.c_str(), -1, &fKucuk, Gdiplus::RectF((float)sol, fy + so.metin, gen - od.Width - ow(16), (float)so.metinB), &ust, &soluk);
+          g.DrawString(r.konu.c_str(), -1, &fKucuk, Gdiplus::RectF(sol + gen * 0.3f, fy + so.metin, gen * 0.7f, (float)so.metinB), &sagUst, &soluk);
         } else { // a person or a mail: name and time on top, for mail the subject, below it the start of the (last) text
-          g.DrawString(r.ad.c_str(), -1, &fKim, Gdiplus::RectF((float)(sol - ow(4)), fy + ow(8), gen * 0.58f, (float)ow(34)), &ust, &beyaz);
+          g.DrawString(r.ad.c_str(), -1, &fKim, Gdiplus::RectF((float)(sol - ow(4)), fy + so.bas, gen * 0.58f, (float)so.basB), &ust, &beyaz);
           std::wstring zs = r.uyari && r.tur == 2 ? D(L"İMZA TUTMUYOR   \u00B7   ") + r.sag : r.sag;
-          g.DrawString(zs.c_str(), -1, &fKucuk, Gdiplus::RectF(sol + gen * 0.40f, fy + ow(8), gen * 0.60f, (float)ow(34)), &saga,
+          g.DrawString(zs.c_str(), -1, &fKucuk, Gdiplus::RectF(sol + gen * 0.40f, fy + so.bas, gen * 0.60f, (float)so.basB), &saga,
                        r.yeni ? &vurgu : r.uyari ? &beyaz : &soluk);
-          float yy = fy + ow(44);
-          if (r.tur == 2) {
-            g.DrawString(r.konu.empty() ? D(L"(konusuz)") : r.konu.c_str(), -1, &fKonu, Gdiplus::RectF((float)sol, yy, gen, (float)ow(24)), &ust,
+          const float yy = fy + so.metin;
+          if (r.tur == 2)
+            g.DrawString(r.konu.empty() ? D(L"(konusuz)") : r.konu.c_str(), -1, &fKonu, Gdiplus::RectF((float)sol, fy + so.konu, gen, (float)so.konuB), &ust,
                          &beyaz);
-            yy += ow(26);
-          }
           std::wstring on = r.metin.substr(0, 240);
           for (wchar_t& ch : on)
             if (ch == L'\r' || ch == L'\n') ch = L' ';
@@ -1501,7 +1568,7 @@ static void odaStatikCiz() {
             g.DrawString(kimin, -1, &fOn, Gdiplus::PointF((float)sol, yy), &vurgu);
             ben = ceilf(o.Width);
           }
-          g.DrawString(on.c_str(), -1, &fOn, Gdiplus::RectF((float)sol + ben, yy, gen - ben, (float)ow(r.tur == 1 ? 52.f : 27.f)), r.tur == 1 ? &iki : &ust,
+          g.DrawString(on.c_str(), -1, &fOn, Gdiplus::RectF((float)sol + ben, yy, gen - ben, (float)so.metinB), r.tur == 1 ? &iki : &ust,
                        &onB);
         }
         g.DrawLine(&cizgi, (float)sol, fy + sy - 1, (float)odaCiktiYeri.right, fy + sy - 1);
@@ -1590,7 +1657,7 @@ static void odaStatikCiz() {
     const std::wstring y = parolaYeriYazi();
     Gdiplus::StringFormat tek;
     tek.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-    yazCiz(g, y, fNot, Gdiplus::RectF((float)sx - ow(3), (float)(odaParolaYeri.bottom + ow(15)), (float)(sag - sx + ow(6)), (float)ow(30)), tek, beyaz);
+    yazCiz(g, y, fNot, odaParolaAlti(), tek, beyaz);
   }
   if (odaHesapAcik) alanCiz(odaHesapYeri, odaHesapEtiketi(g, fEtiket).c_str());
   if (odaAyarAcik) {
@@ -1840,6 +1907,21 @@ static void odaUcBak(int mx, int my) { // when the mouse comes near the tip of a
   odaIpucuY = (int)ey;
   odaYenile();
 }
+static LRESULT odaOkunan = -1, odaOkunanUst = -1; // of an open mail that was laid out anew: the letter that stood at the top when the user last moved it, and the one with which the top line began after that
+static void odaAcikYerles() { // the place of the open text, and whether it is longer than that. The text is not touched, and with it what is marked in it
+  const RECT& c = odaCiktiYeri;
+  odaAcikTasiyor = false;
+  odaStatikCiz();
+  const int y = odaAcikMetinUst, yuk = std::max(ow(40), (int)c.bottom - ow(44) - y); // the place of the text is computed while drawing (from the number of lines the subject took)
+  MoveWindow(ozCikti, c.left, y, c.right - c.left, yuk, FALSE);
+  HDC dc = GetDC(ozCikti);
+  HGDIOBJ e = SelectObject(dc, odaCiktiYazi);
+  TEXTMETRICW tm{};
+  GetTextMetricsW(dc, &tm);
+  SelectObject(dc, e);
+  ReleaseDC(ozCikti, dc);
+  odaAcikTasiyor = (int)SendMessageW(ozCikti, EM_GETLINECOUNT, 0, 0) * tm.tmHeight > yuk;
+}
 // opens a conversation or a mail in the list (i) or goes back to the list (-1). The whole text is in ozCikti and scrolls with the wheel.
 static void odaSatirAc(int i) {
   if (i >= 0 && i < (int)odaSatirlar.size() && odaSatirlar[i].tur == 1) return konusmaAc(i);
@@ -1850,27 +1932,15 @@ static void odaSatirAc(int i) {
     return;
   }
   const RECT& c = odaCiktiYeri;
+  odaOkunan = odaOkunanUst = -1;
   if (odaAcikSatir < 0) {
     SetWindowTextW(ozCikti, L"");
     MoveWindow(ozCikti, c.left, c.top, c.right - c.left, c.bottom - c.top, FALSE);
     ShowWindow(ozCikti, SW_HIDE);
   } else {
-    const OdaSatir& r = odaSatirlar[odaAcikSatir];
-    odaAcikTasiyor = false;
-    odaStatikCiz();
-    int y = odaAcikMetinUst,
-        yuk = std::max(ow(40),
-                       (int)c.bottom - ow(44) - y); // the place of the text is computed while drawing (from the number of lines the subject took)
-    SetWindowTextW(ozCikti, r.metin.c_str());
-    MoveWindow(ozCikti, c.left, y, c.right - c.left, yuk, FALSE);
+    SetWindowTextW(ozCikti, odaSatirlar[odaAcikSatir].metin.c_str());
+    odaAcikYerles();
     ShowWindow(ozCikti, SW_SHOWNA);
-    HDC dc = GetDC(ozCikti);
-    HGDIOBJ e = SelectObject(dc, odaCiktiYazi);
-    TEXTMETRICW tm{};
-    GetTextMetricsW(dc, &tm);
-    SelectObject(dc, e);
-    ReleaseDC(ozCikti, dc);
-    odaAcikTasiyor = (int)SendMessageW(ozCikti, EM_GETLINECOUNT, 0, 0) * tm.tmHeight > yuk;
   }
   odaYenile();
 }
@@ -2671,18 +2741,20 @@ odaDugmeCiz(const DRAWITEMSTRUCT* di) { // tabs and "Dışarı çık" are plain 
       gr.FillEllipse(&top, acik ? x0 + en - t - ow(4) : x0 + ow(4), y0 + ow(4), t, t);
     } else if (d == ozCik) {
       Gdiplus::Font f(&aile, (float)oyazi(15), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel),
-          fk(&aile, (float)std::max(ow(12), MulDiv(10, (int)GetDpiForSystem(), 96)), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+          fk(&aile, (float)odaTusYazi(), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+      const CikisYeri yer = odaCikisYeri(gr, g, y);
       Gdiplus::SolidBrush sb(Gdiplus::Color(odak || basili ? 255 : 224, 255, 255, 255));
       Gdiplus::StringFormat saga;
       saga.SetAlignment(Gdiplus::StringAlignmentFar);
       saga.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-      gr.DrawString(yazi, -1, &f, Gdiplus::RectF(0, 0, (float)(g - ow(54)), (float)y), &saga, &sb);
-      Gdiplus::RectF tus((float)(g - ow(44)), y / 2.f - ow(12), (float)ow(42), (float)ow(24));
+      saga.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+      gr.DrawString(yazi, -1, &f, yer.yazi, &saga, &sb);
+      orta.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
       Gdiplus::GraphicsPath yol;
-      yuvarlak(yol, tus, (float)ow(6));
+      yuvarlak(yol, yer.tus, (float)ow(6));
       Gdiplus::Pen k(Gdiplus::Color(70, 255, 255, 255), 1.f);
       gr.DrawPath(&k, &yol);
-      gr.DrawString(L"Esc", -1, &fk, tus, &orta, &sb);
+      gr.DrawString(L"Esc", -1, &fk, yer.tus, &orta, &sb);
     } else {
       bool secili = d == ozDugme[odaSekme];
       Gdiplus::Font f(&aile, (float)ow(18), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
@@ -2778,8 +2850,7 @@ static HWND odaBaskasi() { // the window of another program that is in front; no
   GetClassNameW(on, sinif, 16);
   return on == GetShellWindow() || !wcscmp(sinif, L"WorkerW") || !wcscmp(sinif, L"Progman") ? nullptr : on;
 }
-static void odaVar() { // arrived inside: the fields appear
-  gunluk("oda acildi: %.0f ms, %d kare", simdiMs() - odaBas, odaKareSayisi);
+static void odaZeminKur() { // the web on its ground, for the stage and for the window of the room
   sahneCizgiYalniz = true;
   sahneKare(1);
   std::vector<uint32_t> cizgi(sahnePx, sahnePx + (size_t)sahneW * sahneH);
@@ -2788,12 +2859,18 @@ static void odaVar() { // arrived inside: the fields appear
   odaDuran.assign(sahnePx, sahnePx + (size_t)sahneW * sahneH);
   sahneSun();
   odaTemelKur(cizgi);
+}
+static std::atomic<bool> odaKeskinGeldi{false}; // the web was drawn for a larger screen (odaKeskinKur)
+static void odaVar() { // arrived inside: the fields appear
+  gunluk("oda acildi: %.0f ms, %d kare", simdiMs() - odaBas, odaKareSayisi);
+  odaZeminKur();
   odaStatikCiz();
   odaDesenKur();
   odaAciliyor = false;
   odaHazir = true;
   odaYaziBitti = false;
   odaTusBekle = true;
+  odaKeskinGeldi = false; // it is what stands here
   odaVaris = simdiMs();
   if (ozPencere) {
     SetLayeredWindowAttributes(ozPencere, 0, 0, LWA_ALPHA);
@@ -2893,12 +2970,15 @@ static void odaBosBak() { // the network or the wallet is another one: the sente
   if (ozCikti && !OZELLIK[ozRenk].acilis && !odaBosYazi.empty() && alanOku(ozCikti) == dar(odaBosYazi)) odaBosYaz();
 }
 static void kartSaat();
+static void odaEkranSaat();
+static double odaYeniSon = 0, odaYeniAra = 0; // the open room was laid out anew: when, and how long the next one waits after it (odaEkranSaat)
+static double odaYerBak = 0; // until then it is looked whether Windows has moved the room
 static void odaSaat() {
   kartSaat(); // news of the other rooms
   double simdi = simdiMs();
   if (akisYolda()) return akisSaat();
   if (odaAciliyor) {
-    float t = (float)((simdi - odaBas) / 1500);
+    float t = (float)((simdi - odaBas) * denemeGiris / 1500);
     bool kat;
     {
       std::lock_guard<std::mutex> k(odaKilit);
@@ -2945,7 +3025,7 @@ static void odaSaat() {
   }
   if (!odaHazir) return;
   if (!odaYaziBitti) { // title and fields appear softly
-    float a = std::clamp((float)((simdi - odaVaris) / 420), 0.f, 1.f);
+    float a = std::clamp((float)((simdi - odaVaris) * denemeGiris / 420), 0.f, 1.f);
     if (ozPencere) SetLayeredWindowAttributes(ozPencere, 0, (BYTE)(255 * yumusak(a)), LWA_ALPHA);
     GdiFlush();
     memcpy(sahnePx, odaDuran.data(), odaDuran.size() * 4);
@@ -2958,6 +3038,7 @@ static void odaSaat() {
     sahneSun();
     return;
   }
+  odaEkranSaat();
   odaIsikCiz(0.033f);
   if (odaSustu && (!agSessiz() || odaSusSon != odaSusYazi())) { // the node answers again, or something else is the matter now: the sentence is no longer true
     odaSustu = false;
@@ -3250,6 +3331,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     return (LRESULT)odaDesen;
   }
   case WM_DRAWITEM: odaDugmeCiz((const DRAWITEMSTRUCT*)l); return TRUE;
+  case WM_DISPLAYCHANGE: odaYerBak = simdiMs() + 3000; return 0; // the rest is done with the next frame (odaEkranSaat)
   case WM_MOUSEMOVE: odaUcBak((int)(short)LOWORD(l), (int)(short)HIWORD(l)); return 0;
   case WM_LBUTTONDOWN: {
     POINT p{(short)LOWORD(l), (short)HIWORD(l)}; // a click on a message or mail in the list opens all of it; while it is open, "Listeye dön"
@@ -3525,6 +3607,77 @@ static void odaHedefKur(int renk) { // where the view stands inside this colour
   oFx = (oJ1x - oJ0x * K) / (1 - K);
   oFy = (oJ1y - oJ0y * K) / (1 - K);
 }
+static RECT denemeEkran{0, 0, 0, 0}, denemeEkran2{0, 0, 0, 0}; // check build: this is the screen, and a second one beside it; the real one is never changed
+static RECT denemeCalisma{0, 0, 0, 0}; // check build: what the taskbar leaves of it
+static bool denemeEkranYok = false;    // check build: Windows can name no screen
+static bool ekranBilgi(POINT p, MONITORINFO& mi) { // the screen at this place. false: Windows cannot name it, or names one with no place on it: it was pulled out at this moment
+  mi = MONITORINFO{};
+  mi.cbSize = sizeof mi;
+  if (denemeEkranYok) return false;
+  if (denemeEkran.right) {
+    mi.rcMonitor = mi.rcWork = PtInRect(&denemeEkran2, p) ? denemeEkran2 : denemeEkran;
+    if (denemeCalisma.right) mi.rcWork = denemeCalisma;
+  } else if (!GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+  return !IsRectEmpty(&mi.rcMonitor) && !IsRectEmpty(&mi.rcWork);
+}
+static void ekranSec(POINT p, MONITORINFO& mi) { // the same for what is just being opened: it needs one in any case
+  if (!ekranBilgi(p, mi)) mi.rcMonitor = mi.rcWork = RECT{0, 0, std::max(GetSystemMetrics(SM_CXSCREEN), 640), std::max(GetSystemMetrics(SM_CYSCREEN), 480)};
+}
+static bool odaEkrani(MONITORINFO& mi) { // the one on which the open room stands. Asked by its window: when another screen becomes the main one all get new places, and Windows takes the window along
+  RECT r;
+  if (ozPencere && GetWindowRect(ozPencere, &r) && !IsRectEmpty(&r) && ekranBilgi(POINT{(r.left + r.right) / 2 - denemeKay, (r.top + r.bottom) / 2}, mi)) return true;
+  return ekranBilgi(POINT{penX + penW / 2, penY + penH / 2}, mi);
+}
+static void odaEkranBul(bool acik) { // the screen that the room covers: that of an open one, or for a new one that of the picture
+  MONITORINFO mi;
+  if (!acik) ekranSec(POINT{merkezX, merkezY}, mi);
+  else if (!odaEkrani(mi)) return; // it keeps the one it has, and asks again with its next frame
+  penX = mi.rcMonitor.left;
+  penY = mi.rcMonitor.top;
+  penW = mi.rcMonitor.right - penX;
+  penH = mi.rcMonitor.bottom - penY;
+  penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
+}
+static void odaSahneOlc(bool yeni = true) { // the stage covers the whole screen. Passage: from the place and scale in the picture (0) to where the DENSE WEB of the colour (its outer belt) fills the screen (1):
+  // the web that looks solid from outside is seen thread by thread and knot by knot inside.
+  sahneX = penX;
+  sahneY = penY;
+  sahneW = penW;
+  sahneH = penH;
+  odaX = 0;
+  odaY = 0;
+  odaW = penW;
+  odaH = penH;
+  odaMaske.clear();
+  if (yeni) oS0 = ol; // an open room keeps the picture it was entered from, and with it its scale (odaKeskinKur)
+  oJ0x = (float)(merkezX - sahneX);
+  oJ0y = (float)(merkezY - sahneY);
+  oS1 = std::max(penW, penH * 16 / 9) * 0.95f / enUzak * 1.6f;
+  float K = oS1 / oS0;
+  if (fabsf(K - 1) < 0.06f) {
+    K = K < 1 ? 0.94f : 1.06f;
+    oS1 = oS0 * K;
+  }
+  odaHedefKur(ozRenk);
+}
+static void odaKeskinKur() { // the web at the scale of the room, in a thread; until it is there the view has what it had
+  int nesil;
+  bool dis; // the picture outside is needed too: not for a room that stands, it has the one it was entered from
+  {
+    std::lock_guard<std::mutex> k(odaKilit);
+    nesil = ++odaNesil;
+    dis = !odaKatVar;
+  }
+  isci("oda", [renk = ozRenk, s = dis ? sabit : std::vector<uint32_t>(), w = PW, h = PH, x = ox, y = oy, o = oS1, nesil, dis] {
+    OdaCizim c = odaHazirla(renk, s, w, h, o);
+    std::lock_guard<std::mutex> k(odaKilit);
+    if (nesil != odaNesil) return;
+    c.rx = x;
+    c.ry = y;
+    odaCizimAl(c, dis);
+    odaKeskinGeldi = true;
+  });
+}
 static void odaPencereKur();
 static void ozellikAc(int renk) {
   if (ozPencere) odaGorulmeyen(); // whoever opens another room: a result nobody has seen is said when this one is opened again
@@ -3556,54 +3709,19 @@ static void ozellikAc(int renk) {
   odaRH = PH;
   oRx = ox;
   oRy = oy;
-  // the fields appear where the picture is (never outside the screen); the stage covers both the picture and that area
-  POINT mr{merkezX, merkezY};
-  MONITORINFO mi{};
-  mi.cbSize = sizeof mi;
-  GetMonitorInfoW(MonitorFromPoint(mr, MONITOR_DEFAULTTONEAREST), &mi);
-  RECT ca = mi.rcWork;
-  penX = mi.rcMonitor.left;
-  penY = mi.rcMonitor.top;
-  penW = mi.rcMonitor.right - penX;
-  penH = mi.rcMonitor.bottom - penY;
-  penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
+  odaEkranBul(false);
+  odaYeniSon = odaYeniAra = 0;
   odaEkranAl(); // the desktop is captured before our windows are visible
-  // the stage covers the whole screen. Passage: from the place and scale in the picture (0) to where the DENSE WEB of the colour (its outer belt) fills the screen (1):
-  // the web that looks solid from outside is seen thread by thread and knot by knot inside.
-  sahneX = penX;
-  sahneY = penY;
-  sahneW = penW;
-  sahneH = penH;
-  odaX = 0;
-  odaY = 0;
-  odaW = penW;
-  odaH = penH;
-  odaMaske.clear();
-  oS0 = ol;
-  oJ0x = (float)(merkezX - sahneX);
-  oJ0y = (float)(merkezY - sahneY);
-  oS1 = std::max(penW, penH * 16 / 9) * 0.95f / enUzak * 1.6f;
-  float K = oS1 / oS0;
-  if (fabsf(K - 1) < 0.06f) {
-    K = K < 1 ? 0.94f : 1.06f;
-    oS1 = oS0 * K;
-  }
-  odaHedefKur(renk);
+  odaSahneOlc();
   sahneBmp = odaYuzey(sahneDC, sahneW, sahneH, &sahnePx);
   sahne = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, L"JJSahne", L"JJ", WS_POPUP,
                           sahneX + denemeKay, sahneY, sahneW, sahneH, nullptr, nullptr, ornek, nullptr);
   odaPencereKur();
-  int nesil;
   {
     std::lock_guard<std::mutex> k(odaKilit);
     odaKatVar = false;
-    nesil = ++odaNesil;
   }
-  isci("oda", [renk, s = sabit, w = PW, h = PH, o = oS1, nesil] {
-    OdaCizim c = odaHazirla(renk, s, w, h, o);
-    std::lock_guard<std::mutex> k(odaKilit);
-    if (nesil == odaNesil) odaCizimAl(c);
-  });
+  odaKeskinKur();
   odaAciliyor = true;
   odaKapaniyor = false;
   odaHazir = false;
@@ -3615,14 +3733,44 @@ static void ozellikAc(int renk) {
   ShowWindow(sahne, SW_SHOWNOACTIVATE);
   SetTimer(sahne, ODA_SAAT, 15, nullptr);
 }
+static void odaYaziKur() {
+  odaYazi = CreateFontW(-ow(23), 0, 0, 0, FW_LIGHT, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Light");
+  odaCiktiYazi = CreateFontW(-oyazi(17), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+}
+static void odaKalip() { // the places that are the same in every tab: the tabs, the way out, the list
+  Gdiplus::Graphics og(odaDC);
+  Gdiplus::FontFamily aile(L"Segoe UI");
+  Gdiplus::Font f(&aile, (float)ow(18), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+  int x = penW - ow(154) - ow(894), y = ow(300);
+  for (int i = 0; i < 5; i++) {
+    odaSekmeYeri[i] = RECT{0, 0, 0, 0};
+    if (!ozDugme[i]) continue;
+    Gdiplus::RectF olcu;
+    og.MeasureString(OZELLIK[ozRenk].sekme[i], -1, &f, Gdiplus::PointF(0, 0), &olcu);
+    int g = (int)ceilf(olcu.Width) + ow(6);
+    odaSekmeYeri[i] = RECT{x, y, x + g, y + ow(44)};
+    MoveWindow(ozDugme[i], x, y, g, ow(44), FALSE);
+    x += g + ow(34);
+  }
+  odaSekmeAlt = y + ow(56);
+  odaCikEn = odaCikisOlcu(og).en;
+  MoveWindow(ozCik, penW - ow(154) - odaCikEn, ow(54), odaCikEn, ow(44), FALSE);
+  odaCiktiYeri = RECT{ow(154), ow(448), ow(154) + ow(600), penH - ow(112)};
+}
+static void odaCizgiKoy() { // the line below the chosen tab, at once
+  odaCizgiX0 = odaCizgiX = (float)odaSekmeYeri[odaSekme].left;
+  odaCizgiG0 = odaCizgiG = (float)(odaSekmeYeri[odaSekme].right - odaSekmeYeri[odaSekme].left - ow(6));
+  odaCizgiBas = odaOdakBas = -1;
+  odaOdak = -1;
+  odaOdakEski = RECT{0, 0, 0, 0};
+}
 static void odaPencereKur() { // the window of the room ozRenk; unseen until the view is there
   const int renk = ozRenk;
   const Ozellik& o = OZELLIK[renk];
   kenarSifir();
   // window of the fields: the whole screen; appears when the passage is over. Texts and lines are drawn into the window's image (odaStatikCiz), the fields stand on it.
   odaBmp = odaYuzey(odaDC, penW, penH, &odaPx);
-  odaYazi = CreateFontW(-ow(23), 0, 0, 0, FW_LIGHT, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Light");
-  odaCiktiYazi = CreateFontW(-oyazi(17), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+  odaYaziKur();
   ozPencere = CreateWindowExW(WS_EX_LAYERED | WS_EX_CONTROLPARENT | WS_EX_TOPMOST | (denemeKay ? WS_EX_TOOLWINDOW : WS_EX_APPWINDOW), L"JJOda", o.baslik, WS_POPUP | WS_CLIPCHILDREN,
                               penX + denemeKay, penY, penW, penH, sahne, nullptr, ornek, nullptr);
   SetLayeredWindowAttributes(ozPencere, 0, 0, LWA_ALPHA);
@@ -3653,28 +3801,9 @@ static void odaPencereKur() { // the window of the room ozRenk; unseen until the
                                       : D(L"Yalnız bilgisayar boştayken kaz"),
                              WS_TABSTOP | BS_OWNERDRAW, O_AYAR + i, odaCiktiYazi);
   ozAna = koy(L"BUTTON", L"", WS_TABSTOP | WS_VISIBLE | BS_OWNERDRAW, O_SEC, odaCiktiYazi);
-  {
-    Gdiplus::Graphics og(odaDC);
-    Gdiplus::FontFamily aile(L"Segoe UI");
-    Gdiplus::Font f(&aile, (float)ow(18), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    int x = penW - ow(154) - ow(894), y = ow(300);
-    for (int i = 0; i < 5; i++) {
-      ozDugme[i] = nullptr;
-      odaSekmeYeri[i] = RECT{0, 0, 0, 0};
-      if (!o.sekme[i]) continue;
-      Gdiplus::RectF olcu;
-      og.MeasureString(o.sekme[i], -1, &f, Gdiplus::PointF(0, 0), &olcu);
-      int g = (int)ceilf(olcu.Width) + ow(6);
-      odaSekmeYeri[i] = RECT{x, y, x + g, y + ow(44)};
-      ozDugme[i] = koy(L"BUTTON", o.sekme[i], WS_TABSTOP | WS_VISIBLE | BS_OWNERDRAW, O_DUGME + i, odaCiktiYazi);
-      MoveWindow(ozDugme[i], x, y, g, ow(44), FALSE);
-      x += g + ow(34);
-    }
-    odaSekmeAlt = y + ow(56);
-  }
+  for (int i = 0; i < 5; i++) ozDugme[i] = o.sekme[i] ? koy(L"BUTTON", o.sekme[i], WS_TABSTOP | WS_VISIBLE | BS_OWNERDRAW, O_DUGME + i, odaCiktiYazi) : nullptr;
   ozCik = koy(L"BUTTON", D(L"Dışarı çık"), WS_TABSTOP | WS_VISIBLE | BS_OWNERDRAW, IDCANCEL, odaCiktiYazi);
-  MoveWindow(ozCik, penW - ow(154) - ow(180), ow(54), ow(180), ow(44), FALSE);
-  odaCiktiYeri = RECT{ow(154), ow(448), ow(154) + ow(600), penH - ow(112)};
+  odaKalip();
   ozCikti = yaziAlani(L"", WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, odaCiktiYazi);
   if (!OZELLIK[renk].acilis) odaBosYaz(); // stands there with the room, not a moment later
   MoveWindow(ozCikti, odaCiktiYeri.left, odaCiktiYeri.top, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaCiktiYeri.top, FALSE);
@@ -3682,16 +3811,10 @@ static void odaPencereKur() { // the window of the room ozRenk; unseen until the
   kazmaSakla.clear();
   odaSekme = 0;
   odaYerlesim();
-  odaCizgiX = odaCizgiX0 = (float)odaSekmeYeri[0].left;
-  odaCizgiG = odaCizgiG0 = (float)(odaSekmeYeri[0].right - odaSekmeYeri[0].left - ow(6));
-  odaCizgiBas = odaOdakBas = -1;
-  odaOdak = -1;
-  odaOdakEski = RECT{0, 0, 0, 0};
+  odaCizgiKoy();
   if (renk > 0 && renk < 3 && yeniKutu[renk - 1] > 0) odaSekmeSec(1); // if something is unread the received ones open
   taslakKoy();
-  odaCizgiX0 = odaCizgiX = (float)odaSekmeYeri[odaSekme].left;
-  odaCizgiG0 = odaCizgiG = (float)(odaSekmeYeri[odaSekme].right - odaSekmeYeri[odaSekme].left - ow(6));
-  odaCizgiBas = -1;
+  odaCizgiKoy();
 }
 static void varsayilanYer();
 static void boyutHesapla();

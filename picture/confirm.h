@@ -30,6 +30,15 @@ static float yaziBoyu(const std::wstring& y, const wchar_t* yazi, float boy, flo
 static KapiYer kY;
 static HWND kapiMetin = nullptr;
 static bool kapiCalisiyor = false, kapiSoylendi = false; // the wallet program is at work for this request · the node has been given an answer
+static void kapiOlc() { // does the whole text fit into its box?
+  HDC dc = GetDC(kapiMetin);
+  HGDIOBJ e = SelectObject(dc, kapiPan.metin);
+  TEXTMETRICW tm{};
+  GetTextMetricsW(dc, &tm);
+  SelectObject(dc, e);
+  ReleaseDC(kapiMetin, dc);
+  kY.tasiyor = (int)SendMessageW(kapiMetin, EM_GETLINECOUNT, 0, 0) * tm.tmHeight > pw(kapiPan, (float)kY.metinYuk);
+}
 static bool kapiUzunAd(const std::wstring& a) { return a.size() > 28; } // does not fit in the large letters
 static void kapiCizim(Panel& P, Gdiplus::Graphics& g) {
   Gdiplus::FontFamily aile(L"Segoe UI"), hafif(L"Segoe UI Light"), sabitYazi(L"Consolas");
@@ -246,13 +255,8 @@ static void kapiPenceresiAc() {
     std::wstring metin = satirlar(genisMetin(kapiAcik.metin));
     if (kY.konuUzun) metin = std::wstring(D(L"Konunun tamamı: ")) + genis(kapiAcik.konu) + L"\r\n\r\n" + metin; // the line above shows only its beginning
     kapiMetin = panelAlan(P, metin, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, P.metin, 72, kY.metin + 36.f, 576, (float)kY.metinYuk);
-    HDC dc = GetDC(kapiMetin);
-    HGDIOBJ e = SelectObject(dc, P.metin);
-    TEXTMETRICW tm{};
-    GetTextMetricsW(dc, &tm);
-    SelectObject(dc, e);
-    ReleaseDC(kapiMetin, dc);
-    kY.tasiyor = (int)SendMessageW(kapiMetin, EM_GETLINECOUNT, 0, 0) * tm.tmHeight > pw(P, (float)kY.metinYuk);
+    kapiOlc();
+    P.yerlesti = kapiOlc;
   }
   if (parolali) {
     kapiParola = panelGirdi(P, WS_TABSTOP | ES_PASSWORD, KP_PAROLA, 56, 664, kY.parola + 22.f);

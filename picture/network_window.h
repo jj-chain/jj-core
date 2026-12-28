@@ -196,6 +196,7 @@ static void sorKaydir(int satir) {
   panelCiz(sorPan);
   InvalidateRect(sorPencere, nullptr, FALSE);
 }
+static void sorOlc() { sorTam = yaziBoyu(sorYazi, L"Segoe UI", (float)pyazi(sorPan, 16), (float)pw(sorPan, 568)); }
 static void sorCizim(Panel& P, Gdiplus::Graphics& g) {
   auto F = [&](float v) { return (float)pw(P, v); };
   panelBaslik(P, g, sorEvetYazi ? D(L"JJ AĞI") : L"JJ", sorBaslik);
@@ -284,18 +285,22 @@ static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const 
   sorTeker = 0;
   POINT f;
   GetCursorPos(&f);
-  MONITORINFO mi{};
-  mi.cbSize = sizeof mi;
-  GetMonitorInfoW(MonitorFromPoint(f, MONITOR_DEFAULTTOPRIMARY), &mi);
+  MONITORINFO mi;
+  ekranSec(f, mi);
   float d = 0;
   for (float s = panelOlcek(mi, 720, 700), i = 0; i < 4; i++) { // as in durumAc: the height of the text and the scale of the window depend on each other
-    sorYuk = std::clamp(ceilf(yaziBoyu(yazi, L"Segoe UI", (float)std::max(lroundf(16 * s), (long)MulDiv(12, (int)GetDpiForSystem(), 96)), (float)lroundf(568 * s)) / s) + 6, 60.f, 460.f);
+    sorYuk = std::clamp(ceilf(yaziBoyu(yazi, L"Segoe UI", (float)std::max(lroundf(16 * s), (long)MulDiv(12, denemeDpi ? denemeDpi : (int)GetDpiForSystem(), 96)), (float)lroundf(568 * s)) / s) + 6, 60.f, 460.f);
     d = 146 + sorYuk + 20 + 32;
     s = panelOlcek(mi, 720, d + 102);
   }
   if (!panelAc(sorPan, L"JJSoru", korunan<sorIslem>, L"JJ", 720, d + 102, ozPencere ? ozRenk : 0, sorCizim)) return false;
-  sorTam = yaziBoyu(yazi, L"Segoe UI", (float)pyazi(sorPan, 16), (float)pw(sorPan, 568));
   sorPencere = sorPan.p;
+  sorOlc();
+  sorPan.yerlesti = [] { // the same part of the text stands there. It was not read on by that: sorBak is not asked
+    const float eski = sorTam;
+    sorOlc();
+    sorKay = std::clamp(eski > 0 ? sorKay * sorTam / eski : 0.f, 0.f, std::max(0.f, sorTam - sorKutu()));
+  };
   sorOkundu = sorSonda();
   HWND v = panelDugme(sorPan, evet ? D(L"Vazgeç") : D(L"Tamam"), KS_HAYIR, 1, 56, d, 170, 52);
   if (evet || !sorOkundu) sorEvet = panelDugme(sorPan, sorOkundu ? evet : D(L"Devamını oku"), KS_EVET, 0, 244, d, 220, 52);
@@ -479,6 +484,53 @@ static LRESULT CALLBACK durumIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   return DefWindowProcW(h, m, w, l);
 }
 static void durumPenceresiAc() { durumAc(0); }
+// the places of the notes, in units. kac: so many of them stand there; 0: as many as fit the screen. Gives where they end
+static float durumOlc(const MONITORINFO& mi, int kac) {
+  float y = 190;
+  const float temel = std::clamp(std::min((mi.rcMonitor.right - mi.rcMonitor.left) / 1920.f, (mi.rcMonitor.bottom - mi.rcMonitor.top) / 1080.f), 0.5f, 2.4f),
+              enCok = (mi.rcWork.bottom - mi.rcWork.top - 16) / temel - 160; // of the notes that do not fit the screen only the number is written
+  // The texts are measured with the letters they are drawn with. How large those are depends on the height of the window, and that on the texts: measured again until both agree
+  float s = panelOlcek(mi, 720, 400);
+  std::vector<float> yer; // two scales can take turns, each asking for the other because a line breaks elsewhere: from the third round on no text gives a place back, so it ends
+  for (int tur = 0; tur < 30; tur++) {
+    size_t kacinci = 0;
+    auto F = [&](float v) { return (float)lroundf(v * s); };
+    auto boy = [&](const std::wstring& t, const wchar_t* yazi, float harf, float gen) {
+      const float b = ceilf(yaziBoyu(t, yazi, F(harf), F(gen)) / s) + 1;
+      if (kacinci == yer.size()) yer.push_back(b);
+      float& onceki = yer[kacinci++];
+      return onceki = tur > 2 ? std::max(onceki, b) : b;
+    };
+    durumYer.clear();
+    durumKalan = 0;
+    durumUstYuk = boy(durumUst, L"Segoe UI", 15, 608);
+    y = 190 + durumUstYuk - boy(L"X", L"Segoe UI", 15, 608);
+    for (size_t i = 0; i < durumNot.size(); i++) {
+      const AgNot& n = durumNot[i];
+      DurumYer d{};
+      d.kisa = y;
+      d.kisaYuk = boy(n.kisa, L"Segoe UI", 18, 584);
+      d.uzun = y + d.kisaYuk + 3;
+      d.uzunYuk = boy(n.uzun, L"Segoe UI", 15, 583);
+      float alt = d.uzun + d.uzunYuk;
+      if (!n.komut.empty()) {
+        d.komut = alt + 10;
+        d.komutYuk = boy(n.komut, L"Consolas", 14, 560);
+        alt = d.komut + d.komutYuk + 22;
+      }
+      if (i && (kac ? (int)i == kac : alt > enCok)) {
+        durumKalan = (int)(durumNot.size() - i);
+        break;
+      }
+      durumYer.push_back(d);
+      y = alt + 20;
+    }
+    const float yeni = panelOlcek(mi, 720, y + 114);
+    if (yeni == s) break;
+    s = yeni;
+  }
+  return y;
+}
 static void durumAc(int bas) { // bas: the first note to show (if they do not all fit into a window the button "n not daha" shows the rest)
   if (durumPencere) DestroyWindow(durumPencere); // asked for again while open: opens with the present state
   std::string surum;
@@ -534,61 +586,20 @@ static void durumAc(int bas) { // bas: the first note to show (if they do not al
     if (!kayit.empty()) durumUst += D(L"   \u00B7   yanındaki ") + kayit;
   }
   if (deneme && bas == 0) durumNot.insert(durumNot.begin(), {D(L"Bu bir deneme ağı."), D(L"Buradaki JJ'lerin para değeri yok."), L""});
-  float y = 190;
-  {
-    POINT f;
-    GetCursorPos(&f);
-    MONITORINFO mi{};
-    mi.cbSize = sizeof mi;
-    GetMonitorInfoW(MonitorFromPoint(f, MONITOR_DEFAULTTOPRIMARY), &mi);
-    const float temel = std::clamp(std::min((mi.rcMonitor.right - mi.rcMonitor.left) / 1920.f, (mi.rcMonitor.bottom - mi.rcMonitor.top) / 1080.f), 0.5f, 2.4f),
-                enCok = (mi.rcWork.bottom - mi.rcWork.top - 16) / temel - 160; // of the notes that do not fit the screen only the number is written
-    // The texts are measured with the letters they are drawn with. How large those are depends on the height of the window, and that on the texts: measured again until both agree
-    float s = panelOlcek(mi, 720, 400);
-    std::vector<float> yer; // two scales can take turns, each asking for the other because a line breaks elsewhere: from the third round on no text gives a place back, so it ends
-    for (int tur = 0; tur < 30; tur++) {
-      size_t kacinci = 0;
-      auto F = [&](float v) { return (float)lroundf(v * s); };
-      auto boy = [&](const std::wstring& t, const wchar_t* yazi, float harf, float gen) {
-        const float b = ceilf(yaziBoyu(t, yazi, F(harf), F(gen)) / s) + 1;
-        if (kacinci == yer.size()) yer.push_back(b);
-        float& onceki = yer[kacinci++];
-        return onceki = tur > 2 ? std::max(onceki, b) : b;
-      };
-      durumYer.clear();
-      durumKalan = 0;
-      komut = false;
-      durumUstYuk = boy(durumUst, L"Segoe UI", 15, 608);
-      y = 190 + durumUstYuk - boy(L"X", L"Segoe UI", 15, 608);
-      for (size_t i = 0; i < durumNot.size(); i++) {
-        const AgNot& n = durumNot[i];
-        DurumYer d{};
-        d.kisa = y;
-        d.kisaYuk = boy(n.kisa, L"Segoe UI", 18, 584);
-        d.uzun = y + d.kisaYuk + 3;
-        d.uzunYuk = boy(n.uzun, L"Segoe UI", 15, 583);
-        float alt = d.uzun + d.uzunYuk;
-        if (!n.komut.empty()) {
-          d.komut = alt + 10;
-          d.komutYuk = boy(n.komut, L"Consolas", 14, 560);
-          alt = d.komut + d.komutYuk + 22;
-        }
-        if (i && alt > enCok) {
-          durumKalan = (int)(durumNot.size() - i);
-          break;
-        }
-        if (!n.komut.empty()) komut = true;
-        durumYer.push_back(d);
-        y = alt + 20;
-      }
-      const float yeni = panelOlcek(mi, 720, y + 114);
-      if (yeni == s) break;
-      s = yeni;
-    }
-  }
+  POINT f;
+  GetCursorPos(&f);
+  MONITORINFO mi;
+  ekranSec(f, mi);
+  const float y = durumOlc(mi, 0);
+  for (size_t i = 0; i < durumYer.size(); i++) komut |= !durumNot[i].komut.empty();
   const float dugmeY = y + 12;
   if (!panelAc(durumPan, L"JJDurum", korunan<durumIslem>, D(L"JJ: ağın durumu"), 720, dugmeY + 52 + 50, ozPencere ? ozRenk : 0, durumCizim)) return;
   durumPencere = durumPan.p;
+  durumPan.olc = [](const MONITORINFO& mi) {
+    const float dugme = durumOlc(mi, (int)durumYer.size()) + 12;
+    for (auto& c : durumPan.yer) c.second[1] = dugme; // all of its parts are buttons
+    return dugme + 52 + 50;
+  };
   HWND t = panelDugme(durumPan, D(L"Tamam"), KD_TAMAM, 1, 56, dugmeY, 150, 52);
   if (komut) panelDugme(durumPan, D(L"Komutu kopyala"), KD_KOPYA, 0, 224, dugmeY, 190, 52);
   else if (durumKalan > 0 || bas > 0)

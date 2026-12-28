@@ -354,7 +354,7 @@ static void konusmaTeker(int delta) {
 }
 struct KonusmaYeri { // where the reader of an older part of a conversation stands: at which message, and how far from the upper edge. Empty: at the newest end
   std::string id;
-  int ust = 0;
+  int ust = 0, boy = 0;           // boy: the height of that message then
   bool yeni = false;              // something new was below it already
   std::set<std::string> gelenler; // what was there
 };
@@ -435,6 +435,7 @@ static KonusmaYeri konusmaYeriAl() {
     if (const RECT r = balonYeri(b); r.bottom > konusmaUst) {
       y.id = mesajlar.l[b.i].id;
       y.ust = (int)r.top - konusmaUst;
+      y.boy = b.boy;
       break;
     }
   y.yeni = konusmaYeni;
@@ -450,7 +451,8 @@ static void konusmaYerineDon(const KonusmaYeri& y) { // the same conversation wa
       const Balon b = konusma[konusma.size() - 1 - bakilan];
       if (mesajlar.l[b.i].id != y.id) continue;
       const int ust = b.ust - konusmaBoy; // measured from the newest end it does not change
-      konusmaKay = std::max(0, konusmaUst + y.ust - konusmaAlt - ust);
+      const int kac = y.ust < 0 && y.boy != b.boy ? MulDiv(y.ust, b.boy, y.boy) : y.ust; // another width: as far inside it as before
+      konusmaKay = std::max(0, konusmaUst + kac - konusmaAlt - ust);
       konusmaOlc(konusmaKay + konusmaEkran());
       konusmaKay = std::min(konusmaKay, konusmaEnCok());
       konusmaYeni = konusmaKay && y.yeni;
@@ -461,6 +463,16 @@ static void konusmaYerineDon(const KonusmaYeri& y) { // the same conversation wa
     if (!konusmaKalan) return;
     konusmaOlc(konusmaBoy + konusmaEkran());
   }
+}
+static void konusmaYerles(const KonusmaYeri& y) { // the open conversation has another width: measured anew, and the reader stays where he was
+  konusma.clear();
+  konusmaBoy = konusmaKay = 0;
+  konusmaKalan = mesajKisi[odaAcikSatir].l.size();
+  konusmaOlc(konusmaEkran());
+  odaStatikCiz(); // the place where it is seen
+  if (y.id.empty()) return; // at the newest end
+  konusmaYerineDon(y);
+  if (!konusmaKay) konusmaOkundu(); // a taller screen shows the newest end too
 }
 static std::string mesajAcikKim() { return konusmaAcik() ? mesajKisi[odaAcikSatir].kisi : std::string(); }
 static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the answer to a reading

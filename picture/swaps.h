@@ -780,6 +780,7 @@ static void takasKur(TakasGorunum yeni) {
     c = s;
   }
   takasYer.clear();
+  P.yer.clear();
   HWND odak = nullptr;
   auto alan = [&](int n, DWORD st, float x, float y) {
     takasA[n] = panelGirdi(P, WS_TABSTOP | st, TK_A1 + n, x, x == 456 ? 844.f : 420.f, y);
@@ -1351,6 +1352,7 @@ static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
 static void takasAc() {
   haberGeri(HB_SORU | HB_TAKAS);
   if (takasPencere) {
+    panelYeniEkran(takasPan); // it can have been hidden while the screen changed
     ShowWindow(takasPencere, denemeKay ? SW_SHOWNA : SW_SHOW);
     if (!denemeKay) SetForegroundWindow(takasPencere);
     if (!takasSoru.empty() && takasG == TG_ILANLAR) takasKur(TG_TAKASLAR);

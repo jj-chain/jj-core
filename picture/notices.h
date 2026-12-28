@@ -235,6 +235,14 @@ static void kartIsikCiz(int renk) {
   g.FillEllipse(&ic, r - a, r - a, 2 * a, 2 * a);
   g.FillEllipse(&beyaz, r - b, r - b, 2 * b, 2 * b);
 }
+static void kartYerles() { // the room has another size: the card and the lights are drawn anew for it
+  for (int i = 0; i < 5; i++) {
+    if (!kartPen[i]) continue;
+    kartGizle(i);
+    if (i < 4) kartIsikCiz(i);
+  }
+  kartCizili = false;
+}
 static void kartSaat() { // every 33 ms while a room is there (odaSaat), and every 15 ms while a card is shown
   static double son = 0;
   const double simdi = simdiMs(), gecen = std::clamp(simdi - son, 0.0, 100.0);

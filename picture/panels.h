@@ -11,6 +11,12 @@ struct Panel {
   HBITMAP bmp = nullptr;
   uint32_t* px = nullptr;
   std::vector<uint32_t> zemin;
+  std::vector<float> bulanik; // the screen below it, small and blurred
+  float gen = 0, yuk = 0;     // its size in units
+  bool kosede = false;        // it stands at a place of its own and not in the middle
+  float (*olc)(const MONITORINFO& mi) = nullptr; // another screen, before the window is laid out for it: measures the texts whose places are given in units with the letters of that screen. Gives the height of the window
+  void (*yerlesti)() = nullptr; // laid out for another screen: what the window has measured in pixels is measured again
+  std::map<HWND, std::array<float, 4>> yer; // the places of its parts, in units
   HBRUSH desen = nullptr, kutuDesen = nullptr; // the ground of the window, and the same inside the box of a field
   HFONT yazi = nullptr, metin = nullptr;
   PanelCizim ciz = nullptr;
@@ -19,9 +25,10 @@ struct Panel {
 };
 static int pw(const Panel& P, float v) { return (int)lroundf(v * P.s); }
 static int pyazi(const Panel& P, float v) {
-  return std::max(pw(P, v), MulDiv(12, (int)GetDpiForSystem(), 96));
+  return std::max(pw(P, v), MulDiv(12, denemeDpi ? denemeDpi : (int)GetDpiForSystem(), 96));
 } // size of text: like oyazi, never below 12 points
 // ground: the screen below the window is made smaller, three box blurs, made larger again while mixed with the tint; fine grain on top, a thin line at the edge
+static void panelBoya(Panel& P);
 static void panelZemin(Panel& P, int ex, int ey) {
   const int W = P.g, H = P.y, K = 8, kw = (W + K - 1) / K, kh = (H + K - 1) / K;
   std::vector<float> a((size_t)kw * kh * 3, 0), b(a.size());
@@ -75,6 +82,12 @@ static void panelZemin(Panel& P, int ex, int ey) {
         }
       }
   }
+  P.bulanik = std::move(a);
+  panelBoya(P);
+}
+static void panelBoya(Panel& P) {
+  const int W = P.g, H = P.y, K = 8, kw = (W + K - 1) / K, kh = (H + K - 1) / K;
+  const std::vector<float>& a = P.bulanik;
   // tint: the bright form of the colour at the upper right, the dark one in the middle, near-black purple at the lower left (as in the rooms). A little more covered because the window is small: text must be readable on any ground
   const float* c = R4[P.renk];
   float doy = P.renk == 0 ? 0.72f : 1.f, gri = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2], zemin[3] = {14, 7, 30}, parlak[3], orta[3], koyu[3];
@@ -288,6 +301,7 @@ static void panelDugmeCiz(
   DeleteObject(bm);
 }
 // messages common to the windows: show the image, fill behind the fields, draw the buttons, move by an empty place
+static void panelYeniEkran(Panel& P);
 static bool panelOrtak(Panel& P, HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& s) {
   if (odakGeri(h, m, w, P.odak)) {
     s = 0;
@@ -326,6 +340,10 @@ static bool panelOrtak(Panel& P, HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& s)
     s = DefWindowProcW(h, m, w, l);
     if (s == HTCLIENT) s = HTCAPTION;
     return true;
+  case WM_SETTINGCHANGE: // the taskbar takes its new place after the screen has changed
+    if (w != SPI_SETWORKAREA) return false;
+    [[fallthrough]];
+  case WM_DISPLAYCHANGE: panelYeniEkran(P); return false;
   }
   return false;
 }
@@ -347,6 +365,7 @@ static LRESULT CALLBACK panelAlanIslem(
 static HWND panelAlan(Panel& P, const std::wstring& yazi, DWORD st, int kimlik, HFONT f, float x, float y, float g, float yk) {
   HWND c = CreateWindowExW(0, L"EDIT", yazi.c_str(), WS_CHILD | WS_VISIBLE | st, pw(P, x), pw(P, y), pw(P, g), pw(P, yk), P.p, (HMENU)(INT_PTR)kimlik,
                            ornek, nullptr);
+  P.yer[c] = {x, y, g, yk};
   SendMessageW(c, WM_SETFONT, (WPARAM)f, TRUE);
   WNDPROC e = (WNDPROC)SetWindowLongPtrW(c, GWLP_WNDPROC, (LONG_PTR)(WNDPROC)korunan<panelAlanIslem>);
   if (!panelAlanEski) panelAlanEski = e;
@@ -358,8 +377,13 @@ static HWND panelGirdi(Panel& P, DWORD st, int kimlik, float x0, float x1, float
 static HWND panelDugme(Panel& P, const wchar_t* yazi, int kimlik, int tur, float x, float y, float g, float yk) {
   HWND c = CreateWindowExW(0, L"BUTTON", yazi, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, pw(P, x), pw(P, y), pw(P, g), pw(P, yk), P.p,
                            (HMENU)(INT_PTR)kimlik, ornek, nullptr);
+  P.yer[c] = {x, y, g, yk};
   SetWindowLongPtrW(c, GWLP_USERDATA, tur);
   return c;
+}
+static void panelKoy(Panel& P, HWND c, float x, float y, float g, float yk) { // another place for one of its parts
+  P.yer[c] = {x, y, g, yk};
+  MoveWindow(c, pw(P, x), pw(P, y), pw(P, g), pw(P, yk), FALSE);
 }
 // makes the window: in the middle of the screen with the mouse, gen x yuk units. In the check build (denemeKay) it opens outside the screen and does not come to the front.
 static float panelOlcek(const MONITORINFO& mi, float gen, float yuk) { // of a window of this size on this screen: grows with the scale of Windows, fits the screen
@@ -367,39 +391,7 @@ static float panelOlcek(const MONITORINFO& mi, float gen, float yuk) { // of a w
   const float s = std::clamp(std::max(std::min(mw / 1920.f, mh / 1080.f), (denemeDpi ? denemeDpi : (int)GetDpiForSystem()) / 96.f), 0.5f, 2.4f);
   return std::max(0.5f, std::min(s, std::min((mi.rcWork.bottom - mi.rcWork.top - 24) / yuk, mw * 0.9f / gen)));
 }
-static bool panelAc(Panel& P, const wchar_t* sinif, WNDPROC islem, const wchar_t* baslik, float gen, float yuk, int renk, PanelCizim ciz,
-                    const POINT* kose = nullptr) {
-  WNDCLASSW c{};
-  if (!GetClassInfoW(ornek, sinif, &c)) {
-    c = WNDCLASSW{};
-    c.hInstance = ornek;
-    c.lpfnWndProc = islem;
-    c.lpszClassName = sinif;
-    c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    c.style = CS_DROPSHADOW;
-    c.hIcon = LoadIconW(ornek, MAKEINTRESOURCEW(1));
-    RegisterClassW(&c);
-  }
-  POINT f;
-  GetCursorPos(&f);
-  if (kose) f = *kose;
-  MONITORINFO mi{};
-  mi.cbSize = sizeof mi;
-  GetMonitorInfoW(MonitorFromPoint(f, MONITOR_DEFAULTTOPRIMARY), &mi);
-  RECT ca = mi.rcWork;
-  P = Panel{};
-  P.s = panelOlcek(mi, gen, yuk);
-  P.g = pw(P, gen);
-  P.y = std::min(pw(P, yuk), (int)(ca.bottom - ca.top) - 16);
-  P.renk = renk;
-  P.ciz = ciz;
-  int x = ca.left + (ca.right - ca.left - P.g) / 2, y = ca.top + (ca.bottom - ca.top - P.y) / 2;
-  if (kose) {
-    const int b = pw(P, 12);
-    x = std::clamp((int)f.x - P.g / 2, (int)ca.left + b, std::max((int)ca.left + b, (int)ca.right - P.g - b));
-    y = std::clamp((int)f.y - P.y, (int)ca.top + b, std::max((int)ca.top + b, (int)ca.bottom - P.y - b));
-  }
-  panelZemin(P, x, y);
+static void panelKur(Panel& P) { // image, brushes and fonts for the size of the window
   P.bmp = odaYuzey(P.dc, P.g, P.y, &P.px);
   for (HBRUSH* f : {&P.desen, &P.kutuDesen}) {
     HDC dc;
@@ -419,6 +411,81 @@ static bool panelAc(Panel& P, const wchar_t* sinif, WNDPROC islem, const wchar_t
   }
   P.yazi = CreateFontW(-pw(P, 22), 0, 0, 0, FW_LIGHT, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI Light");
   P.metin = CreateFontW(-pyazi(P, 16), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+}
+// The screen has another size: a window whose places are all given in units is laid out anew, in the middle. Its fields stay, and what was typed with them
+static void panelYeniEkran(Panel& P) {
+  RECT r;
+  MONITORINFO mi;
+  if (P.kosede || !P.p || !GetWindowRect(P.p, &r) || !ekranBilgi(POINT{(r.left + r.right) / 2 - denemeKay, (r.top + r.bottom) / 2}, mi)) return;
+  const RECT& ca = mi.rcWork;
+  if (P.olc) P.yuk = P.olc(mi);
+  const float s = panelOlcek(mi, P.gen, P.yuk);
+  const int g = (int)lroundf(P.gen * s), y = std::min((int)lroundf(P.yuk * s), (int)(ca.bottom - ca.top) - 16);
+  if (g == P.g && y == P.y) { // only its place can be wrong: a hidden window is not always moved by Windows
+    const int sol = std::max((int)ca.left, std::min((int)r.left - denemeKay, (int)ca.right - g)), ust = std::max((int)ca.top, std::min((int)r.top, (int)ca.bottom - y));
+    if (sol != r.left - denemeKay || ust != r.top) SetWindowPos(P.p, nullptr, sol + denemeKay, ust, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    return;
+  }
+  std::vector<float> bulanik = bulanikUydur(P.bulanik, bulanikEn(P.g), bulanikEn(P.y), bulanikEn(g), bulanikEn(y)); // before anything is let go
+  const HFONT y0 = P.yazi, m0 = P.metin;
+  GdiFlush();
+  SecureZeroMemory(P.px, (size_t)P.g * P.y * 4); // as in panelKapat
+  DeleteObject(P.desen);
+  DeleteObject(P.kutuDesen);
+  DeleteDC(P.dc);
+  DeleteObject(P.bmp);
+  P.bulanik.swap(bulanik);
+  P.s = s;
+  P.g = g;
+  P.y = y;
+  panelBoya(P);
+  panelKur(P);
+  SetWindowPos(P.p, nullptr, ca.left + (ca.right - ca.left - g) / 2 + denemeKay, ca.top + (ca.bottom - ca.top - y) / 2, g, y, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+  for (HWND c = GetWindow(P.p, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+    if (const HFONT f = (HFONT)SendMessageW(c, WM_GETFONT, 0, 0); f && (f == y0 || f == m0)) SendMessageW(c, WM_SETFONT, (WPARAM)(f == y0 ? P.yazi : P.metin), FALSE);
+    if (const auto i = P.yer.find(c); i != P.yer.end()) MoveWindow(c, pw(P, i->second[0]), pw(P, i->second[1]), pw(P, i->second[2]), pw(P, i->second[3]), FALSE);
+  }
+  DeleteObject(y0);
+  DeleteObject(m0);
+  if (P.yerlesti) P.yerlesti();
+  panelCiz(P);
+  RedrawWindow(P.p, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+static bool panelAc(Panel& P, const wchar_t* sinif, WNDPROC islem, const wchar_t* baslik, float gen, float yuk, int renk, PanelCizim ciz,
+                    const POINT* kose = nullptr) {
+  WNDCLASSW c{};
+  if (!GetClassInfoW(ornek, sinif, &c)) {
+    c = WNDCLASSW{};
+    c.hInstance = ornek;
+    c.lpfnWndProc = islem;
+    c.lpszClassName = sinif;
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    c.style = CS_DROPSHADOW;
+    c.hIcon = LoadIconW(ornek, MAKEINTRESOURCEW(1));
+    RegisterClassW(&c);
+  }
+  POINT f;
+  GetCursorPos(&f);
+  if (kose) f = *kose;
+  MONITORINFO mi;
+  ekranSec(f, mi);
+  RECT ca = mi.rcWork;
+  P = Panel{};
+  P.s = panelOlcek(mi, gen, yuk);
+  P.g = pw(P, gen);
+  P.y = std::min(pw(P, yuk), (int)(ca.bottom - ca.top) - 16);
+  P.renk = renk;
+  P.ciz = ciz;
+  P.gen = gen;
+  P.yuk = yuk;
+  int x = ca.left + (ca.right - ca.left - P.g) / 2, y = ca.top + (ca.bottom - ca.top - P.y) / 2;
+  if ((P.kosede = kose != nullptr)) {
+    const int b = pw(P, 12);
+    x = std::clamp((int)f.x - P.g / 2, (int)ca.left + b, std::max((int)ca.left + b, (int)ca.right - P.g - b));
+    y = std::clamp((int)f.y - P.y, (int)ca.top + b, std::max((int)ca.top + b, (int)ca.bottom - P.y - b));
+  }
+  panelZemin(P, x, y);
+  panelKur(P);
   // opened from a room: the room owns it, so that it stays above the room and goes back with it; without an owner it is above everything. It is let go before the room is destroyed (odaPanelBirak).
   // The window of a site's request belongs to no room: it comes while the user is in the browser
   const HWND sahip = wcscmp(sinif, L"JJKapi") && odaOnde() ? ozPencere : nullptr;

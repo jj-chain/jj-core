@@ -165,7 +165,7 @@ ALLOW = {
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
     'odaHazir denemeOne': 'whether a room stands there: it gets the keys when the question is over',
     'isimSuruyor isimKilit isimSonuc isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
-    'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi': 'the program: its main window, its language, and the switches of the check build',
+    'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi denemeEkran denemeEkran2 denemeEkranYok denemeCalisma': 'the program: its main window, its language, and the switches of the check build',
 }
 ALLOW = set(' '.join(ALLOW).split())
 # one function, one variable: read for something that is no part of what is agreed to

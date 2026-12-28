@@ -29,6 +29,8 @@ along the web to the next colour; the desktop is not shown in between.
 - Swaps are for test coins and networks with a name only.
 - What was typed in a room and not sent waits there while another room is open: in the memory of the program, never in a file. The password goes at every step from room to
   room. Before the program closes, or begins anew for another network, it says that such a text would be lost; when Windows itself ends, it does not. What was sent does not wait.
+- When the screen gets another size, an open room, the desk for swaps and every window in the middle of the screen are laid out anew: what was typed, the password, an open conversation and the work that
+  is waited for stay (`odaYeniEkran`, `panelYeniEkran`).
 - Nothing is written on the picture itself. It does not start with Windows unless that is switched on in its menu.
 
 ## Folders from somebody else

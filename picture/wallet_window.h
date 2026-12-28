@@ -138,9 +138,9 @@ static void kasaAdim(int n) {
   }
   gor(kSec, n == 0 || n == 4);
   gor(kVazgec, n != 5);
-  if (n == 0) MoveWindow(kSec, pw(P, 306), pw(P, KASA_DUGME), pw(P, 206), pw(P, 52), FALSE);
-  else MoveWindow(kSec, pw(P, 544), pw(P, 228), pw(P, 120), pw(P, 40), FALSE);
-  MoveWindow(kVazgec, pw(P, n == 0 ? 532.f : 306.f), pw(P, KASA_DUGME), pw(P, n == 2 ? 200.f : 132.f), pw(P, 52), FALSE);
+  if (n == 0) panelKoy(P, kSec, 306, KASA_DUGME, 206, 52);
+  else panelKoy(P, kSec, 544, 228, 120, 40);
+  panelKoy(P, kVazgec, n == 0 ? 532.f : 306.f, KASA_DUGME, n == 2 ? 200.f : 132.f, 52);
   const wchar_t* const ana[] = {D(L"Yeni cüzdan"), D(L"Yazdım"), D(L"Devam"), D(L"Cüzdanı kur"), D(L"Cüzdanı kur"), D(L"Tamam")};
   SetWindowTextW(kKur, ana[n]);
   SetWindowTextW(kSec, n == 0 ? D(L"24 kelimem var") : D(L"Dosya seç"));
