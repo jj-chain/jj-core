@@ -42,6 +42,33 @@ static int haberBakis = 0;         // 1: looked for on the screen, for it was ta
 static bool haberBakildi = false;  // it was looked at least once: a busy thread must not let the time pass unseen
 static ULONGLONG haberCekAn = 0;   // since when
 static UINT_PTR haberSaat = 0;     // the timer that looks
+// THROWAWAY. What Windows says of notices now: SHQueryUserNotificationState, https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ne-shellapi-query_user_notification_state and
+// https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shqueryusernotificationstate. That page wants a notice only at QUNS_ACCEPTS_NOTIFICATIONS. What Windows itself does with one that is given at
+// another answer it does not say, and it names no message for a program that begins or stops filling the screen: so it has to be asked again
+static const char* ispatDurumAdi(int d) {
+  static const char* const ad[] = {"?", "NOT_PRESENT", "BUSY", "RUNNING_D3D_FULL_SCREEN", "PRESENTATION_MODE", "ACCEPTS_NOTIFICATIONS", "QUIET_TIME", "APP"};
+  return d >= 1 && d <= 7 ? ad[d] : ad[0];
+}
+static int ispatDurum() {
+  QUERY_USER_NOTIFICATION_STATE d{};
+  return SUCCEEDED(SHQueryUserNotificationState(&d)) ? (int)d : 0;
+}
+static bool ispatCare = false; // row 3: the likely mend
+static int ispatSorus = 0;     // how often it asked
+static void haberIleri();
+static bool ispatDolu() { // locked or a screen saver, something fills the screen, the user has said that it is a presentation: it waits. Not at QUIET_TIME (a notice was seen then, on Server 2022) nor at APP, of which the page says nothing more; and no answer holds nothing back
+  if (!ispatCare) return false;
+  ispatSorus++;
+  const int d = ispatDurum();
+  const bool dolu = d == QUNS_NOT_PRESENT || d == QUNS_BUSY || d == QUNS_RUNNING_D3D_FULL_SCREEN || d == QUNS_PRESENTATION_MODE;
+  static UINT_PTR saat = 0; // it lives only as long as one waits for the screen
+  if (dolu && !saat) saat = SetTimer(nullptr, 0, 250, [](HWND, UINT, UINT_PTR no, DWORD) {
+    KillTimer(nullptr, no);
+    saat = 0;
+    haberIleri();
+  });
+  return dolu;
+}
 static void haberIleri() { // the next one, if none is on the screen
   if (haberDurur || haberVerildi) return;
   while (!haberSira.empty() && haberSira[0].bekledi && (haberSira[0].kutu & (HB_MESAJ | HB_MAIL)) && odaOnde()) { // a room is in front by now: a message or a mail is said there, as if it had just come. Its own room needs nothing more
@@ -55,7 +82,7 @@ static void haberIleri() { // the next one, if none is on the screen
   auto durur = [&](const Haber& h) { return (h.kutu & HB_YARIM) && (yolda || (h.bekledi && acik)); };
   std::stable_partition(haberSira.begin(), haberSira.end(), [&](const Haber& h) { return !durur(h); }); // it holds up no other one
   if (!haberSira.empty() && durur(haberSira[0])) return;
-  if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
+  if (haberSira.empty() || ispatDolu() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
   haberBu = haberSira[0];
   if (haberBu.kutu & HB_YARIM) haberBu.bekledi = true; // if it is ever given again
   haberSira.erase(haberSira.begin());
@@ -204,6 +231,63 @@ static void haberGeldi() { // WM_APP + 14
 }
 // The texts: the title is JJ, and below it stands one short sentence that says what has happened. No second one, and nothing about what to do or to click
 static const wchar_t* kutuYazi(int ne) { return ne == 3 ? D(L"Yeni mesaj ve mail var.") : ne == 1 ? D(L"Yeni mesaj var.") : D(L"Yeni mail var."); }
+// THROWAWAY: the trial writes "<number> <row> <window> <ms> <mend>." into a file. ms < 0: a notice at once, while that window fills the screen. Otherwise so many ms after the window has gone. The kind is the one that is said once (HB_TAKAS)
+static int ispatKart();
+static struct {
+  int no = 0, adim = 0, ms = 0, durum = -1, enCok = 0;
+  HWND dolduran = nullptr;
+  ULONGLONG gitti = 0, verildi = 0, gorundu = 0, soz = 0, ekranda = 0, ayrildi = 0;
+} isp;
+static void ispatBak() {
+  const ULONGLONG s = GetTickCount64();
+  if (!isp.adim) {
+    static ULONGLONG son = 0;
+    if (s - son < 100) return;
+    son = s;
+    wchar_t y[MAX_PATH];
+    char c[80] = "";
+    if (FILE* f = GetTempPathW(MAX_PATH, y) ? _wfopen((std::wstring(y) + L"jj-proof-full").c_str(), L"rb") : nullptr) {
+      fread(c, 1, 79, f);
+      fclose(f);
+    }
+    int no = 0, ms = 0, care = 0;
+    long long pencere = 0;
+    if (sscanf_s(c, "%d %lld %d %d.", &no, &pencere, &ms, &care) != 4 || no <= isp.no || !strchr(c, '.')) return;
+    isp = {};
+    isp.no = no, isp.ms = ms, isp.adim = 1, isp.dolduran = (HWND)(intptr_t)pencere;
+    ispatCare = care != 0;
+    ispatSorus = 0;
+  }
+  if (const int d = ispatDurum(); d != isp.durum) {
+    kayit("ispat: %d durum %s, pencere gideli %lld ms, verileli %lld ms", isp.no, ispatDurumAdi(d), isp.gitti ? (long long)(s - isp.gitti) : -1, isp.verildi ? (long long)(s - isp.verildi) : -1);
+    isp.durum = d;
+  }
+  if (!isp.gitti && !(IsWindow(isp.dolduran) && IsWindowVisible(isp.dolduran))) {
+    isp.gitti = s;
+    kayit("ispat: %d pencere gitti, perde %d", isp.no, (int)(FindWindowW(L"JJSahne", nullptr) != nullptr));
+  }
+  if (isp.adim == 1) {
+    if (isp.ms >= 0 && (!isp.gitti || s - isp.gitti < (ULONGLONG)isp.ms)) return;
+    isp.adim = 2;
+    kayit("ispat: %d veriliyor: durum %s, pencere gideli %lld ms, perde %d; oda onde %d, altta soz var %d, kart %d", isp.no, ispatDurumAdi(isp.durum), isp.gitti ? (long long)(s - isp.gitti) : -1, (int)(FindWindowW(L"JJSahne", nullptr) != nullptr), (int)odaOnde(), (int)!odaDurumYazi.empty(), ispatKart());
+    isp.verildi = s;
+    haberVer(-1, L"JJ", L"Notice of the proof", HB_TAKAS);
+  }
+  isp.enCok = std::max(isp.enCok, (int)haberSira.size());
+  const bool var = bildirimVar();
+  if (haberVar && haberGoruldu && !isp.gorundu) isp.gorundu = s;
+  if (isp.gorundu && !haberVerildi && !isp.soz) isp.soz = s;
+  if (isp.gorundu && var && !isp.ekranda) isp.ekranda = s;
+  if (isp.ekranda && !var && !isp.ayrildi) isp.ayrildi = s;
+  // over: 4 s after Windows has said that it shows it, and the window has been gone for 3 s; or 40 s after it was given
+  if (!(isp.gorundu && s - isp.gorundu > 4000 && isp.gitti && s - isp.gitti > 3000) && s - isp.verildi < 40000) return;
+  auto ms = [](ULONGLONG x) { return x ? (long long)(x - isp.verildi) : -1; };
+  kayit("ispat: %d SONUC: pencere gitti %lld, Windows gosterdi %lld, ekranda %lld, Windows bitti dedi %lld, ekrandan gitti %lld, simdi ekranda %d; sirada en cok %d, soruldu %d", isp.no, ms(isp.gitti), ms(isp.gorundu), ms(isp.ekranda), ms(isp.soz), ms(isp.ayrildi), (int)var, isp.enCok, ispatSorus);
+  haberGeri(HB_TAKAS);
+  ispatCare = false;
+  isp.adim = 0;
+}
+static void ispatBasla() { SetTimer(nullptr, 0, 15, [](HWND, UINT, UINT_PTR, DWORD) { ispatBak(); }); }
 static void ilkAcilisHaberi() { // once, at the very first start. An icon that Windows does not take yet does not matter: the notice waits for it (haberBak)
   if (!ilkAcilis) return;
   ilkAcilis = false;

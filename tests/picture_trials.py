@@ -2779,6 +2779,80 @@ def how_often(p, node, mine, sender, times=3):
         raise Red
 
 
+FULL = """import tkinter as t
+r = t.Tk(); r.title('the film of this trial'); r.configure(bg='black'); r.attributes('-fullscreen', True); r.attributes('-topmost', True); r.mainloop()"""
+
+
+def proof_full(node, watched):
+    """throwaway: a notice that is given while a window fills the screen, or soon after it has gone: whether it stands on the screen for 2 s"""
+    folder = ctypes.create_unicode_buffer(300)
+    c.kernel.GetTempPathW(300, folder)  # asked as the program asks
+    flag, end, n, out = pathlib.Path(folder.value) / 'jj-proof-full', time.time() + 24 * 60, 0, {}
+    flag.write_text('')
+    print(f'    PROOF before do-not-disturb is looked at Windows says {windows_state()}', flush=True)
+    p = picture('--ag', node.port, '--izle-adres', watched)
+    shows_notices(p)
+    assert not NOT_TRIED, NOT_TRIED
+    # (what fills the screen, ms after it has gone or -1: while it is there, whether the notice waits for the screen)
+    cells = [('room', -1, 0), ('room', -1, 1), ('film', -1, 0), ('film', -1, 1), ('room', 0, 0), ('room', 300, 0), ('film', 0, 0), ('room', 0, 1), ('film', 0, 1), ('room', 100, 0), ('room', 500, 0), ('film', 300, 0),
+             ('room', -1, 1), ('room', 200, 0), ('film', -1, 1), ('room', 700, 0), ('room', 300, 1), ('film', 1000, 0), ('room', 1000, 0), ('room', 2000, 0)]
+    while time.time() < end:
+        what, ms, mend = cells[n % len(cells)]
+        n += 1
+        if not c.until(p, lambda: not notices_there(), 20):
+            print('    PROOF a notice does not go', flush=True)
+            shot()
+            clear_the_screen()
+        holds_nothing_back(p)
+        begun, seen, film = len(written()), [], None
+        if what == 'room':
+            o = room(p, 0)
+            full = user.GetAncestor(o, 2)
+        else:
+            film = subprocess.Popen([sys.executable, '-c', FULL], creationflags=NO_WINDOW)
+            full = step(p, 'the film is there', lambda: user.FindWindowW(None, 'the film of this trial'), 30)
+            time.sleep(0.7)
+            press_at(*middle(full))
+            step(p, 'and in front', lambda: user.GetForegroundWindow() == full)
+            time.sleep(1)
+        flag.write_text(f'{n} {full} {ms} {mend}.')
+        t = time.time()
+        if ms < 0:
+            c.until(p, lambda: f'ispat: {n} veriliyor' in written()[begun:], 10)
+            time.sleep(4)
+            print(f'    while the {what} is there, 4 s after it was given: {[whose(h) for h in notices_there()]}', flush=True)
+            if n <= len(cells):
+                shot()
+        else:
+            time.sleep(1)  # it has read the file
+        if film:
+            film.kill()
+            film.wait()
+        else:
+            leave(p, o)
+        left = time.time()
+        while time.time() - t < 60 and f'ispat: {n} SONUC' not in written()[begun:]:
+            now = bool(notices_there())
+            if not seen or seen[-1][1] != now:
+                seen.append((round(time.time() - left, 2), now))
+            time.sleep(0.02)
+        lines = written()[begun:]
+        m = re.search(r'SONUC: pencere gitti (-?\d+), Windows gosterdi (-?\d+), ekranda (-?\d+), Windows bitti dedi (-?\d+), ekrandan gitti (-?\d+), simdi ekranda (\d)', lines)
+        word = 'no answer'
+        if m:
+            away, shown, there, over, gone_, now = map(int, m.groups())
+            clear = max(there, away)  # what stood behind the window was not seen
+            word = 'stands' if there >= 0 and (gone_ < 0 or gone_ - clear >= 2000) else 'lost'
+            if word == 'stands' and ms < 0:
+                word += f' {there - away} ms after it had gone'
+        out.setdefault((what, ms, mend), []).append(word)
+        print(f'    PROOF RESULT {n} {what} {ms} ms mend {mend}: {word}; from outside, s after it was closed: {seen}; its log: {" / ".join(lines.splitlines())}', flush=True)
+        c.said(True, f'PROOF round {n} is over')
+    for (what, ms, mend), l in sorted(out.items()):
+        print(f'    PROOF ALL {what} {ms} ms mend {mend}: {len([x for x in l if x.startswith("stands")])} of {len(l)} stand; {l}', flush=True)
+    flag.unlink(missing_ok=True)
+
+
 FIRST = 'the menu beside the first notice of a new picture'  # one message was unread before: in this state a notice once stayed (Server 2022)
 
 
@@ -2929,7 +3003,7 @@ def all_trials():
         address = jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(aside)}}).strip()
         raw[address] = json.loads(aside.read_text())['adresler'][0]
         return words, address, aside
-    (words, mine, _), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # three wallets: in no list of the first one does another address stand by itself. The last one found the first blocks and is watched
+    (words, mine, first), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # three wallets: in no list of the first one does another address stand by itself. The last one found the first blocks and is watched
     folder, keystore = home / 'by-hand', home / 'cuzdanlar' / f'{NET}.json'
     folder.mkdir(parents=True)
     rules = dict(network=NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1, transferHeight=1, nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')
@@ -2941,8 +3015,9 @@ def all_trials():
             assert time.time() < end, 'the node finds no blocks'
             time.sleep(0.3)
         node.mines(True, mine)
-        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore), ('closing beside a notice', closing_beside_a_notice, mine, sender),
-                              ('closing during a payment', closing_while_paying, other), ('an offer is taken', offer_taken, mine, other, sender), ('start with Windows', with_windows)):
+        keystore.parent.mkdir(parents=True, exist_ok=True)
+        keystore.write_bytes(first.read_bytes())
+        for what, f, *more in (('PROOF full screen', proof_full, watched),):
             went = trial(what, f, node, *more)
             close_all()
             if not went:
@@ -2957,6 +3032,7 @@ if __name__ == '__main__':
     try:
         trial('all', all_trials)
         trial('what was logged', nothing_swallowed)
+        c.said(False, 'THROWAWAY: this run is always red, so that its screens are uploaded', f'everything else: {c.bad} red')
     finally:
         tidy()
     for x in NOT_TRIED:

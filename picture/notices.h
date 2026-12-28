@@ -333,6 +333,7 @@ static bool kartVer(int renk, long long para = 0, const std::vector<std::string>
   s->ust = kartYazi(renk, s->para, s->isim);
   return onde;
 }
+static int ispatKart() { return (int)kartSira.size(); } // THROWAWAY
 static bool kartGit(int renk) { // a click on the card or on the light: the same way as from a notice of Windows. What is written here waits; where that way is closed the room stays and says it. True: it leads there
   if (!ozPencere || !odaHazir || !IsWindowEnabled(ozPencere) || renk == ozRenk) return false; // while a job is waited for the room says where the news is (haberAc)
   kartSil(1 << renk, false);
