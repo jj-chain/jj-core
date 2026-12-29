@@ -9,6 +9,8 @@ use jj_core::supervisor::{copy_node_data, BACKUP_FILES};
 use jj_core::verified::{Verified, FILE, MARK_EVERY};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+#[path = "common/net.rs"]
+mod net;
 
 const MINER: &str = "302a300506032b6570032100aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BLOCKS: usize = 10;
@@ -22,7 +24,7 @@ impl Dir {
 }
 impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
-fn rules() -> Value { json!({ "timedHeight": 1, "randomxHeight": 1, "randomxInitialWork": 16, "blockTime": 60000 }) }
+fn rules() -> Value { net::rules(json!({ "randomxHeight": 1, "randomxInitialWork": 16, "blockTime": 60000 })) }
 fn empty(rules: &Value) -> Chain { Chain::new_(Config::from_rules(rules, 1)) }
 /// BLOCKS blocks, a minute apart, mined once for all tests
 fn blocks() -> &'static Vec<Value> {
@@ -328,7 +330,7 @@ fn it_is_in_no_backup_and_not_written_without_randomx() {
     copy_node_data(&d.0, &b.0).unwrap();
     assert!(d.mark().exists() && !b.mark().exists());
     assert_eq!(start(&b).1, BLOCKS as u64, "a restored node verifies its file once");
-    let z = empty(&json!({ "timedHeight": 1 }));
+    let z = empty(&net::rules(json!({})));
     assert!(Verified::open(&d.chain(), &d.me(), &z.root, &z.config, false).unwrap().is_none());
 }
 

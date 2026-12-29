@@ -1,43 +1,21 @@
 // Transaction and block-level money rules, Bitcoin-style (TEST-PLAN.md section 2 "Bitcoin", table T).
-// Chains are built in memory with a tiny SHA-256 difficulty (no RandomX), so the whole file runs in well under a second.
+// Chains are built in memory on a small named network (tests/common/net.rs, no RandomX), so the whole file runs in well under a second.
 // Run: cargo test --release --test tx_rules
-use jj_core::chain::{apply_tx, compute_payouts, find_work, payouts_sorted, reward, tx_fee, Chain, Config, State, HALVING, MIN_FEE, QUEUE, TX_SIZE, UNIT};
+use jj_core::chain::{apply_tx, compute_payouts, reward, Chain, Config, State, HALVING, MIN_FEE, QUEUE, TX_SIZE, UNIT};
 use jj_core::wallet::{account_from_seed, name_tx, transfer_tx, transfer_tx_, Account};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, chain, config, old, seal, signed, signed_for, NET};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
-const DIFF: i64 = 1;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn chain(rules: Value) -> Chain { Chain::new_(Config::from_rules(&rules, DIFF)) }
-/// a tx signed by `a` with exactly these fields, in this order
-fn signed(a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(fields) }
-fn para(a: &Account, to: &str, amount: Value, fee: Value, seq: i64) -> Value {
-    signed(a, vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(to)), ("miktar", amount), ("ucret", fee), ("sira", json!(seq))])
+fn para_fields(a: &Account, to: &str, amount: Value, fee: Value, seq: i64) -> Vec<(&'static str, Value)> {
+    vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(to)), ("miktar", amount), ("ucret", fee), ("sira", json!(seq))]
 }
-/// Builds a block on `parent` holding exactly `txs` (in this order, valid or not) with the correct payout list, and finds its proof of work.
-fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let height = z.height_at(parent) + 1;
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = Map::new();
-    b.insert("yukseklik".into(), json!(height));
-    b.insert("onceki".into(), json!(parent));
-    b.insert("kazan".into(), json!(miner));
-    b.insert("zorluk".into(), json!(z.config.difficulty));
-    b.insert("txler".into(), Value::Array(txs));
-    b.insert("odeme".into(), Value::Object(payouts));
-    b.insert("nonce".into(), json!(0));
-    let mut b = Value::Object(b);
-    seal(z, &mut b);
-    b
-}
-/// (re)computes the proof of work after the block was edited
-fn seal(z: &Chain, b: &mut Value) {
-    b.as_object_mut().unwrap().remove("hash");
-    find_work(b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
-}
+fn para(a: &Account, to: &str, amount: Value, fee: Value, seq: i64) -> Value { signed(a, para_fields(a, to, amount, fee, seq)) }
 fn mine(z: &mut Chain, miner: &str, txs: Vec<Value>) -> String {
     let tip = z.tip.clone();
     let b = block_on(z, &tip, miner, txs);
@@ -59,32 +37,34 @@ fn seq_replay_and_gap_rejected() {
     let (a, b) = (acct(1), acct(2));
     let mut z = chain(json!({}));
     mine(&mut z, &a.address, vec![]);
-    let t0 = transfer_tx_(&a, &b.address, UNIT, 0, 0, None);
+    let t0 = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, NET);
     assert_eq!(z.add_tx(&t0), None);
     assert_eq!(z.add_tx(&t0), Some("seq"), "the same tx twice in the queue");
     mine(&mut z, &b.address, vec![t0.clone()]);
-    assert_eq!(bal(&z, &a), 4 * UNIT);
+    assert_eq!(bal(&z, &a), 4 * UNIT - MIN_FEE);
 
     // replay of an already mined tx in a later block
     let tip = z.tip.clone();
     assert_eq!(z.add_block(&block_on(&z, &tip, &b.address, vec![t0.clone()]), i64::MAX), Err("tx-seq"));
     // gap: expected sira 1, sent 2
-    let gap = transfer_tx_(&a, &b.address, UNIT, 0, 2, None);
+    let gap = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 2, NET);
     assert_eq!(z.add_tx(&gap), Some("seq"));
     assert_eq!(z.add_block(&block_on(&z, &tip, &b.address, vec![gap]), i64::MAX), Err("tx-seq"));
     // the same tx twice inside one block
-    let t1 = transfer_tx_(&a, &b.address, UNIT, 0, 1, None);
+    let t1 = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 1, NET);
     assert_eq!(z.add_block(&block_on(&z, &tip, &b.address, vec![t1.clone(), t1.clone()]), i64::MAX), Err("tx-seq"));
     // a non-integer or text sequence number does not match; the queue refuses a number that is no plain integer before that (number_forms.rs)
     for (s, why) in [(json!("1"), "seq"), (json!(1.5), "format"), (json!(-1), "seq"), (Value::Null, "seq")] {
-        let odd = signed(&a, vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ucret", json!(0)), ("sira", s.clone())]);
+        let odd = signed(&a, vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ucret", json!(MIN_FEE)), ("sira", s.clone())]);
         assert_eq!(z.add_tx(&odd), Some(why), "sira {s}");
-        assert_eq!(z.add_block(&block_on(&z, &tip, &b.address, vec![odd]), i64::MAX), Err("tx-seq"), "sira {s}");
+        assert_eq!(apply_tx(&mut z.state().clone(), &odd, &z.config), Some("seq"), "sira {s}");
+        // a block with a number that is no plain integer is refused for its form, before its transactions are looked at
+        assert_eq!(z.add_block(&block_on(&z, &tip, &b.address, vec![odd]), i64::MAX), Err(if s == json!(1.5) { "format" } else { "tx-seq" }), "sira {s}");
     }
     // the next correct number is still accepted, and the balance moved exactly once per mined tx
     assert_eq!(z.add_tx(&t1), None);
     mine(&mut z, &b.address, vec![t1]);
-    assert_eq!(bal(&z, &a), 3 * UNIT);
+    assert_eq!(bal(&z, &a), 3 * UNIT - 2 * MIN_FEE);
     assert_eq!(z.state().seq[&a.address], 2);
 }
 
@@ -92,8 +72,9 @@ fn seq_replay_and_gap_rejected() {
 #[test]
 fn malformed_amounts_and_fees_rejected() {
     let (a, b) = (acct(1), acct(2));
-    for rules in [json!({}), json!({ "feeHeight": 1 })] {
-        let config = Config::from_rules(&rules, DIFF);
+    for config in [old(json!({})), config(json!({}))] {
+        let rules = config.network.as_deref().unwrap_or("the unnamed chain");
+        let para = |a: &Account, to: &str, amount: Value, fee: Value, seq: i64| signed_for(&config, a, para_fields(a, to, amount, fee, seq));
         let bad_amounts = [json!(0), json!(-1), json!(-UNIT), json!(1.5), json!(0.1), json!(9_007_199_254_740_992u64), json!(9_007_199_254_740_993u64),
             json!(u64::MAX), json!(i64::MIN), json!(1e300), json!("100000000"), Value::Null, json!(true), json!([1]), json!({ "m": 1 })];
         for m in bad_amounts.iter() {
@@ -108,7 +89,7 @@ fn malformed_amounts_and_fees_rejected() {
         }
         // missing amount
         let mut d = state_with(1, &[(&a, 100 * UNIT)]);
-        let no_amount = signed(&a, vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]);
+        let no_amount = signed_for(&config, &a, vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]);
         assert_eq!(apply_tx(&mut d, &no_amount, &config), Some("amount"));
         // the boundary is exactly 2^53 - 1: that value is a well-formed amount (it then fails on balance, not on format)
         assert_eq!(apply_tx(&mut d, &para(&a, &b.address, json!(SAFE), json!(MIN_FEE), 0), &config), Some("balance"));
@@ -122,7 +103,7 @@ fn malformed_amounts_and_fees_rejected() {
 #[test]
 fn amount_plus_fee_overflow_cannot_mint() {
     let (a, b, m) = (acct(1), acct(2), acct(3));
-    let mut z = chain(json!({ "feeHeight": 1 }));
+    let mut z = chain(json!({}));
     mine(&mut z, &a.address, vec![]);
     let supply = z.state().supply;
     // both at the largest accepted value: the sum (2^54 - 2) still fits in i64, so it cannot wrap to a small number
@@ -130,12 +111,18 @@ fn amount_plus_fee_overflow_cannot_mint() {
     let huge = para(&a, &b.address, json!(SAFE), json!(SAFE), 0);
     assert_eq!(z.add_tx(&huge), Some("balance"));
     let tip = z.tip.clone();
-    // a block carrying it is rejected (its fee would also be paid to the miner)
-    assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, vec![huge]), i64::MAX), Err("tx-balance"));
+    // a block carrying it is rejected. Its fee would also be paid to the miner: that payout is beyond the safe range, so the form of the block is wrong already
+    let mut b1 = block_on(&z, &tip, &m.address, vec![huge.clone()]);
+    assert_eq!(z.add_block(&b1, i64::MAX), Err("format"));
+    // with payouts of the right form the transaction itself is what is refused
+    b1["odeme"] = block_on(&z, &tip, &m.address, vec![])["odeme"].clone();
+    seal(&mut b1);
+    assert_eq!(z.add_block(&b1, i64::MAX), Err("tx-balance"));
     // values just beyond the safe range are not numbers for the chain at all
     let wrap = para(&a, &b.address, json!(i64::MAX), json!(2), 0);
     assert_eq!(z.add_tx(&wrap), Some("format"));
-    assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, vec![wrap]), i64::MAX), Err("tx-amount"));
+    assert_eq!(apply_tx(&mut z.state().clone(), &wrap, &z.config), Some("amount"));
+    assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, vec![wrap]), i64::MAX), Err("format"));
     let wrap2 = para(&a, &b.address, json!(5 * UNIT - MIN_FEE + 1), json!(MIN_FEE), 0);
     assert_eq!(z.add_tx(&wrap2), Some("balance"), "one unit above the balance");
     assert_eq!((z.state().supply, bal(&z, &a), bal(&z, &b)), (supply, 5 * UNIT, 0));
@@ -145,7 +132,7 @@ fn amount_plus_fee_overflow_cannot_mint() {
 #[test]
 fn fee_floor_before_and_after_fee_height() {
     let (a, b, m) = (acct(1), acct(2), acct(3));
-    let mut z = chain(json!({ "feeHeight": 3 }));
+    let mut z = Chain::new_(old(json!({ "feeHeight": 3 })));
     mine(&mut z, &a.address, vec![]);
     // queue for height 2 (< feeHeight): a zero fee is fine
     let free = transfer_tx_(&a, &b.address, UNIT, 0, 0, None);
@@ -163,33 +150,33 @@ fn fee_floor_before_and_after_fee_height() {
     assert_eq!(bal(&z, &m) - m_before, 5 * UNIT + MIN_FEE, "the fee goes to the block's miner");
 
     // a custom minFee in the rules replaces the default
-    let mut z = chain(json!({ "feeHeight": 1, "minFee": 250_000 }));
+    let mut z = chain(json!({ "minFee": 250_000 }));
     mine(&mut z, &a.address, vec![]);
-    assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, UNIT, 249_999, 0, None)), Some("fee"));
-    assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, None)), Some("fee"), "the default floor no longer applies");
-    assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, UNIT, 250_000, 0, None)), None);
+    assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, UNIT, 249_999, 0, NET)), Some("fee"));
+    assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, NET)), Some("fee"), "the default floor no longer applies");
+    assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, UNIT, 250_000, 0, NET)), None);
 }
 
 // ---------------------------------------------------------------- 5. balance never goes negative
 #[test]
 fn balance_cannot_go_negative() {
     let (a, b, m) = (acct(1), acct(2), acct(3));
-    let mut z = chain(json!({ "feeHeight": 1 }));
+    let mut z = chain(json!({}));
     mine(&mut z, &a.address, vec![]);
     let tip = z.tip.clone();
     // two txs that are each affordable but together overspend: the block is rejected
-    let t0 = transfer_tx_(&a, &b.address, 3 * UNIT, MIN_FEE, 0, None);
-    let t1 = transfer_tx_(&a, &b.address, 2 * UNIT, MIN_FEE, 1, None);
+    let t0 = transfer_tx_(&a, &b.address, 3 * UNIT, MIN_FEE, 0, NET);
+    let t1 = transfer_tx_(&a, &b.address, 2 * UNIT, MIN_FEE, 1, NET);
     assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, vec![t0.clone(), t1.clone()]), i64::MAX), Err("tx-balance"));
     // the queue accepts the first and refuses the second
     assert_eq!(z.add_tx(&t0), None);
     assert_eq!(z.add_tx(&t1), Some("balance"));
     // spending everything down to exactly zero is fine
-    let rest = transfer_tx_(&a, &b.address, 2 * UNIT - 2 * MIN_FEE, MIN_FEE, 1, None);
+    let rest = transfer_tx_(&a, &b.address, 2 * UNIT - 2 * MIN_FEE, MIN_FEE, 1, NET);
     assert_eq!(z.add_tx(&rest), None);
     mine(&mut z, &m.address, vec![t0, rest]);
     assert_eq!(bal(&z, &a), 0);
-    let one = transfer_tx_(&a, &b.address, 1, MIN_FEE, 2, None);
+    let one = transfer_tx_(&a, &b.address, 1, MIN_FEE, 2, NET);
     assert_eq!(z.add_tx(&one), Some("balance"));
     assert!(z.state().balance.values().all(|&x| x >= 0));
 }
@@ -198,7 +185,7 @@ fn balance_cannot_go_negative() {
 #[test]
 fn supply_equals_balances_and_minted_minus_burned() {
     let (a, b, c) = (acct(1), acct(2), acct(3));
-    let mut z = chain(json!({ "feeHeight": 1, "transferHeight": 1 }));
+    let mut z = chain(json!({ "transferHeight": 1 }));
     let mut burned = 0i64;
     let check = |z: &Chain, burned: i64| {
         let d = z.state();
@@ -210,12 +197,12 @@ fn supply_equals_balances_and_minted_minus_burned() {
     };
     mine(&mut z, &a.address, vec![]);
     check(&z, burned);
-    mine(&mut z, &b.address, vec![transfer_tx_(&a, &c.address, UNIT, MIN_FEE, 0, None)]);
+    mine(&mut z, &b.address, vec![transfer_tx_(&a, &c.address, UNIT, MIN_FEE, 0, NET)]);
     check(&z, burned);
-    mine(&mut z, &c.address, vec![name_tx(&a, "alpha", 1, None), transfer_tx_(&b, &a.address, 2 * UNIT, 2 * MIN_FEE, 0, None)]);
+    mine(&mut z, &c.address, vec![name_tx(&a, "alpha", 1, NET), transfer_tx_(&b, &a.address, 2 * UNIT, 2 * MIN_FEE, 0, NET)]);
     burned += UNIT; // 5 letters: 1 JJ
     check(&z, burned);
-    mine(&mut z, &a.address, vec![transfer_tx(&a, "alpha", &c.address, MIN_FEE, 2, None), name_tx(&c, "abcd", 0, None)]);
+    mine(&mut z, &a.address, vec![transfer_tx(&a, "alpha", &c.address, MIN_FEE, 2, NET), name_tx(&c, "abcd", 0, NET)]);
     burned += 5 * UNIT; // 4 letters: 5 JJ
     check(&z, burned);
     mine(&mut z, &b.address, vec![]);
@@ -248,12 +235,12 @@ fn block_reward_and_halving_formula() {
     // a real block must claim exactly the reward: one unit more, an extra payee or an empty list are rejected
     let (a, b) = (acct(1), acct(2));
     let mut z = chain(json!({}));
-    let good = block_on(&z, "0", &a.address, vec![]);
-    let mut over = good.clone(); over["odeme"][&a.address] = json!(5 * UNIT + 1); seal(&z, &mut over);
+    let good = block_on(&z, &z.root, &a.address, vec![]);
+    let mut over = good.clone(); over["odeme"][&a.address] = json!(5 * UNIT + 1); seal(&mut over);
     assert_eq!(z.add_block(&over, i64::MAX), Err("payouts"));
-    let mut extra = good.clone(); extra["odeme"][&b.address] = json!(0); seal(&z, &mut extra);
+    let mut extra = good.clone(); extra["odeme"][&b.address] = json!(0); seal(&mut extra);
     assert_eq!(z.add_block(&extra, i64::MAX), Err("payouts"));
-    let mut none = good.clone(); none["odeme"] = json!({}); seal(&z, &mut none);
+    let mut none = good.clone(); none["odeme"] = json!({}); seal(&mut none);
     assert_eq!(z.add_block(&none, i64::MAX), Err("payouts"));
     assert_eq!(z.add_block(&good, i64::MAX), Ok(()));
     assert_eq!(bal(&z, &a), 5 * UNIT);
@@ -263,16 +250,15 @@ fn block_reward_and_halving_formula() {
 #[test]
 fn strict_format_extra_field_order_and_size() {
     let (a, b) = (acct(1), acct(2));
-    let strict = Config::from_rules(&json!({ "feeHeight": 1 }), DIFF);
-    let loose = Config::from_rules(&json!({}), DIFF);
+    let strict = config(json!({}));
+    let loose = old(json!({}));
     let fresh = || state_with(1, &[(&a, 100 * UNIT)]);
     let base = || vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))];
 
     // extra field: format error with the fee rule on, accepted on the old (loose) rule
     let mut f = base(); f.push(("not", json!("x")));
-    let extra = signed(&a, f);
-    assert_eq!(apply_tx(&mut fresh(), &extra, &strict), Some("format"));
-    assert_eq!(apply_tx(&mut fresh(), &extra, &loose), None);
+    assert_eq!(apply_tx(&mut fresh(), &signed(&a, f.clone()), &strict), Some("format"));
+    assert_eq!(apply_tx(&mut fresh(), &signed_for(&loose, &a, f), &loose), None);
     // unknown kind
     assert_eq!(apply_tx(&mut fresh(), &signed(&a, vec![("tur", json!("hediye")), ("gon", json!(a.address)), ("sira", json!(0))]), &strict), Some("kind"));
 
@@ -280,7 +266,7 @@ fn strict_format_extra_field_order_and_size() {
     let t = signed(&a, base());
     let o = t.as_object().unwrap();
     let mut reordered = Map::new();
-    for k in ["sira", "ucret", "miktar", "al", "gon", "tur", "imza"] { reordered.insert(k.into(), o[k].clone()); }
+    for k in ["sira", "ucret", "miktar", "al", "gon", "tur", "ag", "imza"] { reordered.insert(k.into(), o[k].clone()); }
     assert_eq!(apply_tx(&mut fresh(), &Value::Object(reordered), &strict), Some("sig"));
     // ...but the signer may choose any order: the field order is NOT a consensus rule (the JS reference does not check it either).
     // Harmless for replay (one sira = one tx) but gives the signer several encodings of one logical tx; see the report.
@@ -295,7 +281,7 @@ fn strict_format_extra_field_order_and_size() {
     assert_eq!(apply_tx(&mut fresh(), &sized(k), &strict), Some("recipient"), "700 units: passes format, fails on the bad recipient");
     assert_eq!(apply_tx(&mut fresh(), &sized(k + 1), &strict), Some("format"), "701 units");
     // an oversize name tx is a format error before the name check
-    assert_eq!(apply_tx(&mut fresh(), &name_tx(&a, &"a".repeat(700), 0, None), &strict), Some("format"));
+    assert_eq!(apply_tx(&mut fresh(), &name_tx(&a, &"a".repeat(700), 0, NET), &strict), Some("format"));
     // no signature at all
     let mut unsigned = t.clone(); unsigned.as_object_mut().unwrap().remove("imza");
     assert_eq!(apply_tx(&mut fresh(), &unsigned, &strict), Some("sig"));
@@ -305,11 +291,11 @@ fn strict_format_extra_field_order_and_size() {
 #[test]
 fn block_with_one_invalid_tx_is_rejected_whole() {
     let (a, b, m) = (acct(1), acct(2), acct(3));
-    let mut z = chain(json!({ "feeHeight": 1 }));
+    let mut z = chain(json!({}));
     mine(&mut z, &a.address, vec![]);
     let (tip, height) = (z.tip.clone(), z.height_at(&z.tip));
-    let good = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, None);
-    let mut forged = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 1, None);
+    let good = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, NET);
+    let mut forged = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 1, NET);
     forged["miktar"] = json!(4 * UNIT); // changed after signing
     for txs in [vec![good.clone(), forged.clone()], vec![forged.clone(), good.clone()]] {
         assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, txs), i64::MAX), Err("tx-sig"));
@@ -325,9 +311,9 @@ fn block_with_one_invalid_tx_is_rejected_whole() {
 #[test]
 fn honest_candidate_takes_at_most_limit_txs() {
     let (a, b, m) = (acct(1), acct(2), acct(3));
-    let mut z = chain(json!({ "feeHeight": 1 }));
+    let mut z = chain(json!({}));
     mine(&mut z, &a.address, vec![]);
-    for s in 0..250 { assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, 1, MIN_FEE, s, None)), None); }
+    for s in 0..250 { assert_eq!(z.add_tx(&transfer_tx_(&a, &b.address, 1, MIN_FEE, s, NET)), None); }
     let (cand, _) = z.candidate(&m.address, 200, 0);
     assert_eq!(cand["txler"].as_array().unwrap().len(), 200, "node.rs builds candidates with limit 200");
 }
@@ -339,14 +325,14 @@ fn honest_candidate_takes_at_most_limit_txs() {
 fn funded_transfers(z: &mut Chain, n: usize) -> (Account, Vec<Value>) {
     let (a, b) = (acct(1), acct(2));
     mine(z, &a.address, vec![]);
-    let txs: Vec<Value> = (0..n as i64).map(|s| transfer_tx_(&a, &b.address, 1, MIN_FEE, s, None)).collect();
+    let txs: Vec<Value> = (0..n as i64).map(|s| transfer_tx_(&a, &b.address, 1, MIN_FEE, s, NET)).collect();
     (a, txs)
 }
 
 #[test]
 fn oversized_block_is_rejected_from_block_limit_height() {
     let m = acct(3);
-    let mut z = chain(json!({ "feeHeight": 1, "blockLimitHeight": 1 }));
+    let mut z = chain(json!({ "blockLimitHeight": 1 }));
     let (_, txs) = funded_transfers(&mut z, 3000);
     let tip = z.tip.clone();
     let big = block_on(&z, &tip, &m.address, txs);
@@ -357,7 +343,7 @@ fn oversized_block_is_rejected_from_block_limit_height() {
 #[test]
 fn block_limit_boundaries_1000_txs() {
     let m = acct(3);
-    let mut z = chain(json!({ "feeHeight": 1, "blockLimitHeight": 1 }));
+    let mut z = chain(json!({ "blockLimitHeight": 1 }));
     let (_, txs) = funded_transfers(&mut z, 1001);
     let tip = z.tip.clone();
     let over = block_on(&z, &tip, &m.address, txs.clone());
@@ -371,7 +357,7 @@ fn block_limit_boundaries_1000_txs() {
 fn block_limit_boundaries_1_mb() {
     // before the fee rule a tx has no size limit: one tx with a large extra field makes the block itself too large
     let (a, b, m) = (acct(1), acct(2), acct(3));
-    let mut z = chain(json!({ "blockLimitHeight": 1 }));
+    let mut z = Chain::new_(old(json!({ "blockLimitHeight": 1 })));
     mine(&mut z, &a.address, vec![]);
     let big_tx = |pad: usize| {
         let mut t = transfer_tx_(&a, &b.address, 1, 0, 0, None);
@@ -392,7 +378,7 @@ fn block_limit_boundaries_1_mb() {
 #[test]
 fn without_block_limit_height_large_blocks_are_accepted_as_before() {
     let m = acct(3);
-    let mut z = chain(json!({ "feeHeight": 1 }));
+    let mut z = chain(json!({}));
     let (_, txs) = funded_transfers(&mut z, 3000);
     let tip = z.tip.clone();
     let big = block_on(&z, &tip, &m.address, txs);
@@ -402,7 +388,7 @@ fn without_block_limit_height_large_blocks_are_accepted_as_before() {
 #[test]
 fn block_limit_starts_exactly_at_its_height() {
     let m = acct(3);
-    let mut z = chain(json!({ "feeHeight": 1, "blockLimitHeight": 3 }));
+    let mut z = chain(json!({ "blockLimitHeight": 3 }));
     let (_, txs) = funded_transfers(&mut z, 2002);       // block 1 mined by funded_transfers
     let tip = z.tip.clone();
     let at2 = block_on(&z, &tip, &m.address, txs[..1001].to_vec());

@@ -3,16 +3,18 @@
 // and `append` below repeat those lines (without the shortcut for verified blocks, which needs RandomX: verified_chain.rs); `the_node_still_loads_and_appends_this_way` fails when they change.
 // Run: cargo test --release --test recovery
 use jj_core::appends::{Appends, InFile};
-use jj_core::chain::{find_work, payouts_sorted, Chain, Config};
+use jj_core::chain::Chain;
 use jj_core::chain_file::{check, recover, Checked, Damage, Refused};
 use jj_core::finality::{honest_vote, is_slashable, Checkpoint, Link};
 use jj_core::services::Identity;
 use jj_core::supervisor::copy_node_data;
 use jj_core::votelog::{mark_new_identity, VoteLog};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, chain};
 
-const DIFF: i64 = 1;
 const MINER: &str = "302a300506032b6570032100aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER: &str = "302a300506032b6570032100bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 struct Dir(PathBuf);
@@ -22,14 +24,8 @@ impl Dir {
 }
 impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
-fn empty() -> Chain { Chain::new_(Config::from_rules(&json!({}), DIFF)) }
-fn next(z: &Chain) -> Value {
-    let height = z.height_at(&z.tip) + 1;
-    let payouts: Map<String, Value> = payouts_sorted(z.state(), &z.config, height, MINER, 0).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": z.tip, "kazan": MINER, "zorluk": DIFF, "txler": [], "odeme": payouts, "nonce": 0 });
-    find_work(&mut b, None, DIFF, 0, u64::MAX).expect("pow");
-    b
-}
+fn empty() -> Chain { chain(json!({})) }
+fn next(z: &Chain) -> Value { block_on(z, &z.tip, MINER, vec![]) }
 /// node::run: chain_file::check, then every line; what the chain refuses is noted, and worth at most one warning
 fn start_on(mut z: Chain, file: &Path) -> Result<(Chain, Option<String>), Damage> {
     check(file)?;
@@ -112,12 +108,11 @@ fn damage_that_is_still_json_is_warned_about_until_the_blocks_are_back() {
 #[test]
 fn ordinary_side_branches_never_warn() {
     let d = Dir::new("side"); let f = d.file("zincir.jsonl");
-    let short = || Chain::new_(Config::from_rules(&json!({ "stateDepth": 5 }), DIFF));
+    let short = || chain(json!({ "stateDepth": 5 }));
     let mut z = short();
     grow(&mut z, &f, 3);
     let side = { let mut y = short(); for l in std::fs::read_to_string(&f).unwrap().lines() { y.add_block(&serde_json::from_str(l).unwrap(), i64::MAX).unwrap(); }
-        (0..3).map(|_| { let mut b = next(&y); b["kazan"] = json!(OTHER); let p: Map<String, Value> = payouts_sorted(y.state(), &y.config, height(&y) + 1, OTHER, 0).into_iter().map(|(k, v)| (k, json!(v))).collect(); b["odeme"] = p.into();
-            b.as_object_mut().unwrap().remove("hash"); find_work(&mut b, None, DIFF, 0, u64::MAX).unwrap(); y.add_block(&b, i64::MAX).unwrap(); b }).collect::<Vec<_>>() };
+        (0..3).map(|_| { let b = block_on(&y, &y.tip, OTHER, vec![]); y.add_block(&b, i64::MAX).unwrap(); b }).collect::<Vec<_>>() };
     grow(&mut z, &f, 1);
     z.add_block(&side[0], i64::MAX).unwrap(); append(&f, &side[0]);               // stored while it was near the tip
     assert_ne!(z.tip, side[0]["hash"].as_str().unwrap());
@@ -151,19 +146,20 @@ fn a_restored_backup_keeps_chain_and_identity_and_withholds_votes() {
     let me = Identity::from_file(&d.file("kimlik.json")).unwrap().address;
     mark_new_identity(&d.0, &me).unwrap();
     let cp = |h: i64, x: char| Checkpoint::new(h, &x.to_string().repeat(64));
-    let link = |s: Checkpoint, t: Checkpoint| Link::new("0", s, t);
+    let root = z.root.clone();
+    let link = |s: Checkpoint, t: Checkpoint| Link::new(&root, s, t);
     let (kept, forgotten) = (link(cp(0, 'a'), cp(10, 'b')), link(cp(10, 'b'), cp(30, 'c')));
-    let mut log = VoteLog::open(Some(&d.0), &me, "0", false).0;
+    let mut log = VoteLog::open(Some(&d.0), &me, &root, false).0;
     assert!(log.may_vote_from(0) && log.append(&[kept.clone()]));
     copy_node_data(&d.0, &b.0).unwrap();
     assert!(log.append(&[forgotten.clone()]));
-    assert!(VoteLog::open(Some(&d.0), &me, "0", false).0.may_vote_from(10), "the node itself goes on after a restart");
+    assert!(VoteLog::open(Some(&d.0), &me, &root, false).0.may_vote_from(10), "the node itself goes on after a restart");
 
     assert_eq!(start(&b.file("zincir.jsonl")).unwrap().tip, z.tip);
     assert_eq!(Identity::from_file(&b.file("kimlik.json")).unwrap().address, me);
-    let restored = VoteLog::open(Some(&b.0), &me, "0", false).0;
+    let restored = VoteLog::open(Some(&b.0), &me, &root, false).0;
     assert!(restored.is_waiting() && !restored.may_vote_from(1_000_000) && restored.votes() == [kept]);
-    let again = honest_vote("0", restored.votes(), &cp(30, 'd'), &cp(10, 'b')).expect("the log alone allows it");
+    let again = honest_vote(&root, restored.votes(), &cp(30, 'd'), &cp(10, 'b')).expect("the log alone allows it");
     assert!(is_slashable(&forgotten, &again));
 }
 

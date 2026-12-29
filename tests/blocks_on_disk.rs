@@ -3,12 +3,15 @@
 // Run: cargo test --release --test blocks_on_disk
 use jj_core::appends::{Appends, InFile, Noted, Target, Waiting};
 use jj_core::blocks::{Blocks, ChainFile, Changed, Places};
-use jj_core::chain::{find_work, payouts_sorted, tx_fee, Chain, Config};
+use jj_core::chain::Chain;
 use jj_core::chain_file::{check, recover, set_aside, Lines, NewFile, Refused};
 use jj_core::services::Identity;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on as next, NAME};
 
 struct Dir(PathBuf);
 impl Dir {
@@ -49,18 +52,11 @@ impl Disk {
         for (h, (l, at)) in asked.borrow().iter().zip(to.stored.iter().zip(&to.at)) { self.store.written(h, *at, std::str::from_utf8(l).unwrap().trim_end()); }
     }
 }
-fn empty() -> Chain { Chain::new_(Config::from_rules(&json!({}), 1)) }
+fn empty() -> Chain { net::chain(json!({})) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 fn height(z: &Chain) -> i64 { z.height_at(&z.tip) }
-fn next(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let (height, fees) = (z.height_at(parent) + 1, txs.iter().map(tx_fee).sum());
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": 1, "txler": txs, "odeme": payouts, "nonce": 0 });
-    find_work(&mut b, None, 1, 0, u64::MAX).unwrap();
-    b
-}
 fn pay(z: &Chain, at: &str, from: &Identity, to: &str, amount: i64) -> Value {
-    let mut t = json!({ "tur": "para", "gon": from.address, "al": to, "miktar": amount, "ucret": 100_000, "sira": z.states[at].seq.get(&from.address).copied().unwrap_or(0) });
+    let mut t = json!({ "tur": "para", "gon": from.address, "al": to, "miktar": amount, "ucret": 100_000, "sira": z.states[at].seq.get(&from.address).copied().unwrap_or(0), "ag": NAME });
     t["imza"] = from.sign_(t.to_string().as_bytes()).into();
     t
 }
