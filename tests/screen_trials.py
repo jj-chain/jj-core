@@ -398,7 +398,7 @@ def first_openings(node, times):
             print(f'    first opening {i + 1} of {times}; the keyboard before: {t.whose(user.GetForegroundWindow())}', flush=True)
             with t.Keyboard() as k:
                 h = network(p)
-            print(f'    the program is {p.pid}; the keyboard: {k.seen}; {[x for x in t.written().splitlines() if "measured" in x]}', flush=True)
+            print(f'    the program is {p.pid}; the keyboard: {k.seen}; {[x for x in t.written().splitlines() if "measured" in x][-25:]}', flush=True)
             user.PostMessageW(h, 0x10, 0, 0)  # WM_CLOSE: this is about who has the keyboard, and the next one is to come also after a red one
             t.gone(p, c.NETWORK)
         finally:
@@ -574,7 +574,7 @@ def all_trials():
         t.close_all()
     for percent in (150, 100):
         screen(LARGE, percent)
-        t.trial(f'the first opening of the window of the network, {percent} %', first_openings, node, 15)
+        t.trial(f'the first opening of the window of the network, {percent} %', first_openings, node, 60)
         t.close_all()
     falls, rises = ((LARGE, 100), (SMALL, 100)), ((SMALL, 100), (LARGE, 100))
     for what, n in (*((f'room {x}', n) for n, x in enumerate(NAMES)), ('desk', 0), ('last check', 0)):
