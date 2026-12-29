@@ -27,7 +27,7 @@ fn node_with(more: &[&str]) -> Node {
     let (port, public) = (base + 20 + no % 10, base + no % 10);
     for p in [port, port + 10, public] { assert!(TcpListener::bind(("127.0.0.1", p)).is_ok(), "port {p} is taken"); }
     let out = std::fs::File::create(dir.join("node.txt")).unwrap();
-    let p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--p2p-encryption", "require", "--difficulty", "8", "--discovery", "0", "--network", "slow-1", "--block-time", "1", "--public-ip", "127.0.0.1"])
+    let p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--p2p-encryption", "require", "--mine", "0", "--discovery", "0", "--network", "slow-1", "--block-time", "1", "--public-ip", "127.0.0.1"])
         .args(["--public-port", &public.to_string(), "--port", &port.to_string(), "--data"]).arg(dir.join("d")).args(more)
         .env("LOCALAPPDATA", &dir).env("XDG_STATE_HOME", &dir).stdin(Stdio::null()).stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
     let mut n = Node { p, dir, port, public };

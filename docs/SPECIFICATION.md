@@ -140,10 +140,10 @@ The root is the `onceki` of the first block: `sha256("JJ ag " || name)`, where t
 | `yukseklik` | integer | height: parent + 1 |
 | `onceki` | string | the `hash` of the parent, or the root |
 | `kazan` | string | who gets the rest of the reward and the fees |
-| `zorluk` | integer | any integer: it has no meaning and is compared with nothing. It is hashed. The program writes D (4.4) |
+| `zorluk` | integer | any integer: it has no meaning and is compared with nothing. It is hashed. The program writes 0 |
 | `txler` | array | the transactions, in order |
 | `odeme` | object | payouts: address -> units (8) |
-| `nonce` | integer | free; with RandomX 0 to 2^32 - 1 |
+| `nonce` | integer | free, 0 to 2^32 - 1 |
 | `oylar` | array | finality records (10.1); absent if there are none |
 | `zaman` | integer | time of the block, UNIX time in milliseconds |
 | `is` | integer | required work (4.4) |
@@ -182,7 +182,7 @@ transactions and at most `blockMaxBytes` bytes (12), with the values of its own 
 A block is valid only if (`format`)
 
 - it has no other fields than those of 3.2;
-- `zorluk`, `zaman` and `is` are integers, `nonce` is an integer of at least 0, `kazan` a string, `txler` an array, `odeme` an object, and `oylar`, if there, an array;
+- `zorluk`, `zaman` and `is` are integers, `nonce` is an integer from 0 to 4,294,967,295, `kazan` a string, `txler` an array, `odeme` an object, and `oylar`, if there, an array;
 - every number anywhere in the block, also inside the transactions and in fields that no rule reads, is a plain integer (2.1).
 
 ### 3.6 Validity
@@ -198,20 +198,20 @@ A block is checked in this order. The state before is the state of the parent, w
 | 5 | if there is an `oylar`, its form (10.1) | `oylar-format` |
 | 6 | `hash` is equal to 3.3 | `hash` |
 | 7 | `onceki` is the root or a known valid block | `unknown-parent` |
-| 8 | time (4.2: `time-behind`, then `time-ahead`); `is` is the required work of 4.4 (`bad-pow`); with RandomX the range of `nonce` (`rules`); proof of work 4.1 or 4.3 (`bad-pow`) | as named |
+| 8 | time (4.2: `time-behind`, then `time-ahead`); `is` is the required work of 4.4 (`bad-pow`); proof of work 4.3 (`bad-pow`) | as named |
 | 9 | every transaction, in order (5 and 6) | `tx-` and the name of section 5 or 7; `unauthorized` becomes `tx-auth` |
 | 10 | `odeme` (8) | `payouts` |
 | 11 | the finality records (10) | `oy-...`, `kanit-...` |
 
 The hash stands behind size and form, so a block that is no block costs nobody a hash. This holds wherever a block of somebody else is read: pushed, fetched, in a
 deep resync, on the way to a checkpoint, and from the chain file (`form_then_hash` in `src/chain.rs`).
-**Vectors:** the `chain-*.json` files. Each has the rules, the difficulty, blocks in the order in which they are given to a node, the result of each, and the state after each valid one.
+**Vectors:** the `chain-*.json` files. Each has the rules, blocks in the order in which they are given to a node, the result of each, and the state after each valid one.
 
 ## 4. Proof of work, time, difficulty
 
-### 4.1 SHA-256
+### 4.1 Work
 
-Below `randomxHeight` (always, without that key): the hash, read as a 256-bit big-endian number, times `is` is below 2^256. Work of the block: `is`.
+`is` is the work of a block. It has to be the one that 4.4 requires, and the block proves it with RandomX (4.3), from the first block of a network on. The heaviest chain is the one with the largest sum of `is` (13).
 
 ### 4.2 Time
 
@@ -222,7 +222,7 @@ The second rule depends on the moment. A block that is refused for it can be val
 
 ### 4.3 RandomX
 
-From `randomxHeight` on. The algorithm is RandomX with the standard parameters: <https://github.com/tevador/RandomX>, commit
+The algorithm is RandomX with the standard parameters: <https://github.com/tevador/RandomX>, commit
 `6fe0e390acc28a50bfe7f59603c2a6effae4a7cd`, its `doc/specs.md`. `third_party/RandomX` is that commit (one file has other line ends); `scripts/check-randomx.sh` compares them. `randomxVersion` 2 selects the
 second version of the algorithm (`doc/design_v2.md` and the flag `RANDOMX_FLAG_V2` of the same commit); 1 and an absent key mean version 1.
 
@@ -242,8 +242,7 @@ second version of the algorithm (`doc/design_v2.md` and the flag `RANDOMX_FLAG_V
 - 0 if h <= P + G,
 - otherwise floor((h - G - 1) / P) * P.
 
-Seed height 0: the key is SHA-256 of the text `JJ RandomX tohum 0`. Otherwise it is the 32 bytes of the hash of the block at the seed height **on the same chain**. Heights
-count from 0, not from `randomxHeight`, so the first RandomX block of a network that changes over late already uses a block hash as its key.
+Seed height 0: the key is SHA-256 of the text `JJ RandomX tohum 0`. Otherwise it is the 32 bytes of the hash of the block at the seed height **on the same chain**.
 
 **Result.** In version 1 the proof of work value is the RandomX hash. In version 2 it is BLAKE2b with 32 bytes of output over the 76 bytes of input followed by the RandomX hash.
 
@@ -254,8 +253,8 @@ Work of the block: `is`. **Vectors:** `randomx.json`, `chain-randomx-v1.json`, `
 
 `is` must be equal to the value computed here from the parent p. Let T = `blockTime` in ms (60,000), N = `window` (20).
 
-1. Go back from p and take at most N + 1 blocks. If the new block is a RandomX block, take only blocks at or above `randomxHeight`.
-2. With fewer than 4 blocks: `is` = `initialWork`, or 2^D if that key is absent; for a RandomX block `randomxInitialWork` (1000).
+1. Go back from p and take at most N + 1 blocks.
+2. With fewer than 4 blocks: `is` = `randomxInitialWork`.
 3. Otherwise let n = number of blocks - 1 and, in doubles,
    - span = max(n * T / 4, min(n * T * 4, time of the newest - time of the oldest)), the products from left to right;
    - total = sum of `is` of the n **newest** blocks, from the newest on (the oldest is not counted);
@@ -263,8 +262,7 @@ Work of the block: `is`. **Vectors:** `randomx.json`, `chain-randomx-v1.json`, `
 
 The minimum of 16 does not apply to step 2.
 
-D is the rules key `difficulty`. If a rules file does not have it, D is an option of the program (`--difficulty`, 16 if that is not given either); **then the rules hash does not cover it**, and every node of a network without
-`initialWork` has to be given the same value. **Vectors:** `difficulty.json`.
+**Vectors:** `difficulty.json`.
 
 ## 5. Transactions
 
@@ -528,16 +526,13 @@ parameter at height h is that of the entry with the largest height <= h that nam
 | Key | Type, unit | If absent | Effect |
 |---|---|---|---|
 | `network` | string | refused; so is the empty string | root (3.1), `ag` (5.2). The program makes and asks for names of 1 to 32 characters `a-z 0-9 -` only; another text in a file is not refused |
-| `difficulty` | integer, 0 to 52 | an option of the program | D: the first required work is 2^D if `initialWork` is absent (4.4). It has no height, so all nodes of a network need it at once |
 | `futureLimit` | integer, ms | 180,000 | how far the time of a block may be ahead of the clock (4.2) |
 | `blockTime` | integer from 1, **ms** | 60,000 | T in 4.4. (The option `--block-time` of a new network is in seconds.) |
 | `window` | integer from 1 to 1,000,000 | 20 | N in 4.4 |
-| `initialWork` | integer from 1 | 2^D | 4.4. If it is there, D has no part in the first required work; the two need not agree |
-| `randomxHeight` | height | never | RandomX |
 | `randomxVersion` | 1 or 2 | 1 | 4.3 |
 | `randomxEpoch` | integer | 2048 | P in 4.3; 0 counts as absent |
 | `randomxLag` | integer | 64 | G in 4.3 |
-| `randomxInitialWork` | integer from 1 | 1000 | 4.4. Independent of D and `initialWork`: a RandomX hash costs far more than a SHA-256 |
+| `randomxInitialWork` | integer from 1 | refused | the work of the first four blocks (4.4). One thread computes about 30 hashes a second |
 | `minFee` | integer, units | 100,000 | least fee |
 | `probers` | list of addresses with the prefix of 2.6; another text is refused, here and in `proberSchedule` | empty | 7 |
 | `proberSchedule` | list | empty | 7 |
@@ -549,7 +544,7 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 An address in `probers` and `proberSchedule` has the full form of 2.6, prefix included.
 
-**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height`, `finalityV2Start`, `scoreHeight`, `proberSetHeight`, `proberRecordHeight` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
+**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height`, `finalityV2Start`, `scoreHeight`, `proberSetHeight`, `proberRecordHeight`, `randomxHeight`, `difficulty`, `initialWork` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
 What they switched on holds here from the first block.
 
 Not consensus, but known keys: `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused.
@@ -765,7 +760,7 @@ Nothing in this part makes a block invalid. It decides between valid ones. Nodes
 
 ### 13.1 Total work, and how far back
 
-The total work of a block is the sum of the work (4.1, 4.3) of all blocks from the first one to it, added from the first on as doubles and compared as doubles. The root has 0.
+The total work of a block is the sum of the work (4.1) of all blocks from the first one to it, added from the first on as doubles and compared as doubles. The root has 0.
 
 A node keeps the state of blocks down to `stateDepth` blocks below its tip. States are kept from the height `tip - stateDepth` on, that one included. That is the least a node keeps. It can keep the state of a lower block on a side branch a little longer, and then accepts a block on it, so nodes can differ about a fork at this limit. A block whose parent has no state is refused as `unknown-parent`. That is no judgement of the block, and nothing is remembered against it. So in the ordinary way it changes only to branches that fork
 within this depth. A deeper fork needs a deep resync (PROTOCOL.md, "Conflicting finals") or a new start.

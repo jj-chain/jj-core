@@ -4,7 +4,8 @@
 // E = 8, L = 16, K = 3, stateDepth 7. Run: cargo test --release --test first_members
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{block_hash, find_work, payouts_sorted, rx_blob, tx_fee, work_enough, Chain};
+use net::work;
+use jj_core::chain::{block_hash, payouts_sorted, rx_blob, tx_fee, Chain};
 use jj_core::finality::{self as fin, Checkpoint, ConflictCase, Link, Vote};
 use jj_core::rules::{compare, Verdict};
 use jj_core::wallet::{account_from_seed, Account};
@@ -16,7 +17,7 @@ fn group(n: u8) -> Vec<Account> { (100..100 + n).map(acct).collect() }
 fn addresses(m: &[Account]) -> Vec<String> { m.iter().map(|a| a.address.clone()).collect() }
 /// `first`: the first members, if the rules name any
 fn rules(first: Option<&[Account]>) -> Value {
-    let mut r = json!({ "probers": [acct(9).address], "stateDepth": 7, "blockTime": 1, "initialWork": 16, "params": [{ "height": 0, "values": { "finalityEpochBlocks": E, "finalityInactivityBlocks": 2 * E } }] });
+    let mut r = json!({ "probers": [acct(9).address], "stateDepth": 7, "blockTime": 1, "randomxInitialWork": 16, "params": [{ "height": 0, "values": { "finalityEpochBlocks": E, "finalityInactivityBlocks": 2 * E } }] });
     if let Some(l) = first { r["firstMembers"] = addresses(l).into(); }
     r
 }
@@ -27,9 +28,8 @@ fn block(z: &Chain, parent: &str, txs: Vec<Value>, who: u8) -> Value {
     let (h, who) = (z.height_at(parent) + 1, acct(who).address);
     let fees: i64 = txs.iter().map(tx_fee).sum();
     let pay: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, h, &who, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": h, "onceki": parent, "kazan": who, "zorluk": 1, "txler": txs, "odeme": pay, "nonce": 0, "zaman": z.next_time(parent, 0), "is": z.next_work(parent) as i64 });
-    let work = b["is"].as_i64();
-    find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+    let mut b = json!({ "yukseklik": h, "onceki": parent, "kazan": who, "zorluk": 0, "txler": txs, "odeme": pay, "nonce": 0, "zaman": z.next_time(parent, 0), "is": z.next_work(parent) as i64 });
+    work::find(&mut b);
     b
 }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
@@ -305,14 +305,10 @@ fn two_spellings_of_one_nonce_are_not_both_accepted() {
     for height in 1..=3 {
         let mut z = begun(&group(4), height - 1);
         let mut b = block(&z, &z.tip, vec![], 3);
-        // here (no RandomX) the hash is the proof of work, so take a nonce for which both hashes are good enough
-        let (int, float) = (0u32..).find_map(|n| {
-            let mut spell = |v: Value| { b["nonce"] = v; let h = block_hash(&b); b["hash"] = json!(h); b.clone() };
-            let (x, y) = (spell(json!(n)), spell(json!(n as f64)));
-            (work_enough(id(&x), 16) && work_enough(id(&y), 16)).then_some((x, y))
-        }).unwrap();
+        let n = b["nonce"].as_u64().unwrap() as u32;
+        let mut spell = |v: Value| { b["nonce"] = v; let h = block_hash(&b); b["hash"] = json!(h); b.clone() };
+        let (int, float) = (spell(json!(n)), spell(json!(n as f64)));
         assert_ne!(id(&int), id(&float));
-        let n = int["nonce"].as_u64().unwrap() as u32;
         assert_eq!(float["nonce"].as_f64(), Some(n as f64));
         for v2 in [false, true] { assert_eq!(rx_blob(&int, v2, n), rx_blob(&float, v2, n)); }
         assert_eq!((add(&mut z, &float), add(&mut z, &int)), (Err("format"), Ok(())), "height {height}");

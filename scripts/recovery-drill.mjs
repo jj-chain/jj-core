@@ -97,7 +97,7 @@ async function run(program) {
   const get = async (port, p) => { try { const r = await fetch(u(port) + p, { signal: AbortSignal.timeout(4000) }); return r.ok ? await r.json() : null; } catch { return null; } };
   const until = async (cond, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await cond()) return true; await sleep(300); } return false; };
   const start = (port, dir, options) => {
-    const p = spawn(program, ['node', '--port', String(port), '--name', 'drill' + port, '--data', dir, '--difficulty', '8', '--discovery', '0', ...options], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(program, ['node', '--port', String(port), '--name', 'drill' + port, '--data', dir, '--randomx-initial-work', '16', '--discovery', '0', ...options], { stdio: ['ignore', 'pipe', 'pipe'] });
     p.log = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (x) => { p.log += x; });
     p.on('error', (e) => { p.log += e; p.ended = true; });
     p.done = new Promise((c) => p.on('close', (code) => { p.ended = true; c(code); }));

@@ -16,7 +16,7 @@ const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok 
 /** null also while the node is still opening: then it answers with 503 and a reason, not with what was asked for */
 const tip = async (p) => { try { const r = await fetch(u(p) + '/tip'); return r.ok ? await r.json() : null; } catch { return null; } };
 const same = async () => { const [a, b] = [await tip(SEED), await tip(MINER)]; return !!a?.tepe && a.tepe === b?.tepe; };
-const rulesOf = (blockTime) => JSON.stringify({ network: 'unreachable-test', difficulty: 8, blockTime, window: 20, initialWork: 2000 });
+const rulesOf = (more) => JSON.stringify({ network: 'unreachable-test', blockTime: 2000, window: 20, randomxInitialWork: 16, ...more });
 // the miner's way to the seed, which can be cut while both run on
 let open = true;
 const sockets = new Set();
@@ -28,10 +28,10 @@ const way = net.createServer((a) => {
 }).listen(WAY, '127.0.0.1');
 const cut = () => { open = false; for (const s of sockets) s.destroy(); };
 const run = new Map();
-let rules = rulesOf(2000), part = 'a';
+let rules = rulesOf({}), part = 'a', rate = '3000';
 const start = (port, extra) => { const d = join(temp, part + port); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'rules.json'), rules); const p = spawn(EXE, ['node', '--port', String(port), '--name', 'n' + port, '--data', d, ...extra]); p.log = ''; p.stdout.on('data', (x) => { p.log += x; }); p.stderr.on('data', (x) => { p.log += x; }); p.gone = new Promise((r) => p.on('exit', r)); run.set(port, p); };
 const seed = () => start(SEED, ['--mine', '0']);
-const miner = (mines) => start(MINER, ['--mine', mines ? '1' : '0', '--rate', '8000', '--peers', u(WAY), '--address', 'http://127.0.0.1:9']);
+const miner = (mines) => start(MINER, ['--mine', mines ? '1' : '0', '--rate', rate, '--peers', u(WAY), '--address', 'http://127.0.0.1:9']);
 try {
   seed();
   miner(true);
@@ -66,7 +66,7 @@ try {
   // more than a node goes back step by step (300), and a seed that has nothing yet: in two parts, with a pause of a minute between them
   for (const p of run.values()) p.kill();
   await Promise.all([...run.values()].map((p) => p.gone));
-  rules = rulesOf(150); part = 'b';
+  rules = rulesOf({ blockTime: 150, window: 2, randomxInitialWork: 1 }); part = 'b'; rate = '8';      // each block needs work 1: 8 blocks a second
   cut();
   miner(true);
   check('a miner alone, 350 blocks', await waitUntil(async () => (await tip(MINER))?.yukseklik >= 350, { most: 240 }), JSON.stringify(await tip(MINER)));

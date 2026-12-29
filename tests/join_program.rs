@@ -10,7 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
-fn rules() -> Value { json!({ "blockTime": 200, "window": 20, "initialWork": 256, "p2pEncryption": "require", "network": "join-1" }) }
+/// Two hashes to a block, however fast the blocks come (that is what a window of 2 does): real RandomX makes some 30 in a second
+fn rules() -> Value { json!({ "blockTime": 200, "window": 2, "randomxInitialWork": 2, "p2pEncryption": "require", "network": "join-1" }) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 /// A port whose gateway port (10 above) is free too. No number is given out twice in one run, so a test keeps its own, also while nobody listens there
 fn free_port() -> u16 {
@@ -116,7 +117,7 @@ fn a_folder_with_rules_that_are_refused_is_not_touched() {
         if whole { jj_core::services::Identity::from_file(&dir.join("kimlik.json")).unwrap(); std::fs::write(dir.join("dosya/x"), "x").unwrap(); }
         let before = all(&dir);
         let port = free_port().to_string();
-        for more in [&[][..], &["--network", "join-1"], &["--block-time", "1"], &["--difficulty", "8", "--peers", "http://127.0.0.1:9"]] {
+        for more in [&[][..], &["--network", "join-1"], &["--block-time", "1"], &["--randomx-initial-work", "8", "--peers", "http://127.0.0.1:9"]] {
             let (code, out) = jjnet(&[&["node", "--port", &port, "--data", &dir.to_string_lossy()], more].concat(), &d.0);
             assert!(code == 3 && out.contains(says) && out.contains(". Nothing was changed"), "{more:?}: {code} {out}");
             assert!(all(&dir) == before, "{more:?}: something changed in the folder");
@@ -162,7 +163,7 @@ impl Node {
         // `start-time` is no option of the node: it goes into the catalogue
         let start = options.iter().find(|x| x.0 == "start-time").map(|x| x.1.parse::<i64>().unwrap());
         let catalogue = json!({ "networks": [{ "name": "join-1", "label": "Test", "state": "open", "rulesHash": jj_core::rules::hash(&serde_json::from_str(&std::fs::read_to_string(data.join("rules.json")).unwrap_or(rules().to_string())).unwrap()), "seeds": seeds, "checkpoint": checkpoint, "startTime": start }] });
-        let mut o = json!({ "port": port.to_string(), "data": data.to_string_lossy(), "difficulty": "8", "discovery-interval": "1", "rate": "200" });
+        let mut o = json!({ "port": port.to_string(), "data": data.to_string_lossy(), "discovery-interval": "1", "rate": "2" });
         for (k, v) in options.iter().filter(|x| x.0 != "start-time") { o[*k] = json!(v); }
         let state = d.0.join("state");
         if options.contains(&("check-entry", "1")) { jj_core::own_folders::yes(&state.join(if cfg!(windows) { "JJ" } else { "jj" }).join("folders.json"), data, &jj_core::join::Decides::read(data).unwrap().digest(), true).unwrap(); }
@@ -203,7 +204,7 @@ fn a_node_calls_whom_its_folder_was_said_to_call() {
     assert_eq!((said.iter().filter(|s| **s).count(), &v["peersInvalid"]), (4, &json!(5)), "{v}");
     let p = free_port();
     let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-    c.args(["node", "--discovery", "0", "--difficulty", "8", "--mine", "0", "--port", &p.to_string(), "--data"]).arg(&dir).env("LOCALAPPDATA", d.0.join("state")).env("XDG_STATE_HOME", d.0.join("state"));
+    c.args(["node", "--discovery", "0", "--mine", "0", "--port", &p.to_string(), "--data"]).arg(&dir).env("LOCALAPPDATA", d.0.join("state")).env("XDG_STATE_HOME", d.0.join("state"));
     let n = Node::start(c, p, &d);
     let mut called = vec![false; 9];
     let (mut look, t) = (|| for (i, l) in doors.iter().enumerate() { while l.accept().is_ok() { called[i] = true; } }, Instant::now());
@@ -221,12 +222,12 @@ fn a_new_node_follows_only_the_chain_with_the_signed_block() {
         std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
         // no discovery: through the new node the two would find each other, and the lighter chain would be given up
-        c.args(["node", "--discovery", "0", "--difficulty", "8", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
+        c.args(["node", "--discovery", "0", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
         Node::start(c, port, &d)
     };
     let x = miner(free_port(), "3000");
     until("X has blocks", 120, || x.height() >= 60);
-    let a = miner(free_port(), "200");
+    let a = miner(free_port(), "2");
     until("A has blocks", 40, || a.height() >= 6);
     // X's chain file as it is now: later it also gets A's blocks, as a side branch, from the new node
     let foreign = std::fs::read(d.0.join(x.port.to_string()).join("zincir.jsonl")).unwrap();
@@ -316,12 +317,13 @@ fn lead(outside: std::net::TcpListener, port: u16) -> String {
     });
     url
 }
-/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are. In parts, which run
+/// A node that wants to mine, off for 400 s, which is 2000 block times: its last block is number 100, and the others have made 30 since. It waits until it knows how far the others are. In parts, which run
 /// side by side
 fn old_miner(part: &str) {
     let d = Dir::new(&format!("hold-{part}"));
-    let (mut z, miner, end) = (jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules(), 8)), jj_core::services::Identity::new_().address, now());
-    let lines: Vec<String> = (0..2100).map(|i| { let b = z.decode_(&miner, 0, end - (2100 - i) * 200); z.add_block(&b, end).unwrap(); b.to_string() }).collect();
+    let (mut z, miner, end) = (jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules())), jj_core::services::Identity::new_().address, now());
+    let time = |i: i64| end - (130 - i) * 200 - if i < 100 { 400_000 } else { 0 };
+    let lines: Vec<String> = (0..130).map(|i| { let b = z.decode_(&miner, 0, time(i)); z.add_block(&b, end).unwrap(); b.to_string() }).collect();
     let block = |i: usize| -> Value { serde_json::from_str(&lines[i - 1]).unwrap() };
     let start = |name: &str, port: u16, blocks: usize, rules: &Value, options: &[(&str, &str)]| {
         let dir = d.0.join(name);
@@ -346,9 +348,9 @@ fn old_miner(part: &str) {
         quiet(&n, 100);
         assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 0 }));
         drop(closed);
-        let honest = start("honest", port, 2100, &r, &[("mine", "0")]);
-        until("it mines on the chain of the others", 90, || n.height() > 2100);
-        assert!(n.chain()[2099]["hash"] == block(2100)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
+        let honest = start("honest", port, 130, &r, &[("mine", "0")]);
+        until("it mines on the chain of the others", 90, || n.height() > 130);
+        assert!(n.chain()[129]["hash"] == block(130)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
         drop((n, honest));
     }
     let (port, _closed) = silent();
@@ -404,16 +406,20 @@ fn old_miner(part: &str) {
     assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 1 }));
     drop(n);
     // a miner beside the node is told why it gets no work
-    let mut rx = rules();
-    rx["randomxHeight"] = json!(1); rx["randomxInitialWork"] = json!(16);
     let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let n = start("beside", free_port(), 0, &rx, &[("peers", &gone), ("start-time", &long_ago), ("stratum", &own.to_string())]);
+    let n = start("beside", free_port(), 0, &r, &[("peers", &gone), ("start-time", &long_ago), ("stratum", &own.to_string())]);
     until("it waits", 10, || waits(&n));
-    let mut c = std::net::TcpStream::connect(("127.0.0.1", own)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    writeln!(c, "{}", json!({ "id": 1, "method": "login", "params": { "login": miner } })).unwrap();
-    let mut answer = String::new();
-    let _ = c.read_to_string(&mut answer);
+    let ask = || {
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", own)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        writeln!(c, "{}", json!({ "id": 1, "method": "login", "params": { "login": miner } })).unwrap();
+        let mut answer = String::new();
+        let _ = c.read_to_string(&mut answer);
+        answer
+    };
+    // in the first 10 seconds the reason is another one: its clock
+    let first = ask();
+    let answer = if first.contains("The clock of this node is not compared with its peers yet") { std::thread::sleep(Duration::from_secs(11)); ask() } else { first };
     assert!(answer.contains("Mining waits: the newest block of this node is old"), "{answer}\n{}", n.log());
 }
 /// A peer names a tip that is higher than the network can be by its listed start: the log of the node says why it does not follow
@@ -472,39 +478,34 @@ fn a_wrong_start_in_the_list_shows_itself_at_the_next_start() {
         assert_eq!(n.log().contains("START TIME DIFFERS"), differs, "{}", n.log());
     }
 }
-/// A node that followed X's chain before there was a checkpoint: it gets A's chain, leaves X's, and says so
+/// A node that followed X's chain before there was a checkpoint: it gets A's chain, leaves X's, and says so. The statement about the verified part of the
+/// chain file (src/verified.rs) follows when the branch leaves the file
 #[test]
-fn a_node_on_another_branch_leaves_it_loudly_when_the_checkpoint_comes() { leaves("leaves", rules()); }
-/// The same with RandomX: the statement about the verified part of the chain file (src/verified.rs) follows when the branch leaves the file
-#[test]
-fn with_randomx_the_verified_part_follows_when_a_branch_is_left() {
-    let mut r = rules();
-    r["randomxHeight"] = json!(1); r["randomxInitialWork"] = json!(16);
-    let xdir_files = leaves("leaves-rx", r);
-    let (chain, statement, log) = (xdir_files.0, xdir_files.1.unwrap(), xdir_files.2);
+fn a_node_on_another_branch_leaves_it_loudly_when_the_checkpoint_comes() {
+    let (chain, statement, log) = leaves("leaves", rules());
     let part = &chain[..statement["bytes"].as_u64().unwrap() as usize];
     assert_eq!(statement["sha256"], json!(jj_core::chain::sha(part)), "it speaks of the file without the branch");
     let (all, known) = (chain.lines().count(), part.lines().count());
     assert!(known > 0 && log.contains(&format!("the first {known} lines were verified by this node before")) && log.contains(&format!("{all} lines read, the proof of work of {} blocks computed", all - known)), "{all} {known} {log}");
 }
 /// returns the chain file and the statement as the first run left them, and the log of the next one
-fn leaves(name: &str, rules: Value) -> (String, Option<Value>, String) {
+fn leaves(name: &str, rules: Value) -> (String, Value, String) {
     let d = Dir::new(name);
     let miner = |port: u16, rate: &str| {
         let dir = d.0.join(port.to_string());
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("rules.json"), rules.to_string()).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-        c.args(["node", "--discovery", "0", "--difficulty", "8", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
+        c.args(["node", "--discovery", "0", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
         Node::start(c, port, &d)
     };
-    // X stops at a few blocks; A goes on to more
-    let x = miner(free_port(), "3000");
+    // X stops at a few blocks; A goes on to more, but no faster than another node verifies them
+    let x = miner(free_port(), "6");
     until("X has blocks", 60, || x.height() >= 3);
     let xdir = d.0.join(x.port.to_string());
     drop(x);
     let foreign: Vec<String> = std::fs::read_to_string(xdir.join("zincir.jsonl")).unwrap().lines().map(String::from).collect();
-    let a = miner(free_port(), "3000");
+    let a = miner(free_port(), "6");
     let n = foreign.len() as i64;
     until("A has more blocks", 120, || a.height() >= n + 4);
     let block = a.chain()[n as usize + 2].clone();
@@ -521,7 +522,7 @@ fn leaves(name: &str, rules: Value) -> (String, Option<Value>, String) {
     assert_eq!(std::fs::read_to_string(xdir.join(&name)).unwrap().lines().map(String::from).collect::<Vec<_>>(), foreign, "nothing is deleted");
     let kept = std::fs::read_to_string(xdir.join("zincir.jsonl")).unwrap();
     assert!(foreign.iter().all(|l| !kept.contains(l.as_str())));
-    let statement = std::fs::read(xdir.join(jj_core::verified::FILE)).ok().map(|s| serde_json::from_slice(&s).unwrap());
+    let statement = serde_json::from_slice(&std::fs::read(xdir.join(jj_core::verified::FILE)).unwrap()).unwrap();
     // started again: the chain file loads without a warning, and the branch is still named
     let node = Node::known(&d, port, &xdir, &k, &[&a.url()], Some(&file), &[("mine", "0")]);
     until("started again", 30, || node.reached());
@@ -610,7 +611,7 @@ fn a_chain_in_a_foreign_folder_does_not_skip_the_first_checks() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
     // a chain with one block, made by a node that was told to trust its peers; then the folder forgets that
-    let n = Node::known(&d, port, &dir, &k, &[], None, &[("mine", "1"), ("rate", "20000"), ("trust-peers-from-genesis", "1")]);
+    let n = Node::known(&d, port, &dir, &k, &[], None, &[("mine", "1"), ("trust-peers-from-genesis", "1")]);
     until("a block", 60, || n.height() > 0);
     drop(n);
     let join = dir.join("join.json");
@@ -661,7 +662,7 @@ fn a_network_starts_only_without_the_keys_of_jjnet_0_2() {
     let _ = p.kill(); let _ = p.wait();
     assert!(runs, "the new network runs");
     let r: Value = serde_json::from_slice(&std::fs::read(made.join("rules.json")).unwrap()).unwrap();
-    const OLD: [&str; 15] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start", "scoreHeight", "proberSetHeight", "proberRecordHeight"];
+    const OLD: [&str; 18] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start", "scoreHeight", "proberSetHeight", "proberRecordHeight", "randomxHeight", "difficulty", "initialWork"];
     for k in OLD { assert!(r.get(k).is_none(), "{k}"); }
     for k in OLD {
         let dir = d.0.join(k);

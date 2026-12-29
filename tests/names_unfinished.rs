@@ -3,7 +3,9 @@
 //
 // The real program runs against a real chain (jj_core::chain::Chain) behind a small node of our own, so what the wallet says about a name can be compared
 // with what the chain then does with it. Every run of the program is also searched for the salts: they may stand in the file next to the keystore only.
-use jj_core::chain::{find_work, name_end, name_taken, Chain, Config, MIN_FEE, UNIT};
+#[path = "common/work.rs"]
+mod work;
+use jj_core::chain::{name_end, name_taken, Chain, MIN_FEE, UNIT};
 use jj_core::wallet::{account, account_from_seed, name_commit_tx, name_reveal_tx, seed, write_keystore, Account};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -31,9 +33,9 @@ unsafe impl Send for World {}
 impl World {
     fn mine(&mut self, txs: Vec<Value>) -> i64 {
         for t in &txs { assert_eq!(self.z.add_tx(t), None, "{t}"); }
-        let (mut b, work) = self.z.candidate(&self.miner, 200, 0);
+        let (mut b, _) = self.z.candidate(&self.miner, 200, 0);
         assert_eq!(b["txler"].as_array().unwrap().len(), txs.len(), "every transaction is in the block");
-        find_work(&mut b, work, self.z.config.difficulty, 0, u64::MAX).expect("pow");
+        work::find(&mut b);
         self.z.add_block(&b, i64::MAX).expect("the block is accepted");
         self.height()
     }
@@ -64,8 +66,7 @@ impl World {
             if self.echo && t["tuz"].is_string() { return Some(json!({ "sonuc": t["tuz"] })); }
             // `jjnet raise`: the same terms with a higher fee take the place of the old one (chain.rs, replace_tx)
             if let Some(w) = self.waiting.iter_mut().find(|w| w["gon"] == t["gon"] && w["sira"] == t["sira"] && w["ucret"].as_i64() < t["ucret"].as_i64()) { assert_eq!(w["ozet"], t["ozet"]); *w = t; return Some(json!({ "sonuc": null })); }
-            let mut try_ = self.z.config.clone();
-            try_.difficulty = 1;
+            let try_ = self.z.config.clone();
             let mut d = self.z.state().clone();
             d.height += 1;
             for w in &self.waiting { jj_core::chain::apply_tx(&mut d, w, &try_); }
@@ -136,7 +137,7 @@ impl Setup {
         let me: Vec<Account> = (0..2).map(|n| account(&seed(&words, ""), n)).collect();
         // (with a window of 2 the required work never changes, however fast the blocks come)
         let rules = json!({ "network": NET, "window": 2, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
-        let z = Chain::new_(Config::from_rules(&rules, 1));
+        let z = Chain::new_(work::by(&rules));
         let w = Arc::new(Mutex::new(World { z, rules, miner: me[0].address.clone(), waiting: Vec::new(), given: 0, mines: false, oldest: 0, shift: 0, mute: None, next: None, tip_asked: false, later: Vec::new(), crowd: 0, echo: false, shut: false, below: false, odd: "", asks: Vec::new(), rounds: 0, then: None }));
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let (node, seen) = (format!("http://{}", l.local_addr().unwrap()), w.clone());
@@ -646,7 +647,7 @@ fn a_node_that_is_behind_or_shows_a_part_of_its_queue_stops_nothing() {
     let s = Setup::new();
     begun(&s, true);
     let rules = s.w.lock().unwrap().rules.clone();
-    let old = { let mut w = s.w.lock().unwrap(); let old = std::mem::replace(&mut w.z, Chain::new_(Config::from_rules(&rules, 1))); for _ in 0..4 { w.mine(vec![]); } old };
+    let old = { let mut w = s.w.lock().unwrap(); let old = std::mem::replace(&mut w.z, Chain::new_(work::by(&rules))); for _ in 0..4 { w.mine(vec![]); } old };
     let is = |s: &Setup, why: &str, says: &str| {
         let l = s.list();
         assert_eq!((l["alice"]["state"].as_str(), l["alice"]["why"].as_str(), l["alice"]["height"].as_i64()), (Some("unknown"), Some(why), None));
@@ -762,7 +763,7 @@ fn a_purchase_that_the_file_calls_finished_is_looked_at_all_the_same() {
     let o = s.run(&["name-register", "alice", "--finish"]);
     assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
     // its block is some blocks deep on one branch, and on the one that counts it is in none
-    let begin = |s: &Setup| { let mut w = s.w.lock().unwrap(); let z = Chain::new_(Config::from_rules(&w.rules, 1)); std::mem::replace(&mut w.z, z) };
+    let begin = |s: &Setup| { let mut w = s.w.lock().unwrap(); let z = Chain::new_(work::by(&w.rules)); std::mem::replace(&mut w.z, z) };
     let s = Setup::new();
     let tx = begun(&s, true);
     { let mut w = s.w.lock().unwrap(); let t = reveal(&s.me[0], "alice", 1, 1); w.mine(vec![t]); for _ in 0..6 { w.mine(vec![]); } }
@@ -1053,7 +1054,7 @@ fn a_node_that_is_behind_does_not_make_a_purchase_older() {
     let s = Setup::new();
     let tx = begun(&s, true);
     let made = s.kept()[format!("{}|alice", s.me[0].address)]["yapildi"].clone();
-    let old = { let mut w = s.w.lock().unwrap(); let z = Chain::new_(Config::from_rules(&w.rules, 1)); std::mem::replace(&mut w.z, z) };
+    let old = { let mut w = s.w.lock().unwrap(); let z = Chain::new_(work::by(&w.rules)); std::mem::replace(&mut w.z, z) };
     s.fund(&s.me[0], 4);
     let o = s.run(&["name-register", "alice"]);
     assert!(!o.ok && o.all.contains("No new deposit was locked") && s.w.lock().unwrap().waiting.is_empty(), "{}", o.all);
@@ -1329,7 +1330,7 @@ fn somebody_else_is_faster() {
     let s = Setup::new();
     s.fund(&b, 3);
     let tx = begun(&s, false);
-    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); w.mine(vec![commit(&b, "alice", 20, 0)]); w.mine(vec![]); w.mine(vec![tx]); w.mine(vec![reveal(&b, "alice", 20, 1)]); w.rules["params"][0]["values"]["nameCommitMinAge"] = json!(4); let c = Config::from_rules(&w.rules, 1); w.z.config = c; }
+    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); w.mine(vec![commit(&b, "alice", 20, 0)]); w.mine(vec![]); w.mine(vec![tx]); w.mine(vec![reveal(&b, "alice", 20, 1)]); w.rules["params"][0]["values"]["nameCommitMinAge"] = json!(4); let c = work::by(&w.rules); w.z.config = c; }
     assert_eq!((s.list()["alice"]["depositBack"].as_bool(), s.list()["alice"]["wait"].as_i64()), (Some(true), Some(2)));
     assert!(s.run(&["names-unfinished"]).all.contains("comes back after 2 more blocks with: name-register alice"));
     let (before, p) = (s.w.lock().unwrap().balance(&s.me[0]), s.start(&["name-register", "alice", "--finish"]));

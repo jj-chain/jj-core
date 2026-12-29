@@ -17,7 +17,7 @@ All keys are throwaway keys with seeds that anybody can compute (`spec/keys.json
 | `swap-checks.json` | locks and claims one by one, with the name of the error and the balances after | 5.6 |
 | `stamps.json` | what the work stamps of mail and messages cover (not consensus) | PROTOCOL.md |
 | `names.json` | prices, least deposits, commitment hashes, grace, "free at the commitment" | 5.4 |
-| `block-hash.json` | roots, hashed texts, hashes and sizes of blocks, with and without time and finality records; SHA-256 work | 3, 4.1 |
+| `block-hash.json` | roots, hashed texts, hashes and sizes of blocks, with and without finality records | 3 |
 | `randomx.json` | input, key, RandomX hash and proof of work value in versions 1 and 2; seed heights | 4.3 |
 | `difficulty.json` | required work over short chains | 4.4 |
 | `scores.json` | scores after each result as the bits of the double; medians | 7 |
@@ -29,7 +29,7 @@ All keys are throwaway keys with seeds that anybody can compute (`spec/keys.json
 | `rules.json` | rules files that are accepted or refused | 9 |
 | `chain-*.json` | small complete chains, one per group of rules | all |
 
-A chain file has `rules` (the rules file), `difficulty` (D), `root` and `steps`. Each step is a block given to the node, in this order, with `result` (`ok` or the name of the error) and, if it is valid, `tip` (the tip after it) and `state`
+A chain file has `rules` (the rules file), `root` and `steps`. Each step is a block given to the node, in this order, with `result` (`ok` or the name of the error) and, if it is valid, `tip` (the tip after it) and `state`
 (the state after this block, which need not be the tip). `clock` is the network clock in ms; without it the rule for times ahead of the clock is not applied. `halted`: the halt rule (section 14) stops the node after this block; the tip stays. A valid step without `state` leaves it out only to keep the file small. In a state, scores are the 64 bits of a double as 16 hexadecimal digits, addresses
 are written `@name` (`keys.json`), and empty parts are left out, except `excluded`, `setsOfLaterEpochs` and `bondsRequiredFrom` (`null`: not yet) inside `finality`. `setsOfLaterEpochs` has only sets that the next block can still use. `final` lists height, mark and the height of the block that decided it.
 

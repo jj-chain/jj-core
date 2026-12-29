@@ -44,7 +44,7 @@ const start = (port, options) => {
   mkdirSync(dirOf(port), { recursive: true });
   // the log goes to a file outside the data folder (a pipe could fill up while spawnSync blocks this process)
   const log = join(temp, 'log' + port + '.txt'), fd = openSync(log, 'a');
-  const p = spawn(JJNET, ['node', '--port', String(port), '--name', 'n' + port, '--data', dirOf(port), '--discovery-interval', '2', '--peer-interval', '2', '--difficulty', '8', '--rate', '4000', ...options], { stdio: ['ignore', fd, fd] });
+  const p = spawn(JJNET, ['node', '--port', String(port), '--name', 'n' + port, '--data', dirOf(port), '--discovery-interval', '2', '--peer-interval', '2', '--randomx-initial-work', '16', '--rate', '4000', ...options], { stdio: ['ignore', fd, fd] });
   closeSync(fd);
   logs.set(port, log);
   processes.set(port, p);

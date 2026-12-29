@@ -62,7 +62,7 @@ the cryptographic primitives themselves.
 **Transactions.** Signatures are checked strictly: canonical keys, no weak keys, one form of signature. Each address has a sequence
 number, so a transaction runs once. Every transaction carries the network's name and cannot be replayed on another one.
 
-**RandomX.** From `randomxHeight` on, blocks are mined with RandomX. It is made for ordinary CPUs. That keeps special hardware out,
+**RandomX.** Every block is mined with RandomX. It is made for ordinary CPUs. That keeps special hardware out,
 but not rented servers or botnets. Monero uses RandomX too, so far more suitable hash power than JJ has exists elsewhere.
 **On a small network a majority is cheap.** Until a block is final, treat its transactions as reversible.
 

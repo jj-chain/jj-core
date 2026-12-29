@@ -178,7 +178,7 @@ pub fn plan(trust: &Trust, c: &Choice, fetch: &dyn Fn(&str) -> Option<Value>) ->
                 (None, None) => return problem(if c.kind == Kind::Catalogue { "network" } else { "peers" }, "p_no_answer", &[]),
             }
         };
-        if let Err(e) = crate::chain::Config::from_rules(&k, 16).check_params() { return Err(wrong(field, "p_rules_unfit", &[]).detail(e)); }
+        if let Err(e) = crate::chain::Config::from_rules(&k).check_params() { return Err(wrong(field, "p_rules_unfit", &[]).detail(e)); }
         entry = match join::entry(trust, &join::Given { rules: &k, file: None, from_genesis: c.from_genesis, record: None, chain_exists: false, now_ms: now_ms() }) { Ok(e) => e, Err(e) if e.starts_with("CHECKPOINT MISSING") => return Err(wrong("fromGenesis", "p_checkpoint_none", &[]).detail(e)), Err(e) => return Err(wrong(field, "p_rules_name", &[]).detail(e)) };
         let name = entry.network.clone().unwrap_or_else(|| rules::network(&k).to_string());
         line("w_network", "c_network", &[&name], false);

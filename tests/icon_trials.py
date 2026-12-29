@@ -497,7 +497,7 @@ def all_trials():
     t.jjnet(record={'parola': t.PASSWORD, 'kalan': ['restore'], 'sec': {'file': str(words), 'keystore': str(aside), 'network': t.NET}})
     mine = t.jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(aside)}}).strip()
     t.raw[mine] = json.loads(aside.read_text())['adresler'][0]
-    rules = json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256, swapHeight=1, p2pEncryption='require'))
+    rules = json.dumps(dict(network=t.NET, blockTime=1000, window=20, randomxInitialWork=16, swapHeight=1, p2pEncryption='require'))
     for what, f, *more in (('smaller and larger', sizes), ('dragged, kept and put back', place), ('always on top', on_top), ('without a node', without_a_node), ('beside a node', with_a_node, rules, mine, aside)):
         t.trial(what, f, *more)
         t.close_all()

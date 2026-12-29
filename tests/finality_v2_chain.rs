@@ -5,12 +5,13 @@
 // the first three blocks of every branch, so that they stay members from epoch 2 on: that gives score 0.6355 >= 0.6. E = 8, L = 16, K = 3, stateDepth = 7 (E > stateDepth, L >= E).
 //
 // Run: cargo test --release --test finality_v2_chain
-use jj_core::chain::{block_hash, Chain, Config};
+use jj_core::chain::{block_hash, Chain};
 use jj_core::finality::{self as fin, evidence_record, vote_record, Checkpoint, Evidence, Link, Lock, Vote, RECORDS_FIELD};
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Value};
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 use net::root;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
@@ -27,7 +28,7 @@ fn rules(extra: Value) -> Value {
     net::rules(r)
 }
 fn chain(r: &Value) -> Chain {
-    let c = Config::from_rules(r, 1);
+    let c = work::by(r);
     assert!(c.check_params().is_ok(), "{:?}", c.check_params());
     Chain::new_(c)
 }
@@ -252,7 +253,8 @@ fn the_depth_rule_without_a_final_block_refuses_a_fork_below_tip_minus_e() {
             pm = add(&mut z, &pm, None).unwrap();
             pf = add_by(&mut z, &pf, None, &acct(2).address).unwrap();         // another miner: different blocks
         }
-        assert_eq!(z.tip, pm, "equal work, whatever the hashes are: at 14 the fork is too deep already");
+        if allow { assert_eq!(&z.tip, pm.as_str().min(&pf), "equal work, and no depth rule: the smaller hash"); }
+        else { assert_eq!(z.tip, pm, "equal work, whatever the hashes are: at 14 the fork is too deep already"); }
         let deep = add_by(&mut z, &pf, None, &acct(2).address).unwrap();       // 15 on the fork: heavier
         (z, pm, deep)
     };

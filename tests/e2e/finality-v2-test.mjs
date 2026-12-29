@@ -26,7 +26,7 @@ const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address
 const PORTS = await freePorts(3), FIRST = addresses(JJNET, PORTS.map((p) => join(temp, 'd' + p)));
 const start = (port, reward) => {
   const peers = PORTS.filter((p) => p !== port).map(D).join(',');
-  const p = spawn(NODE, ['--port', String(port), '--name', 'v' + port, '--peers', peers, '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
+  const p = spawn(NODE, ['--port', String(port), '--name', 'v' + port, '--peers', peers, '--randomx-initial-work', '16', '--rate', '10', '--prober', proberAddress,
     '--reward', reward, '--data', join(temp, 'd' + port), '--network', 'finality-1', '--block-time', '1', '--first-members', FIRST.join(',')], { stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d)); p.stderr.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
   processes.set(port, p); return p;

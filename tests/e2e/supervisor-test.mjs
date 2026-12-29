@@ -25,7 +25,7 @@ const startsOf = (output, name) => Number((output.match(new RegExp(name + ': .* 
 const [CONTROL, NODE, DEAD] = await freePorts(3);          // nobody listens at DEAD
 writeFileSync(join(data, 'bekci.json'), JSON.stringify({ kapi: CONTROL, yedek: true, isler: [
   { ad: 'sleeper', komut: process.execPath, arg: ['-e', 'console.log("sleeper up"); setInterval(() => {}, 1000)'], kayit: 'sleeper.txt', bekle: 1, nabiz: `http://127.0.0.1:${DEAD}/tip` },      // nothing listens at the heartbeat address: a job that does not answer
-  { ad: 'node', komut: '@jjag', arg: ['node', '--port', String(NODE), '--name', 'supervisor-test', '--data', '@veri' + sep + 'node', '--network', 'supervisor-1', '--block-time', '1', '--mine', '0', '--difficulty', '8'], kayit: 'miner.txt', bekle: 1, nabiz: `http://127.0.0.1:${NODE}/tip` },
+  { ad: 'node', komut: '@jjag', arg: ['node', '--port', String(NODE), '--name', 'supervisor-test', '--data', '@veri' + sep + 'node', '--network', 'supervisor-1', '--block-time', '1', '--mine', '0', '--randomx-initial-work', '16'], kayit: 'miner.txt', bekle: 1, nabiz: `http://127.0.0.1:${NODE}/tip` },
 ] }));
 // a fake chain folder to back up: a half-written last line, one site file; 8 old backup folders
 mkdirSync(join(data, 'zincir', 'dosya', 'ab'), { recursive: true });

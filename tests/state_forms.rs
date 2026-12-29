@@ -5,6 +5,7 @@
 mod plain_state;
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 use jj_core::chain::*;
 use jj_core::finality as fin;
 use jj_core::pmap::PMap;
@@ -80,7 +81,7 @@ fn rules(voters: Voters) -> Value {
     let e = if voters == Voters::None { 3 * DEPTH + 2 } else { DEPTH + 2 };
     let p = |l: std::ops::Range<u8>| l.map(|n| acct(n).address.clone()).collect::<Vec<_>>();
     // the time of a block decides how heavy the ones after it are
-    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "initialWork": 16, "window": 10, "probers": p(1..3),
+    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "randomxInitialWork": 16, "window": 10, "probers": p(1..3),
         "proberSchedule": [{ "height": 90, "probers": p(1..4) }, { "height": 170, "probers": p(2..5) }, { "height": 230, "probers": p(1..5) }, { "height": 330, "probers": p(1..4) }],
         "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 12, "nameGraceBlocks": GRACE, "nameCommitsPerSender": 3, "proberNodeIdle": 15, "proberNodeIdleRounds": 4, "finalityEpochBlocks": e,
             "finalityInactivityBlocks": 2 * e, "finalitySpanEpochs": 2, "bondAmount": UNIT, "bondUnbondBlocks": 4 * e, "bondGraceEpochs": 1, "bondGraceMax": 3 } }, { "height": 200, "values": { "nameCommitMaxAge": 9, "bondSlashBps": 3000 } }] });
@@ -238,7 +239,7 @@ impl History {
         let work = z.next_work(parent) as i64;
         b["zaman"] = json!(z.next_time(parent, 0) + 1500 - 150 * weight + self.dice.below(50) as i64);
         b["is"] = json!(work);
-        find_work(&mut b, Some(work), 1, 0, u64::MAX).unwrap();
+        work::find(&mut b);
         b
     }
     /// Gives the block to the chain and to the second opinion, and compares.

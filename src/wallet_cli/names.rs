@@ -220,7 +220,7 @@ pub(super) fn look(node_: &str, rules: &Value, l: &[Begun]) -> Outcome<(i64, Vec
 }
 /// None: a block came meanwhile, and the answers do not belong together
 fn look_once(node_: &str, rules: &Value, l: &[Begun]) -> Outcome<Option<(i64, Vec<Look>)>> {
-    let config = Config::from_rules(rules, 0);
+    let config = Config::from_rules(rules);
     let waiting = array(node_, "/pending")?;         // before the tip: what a block takes from the queue after this is in the blocks that are looked through
     let full_queue = waiting.len() >= QUEUE_SHOWN;
     let tip_now = || get_json(&format!("{}/tip", node_)).ok_or_else(|| format!("cannot reach node: {}", node_));

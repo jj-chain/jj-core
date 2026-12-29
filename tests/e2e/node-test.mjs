@@ -69,9 +69,9 @@ try {
   // ---------- 2) fresh chain: two nodes mine together
   console.log('fresh test chain');
   const reward = wallet(), w = wallet(), x = wallet();
-  start(D, 'node-d', ['--network', 'node-1', '--block-time', '2', '--difficulty', '12', '--peers', u(E)]);
+  start(D, 'node-d', ['--network', 'node-1', '--block-time', '2', '--randomx-initial-work', '16', '--peers', u(E)]);
   await ready(D);
-  let e = start(E, 'node-e', ['--peers', u(D), ...await joinArgs(u(D)), '--reward', reward.address, '--difficulty', '12']);
+  let e = start(E, 'node-e', ['--peers', u(D), ...await joinArgs(u(D)), '--reward', reward.address, '--randomx-initial-work', '16']);
   check('node E took the rules from node D and opened', await ready(E) && (await get(u(E) + '/rules'))?.network === 'node-1');
   const ys = await until(async () => { const [d, r] = [await get(u(D) + '/tip'), await get(u(E) + '/tip')]; return d && r && d.yukseklik >= 14 && d.tepe === r.tepe; }, 120000);
   const chain = await get(u(D) + '/chain') || [], minedByE = chain.filter((b) => b.kazan === reward.address).length;
@@ -98,7 +98,7 @@ try {
   // node E stops and starts again: the chain comes back from disk
   const before = (await get(u(E) + '/tip')).yukseklik;
   e.kill(); await sleep(800);
-  e = start(E, 'node-e', ['--reward', reward.address, '--difficulty', '12', '--mine', '0']);       // starts without peers: all it sees is on disk
+  e = start(E, 'node-e', ['--reward', reward.address, '--randomx-initial-work', '16', '--mine', '0']);       // starts without peers: all it sees is on disk
   await ready(E);
   const after = (await get(u(E) + '/tip'))?.yukseklik;
   check(`node E reloaded the chain from disk after a restart (height ${after})`, after >= before - 1 && after > 10, `before ${before}`);

@@ -1,6 +1,8 @@
 // Where a node's rules come from (src/rules.rs): a local file, --rules-hash, the options of a new chain; never unchecked from a
 // peer. The node uses exactly these calls at start (load) and in its network check and discovery (compare, may_admit).
 // Run: cargo test --release --test rules_source
+#[path = "common/work.rs"]
+mod work;
 use jj_core::rules::{canonical, compare, hash, load, may_admit, Given, Notes, Start, Verdict};
 use serde_json::{json, Value};
 
@@ -124,12 +126,12 @@ fn a_peer_serving_altered_rules_is_dropped() {
 /// A peer can announce our own rules and follow others. That gives its blocks nothing: they are judged by our rules.
 #[test]
 fn what_a_peer_announces_does_not_make_its_blocks_valid() {
-    use jj_core::chain::{Chain, Config, MIN_FEE};
+    use jj_core::chain::{Chain, MIN_FEE};
     use jj_core::wallet::{account_from_seed, transfer_tx_};
     let limited = |n: i64| json!({ "network": "n", "params": [{ "height": 3, "values": { "blockMaxTxs": n } }] });
     let ours = limited(1);
     assert_eq!(compare(&ours, &ours.clone(), 10), Verdict::Same);
-    let (mut z, mut theirs) = (Chain::new_(Config::from_rules(&ours, 1)), Chain::new_(Config::from_rules(&limited(1000), 1)));
+    let (mut z, mut theirs) = (Chain::new_(work::by(&ours)), Chain::new_(work::by(&limited(1000))));
     let a = account_from_seed([1; 32]);
     for height in 1..=3 {
         // two payments in each block from the second on: from height 3 on our rules have room for one, and theirs for a thousand
@@ -147,7 +149,7 @@ fn future_changes() -> Vec<(Value, Value)> {
     let entry = |h: i64, n: i64| json!({ "height": h, "values": { "blockMaxTxs": n } });
     let probers = |h: i64, p: &str| json!({ "height": h, "probers": [p] });
     vec![
-        (with("randomxHeight", json!(200)), named()),
+        (with("bondHeight", json!(200)), named()),
         (with("aRuleOfALaterReleaseHeight", json!(200)), named()),
         (with("params", json!([entry(10, 500), entry(200, 900)])), with("params", json!([entry(10, 500)]))),
         (with("params", json!([entry(200, 900)])), named()),
@@ -166,19 +168,19 @@ fn a_future_only_difference_keeps_the_peer_and_shows_a_warning() {
         }
     }
     // the same key planned for two different heights: both sides have something the other lacks
-    assert_eq!(compare(&with("randomxHeight", json!(300)), &with("randomxHeight", json!(200)), TIP), Verdict::Future { theirs: Some(200), ours: Some(300) });
+    assert_eq!(compare(&with("bondHeight", json!(300)), &with("bondHeight", json!(200)), TIP), Verdict::Future { theirs: Some(200), ours: Some(300) });
     // the lowest future height counts; unset (0, null) and empty schedules are no difference
-    let mut two = with("randomxHeight", json!(400)); two["bondHeight"] = json!(250);
+    let mut two = with("aRuleOfALaterReleaseHeight", json!(400)); two["bondHeight"] = json!(250);
     assert_eq!(compare(&named(), &two, TIP), Verdict::Future { theirs: Some(250), ours: None });
-    for k in [with("randomxHeight", json!(0)), with("randomxHeight", Value::Null), with("params", json!([]))] { assert_eq!(compare(&named(), &k, TIP), Verdict::Same, "{k}"); }
+    for k in [with("bondHeight", json!(0)), with("bondHeight", Value::Null), with("params", json!([]))] { assert_eq!(compare(&named(), &k, TIP), Verdict::Same, "{k}"); }
     // the lines in the log and /status: logged once per peer, shown as long as it lasts
     let mut n = Notes::default();
-    let v = compare(&named(), &with("randomxHeight", json!(200)), TIP);
+    let v = compare(&named(), &with("bondHeight", json!(200)), TIP);
     let line = "http://a:1: peer announces rules from height 200 that this node does not have".to_string();
     assert_eq!(n.set("http://a:1", &v), [line.clone()]);
     assert!(n.set("http://a:1", &v).is_empty(), "not logged again");
     assert_eq!(n.lines(), [line.clone()]);
-    let back = compare(&with("randomxHeight", json!(200)), &named(), TIP);
+    let back = compare(&with("bondHeight", json!(200)), &named(), TIP);
     assert_eq!(n.set("http://b:1", &back), ["http://b:1: this node has rules from height 200 that the peer does not announce"]);
     assert_eq!(n.lines().len(), 2);
     n.keep(&["http://b:1".to_string()]);          // a left the peer list
@@ -206,7 +208,7 @@ fn the_same_difference_drops_the_peer_once_the_tip_reaches_it() {
         for tip in [200, 201, 10_000] { assert!(drops(&old, &new, tip), "{new} at {tip}"); }
     }
     // two different planned heights part at the lower one
-    let (a, b) = (with("randomxHeight", json!(300)), with("randomxHeight", json!(200)));
+    let (a, b) = (with("bondHeight", json!(300)), with("bondHeight", json!(200)));
     assert!(!drops(&a, &b, 199) && drops(&a, &b, 200));
     // the warning goes with the peer
     let mut n = Notes::default();

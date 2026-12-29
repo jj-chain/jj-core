@@ -23,7 +23,7 @@ impl Drop for Net { fn drop(&mut self) {
     if std::thread::panicking() { for i in 0..self.nodes.len() { println!("node {i}:\n{}", self.log(i)); } }
     let _ = std::fs::remove_dir_all(&self.dir);
 } }
-fn rules() -> Value { json!({ "network": "offers-test", "difficulty": 8, "blockTime": 3000, "window": 20, "initialWork": 2000, "swapHeight": 1 }) }
+fn rules() -> Value { json!({ "network": "offers-test", "blockTime": 3000, "window": 20, "randomxInitialWork": 30, "swapHeight": 1 }) }
 impl Net {
     fn new(name: &str) -> Net { let dir = std::env::temp_dir().join(format!("jj-offers-off-{}-{}", name, std::process::id())); let _ = std::fs::remove_dir_all(&dir); std::fs::create_dir_all(&dir).unwrap(); Net { dir, nodes: (0..3).map(|_| None).collect(), ports: (0..3).map(|_| node_port()).collect() } }
     fn log(&self, i: usize) -> String { std::fs::read_to_string(self.dir.join(format!("node{i}.txt"))).unwrap_or_default() }

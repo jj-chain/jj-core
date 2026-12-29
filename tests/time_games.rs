@@ -25,8 +25,10 @@
 //     restores the span. The rate never exceeds the target (lagging slows the chain). Only if EVERY miner lags (p = 1) does the
 //     work grow without bound (x4 per step at the span clamp) and the chain stalls; one honest block ends it. That needs all
 //     miners to slow themselves down; it is not a gain for anyone.
+#[path = "common/work.rs"]
+mod work;
 use jj_core::headers::Id;
-use jj_core::chain::{block_hash, payouts_sorted, work_enough, Block, Chain, Config, State, FUTURE_LIMIT};
+use jj_core::chain::{payouts_sorted, Block, Chain, State, FUTURE_LIMIT};
 use jj_core::wallet::account_from_seed;
 use serde_json::{json, Map, Value};
 
@@ -50,7 +52,7 @@ fn synth(z: &mut Chain, parent: &str, time: i64, work: i64) -> String {
 }
 /// p: the attacker's share of blocks; ahead: the future limit of the rule
 fn run(p: f64, attack: Attack, ahead: i64) -> Run {
-    let mut z = Chain::new_(Config::from_rules(&json!({}), 1));
+    let mut z = Chain::new_(work::by(&json!({})));
     let w_star = RATE * 60_000.0;
     let mut tip = z.root.clone();
     for i in 0..=20 { tip = synth(&mut z, &tip, T0 + i * MIN, w_star as i64); }
@@ -121,30 +123,22 @@ fn lagging_timestamps_bounds() {
 }
 
 // ---------------------------------------------------------------- the edges the model uses are the real rule's edges
-fn seal(b: &mut Value) {
-    let work = { let o = b.as_object_mut().unwrap(); o.remove("hash"); o.get("is").and_then(|v| v.as_i64()) };
-    for n in 0u64.. {
-        b["nonce"] = json!(n);
-        let h = block_hash(b);
-        if work.map(|i| work_enough(&h, i)).unwrap_or(true) { b["hash"] = json!(h); return; }
-    }
-}
 fn block(z: &Chain, parent: &str, miner: &str, time: i64) -> Value {
     let height = z.height_at(parent) + 1;
     let empty = State::empty();
     let d = z.states.get(parent).map(|r| &**r).unwrap_or(&empty);
     let payouts: Map<String, Value> = payouts_sorted(d, &z.config, height, miner, 0).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": [], "odeme": Value::Object(payouts), "nonce": 0 });
+    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": 0, "txler": [], "odeme": Value::Object(payouts), "nonce": 0 });
     b["zaman"] = json!(time);
     b["is"] = json!(z.next_work(parent) as i64);
-    seal(&mut b);
+    work::find(&mut b);
     b
 }
 #[test]
 fn timestamps_at_the_limits_are_accepted() {
     let m = account_from_seed([9; 32]);
-    for (rules, ahead) in [(json!({ "initialWork": 4 }), FUTURE_LIMIT), (json!({ "initialWork": 4, "futureLimit": TWO_HOURS }), TWO_HOURS)] {
-        let mut z = Chain::new_(Config::from_rules(&rules, 1));
+    for (rules, ahead) in [(json!({ "randomxInitialWork": 4 }), FUTURE_LIMIT), (json!({ "randomxInitialWork": 4, "futureLimit": TWO_HOURS }), TWO_HOURS)] {
+        let mut z = Chain::new_(work::by(&rules));
         let first = block(&z, &z.root, &m.address, T0);
         z.add_block(&first, T0).unwrap();
         let p = z.tip.clone();

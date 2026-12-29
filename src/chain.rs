@@ -42,11 +42,10 @@ pub const BLOCK_TIME: f64 = 60_000.0;
 pub const WINDOW: usize = 20;
 /// how far the time of a block may be ahead of the clock, without `futureLimit` in the rules (ms)
 pub const FUTURE_LIMIT: i64 = 180_000;
-/// RandomX rule (from config.randomx_height on). Key schedule as in Monero: the key changes every RX_EPOCH blocks,
+/// RandomX, the proof of work of every block. Key schedule as in Monero: the key changes every RX_EPOCH blocks,
 /// a new key takes effect RX_LAG blocks later (so nodes can prepare in advance).
 pub const RX_EPOCH: i64 = 2048;
 pub const RX_LAG: i64 = 64;
-pub const RX_INITIAL_WORK: f64 = 1000.0;
 /// Mined blob: the format xmrig expects (nonce at byte 39, 4 bytes, little-endian)
 pub const RX_BLOB_SIZE: usize = 76;
 pub const RX_NONCE_OFFSET: usize = 39;
@@ -170,23 +169,7 @@ pub fn work_ok(h: &str, difficulty: i64) -> bool {
     }
     bit >= difficulty
 }
-/// hash * work < 2^256
-pub fn work_enough(h: &str, work: i64) -> bool {
-    if h.len() != 64 || work < 0 { return false; }
-    let mut in_hand: u128 = 0;
-    for i in (0..4).rev() {
-        let part = match u64::from_str_radix(&h[i * 16..i * 16 + 16], 16) { Ok(v) => v, Err(_) => return false };
-        in_hand = part as u128 * work as u128 + in_hand;
-        in_hand >>= 64;
-    }
-    in_hand == 0
-}
-
-pub fn work_ok_bytes(o: &[u8; 32], difficulty: i64) -> bool {
-    let mut bit = 0i64;
-    for &x in o { if x == 0 { bit += 8; } else { bit += x.leading_zeros() as i64; break; } }
-    bit >= difficulty
-}
+/// a value, read as a big-endian 256-bit number: value * work < 2^256
 pub fn work_enough_bytes(o: &[u8; 32], work: i64) -> bool {
     if work < 0 { return false; }
     let mut in_hand: u128 = 0;
@@ -200,23 +183,20 @@ pub fn work_enough_bytes(o: &[u8; 32], work: i64) -> bool {
 
 #[derive(Clone, Debug, Default)]
 pub struct Config {
-    pub difficulty: i64,
     pub probers: Vec<String>,
     /// prober list changes by height (`proberSchedule`: [{ height, probers }]); the last entry at or below a height wins,
     /// before the first entry `probers` applies
     pub prober_schedule: Vec<(i64, Vec<String>)>,
     pub block_time: Option<f64>,
     pub window: Option<usize>,
-    pub initial_work: Option<f64>,
     pub min_fee: Option<i64>,
     pub future_limit: Option<i64>,
-    pub randomx_height: Option<i64>,
     /// 1 or 2 (any other value counts as 1)
     pub randomx_version: i64,
     pub randomx_epoch: Option<i64>,
     pub randomx_lag: Option<i64>,
-    /// work required in the first blocks after switching to RandomX (the old method's work is meaninglessly large for RandomX)
-    pub randomx_initial_work: Option<f64>,
+    /// the work of the first blocks. Every network has to say it. 0: it does not (`check_params` refuses)
+    pub randomx_initial_work: i64,
     /// how many blocks back from the tip states are kept (default 300)
     pub state_depth: Option<i64>,
     /// network name (rules file "network"). The chain root depends on it: blocks of another network cannot join this chain. Empty: `check_params` refuses
@@ -230,6 +210,10 @@ pub struct Config {
     pub swap_height: Option<i64>,
     /// parameter schedule (rules `params`: [{ height, values: { name: value } }]), sorted by height; see PARAMS
     pub params: Vec<(i64, Map<String, Value>)>,
+    /// For tests of the program, not for a network: SHA-256 stands in for the RandomX function (`Chain::rx_value`), so that a test can make hundreds of blocks.
+    /// Nothing in the program sets it, and no rules file, option or environment variable can
+    #[doc(hidden)]
+    pub test_work: bool,
     /// first malformed value found while loading (`shape_error`, `params_of`); reported by `check_params`: such rules are refused
     pub rules_error: Option<String>,
 }
@@ -261,18 +245,17 @@ fn params_of(k: &Value) -> (Vec<(i64, Map<String, Value>)>, Option<String>) {
 }
 /// The numbers of a rules file besides `params`: key, smallest and largest value. Heights: 0 is "never".
 const INTEGERS: &[(&str, i64, i64)] = &[
-    ("bondHeight", 0, MAX), ("swapHeight", 0, MAX), ("randomxHeight", 0, MAX),
-    // above 52 no block could state the first required work, 2^difficulty
-    ("difficulty", 0, 52), ("initialWork", 1, MAX), ("randomxInitialWork", 1, MAX), ("blockTime", 1, MAX), ("window", 1, 1_000_000), ("futureLimit", 0, MAX), ("minFee", 0, MAX),
+    ("bondHeight", 0, MAX), ("swapHeight", 0, MAX),
+    ("randomxInitialWork", 1, MAX), ("blockTime", 1, MAX), ("window", 1, 1_000_000), ("futureLimit", 0, MAX), ("minFee", 0, MAX),
     ("randomxVersion", 1, 2), ("randomxEpoch", 0, MAX), ("randomxLag", 0, MAX), ("stateDepth", 0, MAX),
 ];
 const MAX: i64 = SAFE as i64;
 /// The other keys of a rules file
 const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "firstMembers"];
-/// Keys of jjnet 0.2: heights from which on a form of blocks, of transactions or of the probers' results was over (there is one form now, from block 1 on), and what was
-/// said of finality, which came later there and had another kind before it
+/// Keys of jjnet 0.2: heights from which on a form of blocks, of transactions or of the probers' results was over (there is one form now, from block 1 on), what was
+/// said of finality, which came later there and had another kind before it, and the work of the blocks before RandomX
 const OLD_KEYS: &[&str] = &["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start",
-    "scoreHeight", "proberSetHeight", "proberRecordHeight"];
+    "scoreHeight", "proberSetHeight", "proberRecordHeight", "randomxHeight", "difficulty", "initialWork"];
 /// What is said of rules without a name for the network
 const NO_NAME: &str = "these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
 fn old_key(k: &Value) -> Option<String> {
@@ -318,29 +301,20 @@ fn shape_error(k: &Value) -> Option<String> {
 }
 
 impl Config {
-    /// The start difficulty: the rules key `difficulty`, otherwise what the command line says, otherwise 16. Err: the two contradict each other.
-    pub fn start_difficulty(k: &Value, given: Option<i64>) -> Result<i64, String> {
-        match (k.get("difficulty").and_then(|v| v.as_i64()), given) {
-            (Some(r), Some(g)) if r != g => Err(format!("the rules say difficulty {}, the command line {}", r, g)),
-            (r, g) => Ok(r.or(g).unwrap_or(16)),
-        }
-    }
-    /// From the rules file. Heights of 0 count as unset, because JavaScript treats 0 as "none". `difficulty` is for rules without that key.
-    pub fn from_rules(k: &Value, difficulty: i64) -> Config {
+    /// From the rules file. Heights of 0 count as unset, because JavaScript treats 0 as "none".
+    pub fn from_rules(k: &Value) -> Config {
         let height = |name: &str| k.get(name).and_then(|v| v.as_i64()).filter(|&v| v != 0);
         Config {
-            difficulty: k.get("difficulty").and_then(|v| v.as_i64()).unwrap_or(difficulty),
             probers: k.get("probers").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
             block_time: k.get("blockTime").and_then(|v| v.as_f64()),
             window: k.get("window").and_then(|v| v.as_u64()).map(|v| v as usize),
-            initial_work: k.get("initialWork").and_then(|v| v.as_f64()),
             min_fee: k.get("minFee").and_then(|v| v.as_i64()),
             future_limit: k.get("futureLimit").and_then(|v| v.as_i64()),
-            randomx_height: height("randomxHeight"),
             randomx_version: k.get("randomxVersion").and_then(|v| v.as_i64()).unwrap_or(1),
             randomx_epoch: height("randomxEpoch"),
             randomx_lag: k.get("randomxLag").and_then(|v| v.as_i64()),
-            randomx_initial_work: k.get("randomxInitialWork").and_then(|v| v.as_f64()),
+            randomx_initial_work: k.get("randomxInitialWork").and_then(|v| v.as_i64()).unwrap_or(0),
+            test_work: false,
             state_depth: k.get("stateDepth").and_then(|v| v.as_f64()).map(|x| x as i64),
             network: k.get("network").and_then(|v| v.as_str()).unwrap_or("").into(),
             prober_schedule: {
@@ -371,6 +345,7 @@ impl Config {
     pub fn check_params(&self) -> Result<(), String> {
         if let Some(e) = &self.rules_error { return Err(e.clone()); }
         if self.network.is_empty() { return Err(NO_NAME.into()); }
+        if self.randomx_initial_work < 1 { return Err("a network needs randomxInitialWork, the work of its first blocks (an integer from 1)".into()); }
         for (h, m) in &self.params {
             if *h < 0 { return Err("params: every entry needs a non-negative integer height".into()); }
             for (name, v) in m {
@@ -700,6 +675,8 @@ fn drop_columns(d: &mut State, l: &[(String, String, String)]) {
         if c.is_empty() { m.remove(node); }
     }
 }
+/// The nonce of a block: it has four bytes in the blob that RandomX hashes
+fn nonce_of(b: &Value) -> Option<u32> { full(b.get("nonce")).and_then(|n| n.try_into().ok()) }
 /// The form of a block: only the fields the block hash covers, all of them there, with exact types, and plain integers for all numbers
 /// (a walk over the block that allocates nothing, after the size check and before the hash). So nothing outside the hash can
 /// be changed by whoever relays it, and one proof of work has one hash: RandomX covers the value of the nonce, the hash its spelling, and the hash
@@ -711,7 +688,7 @@ fn block_form_ok(b: &Value) -> bool {
     o.keys().all(|k| FIELDS.contains(&k.as_str()) || k == fin::RECORDS_FIELD)
         && b.get(fin::RECORDS_FIELD).map(|v| v.is_array()).unwrap_or(true)
         && ["zorluk", "zaman", "is"].iter().all(|k| b[*k].is_i64())
-        && b["nonce"].is_u64()
+        && nonce_of(b).is_some()
         && b["kazan"].is_string()
         && b["txler"].is_array()
         && b["odeme"].is_object()
@@ -1178,18 +1155,15 @@ impl Chain {
     }
     /// work required for a block whose parent is `prev`: total work of the recent intervals, scaled by the time those intervals took
     pub fn next_work(&self, prev: &str) -> f64 {
-        let rx_height = self.config.randomx_height.filter(|_| self.rx_on(self.height_of(prev).unwrap_or(0) + 1));
-        let first_ = if rx_height.is_some() { self.config.randomx_initial_work.unwrap_or(RX_INITIAL_WORK) } else { self.config.initial_work.unwrap_or_else(|| 2f64.powi(self.config.difficulty as i32)) };
         let target = self.config.block_time.unwrap_or(BLOCK_TIME);
         let window = self.config.window.unwrap_or(WINDOW);
         let mut l: Vec<(i64, i64)> = Vec::new();
         let mut next = self.blocks.get(prev);
         while let Some(b) = next.filter(|_| l.len() <= window) {
-            if rx_height.map(|r| b.height_field < r).unwrap_or(false) { break; }       // work of blocks mined with the old method does not count toward RandomX
             l.push((b.time, b.work));
             next = self.blocks.at(&b.prev);
         }
-        if l.len() < 4 { return first_; }
+        if l.len() < 4 { return self.config.randomx_initial_work.max(1) as f64; }
         let n = l.len() - 1;
         let duration = (n as f64 * target / 4.0).max((n as f64 * target * 4.0).min((l[0].0 - l[n].0) as f64));
         let total: f64 = l[..n].iter().map(|x| x.1 as f64).sum();
@@ -1207,20 +1181,18 @@ impl Chain {
     pub(crate) fn ahead_limit(&self) -> i64 { self.config.future_limit.unwrap_or(FUTURE_LIMIT) }
     /// What a block says about its place after `prev` (a known block; `check_form` has compared the height): time, required work and the proof of work. `known`: the
     /// proof of work was checked before (our own stored blocks), so the RandomX value is not computed again. Returns time and work.
-    fn check_place(&self, b: &Value, hash: &str, height_field: i64, prev: &str, now_: i64, known: bool) -> Result<(i64, i64), &'static str> {
+    fn check_place(&self, b: &Value, height_field: i64, prev: &str, now_: i64, known: bool) -> Result<(i64, i64), &'static str> {
         let (z, i) = match (full(b.get("zaman")), full(b.get("is"))) { (Some(z), Some(i)) => (z, i), _ => return Err("format") };
         if self.blocks.get(prev).map_or(false, |parent_| z <= parent_.time) { return Err("time-behind"); }
         if z > now_.saturating_add(self.ahead_limit()) { return Err("time-ahead"); }
         if i as f64 != self.next_work(prev) { return Err("bad-pow"); }
-        if self.rx_on(height_field) {
-            let nonce = match full(b.get("nonce")) { Some(n) if (0..=u32::MAX as i64).contains(&n) => n as u32, _ => return Err("rules") };
-            if !known {
-                let key = self.rx_key(prev, height_field).ok_or("unknown-parent")?;
-                self.rx_checks.set(self.rx_checks.get() + 1);
-                let v2 = self.config.randomx_version == 2;
-                if !rx_enough(&self.rx_value(&key, &rx_blob(b, v2, nonce), v2), i) { return Err("bad-pow"); }
-            }
-        } else if !work_enough(hash, i) { return Err("bad-pow"); }
+        if !known {
+            let key = self.rx_key(prev, height_field).ok_or("unknown-parent")?;
+            self.rx_checks.set(self.rx_checks.get() + 1);
+            let v2 = self.config.randomx_version == 2;
+            let nonce = nonce_of(b).ok_or("format")?;
+            if !rx_enough(&self.rx_value(&key, &rx_blob(b, v2, nonce), v2), i) { return Err("bad-pow"); }
+        }
         Ok((z, i))
     }
     /// the work a block states for itself
@@ -1235,9 +1207,9 @@ impl Chain {
     }
     /// Checks everything a block shows without its parent's state (form, place in the chain, proof of work) and takes it, stateless
     pub(crate) fn add_header(&mut self, b: &Value, now_: i64) -> Result<(), &'static str> {
-        let (hash, height_field, prev, _) = self.check_form(b)?;
+        let (_, height_field, prev, _) = self.check_form(b)?;
         if !self.blocks.contains_key(&prev) && prev != self.root { return Err("unknown-parent"); }
-        self.check_place(b, &hash, height_field, &prev, now_, false)?;
+        self.check_place(b, height_field, &prev, now_, false)?;
         self.put_header(b);
         Ok(())
     }
@@ -1251,7 +1223,7 @@ impl Chain {
         if self.is_ignored(&prev) { return Err("ignored-branch"); }          // finality v2 only: the halt rule ignored this branch
         if prev != self.tip && !self.leads_to_pin(height_field) && self.settled_fork(&prev).is_some() { return Err("settled"); }          // finality v2 only: older than W
         let before = self.states.get(&prev).ok_or("unknown-parent")?.clone();
-        let (time, work) = self.check_place(b, &hash, height_field, &prev, now_, known)?;
+        let (time, work) = self.check_place(b, height_field, &prev, now_, known)?;
         let mut d = (*before).clone();
         d.height = height_field;
         begin_block(&mut d, &self.config);
@@ -1792,7 +1764,7 @@ impl Chain {
         now_.max(self.blocks.get(prev).map_or(0, |b| b.time + 1))
     }
     /// Builds the next block from queued txs (no proof of work searched, nonce 0, no hash)
-    pub fn candidate(&self, miner: &str, limit_tx: usize, now_: i64) -> (Value, Option<i64>) {
+    pub fn candidate(&self, miner: &str, limit_tx: usize, now_: i64) -> (Value, i64) {
         let height_field = self.height_at(&self.tip) + 1;
         let mut d = self.state().clone();
         d.height = height_field;
@@ -1807,7 +1779,7 @@ impl Chain {
         b.insert("yukseklik".into(), height_field.into());
         b.insert("onceki".into(), self.tip.clone().into());
         b.insert("kazan".into(), miner.into());
-        b.insert("zorluk".into(), self.config.difficulty.into());
+        b.insert("zorluk".into(), 0.into());          // no rule reads it; the hash covers it
         b.insert("txler".into(), Value::Array(picked));
         b.insert("odeme".into(), Value::Object(payouts));
         b.insert("nonce".into(), 0.into());
@@ -1816,19 +1788,16 @@ impl Chain {
         let work = self.next_work(&self.tip) as i64;
         b.insert("zaman".into(), self.next_time(&self.tip, now_).into());
         b.insert("is".into(), work.into());
-        (Value::Object(b), Some(work))
+        (Value::Object(b), work)
     }
-    /// Builds the next block and finds its proof of work (whichever rule applies: old SHA-256 or RandomX)
+    /// Builds the next block and finds its proof of work
     pub fn decode_(&self, miner: &str, limit_tx: usize, now_: i64) -> Value {
         let (mut b, work) = self.candidate(miner, limit_tx, now_);
-        if self.rx_on(full(b.get("yukseklik")).unwrap_or(0)) { self.rx_find(&mut b, work.unwrap_or(1), 0, 1 << 32); } else { find_work(&mut b, work, self.config.difficulty, 0, u64::MAX); }
+        self.rx_find(&mut b, work, 0, 1 << 32);
         b
     }
 
     // ---- RandomX
-    pub fn rx_on(&self, height_field: i64) -> bool {
-        self.config.randomx_height.map(|b| height_field >= b).unwrap_or(false)
-    }
     /// Height of the block whose hash is the key for a block at this height (0: fixed initial key)
     pub fn rx_seed_height(&self, height_field: i64) -> i64 {
         let (epoch, lag) = (self.config.randomx_epoch.unwrap_or(RX_EPOCH).max(1), self.config.randomx_lag.unwrap_or(RX_LAG).max(0));
@@ -1842,6 +1811,7 @@ impl Chain {
     }
     /// Proof-of-work value of a blob; the machine is built per key and cached (at most two keys)
     pub fn rx_value(&self, key: &[u8; 32], data: &[u8], v2: bool) -> [u8; 32] {
+        if self.config.test_work { return Sha256::digest(data).into(); }
         let mut keystore = self.rx.borrow_mut();
         match keystore.iter().position(|(a, s, _)| a == key && *s == v2) {
             Some(i) => { let m = keystore.remove(i); keystore.push(m); }
@@ -1878,43 +1848,12 @@ impl Chain {
     }
 }
 
-/// Text of the block hash preimage before and after the nonce: while mining only the number in between changes
-fn hash_template(b: &Value) -> (String, String) {
-    let sigs: Vec<Value> = txs(b).iter().map(|x| x.get("imza").cloned().unwrap_or(Value::Null)).collect();
-    let pre = format!("{{\"y\":{},\"o\":{},\"k\":{},\"n\":", b["yukseklik"], b["onceki"], b["kazan"]);
-    let mut last_ = format!(",\"z\":{},\"t\":{},\"d\":{}", b["zorluk"], Value::Array(sigs), b["odeme"]);
-    if let Some(v) = b.get("zaman") { last_.push_str(&format!(",\"s\":{}", v)); }
-    if let Some(v) = b.get("is") { last_.push_str(&format!(",\"i\":{}", v)); }
-    if let Some(v) = b.get(fin::RECORDS_FIELD) { last_.push_str(&format!(",\"v\":{}", v)); }
-    last_.push('}');
-    (pre, last_)
-}
-/// Starting at `nonce`, tries at most `probe` times; on success writes the block's nonce and hash fields and returns the number of tries.
-/// With `work`, the timed rule (hash * work < 2^256); otherwise the old rule (`difficulty` zero bits).
-pub fn find_work(b: &mut Value, work: Option<i64>, difficulty: i64, nonce: u64, probe: u64) -> Option<u64> {
-    let (pre, last_) = hash_template(b);
-    let mut n = nonce;
-    for counter in 0..probe {
-        let mut h = Sha256::new();
-        h.update(pre.as_bytes());
-        h.update(n.to_string().as_bytes());
-        h.update(last_.as_bytes());
-        let o: [u8; 32] = h.finalize().into();
-        if match work { Some(i) => work_enough_bytes(&o, i), None => work_ok_bytes(&o, difficulty) } {
-            b["nonce"] = n.into();
-            b["hash"] = hex::encode(o).into();
-            debug_assert_eq!(block_hash(b), hex::encode(o));
-            return Some(counter + 1);
-        }
-        n += 1;
-    }
-    None
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+    /// A chain by these rules for a test, where SHA-256 stands in for RandomX
+    pub(crate) fn test_chain(rules: &Value) -> Chain { Chain::new_(Config { test_work: true, ..Config::from_rules(rules) }) }
     /// What `f` gives back, and how many blocks this thread hashed meanwhile
     pub(crate) fn hashes<T>(f: impl FnOnce() -> T) -> (T, u64) { let before = HASHED.get(); let r = f(); (r, HASHED.get() - before) }
     /// `b` with a change, and with the hash that fits it
@@ -1934,7 +1873,7 @@ pub(crate) mod tests {
         l
     }
     fn first_block() -> (Chain, Value) {
-        let z = Chain::new_(Config::from_rules(&json!({ "network": "n", "initialWork": 1, "params": [{ "height": 0, "values": { "blockMaxTxs": 10, "blockMaxBytes": 10_000 } }] }), 1));
+        let z = test_chain(&json!({ "network": "n", "randomxInitialWork": 1, "params": [{ "height": 0, "values": { "blockMaxTxs": 10, "blockMaxBytes": 10_000 } }] }));
         let b = z.decode_("m", 10, 1000);
         (z, b)
     }
@@ -1984,26 +1923,47 @@ pub(crate) mod tests {
         assert_eq!((c.hash.as_str(), c.text, c.records), (b["hash"].as_str().unwrap(), b.to_string(), None));
         assert!(form_then_hash(&b, None, &Room::ANY).is_ok() && says(&good, &Room::ANY).is_none());
     }
-    /// Whoever hashes a block of somebody else goes through `form_then_hash`. The other functions here hash a block that this program made, or got back from its own miner
-    #[test]
-    fn only_these_functions_hash_a_block() {
+    /// The lines of the program without comments, imports and tests: the file, the function that the line is in, the line
+    fn program() -> Vec<(String, String, String)> {
         fn files(dir: &std::path::Path, l: &mut Vec<std::path::PathBuf>) {
             for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { files(&p, l); } else if p.extension().map_or(false, |x| x == "rs") { l.push(p); } }
         }
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let (mut l, mut found) = (Vec::new(), std::collections::BTreeSet::new());
+        let (mut l, mut out) = (Vec::new(), Vec::new());
         files(&src, &mut l);
         assert!(l.len() > 50);
+        l.sort();
         for p in &l {
             let (text, name) = (std::fs::read_to_string(p).unwrap().replace("\r\n", "\n"), p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"));
             let program = ["\nmod tests {", "\npub(crate) mod tests {"].iter().filter_map(|m| text.find(m)).min().map_or(text.as_str(), |at| &text[..at]);
             let mut within = String::new();
             for line in program.lines().map(str::trim).filter(|l| !l.starts_with("//") && !l.starts_with("use ")) {
                 if let Some(at) = line.find("fn ").filter(|at| *at == 0 || line[..*at].ends_with(' ')) { within = line[at + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect(); }
-                if ["block_hash", "hash_preimage"].iter().any(|w| line.contains(w)) { found.insert(format!("{name} {within}")); }
+                out.push((name.clone(), within.clone(), line.to_string()));
             }
         }
-        assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), ["bin/rx-chain-test.rs put_nonce", "bin/stratum.rs main", "chain.rs block_hash", "chain.rs find_work", "chain.rs form_then_hash", "chain.rs hash_preimage",
+        out
+    }
+    /// Whoever hashes a block of somebody else goes through `form_then_hash`. The other functions here hash a block that this program made, or got back from its own miner
+    #[test]
+    fn only_these_functions_hash_a_block() {
+        let found: std::collections::BTreeSet<String> = program().into_iter().filter(|(_, _, line)| ["block_hash", "hash_preimage"].iter().any(|w| line.contains(w))).map(|(name, within, _)| format!("{name} {within}")).collect();
+        assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), ["bin/rx-chain-test.rs put_nonce", "bin/stratum.rs main", "chain.rs block_hash", "chain.rs form_then_hash", "chain.rs hash_preimage",
             "chain.rs rx_blob", "chain.rs rx_find", "node.rs mining_result"]);
+    }
+    /// `Config::test_work` puts SHA-256 in the place of RandomX, for tests. The program never sets it, and it is read in one place, so all else is the same with it
+    #[test]
+    fn the_work_of_tests_is_only_for_tests() {
+        let found: Vec<(String, String, String)> = program().into_iter().filter(|(_, _, line)| line.contains("test_work")).collect();
+        let l: Vec<(&str, &str, &str)> = found.iter().map(|(a, b, c)| (a.as_str(), b.as_str(), c.split(" {").next().unwrap())).collect();
+        assert_eq!(l, [("chain.rs", "work_enough_bytes", "pub test_work: bool,"), ("chain.rs", "from_rules", "test_work: false,"), ("chain.rs", "rx_value", "if self.config.test_work")]);
+        assert!(!Config::default().test_work);
+        // a rules file that has it, in any spelling, is refused
+        for k in ["test_work", "testWork"] { assert!(Config::from_rules(&json!({ "network": "n", "randomxInitialWork": 1, k: true })).check_params().unwrap_err().contains("unknown key")); }
+        // the real function gives another value for the same blob
+        let blob = [7u8; RX_BLOB_SIZE];
+        let real = Chain::new_(Config::from_rules(&json!({ "network": "n", "randomxInitialWork": 1 })));
+        assert_eq!(test_chain(&json!({})).rx_value(&[1; 32], &blob, false), <[u8; 32]>::from(Sha256::digest(blob)));
+        assert_ne!(real.rx_value(&[1; 32], &blob, false), <[u8; 32]>::from(Sha256::digest(blob)));
     }
 }

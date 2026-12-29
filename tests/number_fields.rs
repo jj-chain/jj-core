@@ -18,7 +18,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("src/bin/wallet-tool.rs", "zaman", 1, "input of a test tool"),
     ("src/bin/rx-chain-test.rs", "yukseklik", 1, "blocks the tool has just made"),
     ("src/bin/rx-chain-test.rs", "is", 1, "blocks the tool has just made"),
-    ("src/bin/rx-chain-test.rs", "nonce", 2, "blocks the tool has just made"),
+    ("src/bin/rx-chain-test.rs", "nonce", 1, "blocks the tool has just made"),
 ];
 /// how often `field` is read with as_i64, as_u64 or as_f64, as `x["field"].as_..` or `x.get("field")` with `?.as_..` or `.and_then(|v| v.as_..)`
 fn direct(code: &str, field: &str) -> usize {

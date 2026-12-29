@@ -59,7 +59,7 @@ try {
   const zRust = tool({ is: 'mail-write', kelimeler: w2, kutu: deriveMailbox(s1, 0).publicKey, konu: 'rust subject', metin: 'rust to reference: äßéñåø', zaman: 1794000000000 }), na = openMail(zRust, deriveMailbox(s1, 0).privateKey);
   check('the reference helper opens mail sealed by Rust; the sender signature holds', na?.subject === 'rust subject' && na?.text === 'rust to reference: äßéñåø' && na?.from === account(s2, 0).address && na?.signatureOk === true && na?.time === 1794000000000, JSON.stringify(na).slice(0, 200));
   check('mail written to someone else\'s mailbox opens neither in Rust nor in the reference helper', tool({ is: 'mail-open', kelimeler: w1, zarf: zRef }).hata === 'open-failed' && openMail(zRust, deriveMailbox(s2, 0).privateKey) === null);
-  const tx = tool({ is: 'tx', kelimeler: w1, al: account(s2, 0).address, miktar: UNIT, ucret: 100000, sira: 0, ag: 'wallet-1' }), ref = new ReferenceChain({ network: 'wallet-1', difficulty: 6 });
+  const tx = tool({ is: 'tx', kelimeler: w1, al: account(s2, 0).address, miktar: UNIT, ucret: 100000, sira: 0, ag: 'wallet-1' }), ref = new ReferenceChain({ network: 'wallet-1' });
   check('the reference chain finds a Rust-signed tx valid by signature; a tampered tx fails', ref.addTx(tx) === 'balance' && ref.addTx({ ...tx, miktar: UNIT + 1 }) === 'sig', String(ref.addTx(tx)));
   const manifest = tool({ is: 'mailbox-manifest', kelimeler: w1, surum: 3 }), mv = verifyMailboxManifest(manifest);
   check('a Rust mailbox manifest verifies with the reference helper', mv.ok === true && mv.body.kutu === deriveMailbox(s1, 0).publicKey && mv.body.surum === 3);
@@ -77,8 +77,8 @@ try {
   check('the reference helper reads the keystore the Rust wallet created (same address)', !!refWords && account(seed(refWords), 0).address === readAddress(jjR));
   rc('peer.json', 'create', '--network', 'wallet-1'); const jjN = rc('peer.json', 'address').output.trim(), inN = rc('peer.json', 'address', '--internal', '1').output.trim();
   mkdirSync(join(temp, 'data'), { recursive: true });
-  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', blockTime: 1000, window: 20, initialWork: 256 }));
-  processes.push(spawn(JJNET, ['node', '--port', String(PORT), '--data', join(temp, 'data'), '--difficulty', '8', '--rate', '4000', '--reward', inR], { stdio: 'ignore' }));
+  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', blockTime: 1000, window: 20, randomxInitialWork: 16 }));
+  processes.push(spawn(JJNET, ['node', '--port', String(PORT), '--data', join(temp, 'data'), '--randomx-initial-work', '16', '--rate', '4000', '--reward', inR], { stdio: 'ignore' }));
   await until(async () => (await get(D + '/status'))?.bakiye?.[inR] >= 12 * UNIT, 60000);
   const b1 = rc('rust.json', 'balance');
   check('balance shows (the mined JJ is at the Rust wallet\'s address)', b1.code === 0 && /account 0/.test(b1.output) && /JJ/.test(b1.output), b1.output.slice(0, 200));
@@ -158,7 +158,7 @@ try {
   check('name-transfer: the name moved to the peer wallet\'s address', nt.code === 0 && nts >= 0, nt.output.slice(-200));
   check('a name it no longer owns cannot be transferred', refused(rc('rust.json', 'name-transfer', 'rustwallet', jjR).code));
   // mine: a node starts inside the one program, the reward goes to the keystore's address
-  const miner = spawn(JJNET, ['mine', '--keystore', join(temp, 'restore-b.json'), '--port', String(MINER), '--network', 'wallet-2', '--block-time', '1', '--difficulty', '8', '--data', join(temp, 'mine-data')], { stdio: 'ignore' }); processes.push(miner);
+  const miner = spawn(JJNET, ['mine', '--keystore', join(temp, 'restore-b.json'), '--port', String(MINER), '--network', 'wallet-2', '--block-time', '1', '--randomx-initial-work', '16', '--data', join(temp, 'mine-data')], { stdio: 'ignore' }); processes.push(miner);
   const ms = await until(async () => { const d = await get(`http://127.0.0.1:${MINER}/status`); return d && writeAddress(d.odul) === expected && d.yukseklik >= 2 && d.bakiye[d.odul] > 0; }, 40000);
   check('mine: a node started inside the one program, blocks were mined to the keystore\'s address', ms >= 0);
   const help = spawnSync(JJNET, ['help'], { encoding: 'utf8' });

@@ -1419,7 +1419,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                             // Default: the full price (at least 1 JJ). The deposit is public, so it hints at the price class (name length);
                             // --deposit <JJ> can pay more to hide it (the excess comes back). It must be at least nameDepositBps / 10000 of the price (10% by default).
                             let price = name_price(&name_);
-                            let rules_c = Config::from_rules(rules_r, 0);
+                            let rules_c = Config::from_rules(rules_r);
                             let tip = tip_height(&node_)?;
                             let next = tip + 1;
                             let least = min_name_deposit(price, rules_c.param("nameDepositBps", next));
@@ -1470,7 +1470,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                         }
                     };
                     let (kept, deep) = kept;
-                    if !deep { wait_for_commit(&node_, &|t| names::is_commitment(t, &kept), &|y| mined_in(&kept, y), &Config::from_rules(rules_r, 0), &mut patience).map_err(|e| format!("{} {}", e, kept_in()))?; }
+                    if !deep { wait_for_commit(&node_, &|t| names::is_commitment(t, &kept), &|y| mined_in(&kept, y), &Config::from_rules(rules_r), &mut patience).map_err(|e| format!("{} {}", e, kept_in()))?; }
                     // Somebody registered it meanwhile: the reveal is still sent: it has no fee, and it is what brings the deposit back if that came after our commitment
                     (taken, now) = who(Some(&kept), &mut patience).map_err(|_| format!("{} {}", patience.over(&node_), kept_in()))?.map_or((None, None), |(a, l)| (Some(a), l));
                     if !hand(&kept, &mut patience)? { return Err(format!("{} {}", rejected("name-commit"), kept_in())); }
@@ -1706,7 +1706,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let kept = hand_over_first()?;
             let rules_r = net.rules()?;
             let next = tip_height(&node_)? + 1;
-            let b = match crate::bond::BondRules::at(&Config::from_rules(rules_r, 0), next) {
+            let b = match crate::bond::BondRules::at(&Config::from_rules(rules_r), next) {
                 Some(b) => b,
                 None => return Err(match rules_r["bondHeight"].as_i64().filter(|x| *x != 0) { Some(x) => format!("bonds start at height {} (next block: {})", x, next), None => "this network has no bonds".into() }),
             };
@@ -1956,7 +1956,7 @@ mod tests {
     fn waited_for(age: i64, at: fn(usize) -> (&'static str, bool), mut patience: Patience) -> Outcome<()> {
         let (done, end) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let rules = Config::from_rules(&json!({ "params": [{ "height": 0, "values": { "nameCommitMinAge": age } }] }), 1);
+            let rules = Config::from_rules(&json!({ "params": [{ "height": 0, "values": { "nameCommitMinAge": age } }] }));
             let _ = done.send(wait_for_commit(&fake_node(at), &|t| t["imza"] == "mine", &|_| {}, &rules, &mut patience));
         });
         end.recv_timeout(std::time::Duration::from_secs(60)).expect("the wait has no end")

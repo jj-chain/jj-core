@@ -17,7 +17,7 @@ const get = async (i, p) => { try { const r = await fetch(url(i) + p); return r.
 const until = async (f, seconds) => { for (let i = 0; i < seconds * 2; i++) { if (await f()) return true; await sleep(500); } return false; };
 const dir = (n) => { const d = join(temp, n); mkdirSync(d, { recursive: true }); return d; };
 const wallet = (who, i, ...args) => { const r = spawnSync(EXE, [...args, ...(i < 0 ? [] : ['--node', url(i)])], { env: { ...process.env, JJ_DATA: dir(who) }, input: PW + '\n' + PW + '\n', encoding: 'utf8', timeout: 120000 }); return { good: r.status === 0, text: r.stdout + r.stderr }; };
-const rules = JSON.stringify({ network: 'offers-test', difficulty: 8, blockTime: 3000, window: 20, initialWork: 2000, swapHeight: 1 });
+const rules = JSON.stringify({ network: 'offers-test', blockTime: 3000, window: 20, randomxInitialWork: 16, swapHeight: 1 });
 const started = [];
 const node = (i, reward) => {
   const d = dir('node' + i);

@@ -46,7 +46,7 @@ async function apart() {
   const sides = [[A, OLD, NEW, 'of-the-old', /RULES INVALID: these rules are of a network of jjnet 0\.2 .*use jjnet 0\.2 for that network/], [B, NEW, OLD, 'of-the-new', /RULES INVALID: /]];
   for (const [port, own, other, network, says] of sides) {
     const what = own === OLD ? 'the old program' : 'the new program', whose = own === OLD ? 'the new program' : 'the old program', dir = data(port), nr = async () => (await status(port))?.yukseklik ?? 0;
-    const run_ = () => nodes.set(port, run(own, ['node', '--port', String(port), '--name', 'n' + port, '--network', network, '--block-time', '1', '--difficulty', '10', '--rate', '2000', '--data', dir]));
+    const run_ = () => nodes.set(port, run(own, ['node', '--port', String(port), '--name', 'n' + port, '--network', network, '--block-time', '1', ...(own === OLD ? ['--difficulty', '10'] : ['--randomx-initial-work', '16']), '--rate', '2000', '--data', dir]));
     run_();
     check(`${what} has a network of its own with blocks`, await until(async () => await nr() >= 10, 90), log.slice(-800));
     await stop([port]);
@@ -71,7 +71,7 @@ async function apart() {
 async function together() {
   for (const p of ALL) { tool(program.get(p), `w${p}.json`, p, 'create', '--network', 'two-versions'); rewards.set(p, tool(program.get(p), `w${p}.json`, p, 'address', '--internal', '1').output.split(/\s+/).pop()); address.set(p, tool(program.get(p), `w${p}.json`, p, 'address').output.split(/\s+/).pop()); mkdirSync(data(p)); }
   const key = join(temp, 'prober.json'), prober = spawnSync(OLD, ['prober', '--key', key, '--address'], { encoding: 'utf8' }).stdout.trim();
-  const rules = { network: 'two-versions', p2pEncryption: 'require', blockTime: 1000, window: 20, initialWork: 4000, minFee: 100000,
+  const rules = { network: 'two-versions', p2pEncryption: 'require', blockTime: 1000, window: 20, randomxInitialWork: 16, minFee: 100000,
     probers: [prober], firstMembers: ALL.map((p) => addresses(program.get(p), [data(p)])[0]) };
   for (const p of ALL) { writeFileSync(join(data(p), 'rules.json'), JSON.stringify(rules)); start(p); }
   check('old, new and old run together', await until(async () => (await Promise.all(ALL.map(status))).every(Boolean), 40), log.slice(-1500));

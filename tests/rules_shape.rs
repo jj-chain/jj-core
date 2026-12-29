@@ -1,13 +1,13 @@
-// Malformed values in a rules file are refused at start, with the key and what it needs (docs/SPECIFICATION.md 9.1), and the rules key `difficulty`.
+// Malformed values in a rules file are refused at start, with the key and what it needs (docs/SPECIFICATION.md 9.1).
 // Run: cargo test --release --test rules_shape
-use jj_core::chain::{Chain, Config};
+use jj_core::chain::Config;
 use serde_json::{json, Value};
 
-fn refused(r: &Value) -> Option<String> { Config::from_rules(r, 16).check_params().err() }
+fn refused(r: &Value) -> Option<String> { Config::from_rules(r).check_params().err() }
 fn address(c: char) -> String { format!("302a300506032b6570032100{}", c.to_string().repeat(64)) }
 /// every key with a value that is right
 fn whole() -> Value {
-    json!({ "network": "n", "difficulty": 12, "futureLimit": 1000, "blockTime": 60000, "window": 20, "initialWork": 4096, "randomxHeight": 9, "randomxVersion": 2, "randomxEpoch": 2048, "randomxLag": 64, "randomxInitialWork": 10,
+    json!({ "network": "n", "futureLimit": 1000, "blockTime": 60000, "window": 20, "randomxVersion": 2, "randomxEpoch": 2048, "randomxLag": 64, "randomxInitialWork": 10,
         "minFee": 100000, "probers": [address('a')], "proberSchedule": [{ "height": 5, "probers": [] }, { "height": 9, "probers": [address('b')] }],
         "stateDepth": 300, "seeds": ["http://127.0.0.1:1"], "params": [], "p2pEncryption": "require", "bondHeight": 9, "firstMembers": [address('c'), address('d'), address('e')] })
 }
@@ -16,11 +16,11 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
     assert_eq!(refused(&whole()), None);
     let with = |k: &str, v: Value| { let mut r = whole(); r[k] = v; r };
     let heights: Vec<String> = whole().as_object().unwrap().keys().filter(|k| k.ends_with("Height")).cloned().collect();
-    assert_eq!(heights.len(), 2);
+    assert_eq!(heights.len(), 1);
     for k in &heights {
         for v in [json!("5000"), json!(5000.0), json!(-1), json!(true), json!([1])] { let e = refused(&with(k, v.clone())).unwrap_or_else(|| panic!("{} {}", k, v)); assert!(e.contains(&format!("{} must be an integer from 0", k)) && e.contains(&v.to_string()), "{}", e); }
     }
-    for (k, good, bad) in [("difficulty", vec![0, 52], vec![-1, 53]), ("initialWork", vec![1], vec![0]), ("randomxInitialWork", vec![1], vec![0]), ("blockTime", vec![1], vec![0]), ("window", vec![1], vec![0]), ("randomxVersion", vec![1, 2], vec![0, 3]), ("minFee", vec![0], vec![-1]),
+    for (k, good, bad) in [("randomxInitialWork", vec![1], vec![0]), ("blockTime", vec![1], vec![0]), ("window", vec![1], vec![0]), ("randomxVersion", vec![1, 2], vec![0, 3]), ("minFee", vec![0], vec![-1]),
         ("futureLimit", vec![0], vec![-1]), ("randomxEpoch", vec![0], vec![-1]), ("randomxLag", vec![0], vec![-1]), ("stateDepth", vec![0], vec![-1])] {
         for v in good { assert_eq!(refused(&with(k, json!(v))), None, "{} {}", k, v); }
         for v in bad.into_iter().map(|x| json!(x)).chain([json!("1"), json!(1.0), json!(1.5), json!(9_007_199_254_740_992i64)]) { let e = refused(&with(k, v.clone())).unwrap_or_else(|| panic!("{} {}", k, v)); assert!(e.contains(k) && e.contains("must be an integer from"), "{}", e); }
@@ -32,7 +32,7 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
         assert!(e.contains(k) && e.contains(want), "{}", e);
     }
     // null is absent, but not for a key that this program does not know: that is a typing mistake, or a rule that it would not follow
-    for k in whole().as_object().unwrap().keys().filter(|k| k.as_str() != "network") { assert_eq!(refused(&with(k, Value::Null)), None, "{}", k); }
+    for k in whole().as_object().unwrap().keys().filter(|k| !["network", "randomxInitialWork"].contains(&k.as_str())) { assert_eq!(refused(&with(k, Value::Null)), None, "{}", k); }
     for (k, v) in [("somethingNew", json!({ "x": "y" })), ("somethingNew", Value::Null), ("TimedHeight", json!(1)), ("zamanliBoy", json!(1)), ("", json!(1))] {
         assert_eq!(refused(&with(k, v)), Some(format!("rules: unknown key '{k}': a typing mistake, or the file is for a newer program")));
     }
@@ -43,15 +43,23 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
 }
 #[test]
 fn a_network_needs_a_name() {
-    let with = |k: &str, v: Value| { let mut r = json!({ "network": "n" }); r[k] = v; r };
+    let with = |k: &str, v: Value| { let mut r = json!({ "network": "n", "randomxInitialWork": 1 }); r[k] = v; r };
     assert_eq!(refused(&with("network", json!("m"))), None);
     let no_name = Some("these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network".to_string());
     for r in [json!({}), json!({ "blockTime": 60000 }), with("network", Value::Null), with("network", json!(""))] { assert_eq!(refused(&r), no_name, "{r}"); }
 }
+#[test]
+fn a_network_needs_the_work_of_its_first_blocks() {
+    let says = Some("a network needs randomxInitialWork, the work of its first blocks (an integer from 1)".to_string());
+    for r in [json!({ "network": "n" }), json!({ "network": "n", "randomxInitialWork": null, "blockTime": 60000 })] { assert_eq!(refused(&r), says, "{r}"); }
+}
+/// a height of 0 means "never", as in the JavaScript prototype
+#[test]
+fn zero_height_means_unset() { assert_eq!(Config::from_rules(&json!({ "network": "n", "swapHeight": 0 })).swap_height, None); }
 /// A key of jjnet 0.2 says that the file is of a network of that program. It is said before anything else that is wrong with the file, whatever the value is
 #[test]
 fn a_key_of_jjnet_0_2_is_refused_with_its_name() {
-    for k in ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start", "scoreHeight", "proberSetHeight", "proberRecordHeight"] {
+    for k in ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start", "scoreHeight", "proberSetHeight", "proberRecordHeight", "randomxHeight", "difficulty", "initialWork"] {
         let says = Some(format!("these rules are of a network of jjnet 0.2 (they have {k}). This program does not open it; use jjnet 0.2 for that network"));
         for v in [json!(1), json!(0), Value::Null, json!(5000), json!("1"), json!(1.5)] {
             let mut r = whole();
@@ -65,23 +73,6 @@ fn a_key_of_jjnet_0_2_is_refused_with_its_name() {
     // the first network of all had rules like these
     assert!(refused(&json!({ "timedHeight": 3000, "blockTime": 60000, "feeHeight": 5000 })).unwrap().contains("(they have timedHeight)"));
 }
-#[test]
-fn the_start_difficulty_comes_from_the_rules_if_they_have_it() {
-    assert_eq!([Config::start_difficulty(&json!({}), None), Config::start_difficulty(&json!({}), Some(8)), Config::start_difficulty(&json!({ "difficulty": 12 }), None), Config::start_difficulty(&json!({ "difficulty": 12 }), Some(12)), Config::start_difficulty(&json!({ "difficulty": 0 }), None)].map(|x| x.unwrap()), [16, 8, 12, 12, 0]);
-    assert!(Config::start_difficulty(&json!({ "difficulty": 12 }), Some(16)).unwrap_err().contains("the rules say difficulty 12, the command line 16"));
-    assert_ne!(jj_core::rules::hash(&json!({ "difficulty": 12 })), jj_core::rules::hash(&json!({ "difficulty": 13 })));
-    // every block states it, and 2 to it is the first work if no initialWork is set; the first work of RandomX is a value of its own
-    let chain = |r: Value| Chain::new_(Config::from_rules(&r, 16));
-    let mut z = chain(json!({ "difficulty": 3 }));
-    let b = z.decode_("m", 1, 0);
-    assert_eq!((b["zorluk"].as_i64(), b["is"].as_i64(), z.add_block(&b, i64::MAX), z.work_at(&z.tip)), (Some(3), Some(8), Ok(()), 8.0));
-    let first = |r: Value| { let z = chain(r); z.next_work(&z.root) };
-    assert_eq!(first(json!({ "difficulty": 3 })), 8.0);
-    assert_eq!(first(json!({ "difficulty": 3, "initialWork": 100 })), 100.0);
-    assert_eq!(first(json!({ "difficulty": 3, "initialWork": 100, "randomxHeight": 1 })), 1000.0);
-    assert_eq!(first(json!({ "difficulty": 3, "randomxHeight": 1, "randomxInitialWork": 7 })), 7.0);
-}
-
 /// Rules files had other keys once. When a key goes, its name goes from the program, the desktop program and the tools as well: a node refuses a file
 /// with a key that it does not read
 #[test]

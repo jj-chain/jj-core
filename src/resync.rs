@@ -129,7 +129,7 @@ pub fn attempt(config: &Config, src: &mut dyn Source, own: &mut dyn Own, goal: &
     let last = Checkpoint::new(height_of(side.last().unwrap()), &tip);
 
     // 3. headers and proof of work, on as many of our own blocks below the fork as the rules look back
-    let back = (config.window.unwrap_or(WINDOW) as i64 + 2).max(if config.randomx_height.is_some() { config.randomx_epoch.unwrap_or(RX_EPOCH) + config.randomx_lag.unwrap_or(RX_LAG) + 2 } else { 0 });
+    let back = (config.window.unwrap_or(WINDOW) as i64 + 2).max(config.randomx_epoch.unwrap_or(RX_EPOCH) + config.randomx_lag.unwrap_or(RX_LAG) + 2);
     let mut heads = Chain::new_(config.clone());
     let mut from = (fork - back).max(1);
     while from <= fork {
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn a_block_with_a_wrong_form_is_a_lie_before_it_is_hashed() {
         let good = changed(&json!({ "yukseklik": 5, "onceki": "cd".repeat(32), "kazan": "m", "zorluk": 1, "txler": [], "odeme": {}, "nonce": 0, "zaman": 1, "is": 1 }), |_| {});
-        let config = Config::from_rules(&json!({ "network": "n", "params": [{ "height": 5, "values": { "blockMaxTxs": 1 } }] }), 1);
+        let config = Config::from_rules(&json!({ "network": "n", "params": [{ "height": 5, "values": { "blockMaxTxs": 1 } }] }));
         let says = |b: Value| hashes(|| match attempt(&config, &mut One(b), &mut Nothing, &Goal::Claim, &Limits::default(), &|| 0, &AtomicBool::new(false), &mut |_| true) { Err(e) => e, Ok(_) => panic!("taken") });
         for (why, b) in wrong_forms(&good) { assert_eq!(says(b), (Fail::Lie(if why == "height" { "heights do not go down by one".into() } else { format!("block 5: {why}") }), 0)); }
         assert_eq!(says(changed(&good, |b| { b.insert("txler".into(), json!([1, 2])); })), (Fail::Lie("block 5: too-large".into()), 0));

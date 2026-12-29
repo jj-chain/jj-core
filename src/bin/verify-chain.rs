@@ -1,6 +1,5 @@
 //! Verifies a chain file (zincir.jsonl) from start to end and writes the resulting state as JSON.
-//! Usage: verify-chain <chain.jsonl> <rules.json> <output.json> [difficulty]
-//! difficulty: only for rules without the key `difficulty` (16 if neither says it).
+//! Usage: verify-chain <chain.jsonl> <rules.json> <output.json>
 //! `finality` in the output: the first members, and the highest justified and final block of the chain that won.
 use jj_core::chain::{Config, Chain};
 use serde_json::{json, Value};
@@ -9,10 +8,9 @@ use std::time::Instant;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() < 4 { eprintln!("usage: verify-chain <chain.jsonl> <rules.json> <output.json> [difficulty]"); std::process::exit(2); }
+    if a.len() < 4 { eprintln!("usage: verify-chain <chain.jsonl> <rules.json> <output.json>"); std::process::exit(2); }
     let rules: Value = serde_json::from_str(&std::fs::read_to_string(&a[2]).expect("could not read rules")).expect("rules are broken");
-    let difficulty = Config::start_difficulty(&rules, a.get(4).and_then(|x| x.parse().ok())).unwrap_or_else(|e| { eprintln!("rules invalid: {}", e); std::process::exit(2) });
-    let mut config = Config::from_rules(&rules, difficulty);
+    let mut config = Config::from_rules(&rules);
     if let Err(e) = config.check_params() { eprintln!("rules invalid: {}", e); std::process::exit(2); }
     config.state_depth = Some(1_000_000_000);       // states are never pruned, so forks get verified too; each costs what its block changed
     let mut z = Chain::new_(config);

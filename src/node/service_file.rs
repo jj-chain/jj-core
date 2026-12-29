@@ -81,6 +81,7 @@ impl Cleaning {
 mod tests {
     use super::super::tests::test_node;
     use super::super::*;
+    use crate::chain::tests::test_chain;
     use crate::bridge::{b58_encode, sol_sign, unbind_text, unbind_text_jj};
     use crate::services::base64_encode;
 
@@ -97,9 +98,9 @@ mod tests {
         /// a node whose chain has one block, `age` ms old, before and after it read the file
         fn node(&self, age: i64) -> Node {
             let mut d = test_node(mpsc::channel().0);
-            d.z = Chain::new_(Config::from_rules(&json!({ "initialWork": 1 }), 1));
+            d.z = test_chain(&json!({ "randomxInitialWork": 1 }));
             let (mut b, work) = d.z.candidate(&d.reward, 200, local_time() - age);
-            find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+            d.z.rx_find(&mut b, work, 0, 1 << 32).unwrap();
             d.z.add_block(&b, i64::MAX).unwrap();
             d.data = Some(self.0.clone());
             d

@@ -697,7 +697,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `zaman` | time |
 | `zarf` | envelope |
 | `zincir` | chain |
-| `zorluk` | difficulty |
+| `zorluk` | difficulty; no rule reads it, the program writes 0 |
 | `acar` | secret that opens the lock of a swap |
 | `ag` | name of the network. In the keystore always the fixed text `JJ`; the name of its network, if it has one, is in `network` there |
 | `basarisiz` | number of failed checks in a row |

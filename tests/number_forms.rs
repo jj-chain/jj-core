@@ -3,7 +3,8 @@
 // Run: cargo test --release --test number_forms
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{find_work, payouts_sorted, plain_numbers, signed_by_sender, tx_fee, Chain, MIN_FEE, UNIT};
+use net::work;
+use jj_core::chain::{payouts_sorted, plain_numbers, signed_by_sender, tx_fee, Chain, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Map, Value};
 
@@ -22,12 +23,12 @@ fn block(z: &Chain, txs: Vec<Value>, change: impl FnOnce(&mut Value)) -> Value {
     let h = z.height_at(&z.tip) + 1;
     let fees = txs.iter().map(tx_fee).sum();
     let pay: Map<String, Value> = payouts_sorted(z.state(), &z.config, h, &acct(1).address, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": acct(1).address, "zorluk": 1, "txler": txs, "odeme": pay, "nonce": 0 });
+    let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": acct(1).address, "zorluk": 0, "txler": txs, "odeme": pay, "nonce": 0 });
     let work = z.next_work(&z.tip) as i64;
     b["zaman"] = json!(1_700_000_000_000i64 + h * 60_000);
     b["is"] = json!(work);
     change(&mut b);
-    find_work(&mut b, Some(work), 1, 0, u64::MAX).unwrap();
+    work::find(&mut b);
     b
 }
 /// xorshift64*
@@ -74,7 +75,7 @@ fn a_number_that_was_read_is_written_the_same_way_for_ever() {
 #[test]
 fn a_block_takes_plain_integers_only() {
     let a = acct(1);
-    let start = || { let mut z = chain(json!({ "initialWork": 2 })); let b = block(&z, vec![], |_| {}); z.add_block(&b, i64::MAX).unwrap(); z };
+    let start = || { let mut z = chain(json!({ "randomxInitialWork": 2 })); let b = block(&z, vec![], |_| {}); z.add_block(&b, i64::MAX).unwrap(); z };
     let t = pay(&a, &acct(2).address, 5, 0);
     let in_tx = |field: &str, text: &str| block(&start(), vec![spelled(&a, &t, field, text)], |_| {});
     let float = |b: &mut Value, k: &str| b[k] = json!(b[k].as_i64().unwrap() as f64);

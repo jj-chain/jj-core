@@ -26,7 +26,7 @@ const height = async (port) => (await status(port))?.yukseklik ?? 0;
 const run = (program, args) => { const p = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] }); for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { log += d; }); return p; };
 const wallet = (...a) => { const r = spawnSync(JJNET, [...a, '--keystore', keystore, '--node', u(A)], { input: P + P, encoding: 'utf8', timeout: 120000 }); return { code: r.status, output: (r.stdout || '') + (r.stderr || '') }; };
 let reward = '';
-const start = (port) => nodes.set(port, run(NODE, ['--port', String(port), '--name', 'w' + port, '--peers', ALL.filter((p) => p !== port).map(u).join(','), '--rate', '1500', '--reward', reward, '--data', data(port), '--discovery-interval', '3']));
+const start = (port) => nodes.set(port, run(NODE, ['--port', String(port), '--name', 'w' + port, '--peers', ALL.filter((p) => p !== port).map(u).join(','), '--rate', '10', '--reward', reward, '--data', data(port), '--discovery-interval', '3']));
 const stop = async (port) => { const p = nodes.get(port), gone = new Promise((r) => p.once('exit', r)); p.kill(); await gone; };
 const rulesOf = (port) => JSON.parse(readFileSync(join(data(port), 'rules.json'), 'utf8'));
 const upgrade = async (port, keys) => { await stop(port); writeFileSync(join(data(port), 'rules.json'), JSON.stringify({ ...rulesOf(port), ...keys })); start(port); };
@@ -39,7 +39,7 @@ try {
   check('a wallet', wallet('create', '--network', 'activation-1').code === 0);
   reward = wallet('address', '--internal', '1').output.trim().split(/\s+/).pop();
   const keys = [1, 2, 3].map((i) => join(temp, `prober-${i}.json`)), probers = keys.map((k) => spawnSync(JJNET, ['prober', '--key', k, '--address'], { encoding: 'utf8' }).stdout.trim());
-  const rules = { network: 'activation-1', blockTime: 1000, window: 20, initialWork: 3000, minFee: 100000, probers: [probers[0]], params: [{ height: 0, values: { nameDepositBps: 5000 } }] };
+  const rules = { network: 'activation-1', blockTime: 1000, window: 20, randomxInitialWork: 16, minFee: 100000, probers: [probers[0]], params: [{ height: 0, values: { nameDepositBps: 5000 } }] };
   for (const p of ALL) { mkdirSync(data(p)); writeFileSync(join(data(p), 'rules.json'), JSON.stringify(rules)); start(p); }
   const probe = (i) => others.push(run(JJNET, ['prober', '--nodes', ALL.map(u).join(','), '--key', keys[i], '--interval', '2', '--mail-wait', '1']));
   check('three nodes run with the old rules', await until(async () => (await Promise.all(ALL.map(status))).every(Boolean), 30), log.slice(-1500));

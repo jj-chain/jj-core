@@ -19,13 +19,11 @@ import { join } from 'node:path';
 const RULES = (network, probers, firstMembers, initialWork) => ({
   network,                        // the root of the chain. A reset needs a NEW name: two networks with one name share their root
   p2pEncryption: 'require',       // no plain HTTP between nodes
-  difficulty: 16,                 // only written into blocks here, because every block has a time; in the file so that no node can have another one
   blockTime: 60000,               // 60 s, as there: finality epochs, name years and bonds are counted in blocks, so another value would test other times
   window: 20,                     // blocks the difficulty looks back, as there
   probers,                        // the keys that may write scores; the middle score of all probers counts
   ...(firstMembers.length && { firstMembers }), // who makes blocks final in the first two epochs (a day); after that whoever has the scores
   minFee: 100000,                 // the least fee of a transaction: 0.001 JJ, as there
-  randomxHeight: 1,               // RandomX from the first block
   randomxVersion: 1,              // as there
   randomxEpoch: 2048,             // blocks per key, as there
   randomxLag: 64,                 // as there

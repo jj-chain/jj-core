@@ -9,7 +9,7 @@ use jj_core::{join::Record, rules};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-fn rules_of(network: &str) -> Value { json!({ "blockTime": 60000, "network": network }) }
+fn rules_of(network: &str) -> Value { json!({ "blockTime": 60000, "network": network, "randomxInitialWork": 1 }) }
 fn made(dir: &Path, network: &str, port: u16) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("rules.json"), rules_of(network).to_string()).unwrap();
@@ -385,7 +385,7 @@ fn the_nodes_own_writes_are_no_change_by_another_hand() {
     Record { node: vec![("port".into(), port.to_string()), ("mine".into(), "1".into()), ("network".into(), "own-writes-1".into()), ("block-time".into(), "200".into())], ..Default::default() }.save(&f).unwrap();
     jj_core::own_folders::made(&l, &f).unwrap();
     let first = digest(&f);
-    let p = start(&f, port, &["--difficulty", "1"]);
+    let p = start(&f, port, &["--randomx-initial-work", "1"]);
     assert_eq!(whose(&l, &f), Some(Whose::Setup), "its key and its rules are new");
     assert_ne!(digest(&f), first);
     while height() < 3 { std::thread::sleep(std::time::Duration::from_millis(100)); }

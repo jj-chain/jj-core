@@ -6,7 +6,7 @@
 //
 // Every key is a throwaway key: its seed is sha256("JJ TEST SEED " + name), public by design. Nothing comes from an existing chain.
 use jj_core::bond::{Bond, BondRules, Bonds};
-use jj_core::chain::{self, apply_tx, block_hash, find_work, name_commit_hash, name_free_at, name_price, name_taken, payouts_sorted, reward, rx_blob, rx_enough, scores, sha, sig_valid, tx_fee, Chain, Config, Name, State, MIN_FEE, PARAMS, UNIT};
+use jj_core::chain::{self, apply_tx, block_hash, name_commit_hash, name_free_at, name_price, name_taken, payouts_sorted, reward, rx_blob, rx_enough, scores, sha, sig_valid, tx_fee, Chain, Config, Name, State, MIN_FEE, PARAMS, UNIT};
 use jj_core::finality::{self as fin, BlockTree, Checkpoint, Evidence, Link, MemberSet, Rules, Vote};
 use jj_core::{probes, services};
 use jj_core::randomx::{commitment, Light};
@@ -20,8 +20,8 @@ fn seed(name: &str) -> [u8; 32] { hex::decode(sha(&format!("JJ TEST SEED {}", na
 fn key(name: &str) -> Account { assert!(NAMES.contains(&name)); account_from_seed(seed(name)) }
 fn addr(name: &str) -> String { key(name).address }
 /// The work in these files is small: a search that takes longer than this never ends
-const TRIES: u64 = 1 << 24;
-const NO_WORK: &str = "no hash is enough for this small work";
+const TRIES: u32 = 10_000;
+const NO_WORK: &str = "no RandomX value is enough for this small work: it computes wrongly here";
 /// a node address without a key
 fn node(n: usize) -> String { format!("302a300506032b6570032100{}", sha(&format!("JJ TEST NODE {}", n))) }
 fn fake_hash(n: usize) -> String { sha(&format!("JJ TEST BLOCK {}", n)) }
@@ -29,14 +29,22 @@ fn fake_hash(n: usize) -> String { sha(&format!("JJ TEST BLOCK {}", n)) }
 fn bits(x: f64) -> String { format!("{:016x}", x.to_bits()) }
 fn merged(a: Value, b: Value) -> Value { let mut a = a; for (k, v) in b.as_object().unwrap() { a[k] = v.clone(); } a }
 /// The rules as a node reads them; they must pass the check that it makes when it starts
-fn config(rules: &Value, difficulty: i64) -> Config {
-    let c = Config::from_rules(rules, difficulty);
+fn config(rules: &Value) -> Config {
+    let c = Config::from_rules(rules);
     assert_eq!(c.check_params(), Ok(()), "{}", rules);
     c
 }
 /// the name of the network of these files: in the rules, and in every transaction
 const NET: &str = "vectors";
-fn on_vectors(rules: Value) -> Value { merged(json!({ "network": NET }), rules) }
+fn on_vectors(rules: Value) -> Value { merged(json!({ "network": NET, "randomxInitialWork": 1 }), rules) }
+/// The proof of work of a block for the work that it states, also of a block that no chain takes: the first nonce that is enough
+fn prove(z: &Chain, b: &mut Value) {
+    b.as_object_mut().unwrap().remove("hash");
+    let (v2, work) = (z.config.randomx_version == 2, b.get("is").and_then(|v| v.as_i64()).unwrap_or(1));
+    let key = z.rx_key(b["onceki"].as_str().unwrap(), b["yukseklik"].as_i64().unwrap_or(1)).unwrap();
+    b["nonce"] = json!((0..TRIES).find(|n| rx_enough(&z.rx_value(&key, &rx_blob(b, v2, *n), v2), work)).expect(NO_WORK));
+    b["hash"] = json!(block_hash(b));
+}
 
 // ---------------------------------------------------------------- transactions
 fn tx(a: &Account, kind: &str, rest: Vec<(&str, Value)>) -> Value { let mut f = vec![("tur", json!(kind)), ("gon", json!(a.address))]; f.extend(rest); a.signed(add_network(f, NET)) }
@@ -127,7 +135,7 @@ fn tx_checks() -> Value {
     let mut cases: Vec<Value> = Vec::new();
     let mut case = |what: &str, rules: &Value, height: i64, before: &[&Value], t: &Value, want: Option<&'static str>| {
         let rules = &on_vectors(rules.clone());
-        let cfg = config(rules, 1);
+        let cfg = config(rules);
         let mut d = State::empty();
         d.height = height;
         for who in ["alice", "bob"] { d.balance.insert(addr(who), 1000 * UNIT); }
@@ -208,11 +216,11 @@ fn swap_checks() -> Value {
     const H: i64 = 5;
     const TIME: i64 = 1_700_000_000_000;
     let (a, b, c) = (key("alice"), key("bob"), key("carol"));
-    let on = json!({ "initialWork": 2, "swapHeight": H });
+    let on = json!({ "swapHeight": H });
     let mut cases: Vec<Value> = Vec::new();
     let mut case = |what: &str, rules: &Value, height: i64, time: i64, before: &[&Value], t: &Value, want: Option<&str>| {
         let rules = &on_vectors(rules.clone());
-        let cfg = config(rules, 1);
+        let cfg = config(rules);
         let mut d = chain::State::empty();
         (d.height, d.time, d.supply) = (height, time, 2000 * UNIT);
         for who in ["alice", "bob"] { d.balance.insert(addr(who), 1000 * UNIT); }
@@ -330,7 +338,7 @@ fn names() -> Value {
     let price: Vec<Value> = ["a", "jj", "abc", "abcd", "abcde", "a-long-name"].iter().map(|n| json!({ "name": n, "price": name_price(n), "leastDepositAt1000Bps": chain::min_name_deposit(name_price(n), 1000), "leastDepositAt3Bps": chain::min_name_deposit(name_price(n), 3) })).collect();
     let commits: Vec<Value> = ["alice", "bob"].iter().map(|n| json!({ "text": format!("JJ isim|jj|{}|{}", SALT, addr(n)), "hash": name_commit_hash("jj", SALT, &addr(n)) })).collect();
     for c in &commits { assert_eq!(json!(sha(c["text"].as_str().unwrap())), c["hash"]); }
-    let c = config(&on_vectors(json!({})), 1);
+    let c = config(&on_vectors(json!({})));
     let k = |expiry: i64, reg: i64, prev_end: i64| Name { owner: addr("alice"), expiry, reg, prev_end };
     // 10080 blocks of grace
     let taken: Vec<Value> = [(1000, 1000), (1000, 1001), (1000, 11_080), (1000, 11_081)].iter().map(|(e, h)| json!({ "expiry": e, "height": h, "taken": name_taken(&k(*e, -1, -1), &c, *h) })).collect();
@@ -342,7 +350,7 @@ fn names() -> Value {
 fn score_updates() -> Value {
     let p = key("prober-1");
     let run = |start: &str, results: &[bool]| {
-        let c = config(&on_vectors(json!({ "probers": [p.address] })), 1);
+        let c = config(&on_vectors(json!({ "probers": [p.address] })));
         let mut d = State::empty();
         let steps: Vec<Value> = results.iter().enumerate().map(|(i, good)| { d.height = i as i64 + 1; let t = told(&d, &p, &[(&node(1), "mesaj", *good)]); assert_eq!(apply_tx(&mut d, &t, &c), None); json!([good, bits(scores(&d, &c, "mesaj")[&node(1)])]) }).collect();
         json!({ "start": start, "goodAndScoreAfter": steps })
@@ -351,7 +359,7 @@ fn score_updates() -> Value {
     // the lower median, and a prober that has not reported the node
     let all = ["prober-1", "prober-2", "prober-3"];
     let median: Vec<Value> = [(vec![0.9, 0.2, 0.7], 3), (vec![0.9, 0.2], 3), (vec![0.9], 3), (vec![0.9, 0.2], 2), (vec![0.9], 2), (vec![0.9], 1)].into_iter().map(|(values, allowed)| {
-        let c = config(&on_vectors(json!({ "probers": all[..allowed].iter().map(|n| addr(n)).collect::<Vec<_>>() })), 1);
+        let c = config(&on_vectors(json!({ "probers": all[..allowed].iter().map(|n| addr(n)).collect::<Vec<_>>() })));
         let mut d = State::empty();
         d.height = 1;
         for (i, v) in values.iter().enumerate() { d.prober_score.entry("mesaj").or_default().entry(node(1)).or_default().insert(addr(all[i]), *v); }
@@ -361,7 +369,7 @@ fn score_updates() -> Value {
 }
 fn payouts() -> Value {
     let p = addr("prober-1");
-    let c = config(&on_vectors(json!({ "probers": [p] })), 1);
+    let c = config(&on_vectors(json!({ "probers": [p] })));
     let case = |what: &str, height: i64, fees: i64, miner: &str, rows: &[(&str, &[f64])], bound: &[(usize, &str)]| {
         let mut d = State::empty();
         d.height = height - 1;
@@ -422,10 +430,7 @@ fn block_hashes() -> Value {
         json!({ "what": what, "hashedText": text, "hash": hash, "sizeInBytes": whole.to_string().len(), "block": whole })
     }).collect();
     let root: Vec<Value> = ["vectors", "testnet-1"].iter().map(|n| json!({ "network": n, "root": chain::root_hash(n) })).collect();
-    let (half, third) = ("80".to_string() + &"00".repeat(31), "55".repeat(32));
-    let targets: Vec<Value> = [(half.clone(), 1), (half, 2), ("7f".to_string() + &"ff".repeat(31), 2), ("00000001".to_string() + &"00".repeat(28), 1i64 << 32), ("00000000".to_string() + &"ff".repeat(28), 1i64 << 32), (third.clone(), 3), (third[..63].to_string() + "6", 3)]
-        .iter().map(|(h, w)| json!({ "hash": h, "is": w, "enough": chain::work_enough(h, *w) })).collect();
-    json!({ "about": "The blocks are not valid blocks of a chain; they show the hashed text. `sha256Work`: hash x is < 2^256.", "roots": root, "blocks": cases, "sha256Work": targets })
+    json!({ "about": "The blocks are not valid blocks of a chain; they show the hashed text.", "roots": root, "blocks": cases })
 }
 fn randomx() -> Value {
     let b = plain_block(json!({ "zaman": 1_700_000_000_000i64, "is": 4096 }));
@@ -443,7 +448,7 @@ fn randomx() -> Value {
         while lo < hi { let mid = lo + (hi - lo + 1) / 2; if rx_enough(&value, mid) { lo = mid; } else { hi = mid - 1; } }
         cases.push(json!({ "randomxVersion": version, "key": hex::encode(k), "nonce": n, "blob": hex::encode(blob), "randomxHash": hex::encode(h), "value": hex::encode(value), "enoughForWorkUpTo": lo }));
     }
-    let heights = |epoch: i64, lag: i64, l: &[i64]| { let z = Chain::new_(config(&json!({ "network": "vectors", "randomxHeight": 1, "randomxEpoch": epoch, "randomxLag": lag }), 1)); json!({ "randomxEpoch": epoch, "randomxLag": lag, "heightAndSeedHeight": l.iter().map(|h| json!([h, z.rx_seed_height(*h)])).collect::<Vec<_>>() }) };
+    let heights = |epoch: i64, lag: i64, l: &[i64]| { let z = Chain::new_(config(&on_vectors(json!({ "randomxEpoch": epoch, "randomxLag": lag })))); json!({ "randomxEpoch": epoch, "randomxLag": lag, "heightAndSeedHeight": l.iter().map(|h| json!([h, z.rx_seed_height(*h)])).collect::<Vec<_>>() }) };
     json!({ "about": "One block, with nonce 16909060, under two keys and in both versions. `blob` is what RandomX hashes; its bytes 7 to 38 are `blockDigest`.",
         "block": b, "blockDigest": hex::encode(&rx_blob(&b, false, 0)[7..39]), "cases": cases,
         "seed": [heights(2048, 64, &[1, 2048, 2112, 2113, 4160, 4161, 6208, 6209]), heights(2, 1, &[1, 2, 3, 4, 5, 6, 7])] })
@@ -451,11 +456,11 @@ fn randomx() -> Value {
 fn difficulty() -> Value {
     let mut out = Vec::new();
     for (what, window, times) in [("window 20", 20usize, vec![60_000i64; 6]), ("window 4, uneven times", 4, vec![60_000, 1, 1, 1, 1, 1, 500_000, 600_000, 900_000, 61_234, 59_999, 1_234, 60_000]), ("window 2: never enough blocks", 2, vec![60_000; 5])] {
-        let mut n = Net::new(json!({ "blockTime": 60_000, "window": window, "initialWork": 100 }), 1);
+        let mut n = Net::with(json!({ "blockTime": 60_000, "window": window, "randomxInitialWork": 100 }), true);
         let mut time = 1_000_000;
         let mut rows = Vec::new();
         for dt in times { time += dt; n.time = time; let b = n.block("miner", vec![], None); rows.push(json!([b["yukseklik"], time, b["is"]])); }
-        out.push(json!({ "what": what, "window": window, "blockTime": 60_000, "initialWork": 100, "blocks": rows }));
+        out.push(json!({ "what": what, "window": window, "blockTime": 60_000, "randomxInitialWork": 100, "blocks": rows }));
     }
     json!({ "about": "Each row of `blocks`: height, `zaman`, the `is` that the block needs.", "chains": out })
 }
@@ -471,7 +476,7 @@ fn finality() -> Value {
     let l = |hs: i64, ht: i64, x: usize| Link::new(&root, Checkpoint::new(hs, &fake_hash(hs as usize)), Checkpoint::new(ht, &fake_hash(x)));
     let pairs: Vec<Value> = [(l(1, 4, 4), l(1, 4, 40)), (l(1, 4, 4), l(2, 4, 4)), (l(1, 4, 4), l(1, 4, 4)), (l(1, 6, 6), l(2, 5, 5)), (l(1, 6, 6), l(1, 5, 5)), (l(1, 6, 6), l(2, 7, 7)), (l(1, 3, 3), l(3, 5, 5))].iter()
         .map(|(a, b)| json!({ "sourcesAndTargets": [[a.source.height, a.target.height], [b.source.height, b.target.height]], "sameTargetBlock": a.target == b.target, "slashable": fin::is_slashable(a, b) })).collect();
-    let c = config(&json!({ "network": "vectors" }), 1);
+    let c = config(&on_vectors(json!({})));
     let r = Rules::at(&c, 100);
     let epochs: Vec<Value> = [0, 1, 720, 721, 1440, 1441, 2161].iter().map(|h| json!([h, r.epoch(*h), r.snapshot(r.epoch(*h), 0)])).collect();
     let who: Vec<String> = (0..6).map(node).collect();
@@ -491,7 +496,7 @@ fn finality() -> Value {
         "bondedChange": { "previous": [0, 1, 2, 3], "wanted": [0, 1, 2, 4, 5], "bondHeights": { "0": 5, "1": 5, "2": 5, "4": 9, "5": 8 }, "next": names(&bonded) }, "supermajority": passes })
 }
 fn bonds() -> Value {
-    let rules = |values: Value| { let c = config(&json!({ "network": "vectors", "bondHeight": 1000, "params": [{ "height": 0, "values": values }] }), 1); BondRules::at(&c, 1000).unwrap() };
+    let rules = |values: Value| { let c = config(&on_vectors(json!({ "bondHeight": 1000, "params": [{ "height": 0, "values": values }] }))); BondRules::at(&c, 1000).unwrap() };
     let slash: Vec<Value> = [(1_000_000_000i64, 5000, 500), (1_000_000_001, 5000, 500), (3, 5000, 5000), (1, 1, 5000), (999_999_999, 3333, 777), (7, 10_000, 0)].iter().map(|(amount, bps, reward)| {
         let r = rules(json!({ "bondSlashBps": bps, "bondSlashRewardBps": reward }));
         let mut b = Bonds::default();
@@ -516,22 +521,26 @@ fn prober_records() -> Value {
 
 // ---------------------------------------------------------------- small chains
 /// a chain, and what was given to it
-struct Net { z: Chain, rules: Value, difficulty: i64, time: i64, steps: Vec<Value> }
+struct Net { z: Chain, rules: Value, time: i64, steps: Vec<Value> }
 impl Net {
-    fn new(rules: Value, difficulty: i64) -> Net { let rules = on_vectors(rules); Net { z: Chain::new_(config(&rules, difficulty)), rules, difficulty, time: 1_700_000_000_000, steps: Vec::new() } }
+    /// With a window of 2 the required work is always that of the first blocks: 1 here. Every nonce is enough for that, so the blocks are the same with SHA-256 in
+    /// place of RandomX, and are made much sooner. `the_chain_files_replay` reads them with the real one
+    fn new(rules: Value) -> Net { Net::with(merged(json!({ "window": 2 }), rules), true) }
+    /// blocks that need some work: with the real one, so the numbers have to be small
+    fn real(rules: Value) -> Net { Net::with(rules, false) }
+    fn with(rules: Value, test_work: bool) -> Net { let rules = on_vectors(rules); Net { z: Chain::new_(Config { test_work, ..config(&rules) }), rules, time: 1_700_000_000_000, steps: Vec::new() } }
     fn tip(&self) -> String { self.z.tip.clone() }
     /// a block on `parent`, at the time of this network or 1 ms after its parent; `tweak` changes it before the proof of work is searched
     fn make(&self, parent: &str, miner: &str, txs: Vec<Value>, records: Option<Vec<Value>>, tweak: impl FnOnce(&mut Value)) -> Value {
         let height = self.z.height_at(parent) + 1;
         let fees: i64 = txs.iter().map(tx_fee).sum();
         let paid: Map<String, Value> = payouts_sorted(&self.z.states[parent], &self.z.config, height, &addr(miner), fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-        let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": addr(miner), "zorluk": self.difficulty, "txler": txs, "odeme": paid, "nonce": 0 });
+        let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": addr(miner), "zorluk": 0, "txler": txs, "odeme": paid, "nonce": 0 });
         if let Some(r) = records { b["oylar"] = json!(r); }
         b["zaman"] = json!(self.z.next_time(parent, self.time));
         b["is"] = json!(self.z.next_work(parent) as i64);
         tweak(&mut b);
-        let work = b.get("is").and_then(|v| v.as_i64());
-        if self.z.rx_on(height) { self.z.rx_find(&mut b, work.unwrap(), 0, 10_000).expect("RandomX gives no value that is enough for this small work: it computes wrongly here"); } else { find_work(&mut b, work, self.difficulty, 0, TRIES).expect(NO_WORK); }
+        prove(&self.z, &mut b);
         b
     }
     /// gives a block to the chain and writes down what comes of it ("ok" or the error)
@@ -562,7 +571,7 @@ impl Net {
         let b = self.make(&self.tip(), "miner", vec![], None, |_| {});
         assert_eq!(self.give(&b, Some(self.time - by), note), "time-ahead");
     }
-    fn file(self, about: &str) -> Value { json!({ "about": about, "rules": self.rules, "difficulty": self.difficulty, "root": self.z.root, "steps": self.steps }) }
+    fn file(self, about: &str) -> Value { json!({ "about": about, "rules": self.rules, "root": self.z.root, "steps": self.steps }) }
 }
 /// The state after a block. Addresses are written as `@name` and `@node-<n>`; empty parts are left out.
 fn dump(z: &Chain, hash: &str) -> Value {
@@ -596,10 +605,10 @@ fn dump(z: &Chain, hash: &str) -> Value {
 fn chain_basic() -> Value {
     let p = key("prober-1");
     let (m, a, b) = (key("miner"), key("alice"), key("bob"));
-    let mut n = Net::new(json!({ "probers": [p.address], "blockTime": 60_000, "window": 4, "initialWork": 4 }), 2);
+    let mut n = Net::real(json!({ "probers": [p.address], "blockTime": 60_000, "window": 4, "randomxInitialWork": 4 }));
     n.refused("format", "a block without its time", vec![], None, |b| { b.as_object_mut().unwrap().remove("zaman"); });
     n.refused("format", "`zorluk` is no integer", vec![], None, |b| b["zorluk"] = json!(2.5));
-    let first = n.make(&n.tip(), "miner", vec![], None, |b| b["zorluk"] = json!(0));
+    let first = n.make(&n.tip(), "miner", vec![], None, |b| b["zorluk"] = json!(7));
     assert_eq!(n.give(&first, None, "`zorluk` is an integer and nothing else is asked of it: the proof of work is about `is`"), "ok");
     n.time += 60_000;
     let known = [node(1), node(2), a.address.clone()];
@@ -639,12 +648,29 @@ fn chain_basic() -> Value {
     n.noted("miner", vec![give_name(&a, "alice", &b.address, 3), register(&b, "alice", 0, None), bind_like(&a, 4)], None, "alice, who has a share, sets a reward address: this block still pays alice, the next one carol");
     n.block("miner", vec![], None);
     n.block("miner", vec![], None);
-    n.file("Payments, scores, shares, a tie and a change of branch, a name that is bought, given away and renewed.")
+    let (fork, at) = (n.tip(), n.time);
+    let mut slow = fork.clone();
+    for i in 0..4 {
+        n.time = at + i * 400_000;
+        let b = n.make(&slow, "miner", vec![], None, |_| {});
+        assert_eq!(n.give(&b, None, if i == 0 { "four blocks far apart: each of them needs little work" } else { "" }), "ok");
+        slow = b["hash"].as_str().unwrap().into();
+    }
+    assert_eq!(n.z.tip, slow);
+    let mut quick = fork;
+    for i in 0..3 {
+        n.time = 0;
+        let b = n.make(&quick, "other-miner", vec![], None, |_| {});
+        assert_eq!(n.give(&b, None, if i == 0 { "another branch, 1 ms from block to block" } else if i == 2 { "three blocks that needed more work than the four: this branch has the tip, although it is shorter" } else { "" }), "ok");
+        quick = b["hash"].as_str().unwrap().into();
+    }
+    assert!(n.z.tip == quick && n.z.height_at(&quick) + 1 == n.z.height_at(&slow));
+    n.file("Payments, scores, shares, a tie and two changes of branch, a name that is bought, given away and renewed.")
 }
 fn bind_like(a: &Account, seq: i64) -> Value { bind(a, &addr("carol"), seq) }
 fn chain_names() -> Value {
     let (m, a, b, c) = (key("miner"), key("alice"), key("bob"), key("carol"));
-    let mut n = Net::new(json!({ "blockTime": 60_000, "window": 20, "initialWork": 2, "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 3 } }, { "height": 13, "values": { "blockMaxTxs": 1 } }] }), 1);
+    let mut n = Net::new(json!({ "blockTime": 60_000, "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 3 } }, { "height": 13, "values": { "blockMaxTxs": 1 } }] }));
     for _ in 0..3 { n.block("miner", vec![], None); }
     n.block("miner", vec![commit(&m, "before", SALT, UNIT / 10, 0)], None);
     n.block("miner", vec![pay(&m, &a.address, 5 * UNIT, MIN_FEE, 1), pay(&m, &b.address, 5 * UNIT, MIN_FEE, 2), pay(&m, &c.address, 5 * UNIT, MIN_FEE, 3), register(&m, "before", 4, Some(SALT))], None);
@@ -666,8 +692,8 @@ fn chain_names() -> Value {
 fn chain_swaps() -> Value {
     const M: i64 = 60_000;
     let (m, a, b, c) = (key("miner"), key("alice"), key("bob"), key("carol"));
-    let mut n = Net::new(json!({ "blockTime": 60_000, "window": 20, "initialWork": 2, "swapHeight": 4,
-        "params": [{ "height": 0, "values": { "swapMin": 1_000_000, "swapMinBlocks": 1, "swapMaxBlocks": 40, "swapMaxTime": 100 * M, "swapReturnsPerBlock": 2 } }, { "height": 21, "values": { "swapMin": UNIT, "swapReturnsPerBlock": 1 } }] }), 1);
+    let mut n = Net::new(json!({ "blockTime": 60_000, "swapHeight": 4,
+        "params": [{ "height": 0, "values": { "swapMin": 1_000_000, "swapMinBlocks": 1, "swapMaxBlocks": 40, "swapMaxTime": 100 * M, "swapReturnsPerBlock": 2 } }, { "height": 21, "values": { "swapMin": UNIT, "swapReturnsPerBlock": 1 } }] }));
     n.block("miner", vec![], None);
     n.block("miner", vec![], None);
     n.refused("tx-kind", "a lock below swapHeight", vec![lock(&m, &a.address, UNIT, &[1; 32], 9, 0, 0)], None, |_| {});
@@ -731,7 +757,7 @@ fn chain_swaps() -> Value {
 fn chain_probers() -> Value {
     let (p, q, r) = (key("prober-1"), key("prober-2"), key("prober-3"));
     let mut n = Net::new(json!({ "probers": [p.address, q.address], "proberSchedule": [{ "height": 8, "probers": [p.address, q.address, r.address] }, { "height": 12, "probers": [q.address, r.address] }],
-        "params": [{ "height": 0, "values": { "proberNodeIdle": 2, "proberNodeIdleRounds": 2 } }] }), 1);
+        "params": [{ "height": 0, "values": { "proberNodeIdle": 2, "proberNodeIdleRounds": 2 } }] }));
     let node: Vec<String> = (0..7).map(node).collect();
     let good = |i: usize| (node[i].as_str(), "mesaj", true);
     let next = |n: &mut Net, l: &[(&Account, &[(&str, &str, bool)])], note: &str| { let txs = l.iter().map(|(a, results)| told(n.z.state(), a, results)).collect(); n.noted("miner", txs, None, note); };
@@ -757,8 +783,8 @@ fn chain_finality() -> Value {
     let who: Vec<Account> = (1..=6).map(|i| key(&format!("member-{}", i))).collect();
     let (p, m) = (key("prober-1"), key("miner"));
     let first: Vec<&str> = [0, 1, 2, 3, 5].iter().map(|i: &usize| who[*i].address.as_str()).collect();
-    let mut n = Net::new(json!({ "probers": [p.address], "stateDepth": 3, "blockTime": 1, "initialWork": 16, "firstMembers": first, "bondHeight": 5,
-        "params": [{ "height": 0, "values": { "finalityEpochBlocks": 4, "finalityInactivityBlocks": 12, "finalitySpanEpochs": 2, "finalityActivityPerBlock": 2, "bondAmount": UNIT, "bondUnbondBlocks": 16, "bondGraceEpochs": 1, "bondGraceMax": 3 } }] }), 1);
+    let mut n = Net::new(json!({ "probers": [p.address], "stateDepth": 3, "blockTime": 1, "firstMembers": first, "bondHeight": 5,
+        "params": [{ "height": 0, "values": { "finalityEpochBlocks": 4, "finalityInactivityBlocks": 12, "finalitySpanEpochs": 2, "finalityActivityPerBlock": 2, "bondAmount": UNIT, "bondUnbondBlocks": 16, "bondGraceEpochs": 1, "bondGraceMax": 3 } }] }));
     /// the vote of one member for the tip, from the highest justified block
     fn own(n: &Net, a: &Account) -> Vote { let f = n.z.finality_v2_tip().unwrap(); vote(a, &n.z.root, &f.branch.highest_justified(), &f.branch.tip) }
     let of = |n: &Net, l: &[usize]| -> Vec<Value> { l.iter().map(|i| fin::vote_record(&own(n, &who[i - 1]))).collect() };
@@ -847,15 +873,15 @@ impl Dice {
     fn percent(&mut self, n: usize) -> bool { self.below(100) < n }
 }
 /// A long chain with everything that finality v2 and bonds have, mixed at random: twelve identities whose scores rise and fall, bonds that come and
-/// go, votes for the tip and for older blocks from different sources, stretches with few votes or none, evidence, side branches with more and with less work. What a
+/// go, votes for the tip and for older blocks from different sources, stretches with few votes or none, evidence, longer and shorter side branches. What a
 /// reader gets wrong by one block, one member or one order shows here sooner or later.
 fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
     const E: i64 = 5;
     let mut seen: BTreeMap<&'static str, usize> = BTreeMap::new();
     let who: Vec<Account> = (1..=12).map(|i| key(&format!("member-{}", i))).collect();
     let (p, m) = (key("prober-1"), key("miner"));
-    let mut n = Net::new(json!({ "probers": [p.address], "stateDepth": 4, "blockTime": 60_000, "window": 8, "initialWork": 64, "firstMembers": who[..9].iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), "bondHeight": 26,
-        "params": [{ "height": 0, "values": { "finalityEpochBlocks": E, "finalityInactivityBlocks": 2 * E + 2, "finalitySpanEpochs": 2, "finalityActivityPerBlock": 2, "finalityChangeBps": 2000, "bondAmount": UNIT, "bondUnbondBlocks": 4 * E, "bondGraceEpochs": 1, "bondGraceMax": 4 } }] }), 2);
+    let mut n = Net::new(json!({ "probers": [p.address], "stateDepth": 4, "blockTime": 60_000, "firstMembers": who[..9].iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), "bondHeight": 26,
+        "params": [{ "height": 0, "values": { "finalityEpochBlocks": E, "finalityInactivityBlocks": 2 * E + 2, "finalitySpanEpochs": 2, "finalityActivityPerBlock": 2, "finalityChangeBps": 2000, "bondAmount": UNIT, "bondUnbondBlocks": 4 * E, "bondGraceEpochs": 1, "bondGraceMax": 4 } }] }));
     let mut cast: BTreeMap<usize, Vec<Vote>> = BTreeMap::new();
     let gift = |amount: i64, first: usize| who.iter().enumerate().map(|(s, a)| pay(&m, &a.address, amount, MIN_FEE, (first + s) as i64)).collect::<Vec<_>>();
     // scores for the first members and money for all, while the first members vote for every block
@@ -873,8 +899,8 @@ fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
         assert!(turns < 20 * blocks, "seed {}: the parents that are drawn have no state", seed);
         // mostly on the tip, now and then on one of the last blocks, whose state is still there, or on the last one, which may be beside the tip
         let parent = match d.below(9) { 0 => tops[tops.len() - 1 - d.below(tops.len().min(4))].clone(), 1 => tops[tops.len() - 1].clone(), _ => n.tip() };
-        // miners of one strength: the more work a block needs, the later it comes, by chance between a quarter and seven quarters of what is expected
-        n.time += n.z.next_work(&parent) as i64 * 60_000 / 64 * (25 + d.below(151) as i64) / 100;
+        // by chance between a quarter and seven quarters of the block time
+        n.time += 60_000 * (25 + d.below(151) as i64) / 100;
         let Some(before) = n.z.states.get(&parent).cloned() else { continue };
         let h = n.z.height_at(&parent) + 1;
         let mut st = (*before).clone();
@@ -931,16 +957,15 @@ fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
     let tip = n.tip();
     let deep = n.z.ancestor_at(&tip, n.z.height_at(&tip) - 12).unwrap();
     let mut b = n.make(&tip, "miner", vec![], None, |_| {});
-    let again = |b: &mut Value, n: &Net| { find_work(b, b["is"].as_i64(), n.difficulty, 0, TRIES).expect(NO_WORK); };
     b["yukseklik"] = json!(n.z.height_at(&tip) + 2);
-    again(&mut b, &n);
+    prove(&n.z, &mut b);
     assert_eq!(n.give(&b, None, "a height that does not follow the parent's"), "height");
     b["onceki"] = json!(fake_hash(7));
-    again(&mut b, &n);
+    prove(&n.z, &mut b);
     assert_eq!(n.give(&b, None, "a parent that nobody knows"), "unknown-parent");
     b["onceki"] = json!(deep);
     b["yukseklik"] = json!(n.z.height_at(&deep) + 1);
-    again(&mut b, &n);
+    prove(&n.z, &mut b);
     assert_eq!(n.give(&b, None, "a parent whose state is no longer kept"), "unknown-parent");
     b["hash"] = json!(fake_hash(8));
     assert_eq!(n.give(&b, None, "a hash that is not the block's"), "hash");
@@ -956,8 +981,8 @@ impl Voting {
     fn new(epoch: i64, depth: i64, members: usize, all: usize) -> Voting {
         let who: Vec<Account> = (1..=all).map(|i| key(&format!("member-{}", i))).collect();
         let p = key("prober-1");
-        let mut n = Net::new(json!({ "probers": [p.address], "stateDepth": depth, "blockTime": 1, "initialWork": 16, "firstMembers": who[..members].iter().map(|a| a.address.as_str()).collect::<Vec<_>>(),
-            "params": [{ "height": 0, "values": { "finalityEpochBlocks": epoch, "finalityInactivityBlocks": 4 * epoch, "finalitySpanEpochs": 2, "finalityActivityPerBlock": 2 } }] }), 2);
+        let mut n = Net::new(json!({ "probers": [p.address], "stateDepth": depth, "blockTime": 1, "firstMembers": who[..members].iter().map(|a| a.address.as_str()).collect::<Vec<_>>(),
+            "params": [{ "height": 0, "values": { "finalityEpochBlocks": epoch, "finalityInactivityBlocks": 4 * epoch, "finalitySpanEpochs": 2, "finalityActivityPerBlock": 2 } }] }));
         let first = told_good(n.z.state(), &p, &who.iter().collect::<Vec<_>>());
         n.block("miner", vec![first], None);
         Voting { n, who }
@@ -1136,7 +1161,7 @@ fn chain_surround() -> Value {
 fn chain_numbers() -> Value {
     let a = key("miner");
     let spelled = |seq: i64, text: &str| { let t = pay(&a, &addr("bob"), 5, MIN_FEE, seq); changed(&a, &t, "miktar", Some(serde_json::from_str(text).unwrap())) };
-    let mut n = Net::new(json!({ "initialWork": 2, "difficulty": 1 }), 1);
+    let mut n = Net::new(json!({}));
     n.block("miner", vec![], None);
     n.refused("height", "a height with a point is none", vec![], None, |b| b["yukseklik"] = json!(2.0));
     n.refused("format", "a time with a point", vec![], None, |b| b["zaman"] = json!(b["zaman"].as_i64().unwrap() as f64));
@@ -1149,15 +1174,15 @@ fn chain_numbers() -> Value {
     n.file("Numbers in other spellings: a block has plain integers only.")
 }
 fn chain_randomx(version: i64) -> Value {
-    let mut n = Net::new(json!({ "blockTime": 60_000, "window": 20, "initialWork": 4096, "randomxHeight": 3, "randomxVersion": version, "randomxEpoch": 4, "randomxLag": 1, "randomxInitialWork": 4 }), 12);
-    for h in 1..=9 { n.noted("miner", vec![], None, match h { 3 => "the first block with RandomX: work starts again from randomxInitialWork", 6 => "the first block whose key is the hash of block 4", 7 => "four blocks with RandomX are there: the work is computed from here on", _ => "" }); }
+    let mut n = Net::real(json!({ "blockTime": 60_000, "window": 20, "randomxVersion": version, "randomxEpoch": 4, "randomxLag": 1, "randomxInitialWork": 4 }));
+    for h in 1..=9 { n.noted("miner", vec![], None, match h { 5 => "four blocks are there: the work is computed from here on", 6 => "the first block whose key is the hash of block 4", _ => "" }); }
     let mut bad = n.make(&n.tip(), "miner", vec![], None, |_| {});
     let key = n.z.rx_key(&n.z.tip, 10).unwrap();
     let nonce = (0u32..).find(|k| !rx_enough(&n.z.rx_value(&key, &rx_blob(&bad, version == 2, *k), version == 2), bad["is"].as_i64().unwrap())).unwrap();
     bad["nonce"] = json!(nonce);
     bad["hash"] = json!(block_hash(&bad));
     assert_eq!(n.give(&bad, None, "a nonce that is not enough; the key is the hash of block 8"), "bad-pow");
-    n.file("Two blocks with SHA-256, then RandomX with a key change every 4 blocks.")
+    n.file("The proof of work, with a key change every 4 blocks.")
 }
 
 // ---------------------------------------------------------------- files
@@ -1169,7 +1194,7 @@ fn rules_files() -> Value {
     let p = |values: Value| json!([{ "height": 0, "values": values }]);
     let keys = |l: &[&str]| l.iter().map(|n| addr(n)).collect::<Vec<_>>();
     const EMPTY: &str = "an empty file";
-    let named = |v: Value| merged(json!({ "network": NET }), v);
+    let named = |v: Value| on_vectors(v);
     let swaps = |v: Value| merged(json!({ "swapHeight": 5 }), v);
     let list: Vec<(&str, Value, bool)> = vec![
         (EMPTY, json!({}), false), ("a name", json!({}), true), ("no name", json!({ "network": null }), false), ("an empty name is none", json!({ "network": "" }), false),
@@ -1177,7 +1202,7 @@ fn rules_files() -> Value {
         ("encryption between nodes", json!({ "p2pEncryption": "require" }), true), ("encryption only where the other node has it, as in jjnet 0.2", json!({ "p2pEncryption": "prefer" }), false),
         ("a height as text", json!({ "swapHeight": "5" }), false), ("a height with a point", json!({ "swapHeight": 5.0 }), false), ("a negative height", json!({ "swapHeight": -1 }), false),
         ("the largest height, 2^53 - 1", json!({ "swapHeight": 9_007_199_254_740_991i64 }), true), ("2^53", json!({ "swapHeight": 9_007_199_254_740_992i64 }), false),
-        ("difficulty 52", json!({ "difficulty": 52 }), true), ("difficulty 53", json!({ "difficulty": 53 }), false), ("window 0", json!({ "window": 0 }), false), ("blockTime 0", json!({ "blockTime": 0 }), false), ("initialWork 0", json!({ "initialWork": 0 }), false),
+        ("window 0", json!({ "window": 0 }), false), ("blockTime 0", json!({ "blockTime": 0 }), false), ("randomxInitialWork 0", json!({ "randomxInitialWork": 0 }), false), ("no randomxInitialWork", json!({ "randomxInitialWork": null }), false),
         ("randomxVersion 2", json!({ "randomxVersion": 2 }), true), ("randomxVersion 3", json!({ "randomxVersion": 3 }), false), ("a network name that is no text", json!({ "network": 5 }), false),
         ("probers", json!({ "probers": keys(&["prober-1", "prober-2"]) }), true), ("probers as text", json!({ "probers": addr("prober-1") }), false), ("a prober in capital digits", json!({ "probers": [addr("prober-1").to_uppercase()] }), false),
         ("a prober with another prefix", json!({ "probers": ["0".repeat(88)] }), false), ("seeds", json!({ "seeds": ["http://192.0.2.1:7801"] }), true), ("a seed that is no text", json!({ "seeds": [1] }), false),
@@ -1209,10 +1234,11 @@ fn rules_files() -> Value {
         ("swapMin below minFee", swaps(json!({ "params": p(json!({ "swapMin": 99_999 })) })), false), ("swapMin below a higher minFee", swaps(json!({ "minFee": 100_000_001 })), false), ("the same numbers without swapHeight", json!({ "minFee": 100_000_001 }), true),
         ("no room for the records of all probers in a quarter of a block", json!({ "probers": keys(&["prober-1", "prober-2"]), "params": p(json!({ "blockMaxBytes": 50_000 })) }), false), ("the same with room for them", json!({ "probers": keys(&["prober-1", "prober-2"]), "params": p(json!({ "blockMaxBytes": 96_000 })) }), true),
         ("a key of jjnet 0.2: the start of scores", json!({ "scoreHeight": 1 }), false), ("a key of jjnet 0.2: one score per prober", json!({ "proberSetHeight": 1 }), false), ("a key of jjnet 0.2: records", json!({ "proberRecordHeight": 1 }), false),
+        ("a key of jjnet 0.2: blocks with SHA-256 before RandomX", json!({ "randomxHeight": 1 }), false), ("a key of jjnet 0.2: their first work", json!({ "initialWork": 65536 }), false), ("a key of jjnet 0.2: the same as a power of two", json!({ "difficulty": 16 }), false),
     ];
     let list = list.into_iter().map(|(what, rules, accepted)| (what, if what == EMPTY { rules } else { named(rules) }, accepted));
     json!({ "about": "Rules files. `accepted` false: a node with this file does not start. The message is the one of this program, not part of the rules.", "cases": list.map(|(what, rules, accepted)| {
-        let r = Config::from_rules(&rules, 16).check_params();
+        let r = Config::from_rules(&rules).check_params();
         assert_eq!(r.is_ok(), accepted, "{}: {:?}", what, r);
         json!({ "what": what, "rules": rules, "accepted": accepted, "message": r.err() })
     }).collect::<Vec<_>>() })
@@ -1260,7 +1286,7 @@ fn the_files_are_what_the_code_does() {
 fn the_chain_files_replay() {
     for name in ["chain-basic", "chain-names", "chain-swaps", "chain-probers", "chain-finality", "chain-mixed-1", "chain-mixed-2", "chain-records", "chain-halt", "chain-ignored", "chain-late", "chain-surround", "chain-numbers", "chain-randomx-v1", "chain-randomx-v2"] {
         let f: Value = serde_json::from_str(&read(name)).unwrap();
-        let mut z = Chain::new_(config(&f["rules"], f["difficulty"].as_i64().unwrap()));
+        let mut z = Chain::new_(config(&f["rules"]));
         assert_eq!(z.root, f["root"]);
         for (i, s) in f["steps"].as_array().unwrap().iter().enumerate() {
             let r = z.add_block(&s["block"], s["clock"].as_i64().unwrap_or(i64::MAX)).err().unwrap_or("ok");

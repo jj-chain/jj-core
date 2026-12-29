@@ -4,7 +4,8 @@
 // Run: cargo test --release --test finality_v2_rules
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{root_hash, sha, Config, State, PARAMS};
+use net::work;
+use jj_core::chain::{root_hash, sha, State, PARAMS};
 use jj_core::finality::*;
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::json;
@@ -186,7 +187,7 @@ fn candidates_and_supermajority() {
     for (work, who, p) in [("mesaj", &a, 0.6), ("mesaj", &bb, 0.95), ("mesaj", &c, 0.5999), ("mesaj", &d, 0.7), ("site", &c, 1.0)] {      // other work kinds do not count
         st.prober_score.entry(work).or_default().entry(who.address.as_str()).or_default().insert(prober.address.as_str(), p);
     }
-    let cfg = Config::from_rules(&json!({ "probers": [prober.address] }), 1);
+    let cfg = work::by(&json!({ "probers": [prober.address] }));
     assert_eq!(candidates(&st, &cfg), set(&[&a, &bb, &d]), "score >= 0.6 of `mesaj`");
     // supermajority is strictly more than 2/3
     let six = set(&[&acct(10), &acct(11), &acct(12), &acct(13), &acct(14), &acct(15)]);
@@ -210,7 +211,7 @@ fn finality_parameters() {
     assert_eq!(p("finalityChangeMin"), ("finalityChangeMin", 1, 0, 1000));
     assert_eq!(p("finalityInactivityBlocks"), ("finalityInactivityBlocks", 1440, 2, 1_000_000));
     assert_eq!(p("finalityMinMembers"), ("finalityMinMembers", 3, 1, 1000));
-    let cfg = Config::from_rules(&json!({}), 1);
+    let cfg = work::by(&json!({}));
     assert_eq!(Rules::at(&cfg, 5), Rules { first: 1, epoch_blocks: 720, every: 1, inactivity_blocks: 1440, min_members: 3, change_bps: 2500, change_min: 1, span_epochs: 3, activity_per_block: 16, checks: Checks::ALL });
     let cfg = net::config(json!({ "params": [{ "height": 100, "values": { "finalityInactivityBlocks": 900, "finalityMinMembers": 1, "finalityChangeMin": 2 } }] }));
     assert_eq!(Rules::at(&cfg, 99).inactivity_blocks, 1440);

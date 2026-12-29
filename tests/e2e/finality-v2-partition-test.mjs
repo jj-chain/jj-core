@@ -43,7 +43,7 @@ const rewards = new Map(MEMBERS.map((p) => [p, wallet().address]));
 const FIRST = addresses(JJNET, MEMBERS.map((p) => join(temp, 'd' + p)));
 const start = (port) => {
   const relay = !MEMBERS.includes(port);
-  const args = ['--port', String(port), '--name', 'p' + port, '--peers', PEERS[port].map(D).join(','), '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
+  const args = ['--port', String(port), '--name', 'p' + port, '--peers', PEERS[port].map(D).join(','), '--randomx-initial-work', '16', '--rate', '10', '--prober', proberAddress,
     '--data', join(temp, 'd' + port), '--network', 'finality-2', '--block-time', '1', '--finality-epoch-blocks', String(E),
     '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2', '--state-depth', '30', '--discovery', '0', '--first-members', FIRST.join(',')];
   if (relay) args.push('--mine', '0'); else args.push('--reward', rewards.get(port));

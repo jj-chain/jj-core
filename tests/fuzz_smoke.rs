@@ -17,13 +17,14 @@
 // connection(), public_key_of (IPv6 /64 grouping). Those are covered end to end by tests/e2e/p2p-robustness-test.mjs.
 // Run: cargo test --release --test fuzz_smoke
 use jj_core::bridge::{bind_decode, bind_text, eth_address, eth_sign, is_bridge_name, sol_address, sol_sign};
-use jj_core::chain::{apply_tx, block_hash, find_work, name_commit_hash, payouts_sorted, sig_valid, tx_fee, Chain, Commit, Config, Name, State, MIN_FEE, UNIT};
+use jj_core::chain::{apply_tx, block_hash, name_commit_hash, payouts_sorted, sig_valid, tx_fee, Chain, Commit, Config, Name, State, MIN_FEE, UNIT};
 use jj_core::services::{base64_decode, base64_encode, content_type_ok, parse_percent, read_address, verify_mailbox_manifest, verify_site, write_address, FILE_LIMIT, SITE_FILE_COUNT, SITE_LIMIT};
 use jj_core::wallet::{account_from_seed, derive_mailbox, mailbox_manifest, name_commit_tx, name_reveal_tx, name_tx, open_envelope, open_keystore, seal_envelope, site_manifest, transfer_tx, transfer_tx_, Account};
 use serde_json::{json, Map, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 use net::NET;
 
 const N: usize = 20_000;
@@ -350,7 +351,7 @@ fn apply_tx_never_applies_a_mutated_tx_and_keeps_supply() {
     const SALT: &str = "0123456789abcdef0123456789abcdef";
     base.commits.insert((a[0].address.clone(), name_commit_hash("alpha", SALT, &a[0].address)), Commit { height: 5, deposit: UNIT / 2, used: false });
     base.supply += UNIT / 2;
-    let plain = Config { difficulty: 1, probers: vec![prober.address.clone()], network: NET.into(), ..Default::default() };
+    let plain = Config { probers: vec![prober.address.clone()], network: NET.into(), ..Default::default() };
     let mut cases: Vec<(&Config, Value)> = [
         transfer_tx_(&a[0], &a[1].address, 5 * UNIT, MIN_FEE, 0, NET),
         name_commit_tx(&a[0], "gamma", SALT, UNIT, MIN_FEE, 0, NET),
@@ -397,7 +398,7 @@ fn a_changed_prober_record_applies_only_in_the_exact_form() {
     let mut r = Rng::new(0x5eed_0018);
     let (prober, mut n) = (acct(4), (1..=4u8).map(|i| acct(i).address).collect::<Vec<_>>());
     n.sort();
-    let cfg = Config { difficulty: 1, probers: vec![prober.address.clone()], network: "fuzznet".into(), ..Default::default() };
+    let cfg = Config { probers: vec![prober.address.clone()], network: "fuzznet".into(), ..Default::default() };
     let mut base = State::empty();
     base.height = 10;
     base.probe_lists.insert(prober.address.clone(), probes::ProbeList { first: 9, last: 9, records: 1, only: false, nodes: std::sync::Arc::new(n[..2].iter().map(|x| probes::Seen { node: x.as_str().into(), height: 9, record: 1 }).collect()) });
@@ -434,9 +435,8 @@ fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
     let height = z.height_at(parent) + 1;
     let fees: i64 = txs.iter().map(tx_fee).sum();
     let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0, "zaman": z.next_time(parent, 1_700_000_000_000), "is": z.next_work(parent) as i64 });
-    let work = b["is"].as_i64();
-    find_work(&mut b, work, z.config.difficulty, 0, u64::MAX).expect("pow");
+    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": 0, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0, "zaman": z.next_time(parent, 1_700_000_000_000), "is": z.next_work(parent) as i64 });
+    work::find(&mut b);
     b
 }
 
@@ -445,8 +445,8 @@ fn add_block_keeps_invariants_for_any_accepted_block() {
     let mut r = Rng::new(0x5eed_0008);
     const NOW: i64 = 1_800_000_000_000;
     let (miner, other) = (acct(9), acct(10));
-    // difficulty 0: the first four blocks need the work 1, and every hash is "enough" for that, so mutated blocks with a recomputed hash get past the proof of work and reach the tx and payout rules
-    let mut z = Chain::new_(Config { difficulty: 0, network: NET.into(), ..Default::default() });
+    // the first four blocks need the work 1, and every hash is "enough" for that, so mutated blocks with a recomputed hash get past the proof of work and reach the tx and payout rules
+    let mut z = Chain::new_(Config { randomx_initial_work: 1, test_work: true, network: NET.into(), ..Default::default() });
     let mut templates = Vec::new();
     for h in 0..3 {
         let txs = if h == 1 { vec![transfer_tx_(&miner, &other.address, UNIT, MIN_FEE, 0, NET)] } else { vec![] };
@@ -474,7 +474,7 @@ fn add_block_keeps_invariants_for_any_accepted_block() {
         }
     }
     sum_ok(z.state()).unwrap();
-    assert!(accepted > 0, "no mutated block was accepted at difficulty 0 (the mutator should find valid siblings)");
+    assert!(accepted > 0, "no mutated block was accepted (the mutator should find valid siblings)");
 }
 
 // ---------------------------------------------------------------- open_keystore

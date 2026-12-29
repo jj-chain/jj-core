@@ -37,12 +37,12 @@ mod tests {
     fn get(d: &mut Node, path_: &str) -> (u16, Value) { let r = d.request("GET", path_, b""); (r.code_, serde_json::from_slice(&r.body).unwrap()) }
     fn mine(d: &mut Node, who: &str) {
         let (mut b, work) = d.z.candidate(who, 200, local_time());
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        d.z.rx_find(&mut b, work, 0, 1 << 32).unwrap();
         d.z.add_block(&b, i64::MAX).unwrap();
     }
     #[test]
     fn one_lock_and_the_locks_of_an_address() {
-        let (mut d, members) = node_with_members(json!({ "initialWork": 2, "swapHeight": 1 }), 3);
+        let (mut d, members) = node_with_members(json!({ "randomxInitialWork": 2, "swapHeight": 1 }), 3);
         let (a, b) = (account_from_seed([1; 32]), account_from_seed([2; 32]));
         mine(&mut d, &a.address);
         let t = a.signed(add_network(vec![("tur", json!("takas-kilit")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ozet", json!("ab".repeat(32))), ("son", json!(100)), ("vakit", json!(5)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))], &d.z.config.network));

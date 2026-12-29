@@ -281,13 +281,13 @@ fn remove_cheapest_never_evicts_records() {
 #[test]
 fn next_time_rule() {
     let m = acct(9);
-    let mut z = chain(json!({ "initialWork": 4 }));
+    let mut z = chain(json!({ "randomxInitialWork": 4 }));
     let root = z.root.clone();
     assert_eq!(z.next_time(&root, T0), T0, "no parent block: the clock");
     assert_eq!(z.next_time(&root, -5), 0, "no parent block: never below 0");
     assert_eq!(z.next_time("no-such-block", 5), 5);
     let (mut b, work) = z.candidate(&m.address, 200, T0);
-    assert_eq!((b["zaman"].clone(), work), (json!(T0), Some(4)));
+    assert_eq!((b["zaman"].clone(), work), (json!(T0), 4));
     seal(&mut b);
     assert_eq!(z.add_block(&b, T0), Ok(()));
     let tip = z.tip.clone();
@@ -301,6 +301,6 @@ fn next_time_rule() {
     seal(&mut b);
     assert_eq!(z.add_block(&b, T0), Ok(()));
     // the root has no time: no lower bound
-    let u = chain(json!({ "initialWork": 4 }));
+    let u = chain(json!({ "randomxInitialWork": 4 }));
     assert_eq!(u.next_time(&u.root, 7), 7);
 }

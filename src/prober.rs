@@ -982,9 +982,9 @@ mod tests {
         assert_eq!((a.got().len(), b.got().len(), d.outbox.rounds()), (0, 0, 1));
     }
     fn chain_for(k: &Account) -> crate::chain::Chain {
-        let c = crate::chain::Config::from_rules(&json!({ "network": "box", "blockTime": 1, "initialWork": 16, "probers": [k.address] }), 1);
-        c.check_params().unwrap();
-        crate::chain::Chain::new_(c)
+        let z = crate::chain::tests::test_chain(&json!({ "network": "box", "blockTime": 1, "randomxInitialWork": 16, "probers": [k.address] }));
+        z.config.check_params().unwrap();
+        z
     }
     /// what the prober's records in the chain say of one address, for each kind in the order of the rounds
     fn written(txs: &[Value], address: &str) -> [Vec<bool>; 4] {
@@ -1036,7 +1036,7 @@ mod tests {
                 assert!(got.len() == 1 && odd.got().is_empty() && honest.got().is_empty(), "{what}, round {round}: {got:?}");
                 assert_eq!(z.admit_tx(&got[0], 5000, 25), None, "{what}, round {round}");
                 let (mut b, w) = z.candidate(&d.k.address, 100, 0);
-                crate::chain::find_work(&mut b, w, 1, 0, u64::MAX).unwrap();
+                z.rx_find(&mut b, w, 0, 1 << 32).unwrap();
                 z.add_block(&b, i64::MAX).unwrap();
                 txs.append(&mut got);
                 // who has no identity, or another one, is named
@@ -1683,7 +1683,7 @@ mod tests {
             let mut got = own.got();
             assert_eq!((got.len(), z.admit_tx(&got[0], 5000, 25)), (1, None), "round {round}");
             let (mut b, w) = z.candidate(&d.k.address, 100, 0);
-            crate::chain::find_work(&mut b, w, 1, 0, u64::MAX).unwrap();
+            z.rx_find(&mut b, w, 0, 1 << 32).unwrap();
             z.add_block(&b, i64::MAX).unwrap();
             txs.append(&mut got);
             let score = |work: &str, n: &Stub| crate::chain::scores(z.state(), &z.config, work).get(&n.address).copied().unwrap_or(0.5);

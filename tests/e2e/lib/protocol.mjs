@@ -138,8 +138,6 @@ export function findStamp(text, bits) { for (let n = 0; ; n++) if (workOk(sha(te
 // block hash: every block has `zaman` and `is`
 export const blockHash = (b) => sha(JSON.stringify({ y: b.yukseklik, o: b.onceki, k: b.kazan, n: b.nonce, z: b.zorluk, t: b.txler.map((x) => x.imza), d: b.odeme, s: b.zaman, i: b.is }));
 export const workOk = (h, difficultyBits) => { let bits = 0; for (const c of h) { const v = parseInt(c, 16); if (v === 0) { bits += 4; continue; } bits += Math.clz32(v) - 28; break; } return bits >= difficultyBits; };
-const TWO_256 = 1n << 256n;
-export const workEnough = (h, expectedWork) => BigInt('0x' + h) * BigInt(expectedWork) < TWO_256;
 
 // ---------------------------------------------------------------- reference chain (rules)
 const COMMON_FIELDS = ['tur', 'gon', 'sira', 'ag', 'imza'];
@@ -192,10 +190,13 @@ export const computePayouts = (height, miner, fees) => ({ [miner]: blockReward(h
 // In-memory reference chain (port of the prototype's `Dugum`). Used by suites to mine blocks locally, check
 // tx/block acceptance without a running node.
 // `network` names the network; the first block stands on its root.
+// There is no RandomX here, so each block needs work 1, which every nonce has: a node takes these blocks on a network whose rules have
+// `window: 2` (the work never follows the time) and `randomxInitialWork: 1` (`ReferenceChain.rules`).
 // Blocks keep their protocol field names (yukseklik, onceki, kazan, zorluk, txler, odeme, nonce, zaman, is, hash).
 export class ReferenceChain {
+  static rules = { window: 2, randomxInitialWork: 1 };
   constructor(options) {
-    this.config = { difficulty: 10, ...options };
+    this.config = options;
     if (!this.config.network) throw new Error('a network has a name');
     const root = this.root = rootOf(this.config.network);
     this.blocks = new Map(); this.states = new Map([[root, emptyState()]]);
@@ -204,15 +205,6 @@ export class ReferenceChain {
   }
   state() { return this.states.get(this.tip); }
   now() { return this.config.now ? this.config.now() : Date.now(); }
-  // expected work for a block on top of `prev`: total work of the last window intervals scaled to their duration
-  nextWork(prev) {
-    const initial = this.config.initialWork ?? 2 ** this.config.difficulty, target = this.config.blockTime ?? BLOCK_TIME, N = this.config.window ?? WINDOW, l = [];
-    for (let x = prev; x !== this.root && l.length <= N; x = this.blocks.get(x).onceki) l.push(this.blocks.get(x));
-    if (l.length < 4) return initial;
-    const n = l.length - 1, span = Math.max(n * target / 4, Math.min(n * target * 4, l[0].zaman - l[n].zaman));
-    let sum = 0; for (let i = 0; i < n; i++) sum += l[i].is;
-    return Math.max(16, Math.round(sum * target / span));
-  }
   nextTime(prev) { const p = this.blocks.get(prev); return Math.max(this.now(), p ? p.zaman + 1 : 0); }
   path(h) { const out = []; for (let x = h; x !== this.root; x = this.blocks.get(x).onceki) out.push(x); return out; }
   addTx(t) {
@@ -224,8 +216,8 @@ export class ReferenceChain {
     for (const t of this.pending) { if (chosen.length >= maxTx) break; if (!applyTx(s, t, this.config)) { chosen.push(t); fees += txFee(t); } }
     const height = this.heights.get(this.tip) + 1;
     const payouts = computePayouts(height, miner, fees);
-    const b = { yukseklik: height, onceki: this.tip, kazan: miner, zorluk: this.config.difficulty, txler: chosen, odeme: payouts, nonce: 0, zaman: this.nextTime(this.tip), is: this.nextWork(this.tip) };
-    for (;;) { const h = blockHash(b); if (workEnough(h, b.is)) { b.hash = h; return b; } b.nonce++; }
+    const b = { yukseklik: height, onceki: this.tip, kazan: miner, zorluk: 0, txler: chosen, odeme: payouts, nonce: 0, zaman: this.nextTime(this.tip), is: 1 };
+    b.hash = blockHash(b); return b;
   }
   accept(b) {
     if (this.blocks.has(b.hash)) return 'exists';
@@ -236,7 +228,7 @@ export class ReferenceChain {
     const parent = this.blocks.get(b.onceki);
     if (parent && b.zaman <= parent.zaman) return 'time-behind';
     if (b.zaman > this.now() + (this.config.futureLimit ?? AHEAD_LIMIT)) return 'time-ahead';
-    if (b.is !== this.nextWork(b.onceki) || !workEnough(b.hash, b.is)) return 'bad-pow';
+    if (b.is !== 1) return 'bad-pow';
     const s = copyState(before); s.height = b.yukseklik; let fees = 0;
     for (const t of b.txler) { const r = applyTx(s, t, this.config); if (r) return 'tx-' + r; fees += txFee(t); }
     const correct = computePayouts(b.yukseklik, b.kazan, fees), sorted = (o) => JSON.stringify(Object.entries(o).sort(([x], [y]) => (x < y ? -1 : 1)));

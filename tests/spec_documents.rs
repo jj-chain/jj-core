@@ -48,7 +48,7 @@ fn every_rules_key_and_error_name_is_in_the_specification() {
     let list = &chain[chain.find("fn tx_name").unwrap()..chain.find("pub struct Chain {").unwrap()];
     let mut errors: BTreeSet<String> = list.split('"').skip(1).step_by(2).filter(|x| !x.starts_with("tx")).map(String::from).collect();
     errors.extend(literals(&read("src/finality.rs"), |x| x.starts_with("oy-") || x.starts_with("kanit-") || x == "oylar-format"));
-    errors.extend(["hash", "height", "too-large", "rules", "bad-pow", "unknown-parent", "time-behind", "time-ahead", "payouts", "settled", "network"].map(String::from));
+    errors.extend(["hash", "height", "too-large", "bad-pow", "unknown-parent", "time-behind", "time-ahead", "payouts", "settled", "network"].map(String::from));
     // never reported: the voter of a kanit stands once in the record, and every block is a checkpoint; the last one is a file name
     for x in ["kanit-voter", "oy-checkpoint", "oy-kaydi.jsonl"] { errors.remove(x); }
     let missing: Vec<&String> = errors.iter().filter(|e| !names.contains(*e)).collect();

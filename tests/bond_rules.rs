@@ -9,13 +9,14 @@
 //
 // Run: cargo test --release --test bond_rules
 use jj_core::bond::Bond;
-use jj_core::chain::{apply_tx, reward, Chain, Config, State, MIN_FEE, UNIT};
+use jj_core::chain::{apply_tx, reward, Chain, State, MIN_FEE, UNIT};
 use jj_core::finality::{self as fin, Checkpoint, Evidence, Link, Lock, Vote};
 use jj_core::wallet::{account_from_seed, bond_tx, transfer_tx_, unbond_tx, Account};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 use net::{root, seal, signed, NET};
 
 const E: i64 = 8;
@@ -46,7 +47,7 @@ impl Net {
     fn new(r: &Value, voters: std::ops::Range<u8>) -> Net {
         let mut r = r.clone();
         r["firstMembers"] = voters.clone().map(|k| acct(k).address).collect::<Vec<_>>().into();
-        let c = Config::from_rules(&r, 1);
+        let c = work::by(&r);
         assert_eq!(c.check_params(), Ok(()));
         let mut n = Net { z: Chain::new_(c), voters: voters.map(acct).collect(), own: BTreeMap::new(), miner: acct(1), minted: 0, burned: 0, last_member: BTreeMap::new() };
         let nodes: Vec<String> = n.voters.iter().map(|a| a.address.clone()).collect();
@@ -175,7 +176,7 @@ fn bond_unbond_and_the_return() {
 
 #[test]
 fn a_bond_needs_exactly_the_amount_and_the_fee() {
-    let c = Config::from_rules(&rules(json!({}), json!({})), 1);
+    let c = work::by(&rules(json!({}), json!({})));
     let a = acct(100);
     for (have, want) in [(BOND + MIN_FEE - 1, Some("balance")), (BOND + MIN_FEE, None), (BOND + MIN_FEE + 1, None)] {
         let mut d = State::empty();
@@ -497,7 +498,7 @@ fn one_identity_on_two_networks_is_slashable_on_neither() {
 
 #[test]
 fn params_bounds() {
-    let check = |extra: Value, params: Value| Config::from_rules(&rules(extra, params), 1).check_params();
+    let check = |extra: Value, params: Value| work::by(&rules(extra, params)).check_params();
     assert_eq!(check(json!({}), json!({})), Ok(()));
     assert!(check(json!({ "bondHeight": 1 }), json!({})).is_ok(), "bonds from block 1 on");
     assert!(check(json!({}), json!({ "bondUnbondBlocks": 31 })).is_err(), "at least 4E");
@@ -508,9 +509,9 @@ fn params_bounds() {
     // a later entry may not shorten the unbonding below 4E either
     let mut r = rules(json!({}), json!({}));
     r["params"].as_array_mut().unwrap().push(json!({ "height": 500, "values": { "bondUnbondBlocks": 31 } }));
-    assert!(Config::from_rules(&r, 1).check_params().is_err());
+    assert!(work::by(&r).check_params().is_err());
     r["bondHeight"] = json!(null);
-    assert!(Config::from_rules(&r, 1).check_params().is_ok(), "without bondHeight the bond parameters are not looked at");
+    assert!(work::by(&r).check_params().is_ok(), "without bondHeight the bond parameters are not looked at");
     // the defaults: 10 JJ, 4E = 2880, 50%, 5%, 2 and 8 epochs
     let d = net::config(json!({ "bondHeight": 9 }));
     let v: Vec<i64> = ["bondAmount", "bondUnbondBlocks", "bondSlashBps", "bondSlashRewardBps", "bondGraceEpochs", "bondGraceMax"].iter().map(|k| d.param(k, 9)).collect();

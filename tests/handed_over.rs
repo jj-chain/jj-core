@@ -4,8 +4,10 @@
 // The real program runs against a real chain (jj_core::chain::Chain) behind a small node of our own: its queue can be lost, its last blocks can be left for
 // others, and it can take a payment without an answer. The first trial runs against a real node that is killed.
 mod common;
+#[path = "common/work.rs"]
+mod work;
 use common::{node_port, went_well};
-use jj_core::chain::{find_work, full, Chain, Config, MIN_FEE, UNIT};
+use jj_core::chain::{full, Chain, MIN_FEE, UNIT};
 use jj_core::deal::{Ask, Deal};
 use jj_core::services::write_address;
 use jj_core::wallet::{account, account_from_seed, name_commit_tx, name_reveal_tx, seed, transfer_tx_, write_keystore, Account};
@@ -37,15 +39,15 @@ unsafe impl Send for World {}
 impl World {
     fn mine(&mut self, n: usize) {
         for _ in 0..n {
-            let (mut b, work) = self.z.candidate(&self.miner, 200, now());
-            find_work(&mut b, work, self.z.config.difficulty, 0, u64::MAX).expect("pow");
+            let (mut b, _) = self.z.candidate(&self.miner, 200, now());
+            work::find(&mut b);
             self.z.add_block(&b, i64::MAX).expect("the block is accepted");
             self.blocks.push(b);
         }
     }
     /// the node starts again with so many of its blocks: what waited is gone
     fn restart(&mut self, blocks: usize) {
-        self.z = Chain::new_(Config::from_rules(&self.rules, 1));
+        self.z = Chain::new_(work::by(&self.rules));
         self.blocks.truncate(blocks);
         for b in &self.blocks { self.z.add_block(b, i64::MAX).unwrap(); }
     }
@@ -135,7 +137,7 @@ impl Setup {
         let (dir, me) = keystore("w", NET);
         // (with a window of 2 the required work never changes, however fast the blocks come)
         let rules = json!({ "network": NET, "window": 2 });
-        let mut w = World { z: Chain::new_(Config::from_rules(&rules, 1)), rules, blocks: Vec::new(), miner: me[0].address.clone(), holds: false, silent: false, given: 0, asks: Vec::new(), says: None, hides: false, last: 0, last_tx: Value::Null, mute: "", lie: None, over: 0, clears: false, then: None };
+        let mut w = World { z: Chain::new_(work::by(&rules)), rules, blocks: Vec::new(), miner: me[0].address.clone(), holds: false, silent: false, given: 0, asks: Vec::new(), says: None, hides: false, last: 0, last_tx: Value::Null, mute: "", lie: None, over: 0, clears: false, then: None };
         w.mine(FUNDED);
         w.miner = account_from_seed([99; 32]).address;
         let (w, l) = (Arc::new(Mutex::new(w)), TcpListener::bind("127.0.0.1:0").unwrap());
@@ -202,7 +204,7 @@ fn a_node_that_is_killed_with_the_payment_in_its_queue_gets_it_again() {
     let get = |path: &str| jj_core::client::get_json(&format!("{node}{path}"));
     let start = |mine: &str| {
         let log = std::fs::File::create(dir.join("node.log")).unwrap();
-        let n = Node(Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--network", NET, "--block-time", "1", "--difficulty", "8", "--discovery", "0", "--mine", mine, "--reward", &me[0].address, "--port", &port.to_string(), "--data"]).arg(dir.join("chain"))
+        let n = Node(Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--network", NET, "--block-time", "1", "--randomx-initial-work", "16", "--discovery", "0", "--mine", mine, "--reward", &me[0].address, "--port", &port.to_string(), "--data"]).arg(dir.join("chain"))
             .env("LOCALAPPDATA", &dir).env("XDG_STATE_HOME", &dir).env_remove("JJ_INPUT").stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap());
         let end = Instant::now() + Duration::from_secs(60);
         while get("/tip").is_none() { assert!(Instant::now() < end, "{}", std::fs::read_to_string(dir.join("node.log")).unwrap()); std::thread::sleep(Duration::from_millis(100)); }

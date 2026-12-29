@@ -568,7 +568,7 @@ def all_trials():
     keystore.write_bytes(aside.read_bytes())
     t.language_of_the_program()
     t.close_all()
-    node = Own(json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256, swapHeight=1, p2pEncryption='require')))
+    node = Own(json.dumps(dict(network=t.NET, blockTime=1000, window=20, randomxInitialWork=16, swapHeight=1, p2pEncryption='require')))
     p = opens(node)
     node.mines(True, mine)
     t.step(p, 'the wallet has JJ', lambda: node.has(mine) >= 20 * 10 ** 8, 90)

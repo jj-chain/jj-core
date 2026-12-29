@@ -3,14 +3,14 @@
 // reference chain (lib/protocol.mjs); the Rust core applies the same rules.
 // Usage: node tests/e2e/format-test.mjs
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { ReferenceChain, wallet, transferTx, bindTx, nameTx, blockHash, workEnough, UNIT } from './lib/protocol.mjs';
+import { ReferenceChain, wallet, transferTx, bindTx, nameTx, blockHash, UNIT } from './lib/protocol.mjs';
 
 let ok = 0, failed = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
 
 {
   const a = wallet(), b = wallet();
-  const z = new ReferenceChain({ network: 'format-1', difficulty: 6 });
+  const z = new ReferenceChain({ network: 'format-1' });
   for (let i = 0; i < 3; i++) z.accept(z.mine(a.address));
   const t = transferTx(a, b.address, UNIT, 100000, 0, 'format-1'), attempt = (x) => z.addTx(x) ?? 'accepted';
   check('transfer with junk appended to the signature is rejected', attempt({ ...t, imza: t.imza + 'zz' }) === 'sig');
@@ -27,10 +27,10 @@ const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok 
   check('a tx without the name of the network, and one with the name of another, are rejected', attempt(transferTx(a, b.address, UNIT, 100000, 0)) === 'network' && attempt(transferTx(a, b.address, UNIT, 100000, 0, 'format-2')) === 'network');
   check('a well-formed tx is still accepted', attempt(t) === 'accepted');
   // a block carrying a tx with a broken signature is rejected
-  const cheat = new ReferenceChain({ network: 'format-1', difficulty: 6 }); for (const h of z.path(z.tip).reverse()) cheat.accept(z.blocks.get(h));
+  const cheat = new ReferenceChain({ network: 'format-1' }); for (const h of z.path(z.tip).reverse()) cheat.accept(z.blocks.get(h));
   const base = cheat.mine(a.address);       // an empty block is built and the broken tx is put in by hand: the mining node cheats
   const forged = { ...base, txler: [{ ...t, imza: t.imza + 'zz' }], nonce: 0 }; delete forged.hash;
-  for (;;) { const h = blockHash(forged); if (workEnough(h, forged.is)) { forged.hash = h; break; } forged.nonce++; }
+  forged.hash = blockHash(forged);
   const verdict = z.accept(forged);
   check('block carrying a tx with a broken signature is rejected', verdict === 'tx-sig', String(verdict));
 }

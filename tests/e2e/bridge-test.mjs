@@ -28,7 +28,7 @@ const get = async (url) => { try { const r = await fetch(url, { signal: AbortSig
 const post = async (url, body) => { try { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) }); return await r.json(); } catch { return null; } };
 const u = (port) => 'http://127.0.0.1:' + port;
 const tool = (...a) => spawnSync(TOOL, a, { encoding: 'utf8' }).stdout.trim();
-const start = (port, options) => { const d = join(tmp, 'v' + port); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--discovery-interval', '2', '--peer-interval', '2', '--difficulty', '8', '--mine', '0', ...options], { stdio: 'ignore' }); procs.set(port, s); return s; };
+const start = (port, options) => { const d = join(tmp, 'v' + port); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--discovery-interval', '2', '--peer-interval', '2', '--randomx-initial-work', '16', '--mine', '0', ...options], { stdio: 'ignore' }); procs.set(port, s); return s; };
 const until = async (cond, timeout) => { const t = Date.now(); while (Date.now() - t < timeout) { if (await cond()) return Date.now() - t; await sleep(300); } return -1; };
 const ready = (port) => until(async () => !!(await get(u(port) + '/tip')), 30000);
 // requests a path with a given host name (for the site gateway): { code, text }

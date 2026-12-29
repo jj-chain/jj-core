@@ -67,8 +67,8 @@ impl World {
         let dir = std::env::temp_dir().join(format!("jj-swap-program-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for d in ["node", "seller", "buyer"] { std::fs::create_dir_all(dir.join(d)).unwrap(); }
-        // quick blocks: a lock lasts at least 720 of them
-        let rules = json!({ "network": "swap-program", "difficulty": 4, "blockTime": 100, "window": 20, "initialWork": 1000, "swapHeight": 1 });
+        // quick blocks, because a lock lasts at least 720 of them: one hash to each (that is what a window of 2 does), and ten hashes a second
+        let rules = json!({ "network": "swap-program", "blockTime": 100, "window": 2, "randomxInitialWork": 1, "swapHeight": 1 });
         std::fs::write(dir.join("node").join("rules.json"), rules.to_string()).unwrap();
         let port = common::node_port();
         let (other, other_url) = other_chain();
@@ -80,7 +80,7 @@ impl World {
         let d = self.dir.join("node");
         let log = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("node.log")).unwrap();
         let c = Command::new(env!("CARGO_BIN_EXE_jjnet"))
-            .args(["node", "--name", "swap", "--discovery", "0", "--mine", "1", "--rate", "20000", "--reward", reward, "--port", &self.port.to_string(), "--clock-offset", &ahead.to_string(), "--data"]).arg(&d)
+            .args(["node", "--name", "swap", "--discovery", "0", "--mine", "1", "--rate", "10", "--reward", reward, "--port", &self.port.to_string(), "--clock-offset", &ahead.to_string(), "--data"]).arg(&d)
             .env("JJ_DATA", &d).env_remove("JJ_INPUT").stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap();
         self.node = Some(Program(c));
         until("the node answers", 60, || self.get("/tip").is_some());

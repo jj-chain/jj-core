@@ -47,7 +47,7 @@ const proxy = createServer((q, a) => {
 
 try {
   const address = spawnSync(JJNET, ['prober', '--key', key, '--address'], { encoding: 'utf8' }).stdout.trim();
-  const rules = { network: 'prober-record-test', blockTime: 1000, window: 20, initialWork: 3000, probers: [address], minFee: 100000 };
+  const rules = { network: 'prober-record-test', blockTime: 1000, window: 20, randomxInitialWork: 16, probers: [address], minFee: 100000 };
   // Only A mines: reorgs are tried in tests/prober_outbox.rs
   for (const [port, peer] of [[A, B], [B, A]]) {
     const data = join(temp, 'd' + port);

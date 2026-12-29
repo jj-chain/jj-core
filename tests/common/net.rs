@@ -1,11 +1,13 @@
 // A small network for every test that needs a chain. Its rules are those of a network that this program makes. Only the numbers are small.
 // Use: `#[path = "common/net.rs"] mod net;`
 #![allow(dead_code)]
-use jj_core::chain::{find_work, payouts_sorted, root_hash, sha, tx_fee, work_ok, Chain, Config, State, BIND_BITS};
+use jj_core::chain::{payouts_sorted, root_hash, sha, tx_fee, work_ok, Chain, Config, State, BIND_BITS};
 use jj_core::finality::RECORDS_FIELD;
 use jj_core::probes::{self, Outcome, View};
 use jj_core::wallet::{add_network, Account};
 use serde_json::{json, Map, Value};
+#[path = "work.rs"]
+pub mod work;
 
 pub const NET: &str = "tests";
 /// the root of this network: the parent of its first block, and what the votes of its members name
@@ -14,12 +16,12 @@ pub fn root() -> String { root_hash(NET) }
 /// The rules, with `more` on top. A block may come 1 ms after its parent and that is also the block time: so the required work stays 16, every
 /// block weighs the same, and "heavier" means "longer".
 pub fn rules(more: Value) -> Value {
-    let mut r = json!({ "network": NET, "blockTime": 1, "initialWork": 16 });
+    let mut r = json!({ "network": NET, "blockTime": 1, "randomxInitialWork": 16 });
     for (k, v) in more.as_object().expect("rules are an object") { r[k] = v.clone(); }
     r
 }
 /// the same as the program reads them, not checked: for rules that the check has to refuse
-pub fn unchecked(more: Value) -> Config { Config::from_rules(&rules(more), 1) }
+pub fn unchecked(more: Value) -> Config { work::by(&rules(more)) }
 /// the same; they must pass the check that a node makes when it starts
 pub fn config(more: Value) -> Config {
     let c = unchecked(more);
@@ -34,7 +36,7 @@ pub fn block_with(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>, records
     let height = z.height_at(parent) + 1;
     let fees: i64 = txs.iter().map(tx_fee).sum();
     let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": payouts, "nonce": 0 });
+    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": 0, "txler": txs, "odeme": payouts, "nonce": 0 });
     if let Some(r) = records { b[RECORDS_FIELD] = Value::Array(r); }
     b["zaman"] = json!(z.next_time(parent, 0));
     b["is"] = json!(z.next_work(parent) as i64);
@@ -43,9 +45,7 @@ pub fn block_with(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>, records
 }
 /// searches the proof of work (again), after a test changed the block
 pub fn seal(b: &mut Value) {
-    b.as_object_mut().unwrap().remove("hash");
-    let (work, difficulty) = (b["is"].as_i64(), b["zorluk"].as_i64().unwrap_or(1));
-    find_work(b, work, difficulty, 0, u64::MAX).expect("work");
+    work::find(b);
 }
 /// signs these fields for this network
 pub fn signed(a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(add_network(fields, NET)) }

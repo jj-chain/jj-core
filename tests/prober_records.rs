@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 use net::{block_on, chain, config as checked, unchecked, NET};
 
 const KINDS: [&str; 4] = ["mesaj", "site", "mail", "isim"];
@@ -410,7 +411,7 @@ fn a_prober_that_comes_back_into_the_rules_starts_with_an_empty_list() {
 }
 #[test]
 fn the_limits_for_giving_up_a_node() {
-    let c = Config::from_rules(&json!({}), 1);
+    let c = work::by(&json!({}));
     assert_eq!((c.param("proberNodeIdle", 1), c.param("proberNodeIdleRounds", 1)), (10_080, 50));
     for (v, ok) in [(1, false), (2, true), (100_000, true), (100_001, false)] { assert_eq!(net::unchecked(json!({ "params": [{ "height": 1, "values": { "proberNodeIdleRounds": v } }] })).check_params().is_ok(), ok, "{}", v); }
     // with any list length the first round, all nodes new, fits into fewer records than that
@@ -562,7 +563,7 @@ fn what_a_record_costs() {
     use std::time::Instant;
     let (p, net) = (acct(1), "jj-test-1");
     let r = json!({ "network": net, "probers": [p.address, acct(2).address, acct(3).address] });
-    let c = Config::from_rules(&r, 1);
+    let c = work::by(&r);
     let seq = 123_456;
     for n in [5usize, 50, 500, 5000] {
         let names = sorted_nodes(n);

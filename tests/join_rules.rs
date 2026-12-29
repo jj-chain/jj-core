@@ -5,8 +5,9 @@
 mod common;
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 use common::{armor, checkpoint, keys, trust, Dir, Key};
-use jj_core::chain::{find_work, payouts_sorted, Branch, Chain};
+use jj_core::chain::{payouts_sorted, Branch, Chain};
 use jj_core::join::{entry, Checkpoint, Entry, Given, NetworkState, Record, Trust, CHECKPOINT_KEYS, NAMESPACE, RELEASE_KEYS};
 use jj_core::chain_file::set_aside;
 use jj_core::pin::{path_to, Aside, Pin};
@@ -248,7 +249,7 @@ const EVEN: i64 = 1000;
 const SLOW: i64 = 10_000;
 /// `short`: with epochs of 8 blocks, so that a branch of 20 blocks is longer than one
 fn chain(short: bool) -> Chain {
-    let mut r = json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024 });
+    let mut r = json!({ "stateDepth": 7, "blockTime": EVEN, "randomxInitialWork": 1024 });
     if short { r["params"] = json!([{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }]); }
     net::chain(r)
 }
@@ -258,10 +259,9 @@ fn grow(z: &mut Chain, n: usize, who: usize, gap: i64) -> Vec<Value> {
     (0..n).map(|_| {
         let h = z.height_at(&z.tip) + 1;
         let pay: Map<String, Value> = payouts_sorted(z.state(), &z.config, h, MINER[who], 0).into_iter().map(|(k, v)| (k, json!(v))).collect();
-        let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": MINER[who], "zorluk": 1, "txler": [], "odeme": pay, "nonce": 0,
+        let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": MINER[who], "zorluk": 0, "txler": [], "odeme": pay, "nonce": 0,
             "zaman": z.blocks.get(&z.tip).map_or(1_700_000_000_000, |p| p.time + gap), "is": z.next_work(&z.tip) as i64 });
-        let work = b["is"].as_i64();
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        work::find(&mut b);
         z.add_block(&b, i64::MAX).unwrap();
         b
     }).collect()

@@ -85,7 +85,7 @@ fn setup(name: &str, coin: &'static str, sells: bool) -> Setup {
     let (buyer, seller) = if sells { (&s.taker, &s.maker) } else { (&s.maker, &s.taker) };
     s.model.lock().unwrap().give(&s.at(buyer), 100 * s.unit());
     if coin == "XRP-test" { s.model.lock().unwrap().give(&s.at(seller), 2 * s.unit()); }
-    let rules = json!({ "network": "take-test", "difficulty": 8, "blockTime": 3000, "window": 20, "initialWork": 2000, "swapHeight": 1 }).to_string();
+    let rules = json!({ "network": "take-test", "blockTime": 3000, "window": 20, "randomxInitialWork": 30, "swapHeight": 1 }).to_string();
     let seller = seller.address.clone();
     for i in 0..2 {
         let d = s.dir.join(format!("node{i}"));
@@ -107,7 +107,7 @@ impl Setup {
         let d = self.dir.join(format!("node{i}"));
         let mut c = program(&d);
         c.args(["node", "--port", &self.ports[i].to_string(), "--name", &format!("take-{i}"), "--data"]).arg(&d).args(["--peer-interval", "2", "--discovery", "0"]).args(more);
-        if i == 0 { c.args(["--mine", "1", "--reward", seller, "--rate", "20000"]); } else { c.args(["--mine", "0", "--peers", &format!("http://127.0.0.1:{}", self.ports[0])]); }
+        if i == 0 { c.args(["--mine", "1", "--reward", seller]); } else { c.args(["--mine", "0", "--peers", &format!("http://127.0.0.1:{}", self.ports[0])]); }
         let log = std::fs::File::options().create(true).append(true).open(self.dir.join(format!("node{i}.txt"))).unwrap();
         c.stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap()
     }

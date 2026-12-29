@@ -26,7 +26,7 @@ const get = async (url) => { try { const r = await fetch(url, { signal: AbortSig
 const until = async (cond, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await cond()) return Date.now() - t; await sleep(400); } return -1; };
 const dir = (port) => { const d = join(temp, 'v' + port); mkdirSync(d, { recursive: true }); return d; };
 const start = (port, options) => {
-  const p = spawn(NODE, ['--port', String(port), '--name', 'r' + port, '--data', dir(port), '--difficulty', '8', '--discovery-interval', '2', ...options], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(NODE, ['--port', String(port), '--name', 'r' + port, '--data', dir(port), '--randomx-initial-work', '16', '--discovery-interval', '2', ...options], { stdio: ['ignore', 'pipe', 'pipe'] });
   logs.set(port, ''); for (const s of [p.stdout, p.stderr]) s.on('data', (x) => logs.set(port, logs.get(port) + x));
   p.done = new Promise((c) => p.on('close', (code) => c(code)));
   procs.set(port, p); return p;

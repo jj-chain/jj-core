@@ -9,7 +9,7 @@ mod net;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
-fn chain() -> Chain { net::chain(json!({ "blockTime": 1000, "initialWork": 1000, "window": 4, "stateDepth": 7, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] })) }
+fn chain() -> Chain { net::chain(json!({ "blockTime": 1000, "randomxInitialWork": 1000, "window": 4, "stateDepth": 7, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] })) }
 /// `n` blocks on `parent`, each `gap` ms after the one before it: a short gap makes the next ones heavier
 fn grow(z: &mut Chain, parent: &str, n: usize, gap: i64, who: u8) -> Vec<Value> {
     let (mut l, mut on) = (vec![], parent.to_string());

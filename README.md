@@ -102,13 +102,13 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
 
 - `--network` names a new chain; it has block times, the strict block form and fees from block 1. A node refuses to start, or to talk to peers, if the network name does not match.
 - `--block-time` (in seconds) is only needed when the data directory is new. The node writes the chain's rules to
-  `rules.json` there, the start difficulty (`--difficulty`, 16) included. A `--difficulty` that contradicts the rules stops the start.
+  `rules.json` there, with the work of the first blocks (`--randomx-initial-work`, 1000: about half a minute for one thread).
 - The node mines by default; `--mine 0` turns mining off. `--reward <address>` sets where block rewards go.
   A program on the same computer can start and stop it while the node runs (`POST /mine`, PROTOCOL.md); the node keeps that choice in `join.json`,
   and an option on the command line still wins. An address that is not a JJ address stops the start.
 - `--mining-thread <n>` sets how many threads mine (1; a node made by the setup starts with half the cores), always at the lowest priority.
   `--mine-only-idle 1` mines only while nobody uses mouse or keyboard. `--mine-low-priority 1` goes on at a quarter of the speed meanwhile. Both work on Windows only.
-- `--stratum 1` lets a miner such as xmrig work for the node, once the chain's rules have RandomX (`randomxHeight`): it listens on `127.0.0.1`, at `--port + 20` or at the port given instead of `1`, and only this computer reaches it.
+- `--stratum 1` lets a miner such as xmrig work for the node: it listens on `127.0.0.1`, at `--port + 20` or at the port given instead of `1`, and only this computer reaches it.
   The miner's user name is the JJ address that the rewards go to. `--mining-thread 0` leaves the mining to it alone. It gets work with `--mine 0` too, but none while mining waits (next point).
 - At its start, and after the computer slept for more than 500 block times, a node whose newest block is older than that does not mine until it has newer blocks or a peer names a block that it has. The log says
   `MINING WAITS`. This keeps it from staying alone on a chain of its own. Without an answering peer the wait has no end: look for a peer that runs (`--peers`), or, only if the others do not come back, start it with

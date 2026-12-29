@@ -1,7 +1,9 @@
 // The prober's side of the records (src/probes.rs): rounds reach the chain once each and in order, also with nodes that lose their queue, lose an answer or are
 // behind. The chain, the queue and the rules are the real ones; only the network between prober and node is played here.
 // Run: cargo test --release --test prober_outbox
-use jj_core::chain::{find_work, Chain, Config};
+#[path = "common/work.rs"]
+mod work;
+use jj_core::chain::{Chain};
 use jj_core::probes::{self, Answer, Outbox, Outcome, View, WORKS};
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Value};
@@ -10,12 +12,12 @@ use std::collections::BTreeMap;
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn node(n: usize) -> String { format!("302a300506032b6570032100{:064x}", n * 7919 + 1) }
 fn chain(p: &Account) -> Chain {
-    let c = Config::from_rules(&json!({ "network": "box", "blockTime": 1, "initialWork": 16, "probers": [p.address] }), 1);
+    let c = work::by(&json!({ "network": "box", "blockTime": 1, "randomxInitialWork": 16, "probers": [p.address] }));
     c.check_params().unwrap();
     Chain::new_(c)
 }
 fn next_block(z: &Chain, limit: usize) -> Value { block_of(z, 9, limit) }
-fn block_of(z: &Chain, miner: u8, limit: usize) -> Value { let (mut b, w) = z.candidate(&acct(miner).address, limit, 0); find_work(&mut b, w, 1, 0, u64::MAX).unwrap(); b }
+fn block_of(z: &Chain, miner: u8, limit: usize) -> Value { let (mut b, _) = z.candidate(&acct(miner).address, limit, 0); work::find(&mut b); b }
 struct Rng(u64);
 impl Rng {
     fn chance(&mut self, percent: u64) -> bool { self.next() % 100 < percent }

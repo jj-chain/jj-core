@@ -52,9 +52,9 @@ const until = async (cond, ms, step = 300) => { const t = Date.now(); while (Dat
 const dirOf = (port) => join(temp, 'd' + port);
 // Nodes run with --p2p-encryption off: the fake peers below (liar, eclipse attacker, sentinels) speak plain HTTP like an old node,
 // and this suite tests plain peer handling. The Noise transport has its own suite (p2p-encryption-test.mjs).
-const start = (port, options) => { mkdirSync(dirOf(port), { recursive: true }); const p = spawn(NODE, ['--port', String(port), '--name', 'n' + port, '--data', dirOf(port), '--difficulty', '8', '--p2p-encryption', 'off', ...options], { stdio: 'ignore' }); procs.set(port, p); return p; };
+const start = (port, options) => { mkdirSync(dirOf(port), { recursive: true }); const p = spawn(NODE, ['--port', String(port), '--name', 'n' + port, '--data', dirOf(port), '--randomx-initial-work', '16', '--p2p-encryption', 'off', ...options], { stdio: 'ignore' }); procs.set(port, p); return p; };
 const stop = async (port) => { procs.get(port)?.kill(); procs.delete(port); await sleep(700); };
-const ready = (port) => until(async () => !!(await get(u(port) + '/tip')), 30000);
+const ready = (port) => until(async () => !!(await get(u(port) + '/tip')), 90000);      // H computes RandomX for 500 blocks first
 const tip = (port) => get(u(port) + '/tip');
 
 // raw TCP request: writes `data` (string, Buffer or a list of them), optionally half-closes, resolves when the node closes the connection.
@@ -112,10 +112,10 @@ function sentinel(port) { const x = { hits: 0 }; x.srv = http.createServer((q, r
 const closeServer = (srv) => new Promise((r) => { try { srv.close(() => r()); } catch { r(); } setTimeout(r, 500); });
 
 // a valid chain made in this process, blocks spaced exactly 1 s
-const RULES = { network: 'robust-1', blockTime: 1000, window: 20, initialWork: 256 };
+const RULES = { network: 'robust-1', blockTime: 1000, ...ReferenceChain.rules };
 function makeChain(n, miner, payee, startTime) {
   let clock = startTime;
-  const rc = new ReferenceChain({ difficulty: 8, ...RULES, now: () => clock }), blocks = [];
+  const rc = new ReferenceChain({ ...RULES, now: () => clock }), blocks = [];
   for (let i = 0; i < n; i++) {
     if (payee && i >= 5 && i % 10 === 0) { const r = rc.addTx(transferTx(miner, payee.address, UNIT, MIN_FEE, rc.state().seq[miner.address] || 0, RULES.network)); if (r) throw new Error('reference chain refused its own tx: ' + r); }
     const b = rc.mine(miner.address), r = rc.accept(b);
@@ -155,7 +155,7 @@ try {
   writeFileSync(join(dirOf(H), 'rules.json'), JSON.stringify(RULES));
   writeFileSync(join(dirOf(H), 'zincir.jsonl'), hChain.map((b) => JSON.stringify(b)).join('\n') + '\n');
   console.log(`made a ${H_BLOCKS}-block chain with ${Math.floor((H_BLOCKS - 5) / 10)} transfers in ${Date.now() - t0} ms`);
-  start(H, ['--rate', '400', '--discovery-interval', '2', '--reward', hw.address]);
+  start(H, ['--rate', '1', '--discovery-interval', '2', '--reward', hw.address]);
   start(N1, ['--network', 'robust-2', '--block-time', '1', '--rate', '4000', '--public-port', String(PUB), '--public-ip', '127.0.0.1']);
   await ready(H); await ready(N1);
   const hLoaded = await tip(H);
@@ -393,7 +393,7 @@ try {
   // ---------------------------------------------------------------- 8) miner endpoint
   console.log('8) miner endpoint (node --stratum) and the standalone stratum program');
   const sw = wallet();
-  start(R, ['--network', 'robust-5', '--block-time', '3', '--randomx-height', '1', '--randomx-initial-work', '16', '--mine', '0', '--stratum', String(MINER_PORT)]);
+  start(R, ['--network', 'robust-5', '--block-time', '3', '--randomx-initial-work', '16', '--mine', '0', '--stratum', String(MINER_PORT)]);
   await ready(R); await until(() => portOpen(MINER_PORT), 15000);
   const runStratumChecks = async (port, label, login) => {
     const c = stratumClient(port);

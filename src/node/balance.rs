@@ -40,7 +40,7 @@ mod tests {
     /// mines the next block on the tip, with what waits in the pools
     fn mine(d: &mut Node, who: &str) -> Checkpoint {
         let (mut b, work) = d.z.candidate(who, 200, local_time());
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        d.z.rx_find(&mut b, work, 0, 1 << 32).unwrap();
         d.z.add_block(&b, i64::MAX).unwrap();
         Checkpoint::new(d.height(), &d.z.tip)
     }
@@ -86,7 +86,7 @@ mod tests {
         for t in list { assert_eq!(z.add_tx(t), None); }
         for v in votes { z.add_vote(v.clone()).unwrap(); }
         let (mut b, work) = z.candidate(&"0".repeat(88), 200, local_time());
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        z.rx_find(&mut b, work, 0, 1 << 32).unwrap();
         b
     }
     /// The votes of the members bring the tip back to a branch that was left for a heavier one, and another transaction has come into the place of the waiting one: what is handed

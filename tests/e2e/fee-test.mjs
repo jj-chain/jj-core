@@ -24,7 +24,7 @@ const get = async (p) => { try { const r = await fetch(U + p, { signal: AbortSig
 const post = async (p, body) => { try { const r = await fetch(U + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) }); return await r.json(); } catch { return null; } };
 const until = async (cond, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await cond()) return Date.now() - t; await sleep(300); } return -1; };
 const NET = 'fee-1', [PORT] = await freePorts(1), U = 'http://127.0.0.1:' + PORT;
-const COMMON = ['--port', String(PORT), '--name', 'fee', '--data', data, '--difficulty', '8', '--rate', '4000', '--site-grace', '5', '--cleanup-interval', '1'];
+const COMMON = ['--port', String(PORT), '--name', 'fee', '--data', data, '--randomx-initial-work', '16', '--rate', '4000', '--site-grace', '5', '--cleanup-interval', '1'];
 const start = async (extra) => { mkdirSync(data, { recursive: true }); proc = spawn(NODE, [...COMMON, ...extra], { stdio: 'ignore' }); await started(proc, PORT, async () => !!(await get('/tip')), 60000); };
 const stop = async () => { proc?.kill(); proc = null; await sleep(900); };
 const balance = async (w) => (await get('/status'))?.bakiye?.[w.address] || 0;

@@ -1,9 +1,9 @@
-// add_block on a small chain (3 blocks, difficulty 0: the required work is 1, so that a block with a recomputed hash always has enough and the
-// tx and payout rules are reached). Input byte 0: bit 0 = recompute the hash after the edit, bit 1 = raw JSON / edit of a template;
+// add_block on a small chain (3 blocks; the required work is 1, so that a block with a recomputed hash always has enough and the tx and payout
+// rules are reached; SHA-256 stands in for RandomX, which would need 33 ms for each input). Input byte 0: bit 0 = recompute the hash after the edit, bit 1 = raw JSON / edit of a template;
 // byte 1 picks the template (the 3 chain blocks and a valid next block). Invariants for any accepted block: height = parent + 1,
 // the stored block is the one given, its state keeps supply == sum of balances with no negative balance.
 #![no_main]
-use jj_core::chain::{block_hash, find_work, payouts_sorted, tx_fee, Chain, Config, MIN_FEE, UNIT};
+use jj_core::chain::{block_hash, payouts_sorted, tx_fee, Chain, Config, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_};
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Map, Value};
@@ -13,15 +13,14 @@ mod common;
 
 const NOW: i64 = 1_800_000_000_000;
 const NET: &str = "fuzz";
-fn config() -> Config { Config { difficulty: 0, network: NET.into(), ..Default::default() } }
+fn config() -> Config { Config { randomx_initial_work: 1, test_work: true, network: NET.into(), ..Default::default() } }
 fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
     let height = z.height_at(parent) + 1;
     let fees: i64 = txs.iter().map(tx_fee).sum();
     let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0,
+    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": 0, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0,
         "zaman": z.next_time(parent, NOW - 60_000), "is": z.next_work(parent) as i64 });
-    let work = b["is"].as_i64();
-    find_work(&mut b, work, z.config.difficulty, 0, u64::MAX).expect("pow");
+    b["hash"] = json!(block_hash(&b));
     b
 }
 /// three chain blocks (the second carries a transfer) and a valid fourth block (with a transfer back)

@@ -1,41 +1,26 @@
 // Block validity, difficulty, reorgs and state pruning, Monero-style (TEST-PLAN.md section 2 "Monero", FEATURES.md "PR 3":
 // F023, F026, F030b, F031, F032, F043, F046/F071, F056, F063, F275). Ideas from monero-project/monero tests/core_tests
 // (block validation, alt chains, timestamps) and bitcoin/bitcoin pow tests (difficulty clamps, timewarp); no code copied.
-// All chains are in memory with SHA-256 proof of work at difficulty 1 or a tiny `is` value; no RandomX hash is computed.
+// All chains are in memory, and SHA-256 stands in for RandomX (tests/common/work.rs).
 // The difficulty formula is checked on synthetic blocks (Block structs inserted directly: next_work reads only height, time and work).
 // Run: cargo test --release --test block_rules
 use jj_core::headers::Id;
-use jj_core::chain::{block_hash, payouts_sorted, tx_fee, work_enough, work_enough_bytes, work_ok, Block, Chain, Config, State, FUTURE_LIMIT, MIN_FEE, UNIT};
+use jj_core::chain::{block_hash, payouts_sorted, tx_fee, work_enough_bytes, Block, Chain, State, FUTURE_LIMIT, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
 use serde_json::{json, Map, Value};
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
-const DIFF: i64 = 1;
 const T0: i64 = 1_800_000_000_000;
 const MIN: i64 = 60_000;
 const NET: &str = "blocks";
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn chain(mut rules: Value) -> Chain { rules["network"] = json!(NET); Chain::new_(Config::from_rules(&rules, DIFF)) }
+fn chain(mut rules: Value) -> Chain { rules["network"] = json!(NET); Chain::new_(work::by(&rules)) }
 fn hash(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
 
-/// (Re)computes the proof of work with block_hash itself, so blocks with missing or odd fields still carry a matching hash.
-/// With an integer `is` >= 0: hash * is < 2^256; for a block that a test has broken there, `diff` leading zero bits.
-fn seal(b: &mut Value, diff: i64) {
-    let work = {
-        let o = b.as_object_mut().unwrap();
-        o.remove("hash");
-        o.get("is").and_then(|v| v.as_i64()).filter(|&i| i >= 0)
-    };
-    for n in 0u64.. {
-        b["nonce"] = json!(n);
-        let h = block_hash(b);
-        let ok = match work { Some(i) => work_enough(&h, i), None => work_ok(&h, diff) };
-        if ok { b["hash"] = json!(h); return; }
-    }
-}
 /// Block on `parent` holding exactly `txs` with the correct payout list. `time`: None is one minute after the parent, T0 for the first block.
 /// A parent whose state was pruned is treated as having no scores (only the miner is paid), so a block can still be built on it.
 fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>, time: Option<i64>) -> Value {
@@ -44,17 +29,17 @@ fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>, time: Option<
     let empty = State::empty();
     let d = z.states.get(parent).map(|r| &**r).unwrap_or(&empty);
     let payouts: Map<String, Value> = payouts_sorted(d, &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0 });
+    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": 0, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0 });
     b["zaman"] = json!(time.unwrap_or_else(|| z.blocks.get(parent).map_or(T0, |p| p.time + MIN)));
     b["is"] = json!(z.next_work(parent) as i64);
-    seal(&mut b, z.config.difficulty);
+    work::find(&mut b);
     b
 }
 /// a copy of `b` changed by `f`, then sealed again (so only the change is wrong)
-fn edited(b: &Value, diff: i64, f: impl FnOnce(&mut Map<String, Value>)) -> Value {
+fn edited(b: &Value, f: impl FnOnce(&mut Map<String, Value>)) -> Value {
     let mut c = b.clone();
     f(c.as_object_mut().unwrap());
-    seal(&mut c, diff);
+    work::find(&mut c);
     c
 }
 fn add(z: &mut Chain, b: &Value) -> Result<(), &'static str> { z.add_block(b, i64::MAX) }
@@ -99,21 +84,21 @@ fn wrong_height_rejected() {
     let good = block_on(&z, &tip, &m.address, vec![], None);
     // parent is at height 2: only 3 is right
     for y in [json!(4), json!(2), json!(1), json!(0), json!(-3), json!(3.5), json!("3"), Value::Null, json!(true), json!(i64::MAX), json!(9_007_199_254_740_993u64)] {
-        let bad = edited(&good, DIFF, |o| { o.insert("yukseklik".into(), y.clone()); });
+        let bad = edited(&good, |o| { o.insert("yukseklik".into(), y.clone()); });
         assert_eq!(add(&mut z, &bad), Err("height"), "yukseklik {y}");
     }
-    let missing = edited(&good, DIFF, |o| { o.remove("yukseklik"); });
+    let missing = edited(&good, |o| { o.remove("yukseklik"); });
     assert_eq!(add(&mut z, &missing), Err("height"));
     assert_eq!(z.height_at(&z.tip), 2, "nothing was added");
     assert_eq!(add(&mut z, &good), Ok(()));
     assert_eq!(z.height_at(&z.tip), 3);
 
     // the height check comes before the time and work checks
-    let mut t = chain(json!({ "initialWork": 4 }));
+    let mut t = chain(json!({ "randomxInitialWork": 4 }));
     mine(&mut t, &m, vec![], Some(T0));
     let tip = t.tip.clone();
     let good = block_on(&t, &tip, &m.address, vec![], Some(T0 + MIN));
-    let skip = edited(&good, DIFF, |o| { o.insert("yukseklik".into(), json!(3)); });
+    let skip = edited(&good, |o| { o.insert("yukseklik".into(), json!(3)); });
     assert_eq!(t.add_block(&skip, T0 + MIN), Err("height"));
     assert_eq!(t.add_block(&good, T0 + MIN), Ok(()));
 }
@@ -122,7 +107,7 @@ fn wrong_height_rejected() {
 #[test]
 fn wrong_work_rejected() {
     let m = acct(9);
-    let mut z = chain(json!({ "initialWork": 4 }));
+    let mut z = chain(json!({ "randomxInitialWork": 4 }));
     mine(&mut z, &m, vec![], Some(T0));
     let tip = z.tip.clone();
     assert_eq!(z.next_work(&tip), 4.0);
@@ -131,20 +116,22 @@ fn wrong_work_rejected() {
     assert_eq!(good["is"], json!(4));
     // a different `is`, each with a proof of work that really reaches the claimed value: higher or lower, both rejected
     for i in [json!(5), json!(3), json!(1000), json!(0), json!(-4)] {
-        let bad = edited(&good, DIFF, |o| { o.insert("is".into(), i.clone()); });
+        let bad = edited(&good, |o| { o.insert("is".into(), i.clone()); });
         assert_eq!(z.add_block(&bad, now), Err("bad-pow"), "is {i}");
     }
     // the right `is` but a hash that does not reach it
     let mut weak = good.clone();
-    for n in 0u64.. { weak["nonce"] = json!(n); let h = block_hash(&weak); if !work_enough(&h, 4) { weak["hash"] = json!(h); break; } }
+    let short = (0u32..).find(|n| !work::enough(&weak, *n, 4)).unwrap();
+    weak["nonce"] = json!(short);
+    weak["hash"] = json!(block_hash(&weak));
     assert_eq!(z.add_block(&weak, now), Err("bad-pow"));
     // `is` or `zaman` not an integer, or missing: that is not the form of a block
     for (k, v) in [("is", json!("4")), ("is", json!(4.5)), ("is", Value::Null), ("zaman", json!("x")), ("zaman", json!(1.5)), ("zaman", Value::Null)] {
-        let bad = edited(&good, DIFF, |o| { o.insert(k.into(), v.clone()); });
+        let bad = edited(&good, |o| { o.insert(k.into(), v.clone()); });
         assert_eq!(z.add_block(&bad, now), Err("format"), "{k} = {v}");
     }
     for k in ["is", "zaman"] {
-        let bad = edited(&good, DIFF, |o| { o.remove(k); });
+        let bad = edited(&good, |o| { o.remove(k); });
         assert_eq!(z.add_block(&bad, now), Err("format"), "{k} missing");
     }
     assert_eq!(z.add_block(&good, now), Ok(()));
@@ -168,7 +155,7 @@ fn same_block_twice_is_exists() {
     assert_eq!((z.tip.clone(), z.blocks.len(), z.state().supply), snapshot);
 
     // a block with a tx: applied once
-    let mut t = chain(json!({ "initialWork": 4 }));
+    let mut t = chain(json!({ "randomxInitialWork": 4 }));
     mine(&mut t, &a, vec![], Some(T0));
     let tip = t.tip.clone();
     let b2 = block_on(&t, &tip, &m.address, vec![transfer_tx_(&a, &m.address, UNIT, MIN_FEE, 0, NET)], Some(T0 + MIN));
@@ -181,7 +168,7 @@ fn same_block_twice_is_exists() {
 #[test]
 fn time_behind_parent_rejected_at_boundary() {
     let m = acct(9);
-    let mut z = chain(json!({ "initialWork": 4 }));
+    let mut z = chain(json!({ "randomxInitialWork": 4 }));
     mine(&mut z, &m, vec![], Some(T0));
     let tip = z.tip.clone();
     for (t, want) in [(T0 - MIN, Err("time-behind")), (T0 - 1, Err("time-behind")), (T0, Err("time-behind")), (T0 + 1, Ok(()))] {
@@ -196,7 +183,7 @@ fn time_behind_parent_rejected_at_boundary() {
     assert_eq!(z.add_block(&child, T0 + MIN), Ok(()));
 
     // the first block has no lower bound at all (documented behaviour): the root has no time, zaman 1 is accepted
-    let mut y = chain(json!({ "initialWork": 4 }));
+    let mut y = chain(json!({ "randomxInitialWork": 4 }));
     let first = block_on(&y, &y.root, &m.address, vec![], Some(1));
     assert_eq!(y.add_block(&first, T0), Ok(()));
     let next = block_on(&y, &hash(&first), &m.address, vec![], Some(1));
@@ -209,7 +196,7 @@ fn the_future_limit_holds_to_the_millisecond() {
     let m = acct(9);
     assert_eq!(FUTURE_LIMIT, 180_000);
     for (own, limit) in [(None, FUTURE_LIMIT), (Some(60_000i64), 60_000), (Some(0), 0), (Some(7_200_000), 7_200_000)] {
-        let mut z = chain(json!({ "futureLimit": own, "initialWork": 4 }));
+        let mut z = chain(json!({ "futureLimit": own, "randomxInitialWork": 4 }));
         let over = block_on(&z, &z.root, &m.address, vec![], Some(T0 + limit + 1));
         assert_eq!(z.add_block(&over, T0), Err("time-ahead"), "futureLimit {limit}: one ms over");
         let edge = block_on(&z, &z.root, &m.address, vec![], Some(T0 + limit));
@@ -220,8 +207,8 @@ fn the_future_limit_holds_to_the_millisecond() {
 // ---------------------------------------------------------------- F043: difficulty formula on known time series
 #[test]
 fn next_work_formula_clamps_minimum_and_rounding() {
-    let r = || json!({ "initialWork": 7 });
-    // fewer than 4 blocks: the first value (initialWork); from 4 blocks on, the formula
+    let r = || json!({ "randomxInitialWork": 7 });
+    // fewer than 4 blocks: the first value (randomxInitialWork); from 4 blocks on, the formula
     for k in 0..4 { assert_eq!(work_after(r(), &even(k, MIN, 100)[..]), 7.0, "{k} blocks"); }
     assert_eq!(work_after(r(), &even(4, MIN, 100)), 100.0, "4 blocks on target");
     // with 4 blocks: n = 3 intervals, total = work of the newest 3 (the oldest block's work is not counted), duration clamped to [n*T/4, n*T*4]
@@ -241,7 +228,7 @@ fn next_work_formula_clamps_minimum_and_rounding() {
 
 #[test]
 fn next_work_rounding_exact_values() {
-    let r = || json!({ "initialWork": 7 });
+    let r = || json!({ "randomxInitialWork": 7 });
     // rounding is floor(x + 0.5). 3 intervals of 40 s = 120 s: next = total * 60000 / 120000 = total / 2
     let at = |w: [i64; 3]| work_after(r(), &[(T0, 1), (T0 + 40_000, w[0]), (T0 + 80_000, w[1]), (T0 + 120_000, w[2])]);
     assert_eq!(at([100, 100, 101]), 151.0, "150.5 rounds up");
@@ -254,10 +241,8 @@ fn next_work_rounding_exact_values() {
 }
 
 #[test]
-fn next_work_default_initial_value_is_two_to_the_difficulty() {
-    assert_eq!(work_after(json!({}), &[]), 2.0, "difficulty 1");
-    let z = Chain::new_(Config::from_rules(&json!({}), 5));
-    assert_eq!(z.next_work(&z.root), 32.0, "difficulty 5");
+fn the_first_work_is_the_one_in_the_rules() {
+    assert_eq!(work_after(json!({ "randomxInitialWork": 32 }), &[]), 32.0);
 }
 
 // ---------------------------------------------------------------- F056: window size and block time
@@ -274,31 +259,6 @@ fn next_work_window_and_block_time() {
     assert_eq!(work_after(json!({}), &even(10, MIN, 100)), 100.0);
     // blockTime 30 s: blocks 60 s apart are twice too slow: 300 * 30000 / 180000 = 50
     assert_eq!(work_after(json!({ "blockTime": 30_000 }), &even(4, MIN, 100)), 50.0);
-}
-
-// ---------------------------------------------------------------- F275: SHA-256 blocks do not count toward RandomX difficulty
-#[test]
-fn next_work_excludes_sha_blocks_after_randomx_height() {
-    let rules = json!({ "randomxHeight": 10, "initialWork": 7, "randomxInitialWork": 1000 });
-    let build = |rules: Value| {
-        let mut z = chain(rules);
-        let mut hs = vec![z.root.clone()];
-        // heights 1..9: SHA-256 blocks with an enormous work value; heights 10..14: RandomX blocks of work 2000, all 60 s apart
-        for h in 1..=14i64 {
-            let w = if h < 10 { 1_000_000_000 } else { 2000 };
-            let p = hs.last().unwrap().clone();
-            hs.push(synth(&mut z, &p, T0 + h * MIN, w));
-        }
-        (z, hs)
-    };
-    let (z, hs) = build(rules);
-    assert_eq!(z.next_work(&hs[9]), 1000.0, "H = 10: randomxInitialWork");
-    assert_eq!(z.next_work(&hs[12]), 1000.0, "H + 3: only 3 RandomX blocks in the window");
-    assert_eq!(z.next_work(&hs[13]), 2000.0, "H + 4: 4 RandomX blocks, the formula on RandomX work only");
-    assert_eq!(z.next_work(&hs[14]), 2000.0, "H + 5");
-    // control: without the RandomX rule the same chain's window contains the SHA-256 work
-    let (plain, hs) = build(json!({ "initialWork": 7 }));
-    assert!(plain.next_work(&hs[13]) > 1e8);
 }
 
 // ---------------------------------------------------------------- timewarp: how far can timestamps lower the work?
@@ -360,11 +320,11 @@ fn timewarp_cannot_drive_work_down_without_bound() {
 }
 
 // ---------------------------------------------------------------- reorg: the heavier fork wins, even if shorter; double spend follows the winner
-// Window 4, initialWork 64. Prefix b1..b4 (60 s apart, work 64 each). From b4:
+// Window 4, randomxInitialWork 64. Prefix b1..b4 (60 s apart, work 64 each). From b4:
 //   fork A: A5 (+60 s, work 64), A6 (+10,000 s, work 64), A7 (+60 s, work 16: the slow A6 lowers it /4)  -> 144 over the prefix
 //   fork B: B5 (+1 ms, work 64), B6 (+1 ms, work 85: the fast B5 raises it)                               -> 149 over the prefix
 // B is one block shorter but heavier and becomes the tip. A then grows A8 (work 16, total 160) and wins back.
-fn timed_rules() -> Value { json!({ "initialWork": 64, "window": 4 }) }
+fn timed_rules() -> Value { json!({ "randomxInitialWork": 64, "window": 4 }) }
 fn timed_prefix(first_miner: &Account, miner: &Account) -> (Chain, String) {
     let mut z = chain(timed_rules());
     let mut p = z.root.clone();
@@ -509,10 +469,10 @@ fn malformed_blocks_rejected() {
     assert_eq!(add(&mut z, &num_hash), Err("hash"));
     // parent missing, unknown, wrong type
     for o in [json!("ab"), json!(5), Value::Null, json!(hash(&good))] {
-        let bad = edited(&good, DIFF, |b| { b.insert("onceki".into(), o.clone()); });
+        let bad = edited(&good, |b| { b.insert("onceki".into(), o.clone()); });
         assert_eq!(add(&mut z, &bad), Err("unknown-parent"), "onceki {o}");
     }
-    let bad = edited(&good, DIFF, |b| { b.remove("onceki"); });
+    let bad = edited(&good, |b| { b.remove("onceki"); });
     assert_eq!(add(&mut z, &bad), Err("unknown-parent"));
     // payout list: missing, wrong type, empty, string or fractional amounts, an extra payee, a share moved to the miner,
     // the miner's share split, the node's share negative
@@ -528,20 +488,20 @@ fn malformed_blocks_rejected() {
         Some(json!({ node.address.clone(): 100_000_000, m.address.clone(): total - 100_000_000 + 1 })),
     ];
     for d in bad_payouts {
-        let bad = edited(&good, DIFF, |b| { match &d { Some(v) => { b.insert("odeme".into(), v.clone()); } None => { b.remove("odeme"); } } });
+        let bad = edited(&good, |b| { match &d { Some(v) => { b.insert("odeme".into(), v.clone()); } None => { b.remove("odeme"); } } });
         // no object, or a number that is no plain integer: not the form of a block
         let form = d.as_ref().map_or(true, |v| !v.is_object() || v[&node.address].is_f64());
         assert_eq!(add(&mut z, &bad), Err(if form { "format" } else { "payouts" }), "odeme {d:?}");
     }
     // a tx entry that is not an object
     for t in [json!(5), Value::Null, json!("tx"), json!([1])] {
-        let bad = edited(&good, DIFF, |b| { b.insert("txler".into(), json!([t.clone()])); });
+        let bad = edited(&good, |b| { b.insert("txler".into(), json!([t.clone()])); });
         assert_eq!(add(&mut z, &bad), Err("tx-sig"), "tx {t}");
     }
     assert_eq!(z.tip, tip, "none of them was added");
 
     // payout ORDER is not a rule: the same payouts written in reverse order are valid (a different block id, same content)
-    let reversed = edited(&good, DIFF, |b| {
+    let reversed = edited(&good, |b| {
         let o = b["odeme"].as_object().unwrap().clone();
         b.insert("odeme".into(), Value::Object(o.into_iter().rev().collect()));
     });
@@ -560,10 +520,10 @@ fn odd_block_forms_are_refused() {
     let m = acct(9);
     let mut z = chain(json!({}));
     let good = block_on(&z, &z.root, &m.address, vec![], None);
-    let junk = edited(&good, DIFF, |b| { b.insert("txler".into(), json!({ "not": "an array" })); });
+    let junk = edited(&good, |b| { b.insert("txler".into(), json!({ "not": "an array" })); });
     assert_eq!(block_hash(&junk), block_hash(&good), "a non-array txler hashes like an empty list");
     assert_eq!(add(&mut z, &junk), Err("format"));
-    let no_miner = edited(&good, DIFF, |b| { b.remove("kazan"); b.insert("odeme".into(), json!({ "undefined": 500_000_000 })); });
+    let no_miner = edited(&good, |b| { b.remove("kazan"); b.insert("odeme".into(), json!({ "undefined": 500_000_000 })); });
     assert_eq!(add(&mut z, &no_miner), Err("format"));
     assert_eq!(add(&mut z, &good), Ok(()));
 }
@@ -579,8 +539,7 @@ fn work_boundary_carries_through_all_limbs() {
     let mut below_half = [0xffu8; 32];
     below_half[0] = 0x7f;
     for (hash, work, ok) in [([0x55; 32], 3, true), (above, 3, false), (below_half, 2, true), (half, 2, false), ([0xff; 32], 1, true), ([0xff; 32], 2, false), ([0; 32], i64::MAX, true), ([0; 32], -1, false)] {
-        assert_eq!(work_enough_bytes(&hash, work), ok, "bytes {} * {}", hex::encode(hash), work);
-        assert_eq!(work_enough(&hex::encode(hash), work), ok, "text {} * {}", hex::encode(hash), work);
+        assert_eq!(work_enough_bytes(&hash, work), ok, "{} * {}", hex::encode(hash), work);
     }
 }
 

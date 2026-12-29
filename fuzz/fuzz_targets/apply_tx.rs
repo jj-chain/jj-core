@@ -31,7 +31,7 @@ fn setup() -> &'static Setup {
         // a lock that the secret 07 07 ... opens
         base.swaps.lock("ab".repeat(32), jj_core::swap::Lock { from: a[0].address.clone(), to: a[2].address.clone(), amount: UNIT, hash: "4bb06f8e4e3a7715d201d573d0aa423762e55dabd61a2c02278fa56cc6d294e0".into(), height: 1000, time: 0, returns: None });
         base.names.insert("beta", Name { owner: a[1].address.clone(), expiry: 1_000_000, reg: -1, prev_end: -1 });
-        let plain = Config { difficulty: 1, probers: vec![a[3].address.clone()], network: NET.into(), ..Default::default() };
+        let plain = Config { probers: vec![a[3].address.clone()], network: NET.into(), ..Default::default() };
         let swaps = Config { swap_height: Some(1), ..plain.clone() };
         // the prober has two nodes in its list
         let list = a[..2].iter().map(|x| probes::Seen { node: x.address.as_str().into(), height: 9, record: 1 }).collect();
