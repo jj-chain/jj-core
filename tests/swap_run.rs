@@ -85,6 +85,7 @@ impl Both {
     fn go(&self, p: &Person) -> Result<Said, String> { let mut k = self.file(p); self.with(p, |w| go_on(&mut k, &p.keys, w, None)) }
     /// a minute passes on both chains
     fn minute(&self) { for _ in 0..6 { self.jj.now.set(self.jj.now.get() + 10_000); self.nim.borrow_mut().height += 9; self.nim.borrow_mut().block(self.jj.now.get()); } self.jj.block(&account_from_seed([9; 32]).address); }
+    fn height(&self) -> i64 { self.jj.get("/swap/x").unwrap()["height"].as_i64().unwrap() }
     fn money(&self) -> (i64, i64, u64, u64) {
         let z = self.jj.z.borrow();
         let j = |p: &Person| z.state().balance.get(&p.keys.jj.address).copied().unwrap_or(0);
@@ -479,8 +480,10 @@ fn a_lock_whose_number_is_taken_ends() {
         assert_eq!(b.jj.z.borrow_mut().admit_tx(&other, 5000, 100), None);
         b.minute();
         let h = b.jj.get("/swap/x").unwrap()["height"].as_i64().unwrap();
-        for _ in 0..2 { assert_eq!(state(b.go(&b.seller)).0, "locking-jj", "not deep enough to say anything"); b.minute(); }
-        b.minute();
+        // later transactions of the account, and the same number of another account, say nothing about the lock
+        for t in [jj_core::wallet::transfer_tx_(me, &b.buyer.keys.jj.address, 7, MIN_FEE, 1, Some("jj-x")), jj_core::wallet::transfer_tx_(&account_from_seed([9; 32]), &b.buyer.keys.jj.address, 7, MIN_FEE, 0, Some("jj-x"))] { assert_eq!(b.jj.z.borrow_mut().admit_tx(&t, 5000, 100), None); }
+        for _ in 0..3 { assert_eq!(state(b.go(&b.seller)).0, "locking-jj", "not deep enough to say anything"); b.minute(); }
+        assert!(back(&b.file(&b.seller)).is_some());
         let line = format!("Another transaction of this account took the number of this lock, in block {h}. Nothing is locked.");
         // a node that does not show its blocks: nothing is concluded
         b.jj.hides.set(h);
@@ -489,8 +492,9 @@ fn a_lock_whose_number_is_taken_ends() {
         let (code, over, text) = state(b.go(&b.seller));
         assert_eq!((code, over), ("lock-number-taken", false));
         assert!(text.starts_with(&line), "{text}");
+        assert_eq!(back(&b.file(&b.seller)), None, "nothing is locked");
         if left {
-            // that block is left: the lock goes again, and into a block
+            // that block is left, and the other transaction is lost with it: the lock goes again, and into a block
             let mut fresh = Node::new();
             fresh.now.set(b.jj.now.get());
             let l: Vec<Value> = { let z = b.jj.z.borrow(); let (mut at, mut l) = (start, Vec::new()); while let Some(x) = z.block(&at).map(|x| x.into_owned()) { if x["yukseklik"].as_i64().unwrap() < 1 { break; } at = x["onceki"].as_str().unwrap_or("").to_string(); l.push(x); } l.reverse(); l };
@@ -498,12 +502,18 @@ fn a_lock_whose_number_is_taken_ends() {
             b.jj.z.swap(&fresh.z);
             b.jj.hides.set(0);
             assert_eq!(state(b.go(&b.seller)).0, "locking-jj");
+            assert!(back(&b.file(&b.seller)).is_some());
             b.minute();
             assert_eq!(state(b.go(&b.seller)).0, "jj-locked");
             continue;
         }
         // final, or too late for the lock: it is over
-        if last { b.jj.last.set(h - 1); assert!(!state(b.go(&b.seller)).1); b.jj.last.set(h); } else { for _ in 0..720 { b.minute(); } }
+        if last { b.jj.last.set(h - 1); assert!(!state(b.go(&b.seller)).1); b.jj.last.set(h); } else {
+            let end = b.file(&b.seller).notes["lockTx"]["son"].as_i64().unwrap();
+            while b.height() < end - 1 { b.minute(); }
+            assert_eq!(state(b.go(&b.seller)).0, "lock-number-taken");
+            b.minute();
+        }
         let (code, over, text) = state(b.go(&b.seller));
         assert_eq!((code, over), ("not-locked", true));
         assert!(text.ends_with(&line), "{text}");
@@ -529,6 +539,57 @@ fn only_a_signed_transaction_takes_the_number() {
     assert!(matches!(says(&other), Ok(Said::Done(t)) if t.0 == "not-locked"));
     other["miktar"] = json!(8);
     assert!(matches!(says(&other), Ok(Said::Wait(t)) if t.0 == "locking-jj"), "the account has not signed this");
+}
+/// `raise` can give a waiting lock another fee, and with it another id. The JJ are locked all the same
+#[test]
+fn a_lock_whose_fee_was_raised_is_still_the_lock() {
+    let b = Both::new("NIM");
+    let a = b.asked();
+    b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap();
+    let raised = { let mut z = b.jj.z.borrow_mut(); let t = b.seller.keys.jj.with_fee(&z.pending[0], 5 * MIN_FEE); assert_eq!(z.admit_tx(&t, 5000, 100), None); assert_eq!(z.pending.len(), 1); t };
+    for _ in 0..4 { b.minute(); }
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "locking-jj"));
+    let k = b.file(&b.seller);
+    assert_eq!((&k.notes["lockTx"], b.jj.get(&format!("/swap/{}", k.deal.unwrap().lock)).unwrap()["lock"].is_null()), (&raised, false));
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "jj-locked"));
+    for _ in 0..25 * 60 { b.minute(); }
+    assert!(matches!(b.go(&b.seller), Ok(Said::Done(t)) if t.0 == "returned"));
+}
+/// Its number is still free, but no block takes it any more
+#[test]
+fn a_lock_that_is_too_late_ends() {
+    let b = Both::new("NIM");
+    let a = b.asked();
+    b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap();
+    b.jj.z.borrow_mut().pending.clear();
+    let end = b.file(&b.seller).notes["lockTx"]["son"].as_i64().unwrap();
+    while b.height() < end - 1 { b.minute(); }
+    assert!(b.go(&b.seller).is_err_and(|e| e.contains("swap-end")));
+    b.minute();
+    b.jj.hides.set(1);
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "locking-jj"), "not every block is shown");
+    b.jj.hides.set(0);
+    assert!(matches!(b.go(&b.seller), Ok(Said::Done(t)) if t.0 == "not-locked" && t.1.contains("came into no block")));
+}
+/// The tip changes while the blocks are read
+struct Moves<'a>(&'a Node, Cell<bool>);
+impl Jj for Moves<'_> {
+    fn get(&self, path: &str) -> Option<Value> { let mut v = self.0.get(path)?; if path == "/confirmed" { self.1.set(true); } if path == "/tip" && self.1.get() { v["tepe"] = json!("0".repeat(64)); } Some(v) }
+    fn send(&self, tx: &Value) -> Option<Value> { self.0.send(tx) }
+}
+#[test]
+fn what_is_read_belongs_to_one_tip() {
+    let b = Both::new("NIM");
+    let a = b.asked();
+    b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap();
+    b.jj.z.borrow_mut().pending.clear();
+    assert_eq!(b.jj.z.borrow_mut().admit_tx(&jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, 7, MIN_FEE, 0, Some("jj-x")), 5000, 100), None);
+    for _ in 0..5 { b.minute(); }
+    b.jj.last.set(1_000_000);
+    let mut k = b.file(&b.seller);
+    let r = b.with(&b.seller, |w| go_on(&mut k, &b.seller.keys, &World { jj: &Moves(&b.jj, Cell::new(false)), network: w.network, other: w.other, now: w.now, save: w.save }, None));
+    assert!(matches!(r, Ok(Said::Wait(t)) if t.0 == "locking-jj"));
+    assert!(matches!(b.go(&b.seller), Ok(Said::Done(t)) if t.0 == "not-locked"));
 }
 /// The lock was in a block and is over, and this program was off all the time: the JJ are back, and it does not wait for the lock
 #[test]
