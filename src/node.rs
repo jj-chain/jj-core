@@ -4380,8 +4380,9 @@ mod tests {
     }
     /// A stamp with exactly so many bits beyond what the size of the envelope asks
     fn stamped(path_: &str, z: Value, extra: i64) -> Value {
-        let kind = if path_ == "/mail" { "mail" } else { "zarf" };
-        let d = (0u64..).find(|n| extra_of(kind, TAG, &z, Some(&json!(n))) == extra).unwrap();
+        // reckoned here and not with `extra_of`, which is what the tests look at
+        let (what, bits) = if path_ == "/mail" { (mail_stamp_text(TAG, &z), MAIL_BITS) } else { (message_stamp_text(TAG, &z), MESSAGE_BITS) };
+        let d = (0u64..).find(|n| stamp_extra(&what, Some(&json!(n)), bits + size_bits(&z)) == extra).unwrap();
         json!({ "etiket": TAG, "zarf": z, "damga": d })
     }
     #[test]
