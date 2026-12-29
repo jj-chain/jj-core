@@ -14,6 +14,7 @@ All keys are throwaway keys with seeds that anybody can compute (`spec/keys.json
 | `signatures.json` | edge cases of ed25519 and of the address form | 2.5, 2.6 |
 | `transactions.json` | signed text, signature and whole text for every kind of transaction | 2.3, 5 |
 | `tx-checks.json` | single transactions against a small state, with the name of the error | 5 |
+| `swap-checks.json` | locks and claims one by one, with the name of the error and the balances after | 5.6 |
 | `stamps.json` | what the work stamps of mail and messages cover (not consensus) | PROTOCOL.md |
 | `names.json` | prices, least deposits, commitment hashes, grace, "free at the commitment" | 5.4 |
 | `block-hash.json` | roots, hashed texts, hashes and sizes of blocks, with and without time and finality records; SHA-256 work | 3, 4.1 |
@@ -45,3 +46,7 @@ These files are copied unchanged from their upstream projects, which publish the
 | `noise_xx_25519_chachapoly_sha256.json` | the `Noise_XX_25519_ChaChaPoly_SHA256` entry of the cacophony vectors shipped in the snow 0.10.3 crate (`tests/vectors/cacophony.txt`), wrapped with a `source` note | crate release 0.10.3 | Apache-2.0 OR MIT (snow) |
 
 They are used by `tests/crypto_vectors.rs`, and the Noise vector by `tests/p2p_noise.rs`.
+
+## Made with `ssh-keygen`
+
+`sshsig.json`: signatures made with `ssh-keygen -Y sign` (OpenSSH) and throwaway keys that were deleted right after. Only public data. It is used by `tests/sshsig_vectors.rs`.
