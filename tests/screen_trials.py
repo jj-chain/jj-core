@@ -10,6 +10,7 @@ What it proves, with the mouse and the program's own node:
 KNOWN is empty. It held a fault of the program that these trials found on 27.12.2026: when the size fell, an open room kept the places of the larger screen, and its way out and three of the main
 buttons were outside. It is mended in picture/edges.h (odaYeniEkran) and picture/panels.h (panelYeniEkran). What is put on this list is a warning beside each run and not red; what is on it and does
 not occur is said to be mended, and has to be taken out of it.
+KNOWN_AT_TIMES holds a fault that comes now and then: see there. It is a warning with its count and not red, and nothing is said in a run in which it did not come.
 Limits, logged and not red. A program that runs does not notice another scale: from 100 to 150 per cent the window of the icon stays 380 wide, and started at 150 it has about 550. All of it can be
 used, and a new start mends it.
 What it does not prove:
@@ -199,6 +200,12 @@ def of_the_room(n, k):
 FALLS = ': the size falls while it is open'
 KNOWN = {}  # {(the trial, the window): {a part of it that is outside of the screen: whether the mouse still has to reach its middle}}
 looked = {}  # what was found at the places of KNOWN: (what is there, what is outside, what the mouse reaches)
+# The window of the network, opened by a click on the picture, does not get the keyboard: Windows refuses it. Esc does nothing then until its user clicks in the window, and so does this trial. Seen on
+# 29.12.2026 on both servers in 19 of 152 programs just started, each time as the desktop had been clicked for the first time before, and in none of 390 other openings. A run has two such openings, so
+# that it did not come does not tell that it is mended, and no run says so: who mends it takes it out of this list, and then it is red
+NO_KEYBOARD = 'the window of the network has not got the keyboard'
+KNOWN_AT_TIMES = {NO_KEYBOARD}
+opened, refused = [], []  # the trial of each opening of that window by a click on the picture, and of each in which it had no keyboard
 first_seen = {}  # {a window without a list above: the parts it had at the first screen}
 
 
@@ -258,7 +265,9 @@ def say_what_is_known():
         warn('KNOWN fault of the program', f'{trial}; outside of the screen: ' + '; '.join(where))
     if mended:
         warn('mended', '; '.join(mended) + '. Take that out of KNOWN in tests/screen_trials.py')
-    return len(met)
+    if refused:
+        warn('KNOWN fault of the program', f'{NO_KEYBOARD} in {len(refused)} of {len(opened)} openings by a click on the picture: Esc does nothing until its user clicks in it')
+    return len(met.keys() | set(refused))
 
 
 def in_reach(h):
@@ -379,12 +388,31 @@ def without_a_wallet(node, keystore, aside):
         keystore.write_bytes(aside.read_bytes())
 
 
+def ground(h):
+    """a point of the window itself that the mouse meets, beside its parts"""
+    left, top, right, bottom = rect(h)
+    for y in range(top + 12, bottom - 12, 9):
+        for x in range(left + 12, right - 12, 9):
+            if user.WindowFromPoint(w.POINT(x, y)) == h:
+                return x, y
+
+
 def network(p):
     """the window of the network, opened by a click on the picture. It has the keyboard then: else Esc goes to somebody else, and it looks as if the window did not close"""
     with t.Keyboard() as k:
         h = t.clicked(p, lambda: c.click(t.body(p), False, True), c.NETWORK)
         has = c.until(p, lambda: user.GetForegroundWindow() == h, 5)
-    c.said(bool(has), '  and it has the keyboard', f'the program is {p.pid}; the keyboard at each change: {k.seen}')
+    opened.append(t.trial.now)
+    more = f'the program is {p.pid}; the keyboard at each change: {k.seen}'
+    # one that had it and lost it, or that is gone, is another fault
+    if has or NO_KEYBOARD not in KNOWN_AT_TIMES or not user.IsWindow(h) or any(who.startswith(f'{c.NETWORK} ') for _, who in k.seen):
+        c.said(bool(has), '  and it has the keyboard', more)
+        return h
+    refused.append(t.trial.now)
+    print(f'KNOWN {NO_KEYBOARD}: {more}', flush=True)
+    if at := ground(h):
+        t.press_at(*at)
+    c.said(bool(c.until(p, lambda: user.GetForegroundWindow() == h, 5)), '  a click in it gives it the keyboard', f'clicked at {at}; the keyboard is with {t.whose(user.GetForegroundWindow())}')
     return h
 
 

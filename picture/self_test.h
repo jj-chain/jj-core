@@ -130,7 +130,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   auto don = [&](const std::function<bool()>& oldu, int ms) {
     MSG m;
     for (const ULONGLONG son = GetTickCount64() + ms; !oldu() && GetTickCount64() < son; Sleep(2))
-      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+      while (!oldu() && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { // asked after each message: with slow frames there is always another one, and what lasts for a moment only would be over before it is asked
         DispatchMessageW(&m);
         if (!akisYolda()) continue;
         GdiFlush();
@@ -4131,6 +4131,44 @@ static int kendiniDene(const std::wstring& yol) {
         const bool ilkBakis = kondu(3500);
         temiz();
         bak("the first look comes late: it looks all the same", ilkBakis);
+        { // it was clicked, and it stays
+          auto tiklandi = [&] {
+            kapa();
+            temiz();
+            denemeVar = true;
+            haberVer(3, L"x", L"y");
+            goster();
+            tikla();
+            return !haberVar && sahne; // its room opens as ever
+          };
+          const bool acti = tiklandi(), erken4 = kondu(400), gider2 = kondu(1020), yine = kondu(1400) || kondu(3100);
+          bak("one that was clicked and stands there all the same: it goes with its icon, once", acti && !erken4 && gider2 && !yine);
+          tiklandi();
+          for (const ULONGLONG son = GetTickCount64() + 5000; haberBakis == 1 && GetTickCount64() < son; Sleep(2))
+            while (haberBakis == 1 && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+          bak("a timer looks for the clicked one", haberBakis == 2 && tepsiVar);
+          tiklandi();
+          denemeVar = false; // as Windows does it nearly always
+          const bool kalir = !kondu(1020) && !kondu(3100) && !haberBakis;
+          kapa();
+          temiz();
+          haberVer(3, L"x", L"y");
+          goster();
+          tikla(); // in the list of Windows: none stands there
+          denemeVar = true;
+          bak("clicked and gone, or clicked in the list of Windows: the icon stays", kalir && !haberBakis && !kondu(1020) && !kondu(2000));
+          kapa();
+          temiz();
+          haberVer(3, L"x", L"y");
+          goster();
+          haberVer(2, L"x", L"next");
+          tikla();
+          const bool verildi = haberVar && haberBu.yazi == L"next" && !kondu(1020);
+          goster();
+          bak("clicked, and the next one comes up: what stands there is that one", verildi && haberVar && !haberBakis && !kondu(2000));
+          kapa();
+          temiz();
+        }
         temiz();
         okundu2();
         ac();
