@@ -1150,6 +1150,7 @@ silent node can hide it.
 
 States of a request: `waiting-for-answer`, `asked`, `asked-late`, `declined` (also in `ended`, for a take of an offer to buy), `lock-awaited`, `answered`, `answer-refused`, `answer-unseen`. Of a swap: `locking-jj`, `lock-number-taken` (another transaction of the account has the number of the lock, in a block that can still be left: nothing is locked, and `onAgain` is `null`), `jj-locked`, `other-lock-wrong`, `taking-coins`, `coins-arriving`, `locking-coins`, `coins-locked`, `coins-taken`, `coins-returning`, `taking-jj`, `jj-unseen`, `leaked`, `trouble`. At
 the end: `complete`, `returned`, `not-locked` (as `lock-number-taken`, and that block is final or the end height of the lock is reached; or the end height is reached and the lock came into no block), `not-sent`, `over`, `take-gone` (the node does not hold the take any more; if it comes back, it leaves `ended`), `coins-gone`, `jj-missed`, `jj-gone`, `leaked-lost`.
+If the fee of a waiting lock is raised (`raise`), it becomes another lock with another id, and the seller's program goes on with that one. The other side does not know it and pays nothing, so the JJ return at the end of the lock.
 
 Lines to it, each with a number `nr` of one's choice; it answers each with `{"type":"answer","to":<nr>,"ok":...}`:
 

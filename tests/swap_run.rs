@@ -597,6 +597,45 @@ fn a_lock_that_is_too_late_ends() {
     b.jj.hides.set(0);
     assert!(matches!(b.go(&b.seller), Ok(Said::Done(t)) if t.0 == "not-locked" && t.1.contains("came into no block")));
 }
+/// Counts the blocks that are asked for, and remembers what was read
+struct Counts<'a>(&'a Node, Cell<usize>, Walks);
+impl Jj for Counts<'_> {
+    fn get(&self, path: &str) -> Option<Value> { if path.starts_with("/block/") { self.1.set(self.1.get() + 1); } self.0.get(path) }
+    fn send(&self, tx: &Value) -> Option<Value> { self.0.send(tx) }
+    fn walks(&self) -> Option<&Walks> { Some(&self.2) }
+}
+#[test]
+fn a_block_is_read_once() {
+    let b = Both::new("NIM");
+    let a = b.asked();
+    b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap();
+    let start = b.jj.z.borrow().tip.clone();
+    b.jj.z.borrow_mut().pending.clear();
+    let pay = |to: i64| jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, to, MIN_FEE, 0, Some("jj-x"));
+    assert_eq!(b.jj.z.borrow_mut().admit_tx(&pay(7), 5000, 100), None);
+    let h = b.height() + 1;
+    for _ in 0..20 { b.minute(); }
+    let node = Counts(&b.jj, Cell::new(0), Default::default());
+    let look = |node: &Counts| { let mut k = b.file(&b.seller); let r = b.with(&b.seller, |w| go_on(&mut k, &b.seller.keys, &World { jj: node, network: w.network, other: w.other, now: w.now, save: w.save }, None)); match r { Ok(Said::Wait(t)) => (t.0, t.1.contains(&format!("in block {h}.")), node.1.replace(0)), x => panic!("{x:?}") } };
+    assert_eq!(look(&node), ("lock-number-taken", true, 20));
+    assert_eq!(look(&node), ("lock-number-taken", true, 0), "the same tip");
+    for _ in 0..2 { b.minute(); }
+    assert_eq!(look(&node), ("lock-number-taken", true, 2), "only what is new");
+    // another branch: down to a block that it knows, or to where the lock was signed
+    let mut fresh = Node::new();
+    fresh.now.set(b.jj.now.get());
+    let l: Vec<Value> = { let z = b.jj.z.borrow(); let (mut at, mut l) = (start, Vec::new()); while let Some(x) = z.block(&at).map(|x| x.into_owned()) { if x["yukseklik"].as_i64().unwrap() < 1 { break; } at = x["onceki"].as_str().unwrap_or("").to_string(); l.push(x); } l.reverse(); l };
+    for x in &l { fresh.z.get_mut().add_block(x, i64::MAX).unwrap(); }
+    b.jj.z.swap(&fresh.z);
+    for _ in 0..2 { b.minute(); }
+    assert_eq!(b.jj.z.borrow_mut().admit_tx(&pay(8), 5000, 100), None);
+    let h = b.height() + 1;
+    for _ in 0..5 { b.minute(); }
+    let node = Counts(&b.jj, Cell::new(0), node.2);
+    let mut k = b.file(&b.seller);
+    let r = b.with(&b.seller, |w| go_on(&mut k, &b.seller.keys, &World { jj: &node, network: w.network, other: w.other, now: w.now, save: w.save }, None));
+    assert!(matches!(r, Ok(Said::Wait(t)) if t.0 == "lock-number-taken" && t.1.contains(&format!("in block {h}."))));
+}
 /// The tip changes while the blocks are read
 struct Moves<'a>(&'a Node, Cell<bool>);
 impl Jj for Moves<'_> {

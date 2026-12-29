@@ -7,9 +7,19 @@ use crate::other::{Other, Outcome, Place};
 use crate::wallet::Account;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
+/// What a walk down from this tip found (`walk`): the tip, its height, and the transaction with the height of its block
+type Walk = (String, i64, Option<(i64, Value)>);
+/// The last walk for each question. A block with the same hash has the same blocks below it, so the next walk ends where the last one began
+pub type Walks = std::sync::Mutex<HashMap<String, Walk>>;
 /// The own JJ node
-pub trait Jj { fn get(&self, path: &str) -> Option<Value>; fn send(&self, tx: &Value) -> Option<Value>; }
+pub trait Jj {
+    fn get(&self, path: &str) -> Option<Value>;
+    fn send(&self, tx: &Value) -> Option<Value>;
+    /// Where a program that looks again and again keeps what it read. None: each look reads everything
+    fn walks(&self) -> Option<&Walks> { None }
+}
 /// `network`: the network of the wallet that signs. The node may only agree with it (`rules`), never name another
 pub struct World<'a> { pub jj: &'a dyn Jj, pub network: &'a str, pub other: &'a dyn Other, pub now: i64, pub save: &'a dyn Fn(&Kept) -> Result<(), String> }
 /// `secrets`: what the secrets of the own offers are made from (`from_seed`)
@@ -68,17 +78,32 @@ fn free_sequence(w: &World, a: &str) -> Outcome<i64> {
     w.jj.get(&format!("/seq/{}", a)).and_then(|s| full(s.get("sira"))).ok_or_else(|| OFF.into())
 }
 fn with_network(mut f: Vec<(&'static str, Value)>, network: &str) -> Vec<(&'static str, Value)> { if !network.is_empty() { f.push(("ag", json!(network))); } f }
+/// Reads the blocks from the tip down to the first transaction that `look` picks, at most down to `floor`. None: the node did not hand out every one of them.
+fn walk(w: &World, question: &str, floor: i64, look: impl Fn(&[Value]) -> Option<&Value>) -> Option<Walk> {
+    let tip = w.jj.get("/tip")?["tepe"].as_str()?.to_string();
+    let known = w.jj.walks().and_then(|k| k.lock().unwrap().get(question).cloned());
+    let (mut h, mut top) = (tip.clone(), None);
+    let found = loop {
+        if let Some((_, height, found)) = known.as_ref().filter(|k| k.0 == h) { top.get_or_insert(*height); break found.clone(); }
+        let b = w.jj.get(&format!("/block/{}", h)).filter(|b| b["hash"] == h.as_str())?;
+        let height = full(b.get("yukseklik"))?;
+        top.get_or_insert(height);
+        if let Some(t) = look(b["txler"].as_array()?) { break Some((height, t.clone())); }
+        if height <= floor.max(1) { break None; }
+        h = b["onceki"].as_str()?.to_string();
+    };
+    let done = (tip, top?, found);
+    if let Some(k) = w.jj.walks() { k.lock().unwrap().insert(question.into(), done.clone()); }
+    Some(done)
+}
 /// Were the JJ of this lock taken with the secret (by `who`, if given)? Looks from the tip down to the block that made the lock: a claim can only stand above it.
 /// Not below `floor`, for a lock that is in no block any more. None: the node did not hand out every block down to there, so nobody knows. Where coins went is never guessed.
 fn taken(w: &World, lock: &str, who: Option<&str>, floor: i64) -> Option<bool> {
-    let mut h = w.jj.get("/tip")?["tepe"].as_str()?.to_string();
-    loop {
-        let b = w.jj.get(&format!("/block/{}", h)).filter(|b| b["hash"] == h.as_str())?;
-        let l = b["txler"].as_array()?;
-        if l.iter().any(|t| t["tur"] == "takas-al" && t["kilit"] == lock && t.get("acar").is_some() && who.map_or(true, |a| t["gon"] == a)) { return Some(true); }
-        if full(b.get("yukseklik"))? <= floor.max(1) || l.iter().any(|t| t["tur"] == "takas-kilit" && id_of(t) == lock) { return Some(false); }
-        h = b["onceki"].as_str()?.to_string();
-    }
+    let (_, _, found) = walk(w, &format!("taken {} {}", lock, who.unwrap_or("")), floor, |l| {
+        let claim = |t: &&Value| t["tur"] == "takas-al" && t["kilit"] == lock && t.get("acar").is_some() && who.map_or(true, |a| t["gon"] == a);
+        l.iter().find(claim).or_else(|| l.iter().find(|t| t["tur"] == "takas-kilit" && id_of(t) == lock))
+    })?;
+    Some(found.is_some_and(|(_, t)| t["tur"] == "takas-al"))
 }
 const UNKNOWN: &str = "The lock on the JJ is gone. Your JJ node does not show all blocks now, so it cannot be seen yet where the JJ went. Leave the program on.";
 /// Below this height is nothing of a lock: it was signed later. A few blocks are allowed for a tip that was left
@@ -90,21 +115,15 @@ const FEW: i64 = 3;
 enum Used { Own(i64), Raised(i64, Value), Other(i64), No }
 /// From the tip down to where the lock was signed, and a little further: its number was free there. The tip it began with, its height, and what it found
 fn used(w: &World, tx: &Value) -> Option<(String, i64, Used)> {
-    let from = signed_after(tx)?;
-    let tip = w.jj.get("/tip")?["tepe"].as_str()?.to_string();
+    let same = |t: &&Value| t["gon"] == tx["gon"] && t.get("ag") == tx.get("ag") && full(t.get("sira")).is_some_and(|n| Some(n) == full(tx.get("sira"))) && signed_by_sender(t);
     let plain = |t: &Value| { let mut t = t.clone(); if let Some(o) = t.as_object_mut() { o.remove("ucret"); o.remove("imza"); } t };
-    let (mut h, mut top) = (tip.clone(), None);
-    loop {
-        let b = w.jj.get(&format!("/block/{}", h)).filter(|b| b["hash"] == h.as_str())?;
-        let height = full(b.get("yukseklik"))?;
-        let top = *top.get_or_insert(height);
-        let same = |t: &&Value| t["gon"] == tx["gon"] && t.get("ag") == tx.get("ag") && full(t.get("sira")).is_some_and(|n| Some(n) == full(tx.get("sira"))) && signed_by_sender(t);
-        if let Some(t) = b["txler"].as_array()?.iter().find(same) {
-            return Some((tip, top, if id_of(t) == id_of(tx) { Used::Own(height) } else if plain(t) == plain(tx) { Used::Raised(height, t.clone()) } else { Used::Other(height) }));
-        }
-        if height <= from.max(1) { return Some((tip, top, Used::No)); }
-        h = b["onceki"].as_str()?.to_string();
-    }
+    let (tip, top, found) = walk(w, &format!("used {}", id_of(tx)), signed_after(tx)?, |l| l.iter().find(&same))?;
+    Some((tip, top, match found {
+        None => Used::No,
+        Some((h, t)) if id_of(&t) == id_of(tx) => Used::Own(h),
+        Some((h, t)) if plain(&t) == plain(tx) => Used::Raised(h, t),
+        Some((h, _)) => Used::Other(h),
+    }))
 }
 /// The lock is not there, and the node says that it cannot enter a block now: it waits, or it was in a block already, or it can never enter one
 fn not_locked(kept: &mut Kept, w: &World, tx: &Value) -> Outcome<Said> {
