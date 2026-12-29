@@ -393,14 +393,14 @@ def dragged(p):
     t.press_at(size()[0] - 40, 40)
     time.sleep(0.5)
     b, r, before = t.body(p), w.RECT(), user.GetForegroundWindow()
-    for way in (1, -1):
-        x, y = c.place(b, True)
+    for way in (1, -1):  # and back again, by one of its lines: the JJ is not in the middle of the screen then
+        x, y = c.place(b, way == 1)
         for _ in range(20):
             user.SetCursorPos(x, y)
             time.sleep(0.3)
             if user.WindowFromPoint(w.POINT(x, y)) == b:
                 break
-            x, y = c.place(b, True)
+            x, y = c.place(b, way == 1)
         user.GetWindowRect(b, ctypes.byref(r))
         left = r.left
         user.mouse_event(0x2, 0, 0, 0, None)
