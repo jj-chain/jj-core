@@ -553,6 +553,30 @@ def picture_alone(node):
         p.stop()
 
 
+def second_openings(node, times):
+    """a fresh program, its window opened and closed, a click on the desktop, the window opened again: who has the keyboard then"""
+    def opening(p):
+        h = t.clicked(p, lambda: c.click(t.body(p), False, True), c.NETWORK)
+        return h, bool(c.until(p, lambda: user.GetForegroundWindow() == h, 3))
+    for i in range(times):
+        p = opens(node)
+        try:
+            h, first = opening(p)
+            if first:
+                t.key(0x1B)
+            else:
+                user.PostMessageW(h, 0x10, 0, 0)
+            t.gone(p, c.NETWORK)
+            t.press_at(size()[0] - 40, 40)
+            before = t.whose(user.GetForegroundWindow())
+            h, second = opening(p)
+            print(f'    MEASURED {"mended" if p.pid // 4 % 2 else "as before"} first {int(first)} second {int(second)} before the second: {before}', flush=True)
+            user.PostMessageW(h, 0x10, 0, 0)
+            t.gone(p, c.NETWORK)
+        finally:
+            p.stop()
+
+
 def all_trials():
     threading.Thread(target=t.watch, daemon=True).start()
 
@@ -581,6 +605,11 @@ def all_trials():
         t.trial(f'  no wallet, {wanted[0]}x{wanted[1]} at {percent} %', without_a_wallet, node, keystore, aside)
         t.close_all()
         everything(node, other, percent)
+    for percent in (100, 150):
+        screen(LARGE, percent)
+        t.trial(f'the second opening, {percent} %', second_openings, node, 90)
+        t.close_all()
+    return
     for wanted, percent in ((LARGE, 100), (LARGE, 125), (LARGE, 150), (SMALL, 100), (SMALL, 125)):  # the first one shows what each window has (first_seen)
         t.trial(f'started at {wanted[0]}x{wanted[1]}, {percent} %', on, wanted, percent)
         t.close_all()

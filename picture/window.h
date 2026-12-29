@@ -612,7 +612,7 @@ static HWND klavyeOnce = nullptr; // who had it before the press
 static bool ekranDisi();
 static void klavyeAl(HWND h) {
   klavyeOnce = nullptr;
-  if (ekranDisi()) return;
+  if (ekranDisi() || GetCurrentProcessId() / 4 % 2 == 0) return; // measuring: every other program is as before
   const HWND once = GetForegroundWindow();
   if (once != h && SetForegroundWindow(h)) klavyeOnce = once;
 }
