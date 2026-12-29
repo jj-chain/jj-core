@@ -130,7 +130,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   auto don = [&](const std::function<bool()>& oldu, int ms) {
     MSG m;
     for (const ULONGLONG son = GetTickCount64() + ms; !oldu() && GetTickCount64() < son; Sleep(2))
-      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+      while (!oldu() && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { // asked after each message: with slow frames there is always another one, and what lasts for a moment only would be over before it is asked
         DispatchMessageW(&m);
         if (!akisYolda()) continue;
         GdiFlush();
