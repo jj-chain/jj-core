@@ -386,6 +386,16 @@ still take a small node offline.
 - Whoever has the 24 words has everything: coins, names and all mail. Nobody can reset them. Without the words, a forgotten password means
   that everything is lost.
 - While the wallet runs, the key is in memory, and malware on the machine can take it. Hardware wallets are not supported.
+- `handed-over.json` next to the keystore holds payments that were signed and are not in a block for good. It has no key and no password in it, but it is readable: whom you paid, how much and when, as
+  the history shows. Whoever copies it can hand these payments to a node; each can be paid only once, as you signed it. It cannot be used to change them or to pay twice. The wallet gives them to the node that it is
+  used with, also if that is another one than the first time.
+- A node that lies can make the wallet stop keeping a payment too early: it shows the payment in a block that does not exist, or says that a block is final. If the payment was then lost, the wallet does not
+  hand it over again and does not say so; an honest node shows in `history` that it is missing. It cannot change a payment or send it to somebody else.
+- The wallet believes its node about blocks. One that lies about a block and about how deep it is can bring the wallet to say `DID NOT GO` for a payment that can still go. Who sends it anew then may pay twice.
+  The same holds for a node that says it refused a payment and passes it on all the same: the wallet believes the refusal and does not keep the payment. And one that names too high a number for the
+  account and hides the payment brings the wallet to say `NOT KNOWN WHAT BECAME OF`: it is not handed over any more, although nothing used its number. After either, look with another node before you pay again.
+  One that shows a payment in a block of a height that the chain does not have can stop what sends later: an honest node then counts as behind. `send-again <id>`, which that refusal names, is the way out.
+- A payment that has not gone cannot be called back: every node that got it can still have it. It ends when it is in a block, or when another transaction of the account has its number.
 - **The wallet trusts its node**, for example for balances, finality and the owner of a name. Use it with a node you run. For larger
   amounts, send to a `jj1...` address that you got another way.
 

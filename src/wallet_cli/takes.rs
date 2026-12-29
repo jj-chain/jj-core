@@ -93,8 +93,27 @@ fn address_text(a: &str) -> String { write_address(a).unwrap_or_default() }
 /// A sentence for people. A program that reads data (`room`) gets none
 macro_rules! out { ($desk:expr, $($x:tt)*) => { if !$desk.data { println!($($x)*) } } }
 
-/// Everything that a swap of this wallet needs. `data`: what is said goes to a program (`room`)
-pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub data: bool }
+/// The node for the steps of a swap that has begun. They have an end by the clock and are never stopped; but right before a step takes a number, what the node has lost is handed over once more,
+/// and if the step takes the number of a kept payment all the same, that is said
+struct Anew<'a> { node_: &'a str, first: &'a dyn Fn(), takes: &'a dyn Fn(&str, i64) }
+impl crate::swap_run::Jj for Anew<'_> {
+    fn get(&self, path: &str) -> Option<Value> {
+        let Some(account) = path.strip_prefix("/seq/") else { return NodeAt(self.node_).get(path) };
+        (self.first)();
+        let v = NodeAt(self.node_).get(path)?;
+        if let Some(n) = crate::chain::full(v.get("sira")) { (self.takes)(account, n); }
+        Some(v)
+    }
+    fn send(&self, tx: &Value) -> Option<Value> {
+        // also one that was signed earlier and is handed over again without a question for its number. If that number is used by now, it takes none
+        if let (Some(a), Some(n)) = (tx["gon"].as_str(), crate::chain::full(tx.get("sira"))) {
+            if NodeAt(self.node_).get(&format!("/seq/{a}")).and_then(|v| crate::chain::full(v.get("sira"))).is_some_and(|next| next <= n) { (self.takes)(a, n); }
+        }
+        NodeAt(self.node_).send(tx)
+    }
+}
+/// Everything that a swap of this wallet needs. `first`: hands over the payments that the node has lost (`handed.rs`), so that a step does not take the number of one; `begin`: the same before the JJ of a new swap are locked, and it can stop that; `number`: the same, and nobody else takes the next number as long as the answer is held; `takes`: says whose number a step takes that cannot wait. `data`: what is said goes to a program (`room`)
+pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub first: &'a dyn Fn(), pub begin: &'a dyn Fn() -> Outcome<()>, pub number: &'a dyn Fn() -> Outcome<super::handed::Number<'a>>, pub takes: &'a dyn Fn(&str, i64), pub data: bool }
 pub(super) enum Step { Request, Lock(Ask), Pay(Box<(Kept, Deal)>) }
 pub(super) struct Question { number: usize, pub key: String, pub take: Option<Take>, pub step: Step, /// what locking the JJ costs, as it stood in the terms
     pub fee: Option<i64> }
@@ -401,6 +420,7 @@ impl Desk<'_> {
                 let chain = self.chain(&o.coin)?;
                 chain.check()?;
                 chain.can_lock(t.other())?;
+                (self.begin)()?;
                 self.agree(t)?;
                 let mut kept = swap_run::ask(self.keys, &*chain, &o.network, t.jj(), t.other(), now + TAKE_MS);
                 kept.notes.insert("take".into(), json!(t.id()));
@@ -412,12 +432,14 @@ impl Desk<'_> {
             (Step::Lock(a), Some(t)) => {
                 let chain = self.chain(&a.coin)?;
                 chain.check()?;
+                // held until the lock has gone
+                let number = (self.number)()?;
                 let have = get_json(&format!("{}/balance/{}", self.node_, self.me())).and_then(|v| full(v.get("bakiye"))).ok_or("Your JJ node does not answer. Nothing was done.")?;
                 let fee = fee.ok_or("Nothing was done: the fee was not part of the terms.")?;
                 if have < a.jj.saturating_add(fee) { return Err(format!("Nothing was done: there are {} JJ at your address, and the swap needs {} and a fee of {}.", jj(have), jj(a.jj), jj(fee))); }
                 let own = t.maker() == self.me();
                 if own { self.agree(t)?; }
-                let kept = match self.with(&*chain, |w| swap_run::lock(a, self.keys, w, Some(fee))) {
+                let kept = match self.with(&*chain, |w| swap_run::lock(a, self.keys, w, Some(fee), Some(number.next))) {
                     Ok(k) => k,
                     // nothing was written, so nothing was sent: the offer is as it was
                     Err(e) => { if own && !read_swaps(self.keystore)?.iter().any(|k| k.salt.is_some() && k.ask == *a) { let mut b = Book::open(self.keystore)?; let was = b.agreed(&t.offer.offer).unwrap_or(0); b.write(&t.offer.offer, (was - t.jj()).max(0))?; } return Err(e); }
@@ -461,6 +483,7 @@ impl Desk<'_> {
     /// The next step of every swap, and what is new on the board. Ok: how many things are still open
     pub(super) fn go_round(&self, last: &mut HashMap<String, String>, talk: &mut Talk, watch: bool) -> Outcome<usize> {
         let mut open = 0;
+        (self.first)();
         for mut k in read_swaps(self.keystore)? {
             // another account's swap, or one that is over
             let me = if k.salt.is_some() { k.deal.as_ref().map_or(false, |d| d.seller == self.me()) } else { k.ask.buyer == self.me() };
@@ -468,7 +491,7 @@ impl Desk<'_> {
             let (a, b) = self.amounts(k.ask.jj, k.ask.other, &k.ask.coin)?;
             let chain = self.chain(&k.ask.coin)?;
             let fee = chosen_fee(self.pick)?;
-            let r = self.with(&*chain, |w| swap_run::go_on(&mut k, self.keys, w, fee));
+            let r = self.with(&*chain, |w| swap_run::go_on(&mut k, self.keys, &World { jj: &Anew { node_: self.node_, first: self.first, takes: self.takes }, network: w.network, other: w.other, now: w.now, save: w.save }, fee));
             let (code, over, text) = match r { Ok(Said::Done(t)) => { end_swap(self.keystore, &mut k, &t)?; (t.0, true, t.1) } Ok(Said::Did(t)) | Ok(Said::Wait(t)) => (t.0, false, t.1), Err(t) => ("trouble", false, t) };
             if !over { open += 1; }
             if self.data { let x = of_swap(&k, code)?; if over { talk.ended.push(x); } else { talk.open.push(x); } }
@@ -525,6 +548,34 @@ mod tests {
         assert_eq!((of(2, 0, 0), of(2, 0, 1), of(2, 0, 2)), (Some("none-carries"), Some("not-heard"), Some("not-heard")), "only when each of them has said so");
         assert_eq!((of(0, 0, 0), of(3, 1, 0), of(3, 1, 2)), (Some("not-heard"), None, None));
         assert_eq!(why(json!({ "offers": [] })), None, "an older node does not say");
+    }
+    /// A step of a swap asks for its number: what the node lost since the round began is handed over before that, and whose number it is can be said after it. Nothing else does either
+    #[test]
+    fn a_step_hands_over_before_it_takes_a_number() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let node_ = format!("http://{}", l.local_addr().unwrap());
+        let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let asked = said.clone();
+        std::thread::spawn(move || for mut s in l.incoming().flatten() {
+            let mut b = [0u8; 4096];
+            let n = s.read(&mut b).unwrap_or(0);
+            asked.lock().unwrap().push(String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("").to_string());
+            let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 10\r\n\r\n{\"sira\":4}");
+        });
+        let (first, takes) = (|| said.lock().unwrap().push("first".into()), |a: &str, n: i64| said.lock().unwrap().push(format!("takes {a} {n}")));
+        let jj = Anew { node_: &node_, first: &first, takes: &takes };
+        assert_eq!(jj.get("/tip").unwrap()["sira"], 4);
+        assert_eq!(jj.get("/seq/me").unwrap()["sira"], 4);
+        assert_eq!(*said.lock().unwrap(), ["/tip", "first", "/seq/me", "takes me 4"]);
+        // one that was signed earlier goes again without a question for its number
+        said.lock().unwrap().clear();
+        jj.send(&serde_json::json!({ "gon": "me", "sira": 4 }));
+        assert_eq!(*said.lock().unwrap(), ["/seq/me", "takes me 4", "/tx"]);
+        // its number is used by now: it takes the number of nobody
+        said.lock().unwrap().clear();
+        jj.send(&serde_json::json!({ "gon": "me", "sira": 3 }));
+        assert_eq!(*said.lock().unwrap(), ["/seq/me", "/tx"]);
     }
     #[test]
     fn why_a_take_is_given_up() {

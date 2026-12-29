@@ -70,8 +70,10 @@ static void parolaBekci(ULONGLONG simdi, bool ayrildi) {
   if (!kasaPencere) kasaBekci = Bekci{};
   else if (bekciDoldu(kasaBekci, true, simdi, ayrildi && (dolu(kP1) || dolu(kP2)))) {
     const wchar_t* neden = parolaNeden(kasaBekci);
-    const bool bir = alanBosalt(kP1), iki = alanBosalt(kP2);
+    const bool bir = dolu(kP1), iki = dolu(kP2);
     if (bir || iki) {
+      alanIzsiz(kP1);
+      alanIzsiz(kP2);
       kasaPan.durum = neden;
       panelCiz(kasaPan);
     }
@@ -85,6 +87,10 @@ static void ayrilisBak(UINT m, WPARAM w) { // what Windows says to the main wind
     gunluk("bekci: bilgisayardan ayrilindi (%u, %u)", m, (unsigned)w);
     parolaBekci(GetTickCount64(), true);
     oturumAyrildi(); // at once, also behind an open question or a job
+  }
+  if (m == WM_WTSSESSION_CHANGE && (w == WTS_SESSION_UNLOCK || w == WTS_CONSOLE_CONNECT || w == WTS_REMOTE_CONNECT)) { // the user is back: the notices that nobody saw, and those that have waited meanwhile
+    haberDondu();
+    haberSor();
   }
 }
 static bool oturumDinlenir = false; // Windows says to the main window when the session is locked or left

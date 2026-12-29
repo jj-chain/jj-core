@@ -463,6 +463,7 @@ Node.
 | `dosya` | site files (directory) |
 | `kapi-anahtari.txt` | wallet gateway key |
 | `cuzdan.json` | keystore |
+| `handed-over.json` | the wallet: signed payments that are not in a block for good (next to the keystore) |
 | `cuzdan-parola-unutuldu.json` | old keystore kept after a restore |
 | `deneyici.json` | prober key |
 | `bekci.json` | supervisor config |
@@ -1412,6 +1413,55 @@ the other chain's own code. Being on the list says nothing about the rest: ends,
 | *not allowed* | any contract that takes `bytes` without a limit, such as Garden's `HTLC.sol` | any | a secret of 129 bytes would open it there and nothing here |
 
 Limits of the free-tx queue are node options, not consensus parameters: each node chooses them for its own queue.
+
+### A payment that a node loses
+
+Not a consensus rule: what the wallet in this repository does (`src/wallet_cli/handed.rs`). A node's queue is in its memory only, so a payment that no block and no other node has yet ends with the node. The wallet
+writes each payment (`para`, `devir`, and their raised versions) to `handed-over.json` before a node gets it, and takes it out again if the node refuses it or cannot be reached, since the user then hears that nothing was sent.
+
+- **Handing over again.** `send`, `raise`, `name-transfer`, `name-register`, `bond`, `unbond`, `swap-lock`, `send-again`, a page's payment, `swap-pay`, `offer-take`, each round of `swaps` and of `swap-room` begin with it, and so do `balance` and `history`: **these two can therefore POST `/tx` to the node.**
+  A payment goes out again if the node's `/seq/<address>` is not above its number, and if the user's word for it is less than 24 hours old; earlier ones go in the order of their numbers. One that was seen in a block above the node's tip is left alone: that node is behind, and no command that can wait takes a number from it. If that block is gone for good, `send-again <id>` hands the payment over all the same. The bytes are the same, so it can enter the chain only once. Of several open ones with the same number the one that the user asked for last goes (by a count in the file, not by a clock); an earlier one goes only with `send-again <id>`.
+- **What is said.** Every payment that is handed over again, is refused then, is too old, or cannot go any more or may not go has a line on stderr. For a program that reads it, these lines begin with the same words each time, and with other words for each meaning: `handed over again:` (the node took it), `tried again, no clear answer:`, `REFUSED FOR NOW:` (the node does not take it now, and it is tried again), `TOO OLD TO GO BY ITSELF:` (only `send-again <id>` hands it over), `ANOTHER ONE WAITS IN PLACE OF:` (another transaction with its number waits at the node), `GIVEN UP FOR A NEWER ONE:` (the user asked later for one with the same number, and that one goes), `MAY NOT GO:`, `DID NOT GO:`, `NOT KNOWN WHAT BECAME OF:` (it may have been paid), `WARNING: this takes the number of` (a step that cannot wait takes the number of a kept payment), `WARNING: this node is behind:` (such a step takes a number that a payment had in a block which the node does not have), and `note: another run of this wallet is using the file of kept payments` if a command that only shows did not get the file.
+  The errors of the commands that send begin with one of these; each means one thing:
+
+  | First words | What is so |
+  |---|---|
+  | `the same payment waits already:` | the node has it, and it is in no block yet |
+  | `you have made the same payment before, and it has not gone:` | the node does not have it, and a new one takes its number: only one of the two can be paid |
+  | `the same payment waits behind an earlier one:` | the node does not have it, and an earlier transaction is missing there: both can be paid |
+  | `another transaction waits in place of the same payment:` | that one has its number and is in no block yet: both can be paid |
+  | `the same payment may not go:` | a block has that other transaction, and can still be left: both can be paid |
+  | `the same payment may have been paid:` | its number was used, and the node does not show by what |
+  | `not known what became of the same payment:` | the node does not say it now |
+  | `another run of this wallet has just sent the same:` | so nothing was sent now |
+  | `this node is behind:` | it does not have a block in which a payment was seen |
+  | `this node does not say what became of` | it gave no clear answer when a kept payment was handed over; a new transaction could take its number |
+  | `the node's answer changed while this command ran:` | look again |
+  | `ALREADY PAID:` | `--instead` names a payment that is in a block by now |
+  | `SEEN EARLIER:` | `--instead` names a payment that was seen in a block, and the node does not show that block now |
+  | `NOTHING TO REPLACE:` | `--instead` names a payment that is not kept, has another recipient or amount, or did not go |
+  | `BUSY:`, `UNREADABLE FILE:`, `NOT WRITTEN:`, `cannot write`, `cannot lock` | another run is sending; or the file of kept payments cannot be used |
+
+  With `--second-payment` or `--instead` the sentence that is true in this run comes as `WARNING: ` and the same words. `send-again <id>` says one line about its payment. It begins with `AT THE NODE:`, `IN A BLOCK:` (the node has that block, and it can still be left) or `DONE:` (it stays) on standard output, exit code 0, or with an error: `NOT TAKEN:`, `NO CLEAR ANSWER:`, `ANOTHER ONE WAITS IN PLACE OF:`, `MAY NOT GO:`, `DID NOT GO:`, `NOT KNOWN WHAT BECAME OF:`, `SEEN EARLIER:` (the block that was noted is not at this node now), `NOT KEPT:` (this wallet does not know that number, or it was over more than seven days ago). Where a line offers `send-again <id>`, a full stop or the end of the line follows the id, and nothing that a node wrote is repeated: a reason is given in the wallet's own words. A command that stays on says what does not change once.
+  Standard output is as before. The JSON that `gateway-job` prints has no field for it, because that line is given to the site.
+- **The end of an entry.** It is in a block that stays. That is one at or below the node's final height (`/confirmed`). Where finality v2 is not on (no `finalityV2Height`, or the tip is below it) it is also one `stateDepth` blocks (300 if the rules do not say) below the tip, where a running node follows no other branch. With finality v2 depth alone ends nothing, since a node that was cut off can leave a branch of
+  any depth for the one that was made final (Deep resync). Then it stays as closed for seven days (of all in the file the newest 500), so that `send-again <id>` still says `DONE:`; nothing else speaks of it. Until then a payment
+  whose block was left comes back. Or a block has another transaction of the account with its number. While that block can still be left, the payment **may not go**: it is not handed over, every command that looks at the file says so, and `history` has it as an ordinary entry with
+  the state `may not go`. When that block stays, by the same measure, the payment cannot go any more. The entry stays as closed for seven days: every command that looks at the file says so for the first 24 hours, `history` has a line
+  of the kind `did-not-go` (state `did not go`) where the payment was signed, and `send-again` lists it. It is never handed over again.
+  Or its number was used, and neither it nor another transaction with its number is in the blocks since it was signed (three hours more, for clocks that differ; at most 200,000 blocks) or in the queue: that is said for 24 hours, it is not shown as `did-not-go`, since it may have been paid, and the entry leaves the file after seven days.
+  A clock can have been wrong at the signing, so the height of the node is noted then, and the look reaches at least down to it. If the time of signing is still more than ten minutes ahead at the next look, it is thrown away, and only the bound of blocks ends the look.
+  The blocks are followed by their hashes, so a noted block that was left is noticed however deep it was. A look belongs to one tip: if the node has another one at its end, it is made again, and after four times nothing is concluded. A block with another transaction of that number counts more than the queue. What waits is asked for with `/pending/<address>`, and with `/pending` from a node that does not have it.
+- **An equal payment.** While one with the same sender, recipient and amount is in no block, may not go, or may have been paid, another one needs a yes at the terminal or one of two words, because two things can be meant. `--second-payment` is one more. `--instead <id>` is a new one in the place of that kept one, and holds only while that one is away from the node with the next number; there `--second-payment` is refused. So a word that was given for one state does nothing in another. If the node does not have the first one and its number is the next one, the new one takes that number: only one of the two can be paid. If
+  its number is higher, an earlier transaction of the account is missing at the node; a new one takes that lower number, and both can be paid.
+- **The next number.** Under the lock, with the number that the node gives, a new transaction is signed only if every kept payment of the account with this number or a higher one is away from the node and the user was told so in this run, while the same number was the next one. Otherwise nothing is sent.
+  `raise` needs that the number of the raised one is still in use. The same rule and the same lock hold for `bond`, `unbond`, a renewal or the first step of a name, and the lock of a swap, which are not kept.
+  The second step of a name and the steps of an open swap have an end by the clock and are never stopped, also not in a later run (`name-register` for a name whose purchase was begun): they hand over once more right before they ask for the number, and if they take the number of a kept payment, they say so. A step that was signed earlier and is handed over again says it only if the node has not used its number yet. If the node
+  answers the second step of a name with `seq`, the number is read once more and tried once.
+- **One run at a time.** From the question for the number until the node's answer a run holds `handed-over.lock`, so two runs do not take the same number. The steps that are never stopped do not hold it.
+- **The file** is `{"payments":[{"network","signed","asked","turn","tip","block","hash","other","closed","txs"}]}`: the network's name (empty: the one without a name), when it was signed and when the user last asked for it (UNIX ms), `turn`, a count that is higher for what was asked for later, `tip`, the height of the node at the signing, the height and the hash of the block in which it was seen, or, with `other`, another transaction with its number; `closed`, when it was seen that it is over (with a block: it was paid there, or with `other` it did not go; without one: nobody knows), and the signed
+  transactions, the lowest fee first. It lies next to the keystore, or next to the identity file for `--identity`. Every signature is checked when it is read; a file with anything else in it is not used and not changed, and no command sends, except those of an open swap and the second step of a name: these have an end by the clock, so they go on without the file, with a line. To begin a swap (`offer-take`, `swap-lock`, the yes to a new lock in `swaps` and `swap-room`) is to send, and stops. Entries of
+  another network or wallet are left alone, but those that are over leave the file after seven days too. A keystore that is used on two computers has a file on each, and neither knows of the other's.
 
 ### Raising the fee of a waiting transaction
 

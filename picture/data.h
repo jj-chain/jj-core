@@ -7,6 +7,7 @@ static void istisna(const char* yer, const char* ne) {
   if (n++ < 200) kayit("beklenmeyen hata: %s: %s", yer, ne);
 }
 template <WNDPROC F> static LRESULT CALLBACK korunan(HWND h, UINT m, WPARAM w, LPARAM l) { // every window procedure runs inside this
+  if (m == WM_COMMAND && HIWORD(w) == EN_CHANGE && alanDolar) return 0; // nobody has typed (alanIzsiz)
   try {
     return F(h, m, w, l);
   } catch (const std::exception& e) {

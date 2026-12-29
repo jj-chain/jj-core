@@ -136,6 +136,7 @@ impl Room<'_> {
                     if terms["terms"] == hash.as_str() {
                         typed(&terms)?;
                         self.ready(&p, n)?;
+                        (self.desk.begin)()?;
                         self.wanted = None;
                         self.desk.tell_maker(p, n)?;
                         return Ok(());

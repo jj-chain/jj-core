@@ -208,6 +208,46 @@ static void sil(T& x) {
   SecureZeroMemory(&x[0], x.size() * sizeof x[0]);
   x.clear();
 }
+// A text that wipes itself: a short one stands in the object, also in one that lives for a moment only, and no operator delete comes by there
+template <class T>
+struct Silinen : T {
+  using T::T;
+  ~Silinen() { sil(static_cast<T&>(*this)); }
+};
+// Empties a field that held something not to be kept. Windows keeps the memory of a field that is only emptied, and the letters in it, also those behind the end of a text that has become shorter: other
+// letters are written over the whole of it first. That is as much as can be typed into the field; a field gets this size when it is made (room.h), and is then not moved while its text grows. Line breaks,
+// since to break one long line takes four times as long. sessiz: its window hears nothing of it, also not that it is empty
+static bool alanDolar = false; // these other letters are nobody's typing (korunan)
+static void cizimIzsiz() { // Windows keeps the last text that was painted in this thread, also when its window is gone: a longer one is drawn over it, of spaces, where nobody sees it. In many
+// lengths, since a much longer one goes another way and leaves it, and in two ways, since each leaves what the other wipes. It takes about 3 ms
+  const HDC d = CreateCompatibleDC(nullptr);
+  const HBITMAP b = CreateBitmap(16, 16, 1, 32, nullptr);
+  const HGDIOBJ once = SelectObject(d, b);
+  const std::wstring bos(8000, L' ');
+  RECT r{0, 0, 16, 16};
+  for (int n = (int)bos.size(); n >= 20; n -= n / 5) DrawTextW(d, bos.c_str(), n, &r, DT_SINGLELINE | DT_NOPREFIX);
+  ExtTextOutW(d, 0, 0, 0, nullptr, bos.c_str(), (UINT)bos.size(), nullptr);
+  GdiFlush();
+  SelectObject(d, once);
+  DeleteObject(b);
+  DeleteDC(d);
+}
+static void alanIzsiz(HWND h, bool sessiz = false) {
+  if (!h) return;
+  std::wstring dolgu((size_t)std::max(GetWindowTextLengthW(h), (int)std::clamp<LRESULT>(SendMessageW(h, EM_GETLIMITTEXT, 0, 0), 1, 30000)), L' ');
+  if (GetWindowLongW(h, GWL_STYLE) & ES_MULTILINE)
+    for (size_t i = 99; i < dolgu.size(); i += 100) dolgu[i - 1] = L'\r', dolgu[i] = L'\n';
+  const bool once = std::exchange(alanDolar, true);
+  SetWindowTextW(h, dolgu.c_str());
+  alanDolar = once || sessiz;
+  SetWindowTextW(h, L"");
+  alanDolar = once;
+  cizimIzsiz();
+}
+static void alanKoy(HWND h, const wchar_t* y) { // another text, and nothing of the one before
+  alanIzsiz(h);
+  SetWindowTextW(h, y);
+}
 // Whatever holds a password, the 24 words, or a record with one of them in it gets one of these in the next line: it is wiped on every way out. texts.py looks for it
 template <class T>
 struct Silen {
@@ -215,6 +255,15 @@ struct Silen {
   explicit Silen(T& x) : s(x) {}
   ~Silen() { sil(s); }
   Silen(const Silen&) = delete;
+};
+template <class T>
+struct SilenHepsi { // for each of several texts
+  T& l;
+  explicit SilenHepsi(T& x) : l(x) {}
+  ~SilenHepsi() {
+    for (auto& s : l) sil(s);
+  }
+  SilenHepsi(const SilenHepsi&) = delete;
 };
 struct SilenDizi { // the same for a field of letters
   wchar_t* p;
