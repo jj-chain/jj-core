@@ -1935,7 +1935,47 @@ static void masaDene(const std::function<void(const char*, bool)>& bak) {
     denemeTut = TUT_YOK;
     hal(soru("s5", simdi + saat));
     for (int i = 0; i < 6; i++) takasSoruBak(500);
-    bak("the desk stands there on a locked computer: its question was not seen", !takasSoruHal["s5 lock-jj"].goruldu);
+    bak("the desk stands there on a locked computer: its question was not seen", takasSoruHal.size() == 1 && !takasSoruHal.begin()->second.goruldu);
+    temiz();
+    denemeTut = TUT_PERDE;
+    const std::string ilk = soru("s6", simdi + saat);
+    auto degis = [&](const char* neyi, const char* neye) {
+      std::string y = ilk;
+      const size_t i = y.find(neyi);
+      return i == std::string::npos ? std::string() : y.replace(i, strlen(neyi), neye);
+    };
+    auto soylenir = [&](const std::string& yeni) { // the first was seen on the desk, the desk is left, and then this one is asked
+      temiz();
+      denemeMasaOnde = true;
+      hal(ilk);
+      for (int i = 0; i < 4; i++) takasSoruBak(500);
+      denemeMasaOnde = false;
+      for (int i = 0; i < 4; i++) takasSoruBak(500);
+      if (bekler(HB_SORU) || yeni.empty()) return -1;
+      hal(yeni);
+      const int n = bekler(HB_SORU);
+      haberGeri(HB_SORU);
+      hal(yeni);
+      for (int i = 0; i < 4; i++) takasSoruBak(500);
+      return n + 2 * bekler(HB_SORU);
+    };
+    bak("new terms with another network fee only: the same question, not said again", soylenir(degis("\"fee\":{\"units\":1,", "\"fee\":{\"units\":2,")) == 0 && soylenir(degis("\"terms\":\"aaaa", "\"terms\":\"bbbb")) == 0);
+    bak("new terms with another amount, another side or another last moment: a new question, said once",
+        soylenir(degis("\"give\":{\"units\":1,", "\"give\":{\"units\":2,")) == 1 && soylenir(degis("\"get\":{\"units\":1,", "\"get\":{\"units\":2,")) == 1 && soylenir(degis("jj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqlnm62e", "jj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpqsw5qpl")) == 1 &&
+            soylenir(soru("s6", simdi + 2 * saat)) == 1);
+    temiz();
+    denemeMasaOnde = true;
+    hal(ilk);
+    if (!takasSoru.empty()) takasSartAc(TakasSart(takasSoru[0]));
+    const bool ilkUcret = takasG == TG_ONAY && takasSart.ucret.n == 1;
+    const std::string ilkOzet = takasSart.ozet;
+    std::string pahali = degis("\"fee\":{\"units\":1,", "\"fee\":{\"units\":2,");
+    if (const size_t i = pahali.find("aaaa"); i != std::string::npos) pahali.replace(i, 4, "bbbb"); // the wallet names other terms by another hash
+    hal(pahali);
+    bak("the network fee changes while the question is being answered: the new one stands there and is what a yes would name, though no notice says it",
+        ilkUcret && takasG == TG_ONAY && takasSart.ucret.n == 2 && takasSart.ozet != ilkOzet && takasSoz == D(L"Şartlar yenilendi. Yeniden bak, sonra tutarı yaz.") && !bekler(HB_SORU));
+    takasSoz.clear();
+    takasKur(TG_TAKASLAR);
     denemeTut = 0;
     ShowWindow(takasPencere, SW_SHOWMINNOACTIVE);
     bak("a desk that is minimised is not in front", !takasOnde());
@@ -2900,29 +2940,27 @@ static int kendiniDene(const std::wstring& yol) {
         kaybol();
         const bool iki67 = borcta() && haberBorc[0].neler.size() == 2;
         hal(soru("s7"));
-        const bool kalir7 = borcta() && haberBorc[0].neler == std::vector<std::string>{"s7 lock-jj"} && haberBorc[0].deneme == 1;
+        const bool kalir7 = borcta() && haberBorc[0].neler.size() == 1 && haberBorc[0].neler[0].rfind("s7 lock-jj ", 0) == 0 && haberBorc[0].deneme == 1;
         haberBak(GetTickCount64() + 31000);
         bak("two ask with one lost notice, and one is answered: it is owed for the other, with its own times", iki67 && kalir7 && kac() == 1 && haberVar && haberBu.neler.size() == 1);
         hal("");
         temiz();
         hal(soru("sa") + "," + soru("sb"));
         kaybol();
-        TakasSart b;
-        b.adim = "lock-jj", b.takas = "sb";
-        haberSoruGoruldu(takasSoruNo(b));
-        const bool yalniz = borcta() && haberBorc[0].neler == std::vector<std::string>{"sa lock-jj"};
+        const bool ikisi = takasSoru.size() == 2;
+        const std::string sa = ikisi ? takasSoruNo(takasSoru[0]) : "", sb = ikisi ? takasSoruNo(takasSoru[1]) : "";
+        haberSoruGoruldu(sb);
+        const bool yalniz = ikisi && borcta() && haberBorc[0].neler == std::vector<std::string>{sa};
         hal(soru("sb"));
         haberBak(GetTickCount64() + 31000);
         bak("one was seen elsewhere, and then the other is answered: nothing is said of the one that was seen", yalniz && kac() == 0 && !haberVar && haberBorc.empty());
         hal("");
         temiz();
         hal(soru("s8") + "," + soru("s9"));
-        TakasSart q;
-        q.adim = "lock-jj", q.takas = "s8";
-        const bool biri = haberSoruGoruldu(takasSoruNo(q)) && haberVar && haberBu.neler.size() == 1;
-        q.takas = "s9";
-        const bool oteki = haberSoruGoruldu(takasSoruNo(q)) && !haberVar && haberSira.empty();
-        bak("one question was seen elsewhere: its notice goes once it stands for no other", biri && oteki && !haberSoruGoruldu(takasSoruNo(q)));
+        const std::string s8 = takasSoru.size() == 2 ? takasSoruNo(takasSoru[0]) : "", s9 = takasSoru.size() == 2 ? takasSoruNo(takasSoru[1]) : "";
+        const bool biri = haberSoruGoruldu(s8) && haberVar && haberBu.neler.size() == 1;
+        const bool oteki = haberSoruGoruldu(s9) && !haberVar && haberSira.empty();
+        bak("one question was seen elsewhere: its notice goes once it stands for no other", biri && oteki && !haberSoruGoruldu(s9));
         hal("");
         temiz();
       }

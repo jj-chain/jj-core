@@ -515,7 +515,10 @@ static void takasHaber(const char* ne, const std::wstring& y, int kutu = HB_TAKA
   if (!soru.empty()) h.neler.push_back(soru);
   haberYolla(h);
 }
-static std::string takasSoruNo(const TakasSart& q) { return q.takas + " " + q.adim; } // one question, by which its notice knows it. New terms for the same step are the same question: it is not said again
+static std::string takasSoruNo(const TakasSart& q) { // one question, by which its notice knows it: the step, and what its user decides on. Another amount, another side or another last moment is a new question and is said again. New terms with nothing but another network fee are the same one: that changes while nobody does anything
+  auto t = [](const Tutar& m) { return " " + std::to_string(m.n) + m.para; };
+  return q.takas + " " + q.adim + " " + q.kim + t(q.ver) + t(q.al) + " " + std::to_string(q.son);
+}
 static bool takasVar() { return takasPencere && IsWindowVisible(takasPencere); } // the desk is open, wherever its window stands
 static bool denemeMasaOnde = true; // check build: its windows are never in front
 static bool takasOnde() { // no notice is needed, for the desk shows it: it is in front, or a window that belongs to it. Not when it is minimised, behind another program or under a room
