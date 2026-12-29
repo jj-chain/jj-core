@@ -73,7 +73,7 @@ fn seq_replay_and_gap_rejected() {
 fn malformed_amounts_and_fees_rejected() {
     let (a, b) = (acct(1), acct(2));
     for config in [old(json!({})), config(json!({}))] {
-        let rules = config.network.as_deref().unwrap_or("the unnamed chain");
+        let rules = if config.fee_height.is_none() { "the old forms" } else { "the rules of today" };
         let para = |a: &Account, to: &str, amount: Value, fee: Value, seq: i64| signed_for(&config, a, para_fields(a, to, amount, fee, seq));
         let bad_amounts = [json!(0), json!(-1), json!(-UNIT), json!(1.5), json!(0.1), json!(9_007_199_254_740_992u64), json!(9_007_199_254_740_993u64),
             json!(u64::MAX), json!(i64::MIN), json!(1e300), json!("100000000"), Value::Null, json!(true), json!([1]), json!({ "m": 1 })];

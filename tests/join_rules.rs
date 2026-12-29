@@ -3,8 +3,10 @@
 // catalogue or key; these tests pass their own to the functions the node calls.
 // Run: cargo test --release --test join_rules
 mod common;
+#[path = "common/net.rs"]
+mod net;
 use common::{armor, checkpoint, keys, trust, Dir, Key};
-use jj_core::chain::{find_work, payouts_sorted, Branch, Chain, Config};
+use jj_core::chain::{find_work, payouts_sorted, Branch, Chain};
 use jj_core::join::{entry, Checkpoint, Entry, Given, NetworkState, Record, Trust, CHECKPOINT_KEYS, NAMESPACE, RELEASE_KEYS};
 use jj_core::chain_file::set_aside;
 use jj_core::pin::{path_to, Aside, Pin};
@@ -23,17 +25,16 @@ fn pinned(e: Entry) -> Option<(i64, char)> { e.pin.map(|p| (p.height, p.hash.cha
 
 // ---------------------------------------------------------------- what is shipped
 #[test]
-fn the_shipped_catalogue_offers_no_open_network_and_no_key() {
-    // The test network is only announced, without a seed. There is no public network and no key. When one of them exists, this test changes together with docs/JOINING.md and
+fn the_shipped_catalogue_has_no_network_and_no_key() {
+    // This version opens no network of an earlier one, and the first network of its own is not there yet. When it is, this test changes together with docs/JOINING.md and
     // docs/RELEASING.md.
     let t = Trust::shipped();
-    assert!(t.release_keys.is_empty() && t.checkpoint_keys.is_empty() && RELEASE_KEYS.is_empty() && CHECKPOINT_KEYS.is_empty());
-    let [n] = &t.networks[..] else { panic!("one entry") };
-    assert!(n.name == "jj-fable-test-1" && n.state == NetworkState::Planned && n.seeds.is_empty() && n.test && n.free_start);
-    assert_eq!(n.start_time, Some(1797508680935), "the time of its block 1, in ms");
-    assert!(t.open("jj-fable-test-1").unwrap_err().starts_with("NETWORK NOT OPEN"));
-    let e = t.open("main").unwrap_err();
-    assert!(e.starts_with("UNKNOWN NETWORK") && e.contains("there is no public JJ network"), "{e}");
+    assert!(t.networks.is_empty() && t.release_keys.is_empty() && t.checkpoint_keys.is_empty() && RELEASE_KEYS.is_empty() && CHECKPOINT_KEYS.is_empty());
+    // the test network of 0.2 is unknown here, as any other name
+    for name in ["main", "jj-fable-test-1"] {
+        let e = t.open(name).unwrap_err();
+        assert!(e.starts_with("UNKNOWN NETWORK") && e.contains("there is no public JJ network"), "{e}");
+    }
 }
 #[test]
 fn a_bad_catalogue_is_not_read() {
@@ -243,9 +244,7 @@ fn join_json_keeps_the_decision() {
 const MINER: [&str; 2] = ["302a300506032b6570032100aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "302a300506032b6570032100bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"];
 fn chain(v2: bool) -> Chain {
     let r = if v2 { json!({ "stateDepth": 7, "finalityV2Height": 1, "strictBlockHeight": 1, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] }) } else { json!({ "stateDepth": 7 }) };
-    let c = Config::from_rules(&r, 1);
-    c.check_params().unwrap();
-    Chain::new_(c)
+    Chain::new_(net::old(r))
 }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 /// `n` blocks on the tip, each with `bits` of work

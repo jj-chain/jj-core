@@ -58,7 +58,7 @@ try {
   const zRust = tool({ is: 'mail-write', kelimeler: w2, kutu: deriveMailbox(s1, 0).publicKey, konu: 'rust subject', metin: 'rust to reference: äßéñåø', zaman: 1794000000000 }), na = openMail(zRust, deriveMailbox(s1, 0).privateKey);
   check('the reference helper opens mail sealed by Rust; the sender signature holds', na?.subject === 'rust subject' && na?.text === 'rust to reference: äßéñåø' && na?.from === account(s2, 0).address && na?.signatureOk === true && na?.time === 1794000000000, JSON.stringify(na).slice(0, 200));
   check('mail written to someone else\'s mailbox opens neither in Rust nor in the reference helper', tool({ is: 'mail-open', kelimeler: w1, zarf: zRef }).hata === 'open-failed' && openMail(zRust, deriveMailbox(s2, 0).privateKey) === null);
-  const tx = tool({ is: 'tx', kelimeler: w1, al: account(s2, 0).address, miktar: UNIT, ucret: 100000, sira: 0 }), ref = new ReferenceChain({ difficulty: 6 });
+  const tx = tool({ is: 'tx', kelimeler: w1, al: account(s2, 0).address, miktar: UNIT, ucret: 100000, sira: 0, ag: 'wallet-1' }), ref = new ReferenceChain({ network: 'wallet-1', difficulty: 6 });
   check('the reference chain finds a Rust-signed tx valid by signature; a tampered tx fails', ref.addTx(tx) === 'balance' && ref.addTx({ ...tx, miktar: UNIT + 1 }) === 'sig', String(ref.addTx(tx)));
   const manifest = tool({ is: 'mailbox-manifest', kelimeler: w1, surum: 3 }), mv = verifyMailboxManifest(manifest);
   check('a Rust mailbox manifest verifies with the reference helper', mv.ok === true && mv.body.kutu === deriveMailbox(s1, 0).publicKey && mv.body.surum === 3);
@@ -68,15 +68,15 @@ try {
   // "rust.json" is the wallet under test; "peer.json" is a second Rust wallet on the other side of transfers, messages and mail
   const rc = (keystore, ...a) => { const r = spawnSync(JJNET, [...a, '--keystore', join(temp, keystore), '--node', D], { input: P + P, encoding: 'utf8', timeout: 90000 }); return { code: r.status, output: (r.stdout || '') + (r.stderr || '') }; };
   const refused = (code) => [1, 2, 3].includes(code);          // a program that broke down or was killed (101, null) refused nothing
-  const o1 = rc('rust.json', 'create');
+  const o1 = rc('rust.json', 'create', '--network', 'wallet-1');
   const jjR = rc('rust.json', 'address').output.trim(), inR = rc('rust.json', 'address', '--internal', '1').output.trim();
   check('the Rust wallet created a keystore; did not print the words; the address starts with jj1', o1.code === 0 && /^jj1[0-9a-z]{59}$/.test(jjR) && /^302a300506032b6570032100[0-9a-f]{64}$/.test(inR) && !/\b(abandon|ability|able)\b/.test(o1.output), o1.output.slice(0, 200));
-  check('does not overwrite an existing keystore', refused(rc('rust.json', 'create').code));
+  check('does not overwrite an existing keystore', refused(rc('rust.json', 'create', '--network', 'wallet-1').code));
   let refWords = ''; try { refWords = openKeystore(join(temp, 'rust.json'), P.trim()); } catch {}
   check('the reference helper reads the keystore the Rust wallet created (same address)', !!refWords && account(seed(refWords), 0).address === readAddress(jjR));
-  rc('peer.json', 'create'); const jjN = rc('peer.json', 'address').output.trim(), inN = rc('peer.json', 'address', '--internal', '1').output.trim();
+  rc('peer.json', 'create', '--network', 'wallet-1'); const jjN = rc('peer.json', 'address').output.trim(), inN = rc('peer.json', 'address', '--internal', '1').output.trim();
   mkdirSync(join(temp, 'data'), { recursive: true });
-  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));      // a test chain with the name-transfer rule on
+  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));      // a test chain with the name-transfer rule on
   processes.push(spawn(JJNET, ['node', '--port', '7985', '--data', join(temp, 'data'), '--difficulty', '8', '--rate', '4000', '--reward', inR], { stdio: 'ignore' }));
   await until(async () => (await get(D + '/status'))?.bakiye?.[inR] >= 12 * UNIT, 60000);
   const b1 = rc('rust.json', 'balance');
@@ -157,7 +157,7 @@ try {
   check('name-transfer: the name moved to the peer wallet\'s address', nt.code === 0 && nts >= 0, nt.output.slice(-200));
   check('a name it no longer owns cannot be transferred', refused(rc('rust.json', 'name-transfer', 'rustwallet', jjR).code));
   // mine: a node starts inside the one program, the reward goes to the keystore's address
-  const miner = spawn(JJNET, ['mine', '--keystore', join(temp, 'restore-b.json'), '--port', '7986', '--block-time', '1', '--difficulty', '8', '--data', join(temp, 'mine-data')], { stdio: 'ignore' }); processes.push(miner);
+  const miner = spawn(JJNET, ['mine', '--keystore', join(temp, 'restore-b.json'), '--port', '7986', '--network', 'wallet-2', '--block-time', '1', '--difficulty', '8', '--data', join(temp, 'mine-data')], { stdio: 'ignore' }); processes.push(miner);
   const ms = await until(async () => { const d = await get('http://127.0.0.1:7986/status'); return d && writeAddress(d.odul) === expected && d.yukseklik >= 2 && d.bakiye[d.odul] > 0; }, 40000);
   check('mine: a node started inside the one program, blocks were mined to the keystore\'s address', ms >= 0);
   const help = spawnSync(JJNET, ['help'], { encoding: 'utf8' });

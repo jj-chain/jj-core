@@ -101,7 +101,7 @@ try {
 
   const after = await get(`${u(A)}/probe-list/${address}`);
   check('/probe-list: records, the same list, the next sequence number', after?.compact === true && after.nodes.join() === list.join() && after.mined + after.waiting >= txs.length, JSON.stringify(after));
-  const old = await (await fetch(u(A) + '/tx', { method: 'POST', body: JSON.stringify({ tx: probeTx(wallet(), ids[0], 'mesaj', true, 0) }) })).json();
+  const old = await (await fetch(u(A) + '/tx', { method: 'POST', body: JSON.stringify({ tx: probeTx(wallet(), ids[0], 'mesaj', true, 0, 'prober-record-test') }) })).json();
   check('a single result is refused now', old.sonuc === 'kind', JSON.stringify(old));
   const metrics = await get(u(A) + '/metrics.json');
   check('/metrics.json counts both forms as probe transactions', metrics?.denemeIslemi >= txs.length, JSON.stringify(metrics?.islemTurleri));

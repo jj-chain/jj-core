@@ -1,13 +1,15 @@
 // Numbers in other spellings: JSON writes one value in several ways (5, 5.0, 5e0). What a node accepts must mean the same to every node that
 // reads it again, and from strictBlockHeight on a block has plain integers only (docs/SPECIFICATION.md 2.1, 3.5).
 // Run: cargo test --release --test number_forms
+#[path = "common/net.rs"]
+mod net;
 use jj_core::chain::{apply_tx, find_work, payouts_sorted, plain_numbers, sha, tx_fee, work_ok, Chain, Config, State, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Map, Value};
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn read(s: &str) -> Value { serde_json::from_str(s).unwrap_or_else(|e| panic!("{}: {}", s, e)) }
-fn chain(rules: Value) -> Chain { let c = Config::from_rules(&rules, 1); assert_eq!(c.check_params(), Ok(())); Chain::new_(c) }
+fn chain(rules: Value) -> Chain { Chain::new_(net::old(rules)) }
 fn unsigned(t: &Value) -> Vec<(&str, Value)> { t.as_object().unwrap().iter().filter(|(k, _)| *k != "imza").map(|(k, v)| (k.as_str(), v.clone())).collect() }
 /// a transaction as it arrives: one number in the spelling `text`, signed over what a node reads
 fn spelled(a: &Account, t: &Value, field: &str, text: &str) -> Value {

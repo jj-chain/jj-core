@@ -23,20 +23,20 @@ const sleep = (ms) => new Promise((c) => setTimeout(c, ms));
 const get = async (p) => { try { const r = await fetch(U + p, { signal: AbortSignal.timeout(5000) }); return r.ok ? await r.json() : null; } catch { return null; } };
 const post = async (p, body) => { try { const r = await fetch(U + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) }); return await r.json(); } catch { return null; } };
 const until = async (cond, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await cond()) return Date.now() - t; await sleep(300); } return -1; };
-const [PORT] = await freePorts(1), U = 'http://127.0.0.1:' + PORT;
+const NET = 'fee-1', [PORT] = await freePorts(1), U = 'http://127.0.0.1:' + PORT;
 const COMMON = ['--port', String(PORT), '--name', 'fee', '--data', data, '--difficulty', '8', '--rate', '4000', '--fee-height', '1', '--site-grace', '5', '--cleanup-interval', '1'];
 const start = async (extra) => { mkdirSync(data, { recursive: true }); proc = spawn(NODE, [...COMMON, ...extra], { stdio: 'ignore' }); await started(proc, PORT, async () => !!(await get('/tip')), 60000); };
 const stop = async () => { proc?.kill(); proc = null; await sleep(900); };
 const balance = async (w) => (await get('/status'))?.bakiye?.[w.address] || 0;
 const seq = async (w) => (await get('/seq/' + w.address))?.sira ?? 0;
-const pay = async (w, to, amount, fee = MIN_FEE) => post('/tx', { tx: transferTx(w, to.address, amount, fee, await seq(w)) });
+const pay = async (w, to, amount, fee = MIN_FEE) => post('/tx', { tx: transferTx(w, to.address, amount, fee, await seq(w), NET) });
 const page = async (w) => { try { return await (await fetch(`${U}/s/${w.address}/`, { signal: AbortSignal.timeout(5000) })).text(); } catch { return ''; } };
 const suspended = async (w) => ((await get('/sites')) || []).find((x) => x.sahip === w.address)?.askida;
 const site = (w, text, version) => { const content = Buffer.from(`<h1>${text}</h1>`); return post('/site', { beyan: siteManifest(w, content, version), icerik: content.toString('base64') }); };
 
 try {
   const w = wallet(), s = Array.from({ length: 7 }, () => wallet()), empty = wallet();
-  await start(['--block-time', '1', '--reward', w.address]);
+  await start(['--network', NET, '--block-time', '1', '--reward', w.address]);
   await until(async () => (await balance(w)) >= 40 * UNIT, 90000);
   for (const x of s) { await pay(w, x, 3 * UNIT); await sleep(150); }
   const fs = await until(async () => (await Promise.all(s.map(balance))).every((b) => b >= 3 * UNIT), 60000);
@@ -63,7 +63,7 @@ try {
   const h0 = (await get('/tip')).yukseklik, ts = await until(async () => (await suspended(s[0])) === true, 60000), h1 = (await get('/tip')).yukseklik;
   check(`stake withdrawn again: no new grace period, site suspended again within ${h1 - h0} blocks (the first time it waited more than 5 blocks)`, ts >= 0 && h1 - h0 <= 3, JSON.stringify([h0, h1, ts]));
   // a name counts in place of the first 1 JJ: an account with a name but no JJ left
-  const nt = await post('/tx', { tx: nameTx(s[1], 'stake-test', await seq(s[1])) });
+  const nt = await post('/tx', { tx: nameTx(s[1], 'stake-test', await seq(s[1]), NET) });
   await until(async () => (await get('/name/stake-test'))?.sahip === s[1].address, 40000);
   await pay(s[1], w, (await balance(s[1])) - MIN_FEE);
   await until(async () => (await balance(s[1])) === 0, 40000);
@@ -76,7 +76,7 @@ try {
   for (const x of [s[2], s[3], s[4], s[5]]) low.push(await pay(x, w, UNIT / 10));
   const q1 = await pay(s[6], w, UNIT / 10);
   check('queue full (4 txs); a fifth with the same fee was not taken', low.every((r) => r?.sonuc === null) && q1?.sonuc === 'queue-full' && (await get('/pending')).length === 4, JSON.stringify([low, q1]));
-  const fake = transferTx(s[6], w.address, UNIT / 10, 100 * MIN_FEE, await seq(s[6])); fake.imza = fake.imza.replace(/^../, fake.imza.startsWith('00') ? '11' : '00');
+  const fake = transferTx(s[6], w.address, UNIT / 10, 100 * MIN_FEE, await seq(s[6]), NET); fake.imza = fake.imza.replace(/^../, fake.imza.startsWith('00') ? '11' : '00');
   const q2 = await post('/tx', { tx: fake }), p2 = await get('/pending');
   check('a high-fee tx with a broken signature pushed nobody out of the queue', q2?.sonuc !== null && p2.length === 4 && [s[2], s[3], s[4], s[5]].every((x) => p2.some((t) => t.gon === x.address)), JSON.stringify(q2));
   const q3 = await pay(s[6], w, UNIT / 10, 5 * MIN_FEE), p3 = await get('/pending');
@@ -84,7 +84,7 @@ try {
 
   console.log('3) order in the block');
   // pending txs are not kept across a restart: while the node mines, right after a new block, four cheap txs and LAST one expensive tx are sent
-  await stop(); await start(['--block-time', '6', '--reward', w.address]);
+  await stop(); await start(['--network', NET, '--block-time', '6', '--reward', w.address]);
   const height0 = (await get('/tip')).yukseklik;
   await until(async () => (await get('/tip')).yukseklik > height0, 60000);
   const height1 = (await get('/tip')).yukseklik;

@@ -169,7 +169,7 @@ mod tests {
     }
     fn around(names: Names) -> (Context, Mutex<PeerSet>) {
         let set = PeerSet::new(PeerSettings::default(), names.clone());
-        (Context { mode: Mode::Off, local: Local::new(&Identity::new_(), [1; 32], "0"), pins: Mutex::new(PinStore::new(None)), names, name: "t".into(), encrypted: AtomicU64::new(0), plain: AtomicU64::new(0), refused: AtomicU64::new(0) }, Mutex::new(set))
+        (Context { mode: Mode::Off, local: Local::new(&Identity::new_(), [1; 32], "0"), pins: Mutex::new(PinStore::new(None)), names, name: "t".into(), encrypted: AtomicU64::new(0), refused: AtomicU64::new(0) }, Mutex::new(set))
     }
     fn sent(l: &[&str]) -> Vec<Announced> { l.iter().map(|u| Announced { url: u.to_string(), by: "v4:9.9".into() }).collect() }
     fn go(d: &mut Discovery, (ctx, set): &(Context, Mutex<PeerSet>), theirs: &[&str], announced: &[&str], now_ms: i64) -> Vec<String> {

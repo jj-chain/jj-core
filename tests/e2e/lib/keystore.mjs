@@ -56,12 +56,13 @@ export const account = (seedBytes, index = 0) => ({ ...keyFromSecret(derive(seed
 // ---- keystore
 const KDF = { N: 32768, r: 8, p: 1 };
 const keystoreKey = (password, salt, k = KDF) => scryptSync(Buffer.from(password.normalize('NFKC')), salt, 32, { ...k, maxmem: 128 * 1024 * 1024 });
-export function writeKeystore(file, words, password, count = 5) {
+/** `network`: the keystore is for this network only */
+export function writeKeystore(file, words, password, count = 5, network = undefined) {
   entropyFromMnemonic(words);
   const salt = randomBytes(16), iv = randomBytes(12), c = createCipheriv('aes-256-gcm', keystoreKey(password, salt), iv);
   const data = Buffer.concat([c.update(words, 'utf8'), c.final()]), s = seed(words);
   const keystore = { surum: 1, ag: 'JJ', yol: derivationPath('N'), kdf: { ad: 'scrypt', ...KDF, tuz: salt.toString('hex') }, sifre: { ad: 'aes-256-gcm', iv: iv.toString('hex'), veri: data.toString('hex'), etiket: c.getAuthTag().toString('hex') },
-    adresler: Array.from({ length: count }, (_, i) => account(s, i).address) };
+    adresler: Array.from({ length: count }, (_, i) => account(s, i).address), network };
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(keystore, null, 2), { flag: 'wx' });     // never overwrites an existing file
   return keystore;

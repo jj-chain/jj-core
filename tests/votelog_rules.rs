@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const ME: &str = "me";
+const ROOT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const E: i64 = 10;
 struct Dir(PathBuf);
 impl Dir {
@@ -15,8 +16,8 @@ impl Dir {
 }
 impl Drop for Dir { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 impl std::ops::Deref for Dir { type Target = Path; fn deref(&self) -> &Path { &self.0 } }
-fn link(s: i64, t: i64) -> Link { Link::new("0", Checkpoint::new(s, &sha(&s.to_string())), Checkpoint::new(t, &sha(&t.to_string()))) }
-fn open(d: &Path) -> VoteLog { VoteLog::open(Some(d), ME, "0", false).0 }
+fn link(s: i64, t: i64) -> Link { Link::new(ROOT, Checkpoint::new(s, &sha(&s.to_string())), Checkpoint::new(t, &sha(&t.to_string()))) }
+fn open(d: &Path) -> VoteLog { VoteLog::open(Some(d), ME, ROOT, false).0 }
 /// a new identity's directory with votes 1..=n, each written as the node does
 fn node_with(d: &Path, n: i64) -> VoteLog {
     mark_new_identity(d, ME).unwrap();
@@ -35,7 +36,7 @@ fn new_identity_votes_at_once_and_an_old_one_without_files_does_not() {
     let l = open(&old);
     assert!(l.is_waiting() && !l.may_vote_from(1_000_000) && l.text().contains("not new"), "{}", l.text());
     // and another identity's marker is worth nothing
-    assert!(VoteLog::open(Some(&d), "someone", "0", false).0.is_waiting());
+    assert!(VoteLog::open(Some(&d), "someone", ROOT, false).0.is_waiting());
 }
 
 #[test]
@@ -113,12 +114,12 @@ fn stale_restored_log_is_told_from_a_continued_one() {
 #[test]
 fn override_skips_the_quarantine_and_stays_skipped() {
     let d = Dir::new("override");
-    let (l, say) = VoteLog::open(Some(&d), ME, "0", true);
+    let (l, say) = VoteLog::open(Some(&d), ME, ROOT, true);
     assert!(l.may_vote_from(0) && say.iter().any(|m| m.contains("SKIPPED")));
     assert!(open(&d).may_vote_from(0), "the next start without the flag continues this log");
     // a broken log is not repaired by it
     fs::write(d.join(LOG_FILE), "x\n").unwrap();
-    let (mut l, _) = VoteLog::open(Some(&d), ME, "0", true);
+    let (mut l, _) = VoteLog::open(Some(&d), ME, ROOT, true);
     assert!(l.is_broken() && !l.may_vote_from(1000) && !l.append(&[link(1, 2)]));
 }
 
@@ -243,7 +244,7 @@ fn an_old_disk_image_is_noticed_by_the_tip() {
     let f = Dir::new("image2");
     let mut l = node_with(&f, 2);
     l.at_tip(10, true, E);
-    assert_eq!(VoteLog::open(Some(&f), ME, "0", true).0.at_tip(1000, true, E), AtTip::Go);
+    assert_eq!(VoteLog::open(Some(&f), ME, ROOT, true).0.at_tip(1000, true, E), AtTip::Go);
     let n = Dir::new("image3");
     mark_new_identity(&n, ME).unwrap();
     for h in [1, 500] { assert_eq!(open(&n).at_tip(h, false, E), AtTip::Go); }
@@ -282,11 +283,11 @@ fn a_planned_restart_of_all_members_quarantines_nobody() {
         let d = Dir::new(&format!("planned{}", i));
         // the identity is made under rules without v2 (the node does not open its vote log there); at tip 60 the rules get H = 75
         mark_new_identity(&d, ME).unwrap();
-        let (mut l, say) = VoteLog::open(Some(&d), ME, "0", false);
+        let (mut l, say) = VoteLog::open(Some(&d), ME, ROOT, false);
         assert!(say.is_empty() && l.may_vote_from(0));
         for t in 75..=90 { assert_eq!(l.at_tip(t, true, 40), AtTip::Go); assert!(l.append(&[link(t - 1, t)])); }
         // all stopped for a long time, so the chain did not go on: nothing to do with the old tip, votes from the next block
-        let (mut l, say) = VoteLog::open(Some(&d), ME, "0", false);
+        let (mut l, say) = VoteLog::open(Some(&d), ME, ROOT, false);
         assert_eq!((say.len(), l.at_tip(90, false, 40), l.at_tip(91, true, 40)), (0, AtTip::CatchingUp, AtTip::Go));
         assert!(l.may_vote_from(89) && l.quarantine().is_none());
     }
@@ -324,7 +325,7 @@ fn a_torn_last_line_is_cut_off_and_kept_and_the_node_goes_on() {
     let line = jj_core::finality::vote_log_line(&link(3, 4));
     for n in (1..line.len()).step_by(7) {
         fs::write(d.join(LOG_FILE), [&whole[..], &line.as_bytes()[..n]].concat()).unwrap();
-        let (l, say) = VoteLog::open(Some(&d), ME, "0", false);
+        let (l, say) = VoteLog::open(Some(&d), ME, ROOT, false);
         assert!(l.may_vote_from(0) && l.votes().len() == 3 && l.quarantine().is_none(), "{} bytes: {}", n, l.text());
         let name = format!("{}.torn-{}", LOG_FILE, whole.len());
         assert!(say.len() == 1 && say[0].contains(&name) && say[0].contains(&format!("offset {}", whole.len())), "{:?}", say);
@@ -363,7 +364,7 @@ fn damage_before_the_last_line_stops_voting_with_line_and_offset() {
         for torn in [false, true] {                           // also together with a torn last line
             if torn { b.extend(b"{\"oy"); }
             fs::write(d.join(LOG_FILE), &b).unwrap();
-            let (mut l, say) = VoteLog::open(Some(&d), ME, "0", false);
+            let (mut l, say) = VoteLog::open(Some(&d), ME, ROOT, false);
             let want = format!("{} damaged at line {}, offset {}", LOG_FILE, line, offset);
             assert!(l.is_broken() && !l.may_vote_from(1_000_000) && l.text().contains(&want), "{}", l.text());
             assert!(say.last().unwrap().contains(&want) && say.last().unwrap().contains("does NOT vote"));

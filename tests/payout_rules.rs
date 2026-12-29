@@ -214,7 +214,7 @@ fn block_payouts_use_parent_scores() {
 fn probe_from_non_prober_unauthorized() {
     let (p, q, node) = (acct(1), acct(2), acct(3));
     for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
-        let rules = cfg.network.as_deref().unwrap_or("the unnamed chain");
+        let rules = if cfg.fee_height.is_none() { "the old forms" } else { "the rules of today" };
         let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
         let mut d = state_with(1, &[(&q, 10 * UNIT)]);
         let before = (d.balance.clone(), d.seq.clone(), d.score.clone());
@@ -241,7 +241,7 @@ fn probe_from_non_prober_unauthorized() {
 fn probe_unknown_work_kind() {
     let (p, node) = (acct(1), acct(3));
     for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
-        let rules = cfg.network.as_deref().unwrap_or("the unnamed chain");
+        let rules = if cfg.fee_height.is_none() { "the old forms" } else { "the rules of today" };
         let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
         for kind in [json!("video"), json!("Mesaj"), json!("mesaj "), json!(""), json!(1), Value::Null] {
             let t = signed_for(&cfg, &p, probe_fields(&p, json!(node.address), kind.clone(), json!(true), 0));

@@ -1,7 +1,7 @@
 // Rules that become active on a network that is already running, in two waves, as docs/UPGRADING.md describes it ("Rules changes and future heights"):
 // every node is stopped, gets a rules.json with a future height, and starts again; then the chain goes over the height with real mining.
-//   Start:  the rules of an older network: no name, one prober, no block limits, free form of blocks, names without commitments.
-//   Wave 1: blockLimitHeight, strictBlockHeight and nameCommitHeight at H1. One node (C) does not get the file in time, and comes back later.
+//   Start:  one prober, no block limits, names without commitments.
+//   Wave 1: blockLimitHeight and nameCommitHeight at H1. One node (C) does not get the file in time, and comes back later.
 //   Wave 2: proberSetHeight, proberRecordHeight and two more probers (proberSchedule) at H2.
 // Three nodes (ports 8230 to 8232), three real probers, the real wallet. A temporary folder; never touches a live network. Usage: node tests/e2e/activation-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
@@ -35,10 +35,10 @@ const txs = async (port, f) => (await chain(port)).flatMap((b) => b.txler.filter
 const message = (s, id) => s?.puan?.mesaj?.[id] ?? 0;
 
 try {
-  check('a wallet', wallet('create').code === 0);
+  check('a wallet', wallet('create', '--network', 'activation-1').code === 0);
   reward = wallet('address', '--internal', '1').output.trim().split(/\s+/).pop();
   const keys = [1, 2, 3].map((i) => join(temp, `prober-${i}.json`)), probers = keys.map((k) => spawnSync(JJNET, ['prober', '--key', k, '--address'], { encoding: 'utf8' }).stdout.trim());
-  const rules = { timedHeight: 1, blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, feeHeight: 1, minFee: 100000, transferHeight: 1, probers: [probers[0]] };
+  const rules = { network: 'activation-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, minFee: 100000, transferHeight: 1, probers: [probers[0]] };
   for (const p of ALL) { mkdirSync(data(p)); writeFileSync(join(data(p), 'rules.json'), JSON.stringify(rules)); start(p); }
   const probe = (i) => others.push(run(JJNET, ['prober', '--nodes', ALL.map(u).join(','), '--key', keys[i], '--interval', '2', '--mail-wait', '1']));
   check('three nodes run with the old rules', await until(async () => (await Promise.all(ALL.map(status))).every(Boolean), 30), log.slice(-1500));
@@ -49,7 +49,7 @@ try {
   check('a name is registered in one step', early.code === 0 && !/step 1\/2/.test(early.output), early.output);
 
   // wave 1
-  const H1 = await height(A) + 45, wave1 = { blockLimitHeight: H1, strictBlockHeight: H1, nameCommitHeight: H1 };
+  const H1 = await height(A) + 45, wave1 = { blockLimitHeight: H1, nameCommitHeight: H1 };
   for (const p of [A, B]) await upgrade(p, wave1);
   check('two of three nodes have the new file; the chain goes on with all three', await until(async () => (await height(A)) > 0 && (await height(B)) > 0, 30) && await same(ALL, 40) && await height(A) < H1, `height ${await height(A)}, H1 ${H1}`);
   check('the old and the new file warn about each other', await until(async () => [await status(A), await status(C)].every((s) => (s?.peerWarnings ?? []).some((w) => w.includes(`height ${H1}`))), 30), JSON.stringify([(await status(A))?.peerWarnings, (await status(C))?.peerWarnings]));

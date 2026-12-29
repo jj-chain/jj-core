@@ -25,7 +25,7 @@ const SWITCH = 45;
 const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address'], { encoding: 'utf8' }).stdout.trim();
 const start = (port, peer, reward) => {
   const p = spawn(NODE, ['--port', String(port), '--name', 'f' + port, '--peers', D(peer), '--difficulty', '12', '--rate', '3000', '--prober', proberAddress, '--finality-min', '2', '--reward', reward, '--data', join(temp, 'd' + port),
-    '--block-time', '1', '--randomx-height', String(SWITCH), '--randomx-initial-work', '40'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '--network', 'finality-5', '--block-time', '1', '--randomx-height', String(SWITCH), '--randomx-initial-work', '40'], { stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d)); p.stderr.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
   processes.set(port, p); return p;
 };

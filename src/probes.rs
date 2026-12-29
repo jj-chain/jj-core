@@ -73,17 +73,17 @@ impl ProbeList {
 }
 
 /// the content of a record in the exact form
-pub struct Record<'a> { pub from: &'a str, pub list: &'a str, pub seq: i64, pub network: Option<&'a str>, pub numbered: Vec<u8>, pub new: Vec<(&'a str, u8)> }
-/// Reads a record; None: not the exact form. `named`: the network has a name, so the record must carry one. There is one way to write
+pub struct Record<'a> { pub from: &'a str, pub list: &'a str, pub seq: i64, pub network: &'a str, pub numbered: Vec<u8>, pub new: Vec<(&'a str, u8)> }
+/// Reads a record; None: not the exact form. There is one way to write
 /// a record: the fields in this order and no other, the number as an integer, hex in lower case, no trailing node without a result,
 /// new nodes by ascending address and each with a result.
-pub fn parse(t: &Map<String, Value>, named: bool, limit: i64) -> Option<Record<'_>> {
+pub fn parse(t: &Map<String, Value>, limit: i64) -> Option<Record<'_>> {
     const FIELDS: [&str; 8] = ["tur", "gon", "liste", "sonuc", "yeni", "sira", "ag", "imza"];
-    if !t.keys().map(|k| k.as_str()).eq(FIELDS.into_iter().filter(|k| named || *k != "ag")) { return None; }
+    if !t.keys().map(|k| k.as_str()).eq(FIELDS) { return None; }
     let text = |k: &str| t.get(k).and_then(|v| v.as_str());
     let (from, list, numbers, new) = (text("gon")?, text("liste")?, text("sonuc")?, text("yeni")?);
     text("imza")?;
-    let network = if named { Some(text("ag")?) } else { None };
+    let network = text("ag")?;
     // the long fields first, so that an oversized record is not written out to measure it
     if (numbers.len() + new.len()) as i64 > limit || serde_json::to_string(t).ok()?.len() as i64 > limit { return None; }
     let seq = t.get("sira")?.as_i64().filter(|s| *s >= 0)?;

@@ -309,14 +309,14 @@ Not protected:
 **Between nodes: Noise** (`Noise_XX_25519_ChaChaPoly_SHA256`). A node's identity key signs its transport key, and the network is part of
 the handshake. After the first contact a node remembers the peer's identity and key (`peer-ids.json`).
 
-| Attacker | With `require` | With `prefer` |
-|---|---|---|
-| Passive observer | sees addresses, sizes and times, and that JJ is spoken | the same; traffic with older nodes is readable |
-| Active, against a known peer | cannot pose as it and cannot force plain HTTP; can block it | the same |
-| Active, at the first contact | can pose as the peer (trust on first use) | the same, or can answer as an old node would and get **plain HTTP** |
+| Attacker | What they can do |
+|---|---|
+| Passive observer | sees addresses, sizes and times, and that JJ is spoken |
+| Active, against a known peer | cannot pose as it and cannot force plain HTTP; can block it |
+| Active, at the first contact | can pose as the peer (trust on first use), but cannot get plain HTTP |
 
-- Networks created with this software write `require` into their rules. `prefer` exists for the older private chain. Operators there can
-  protect the first contact with `--peers <identity>@http://host:port`, or use `--p2p-encryption require` once their peers support it.
+- This is the mode of every network (`require`). Operators can protect the first contact with `--peers <identity>@http://host:port`.
+  `--p2p-encryption off` turns the transport off for tests; then everything between nodes is readable and can be changed on the way.
 - Noise proves that a peer holds a key, not that it is honest. New identities are free. The sender address inside a request is only a
   claim, so a node contacts an address itself before it takes it as a peer.
 - There is no key rotation. If a node loses its transport key, peers refuse the new one until they delete the old entry or 30 days pass

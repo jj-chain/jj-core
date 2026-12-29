@@ -60,7 +60,7 @@ impl Offer {
         let (s, n) = (|k: &str| v[k].as_str().map(String::from), |k: &str| full(v.get(k)));
         let o = Offer { network: s("network")?, maker: s("maker")?, slot: n("slot")?, sells: v["sells"].as_bool()?, jj: n("jj")?, least: n("least")?, coin: s("coin")?, other: n("other")?, made: n("made")?, until: n("until")? };
         let amounts = if o.jj == 0 { o.least == 0 && o.other == 0 } else { o.least >= LEAST && o.least <= o.jj && o.other > 0 && o.for_part(o.least).is_some() };
-        let good = (o.network.is_empty() || name_ok(&o.network)) && is_address(&o.maker) && (0..SLOTS).contains(&o.slot) && amounts && counterpart(&o.coin).is_some() && o.made > 0 && o.until > o.made && o.until - o.made <= LIFE_MS;
+        let good = name_ok(&o.network) && is_address(&o.maker) && (0..SLOTS).contains(&o.slot) && amounts && counterpart(&o.coin).is_some() && o.made > 0 && o.until > o.made && o.until - o.made <= LIFE_MS;
         (good && o.json() == *v).then_some(o)
     }
     pub fn id(&self) -> String { sha(&self.json().to_string()) }

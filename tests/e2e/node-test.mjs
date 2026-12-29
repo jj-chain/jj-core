@@ -1,7 +1,7 @@
 // Rust nodes side by side (target/release/node). Does not touch the live network: runs with a COPY of a chain
 // (optional, from JJ_TEST_CHAIN) and with a fresh test chain, in a temporary folder, on its own ports (7871-7876).
 // Usage: node tests/e2e/node-test.mjs
-//   JJ_TEST_CHAIN=<dir>  optional: a directory holding zincir.jsonl and rules.json (or the older kural.json), and
+//   JJ_TEST_CHAIN=<dir>  optional: a directory holding zincir.jsonl and rules.json, and
 //                        optionally kilit.json. Without it, part 1 is skipped.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { joinArgs } from './lib/rules.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
 const NODE = bin('node');
-const CHAIN_FILES = ['zincir.jsonl', 'rules.json', 'kural.json', 'kilit.json'];
+const CHAIN_FILES = ['zincir.jsonl', 'rules.json', 'kilit.json'];
 const temp = mkdtempSync(join(tmpdir(), 'jj-node-test-')), procs = [];
 let ok = 0, failed = 0, skipped = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
@@ -45,8 +45,7 @@ try {
     start(7871, 'node-a', ['--mine', '0']);
     check('node A opened with the chain copy', await ready(7871, 240000));
     const a0 = await get(u(7871) + '/status');
-    // no --rules-hash here: JJ_TEST_CHAIN is the legacy network, whose nodes join this way (src/rules.rs)
-    start(7872, 'node-b', ['--peers', u(7871), '--mine', '0']);
+    start(7872, 'node-b', ['--peers', u(7871), ...await joinArgs(u(7871)), '--mine', '0']);
     await ready(7872);
     const ms = await until(async () => (await get(u(7872) + '/tip'))?.tepe === a0.tepe, 180000);
     const b = await get(u(7872) + '/status');
@@ -64,7 +63,7 @@ try {
       check(`on restart the node reloaded the finality lock from its file (file ${fileLock}, tip ${kd?.yukseklik})`, fileLock > 0 && kd?.kilitYuksekligi === fileLock && kk?.yukseklik === fileLock, `node ${kd?.kilitYuksekligi}`);
     } else skip(PART1[4] + ' (no kilit.json in JJ_TEST_CHAIN)');
     // a fresh node takes the chain only from B (which itself synced it)
-    start(7873, 'node-c', ['--mine', '0', '--peers', u(7872)]);
+    start(7873, 'node-c', ['--mine', '0', '--peers', u(7872), ...await joinArgs(u(7872))]);
     await ready(7873);
     const cs = await until(async () => (await get(u(7873) + '/tip'))?.tepe === a0.tepe, 90000);
     check(`a fresh node C synced ${a0.yukseklik} blocks only from B`, cs >= 0, `C height ${(await get(u(7873) + '/tip'))?.yukseklik}`);
@@ -78,7 +77,7 @@ try {
   // ---------- 2) fresh chain: two nodes mine together
   console.log('fresh test chain');
   const reward = wallet(), w = wallet(), x = wallet();
-  start(7874, 'node-d', ['--block-time', '2', '--difficulty', '12', '--fee-height', '1', '--finality-min', '2', '--peers', u(7875)]);
+  start(7874, 'node-d', ['--network', 'node-1', '--block-time', '2', '--difficulty', '12', '--fee-height', '1', '--finality-min', '2', '--peers', u(7875)]);
   await ready(7874);
   let e = start(7875, 'node-e', ['--peers', u(7874), ...await joinArgs(u(7874)), '--reward', reward.address, '--difficulty', '12']);
   check('node E took the rules from node D and opened', await ready(7875) && (await get(u(7875) + '/rules'))?.timedHeight === 1);
@@ -91,12 +90,12 @@ try {
   const s1 = await until(async () => (await get(u(7875) + '/status'))?.bakiye?.[w.address] === 5 * UNIT, 60000);
   check('a payment given to node D shows in the balance on node E', paid?.sonuc === null && s1 >= 0, JSON.stringify(paid));
   // tx enters at E, shows up at D
-  const t = transferTx(w, x.address, UNIT, 100000, 0), r1 = await post(u(7875) + '/tx', { tx: t });
+  const t = transferTx(w, x.address, UNIT, 100000, 0, 'node-1'), r1 = await post(u(7875) + '/tx', { tx: t });
   const s2 = await until(async () => (await get(u(7874) + '/status'))?.bakiye?.[x.address] === UNIT, 60000);
   check('a tx given to node E shows in the balance on node D', r1?.sonuc === null && s2 >= 0, JSON.stringify(r1));
   // E needs that block too: as long as the tx waits there, the broken copy is refused as a replacement that pays too little, before its signature is looked at
   await until(async () => (await get(u(7875) + '/status'))?.bakiye?.[x.address] === UNIT, 60000);
-  const r2 = await post(u(7875) + '/tx', { tx: transferTx(w, x.address, UNIT, 100000, 7) }), r3 = await post(u(7875) + '/tx', { tx: { ...t, imza: t.imza + 'zz' } });
+  const r2 = await post(u(7875) + '/tx', { tx: transferTx(w, x.address, UNIT, 100000, 7, 'node-1') }), r3 = await post(u(7875) + '/tx', { tx: { ...t, imza: t.imza + 'zz' } });
   check('node rejected a tx with a wrong sequence number and one with a broken signature', r2?.sonuc === 'seq' && r3?.sonuc === 'sig', `${r2?.sonuc} ${r3?.sonuc}`);
   check('node gives the next sequence number correctly', (await get(u(7875) + '/seq/' + w.address))?.sira === 1);
   // a fresh node syncs only from E (short chain)

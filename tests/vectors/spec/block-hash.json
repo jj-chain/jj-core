@@ -1,6 +1,5 @@
 {
 "about": "The blocks are not valid blocks of a chain; they show the hashed text. `sha256Work`: hash x is < 2^256.",
-"unnamedRoot": "0",
 "roots": [
 {"network":"vectors","root":"e98efd7d00214d4c328ac1badd8d5f4df73b3e7b1361dede87c01d6fb3ccd4c3"},
 {"network":"testnet-1","root":"f49b7d64987de1831c609ee577eb6053b25d8b199523a6e4ee04bc591b190a2a"}

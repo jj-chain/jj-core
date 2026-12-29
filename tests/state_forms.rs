@@ -3,6 +3,8 @@
 // block EVERY state the chain still keeps is compared entry by entry, scores by their bits: a change that shows in another block's state cannot hide.
 // Run: cargo test --release --test state_forms
 mod plain_state;
+#[path = "common/net.rs"]
+mod net;
 use jj_core::chain::*;
 use jj_core::finality as fin;
 use jj_core::pmap::PMap;
@@ -136,7 +138,7 @@ impl History {
         let (who, other) = (acct(10 + r.below(14) as u8), acct(10 + r.below(14) as u8));          // 20..24 are nodes, too
         let seq = |a: &Account| d.seq.get(&a.address).copied().unwrap_or(0);
         let fee = MIN_FEE + r.below(900) as i64;
-        let net = c.network.as_deref().filter(|_| !r.one_in(90));
+        let net = Some(c.network.as_str()).filter(|_| !r.one_in(90));
         let sign = |k: &Account, mut f: Vec<(&str, Value)>| { if let Some(n) = net { f.push(("ag", json!(n))); } k.signed(f) };
         let node = |r: &mut Dice| acct(if r.one_in(3) { 20 + r.below(10) as u8 } else { 20 + r.below(4) as u8 }).address.clone();          // 20..24 mostly: they become members
         let good = |r: &mut Dice, n: &str| !r.one_in(if (20..24).any(|k| acct(k).address == n) { 12 } else { 2 });
@@ -350,8 +352,7 @@ impl History {
 }
 /// One history up to `blocks` blocks above the root. Returns what happened in it.
 fn history(finality: Finality, seed: u64, blocks: i64) -> BTreeMap<String, usize> {
-    let config = Config::from_rules(&rules(finality), 1);
-    config.check_params().unwrap();
+    let config = net::old(rules(finality));
     let mut z = empty(&config);
     let root = z.root.clone();
     let mut h = History { dice: Dice(seed), plain: HashMap::from([(root, Plain::of(&first_state()))]), blocks: HashMap::new(), file: vec![], promised: vec![], votes: HashMap::new(), awake: 10, stamps: if finality == Finality::V1 { 4 } else { 1 }, gap: false, seen: BTreeMap::new() };

@@ -59,7 +59,7 @@ const post = async (path, body) => (await req(PORT, path, { method: 'POST', body
 const gw = (path, host, o = {}) => req(SP, path, { host, ...o });
 const balance = async (w) => (await get('/status'))?.bakiye?.[w.address] || 0;
 const seq = async (w) => (await get('/seq/' + w.address))?.sira ?? 0;
-const pay = async (w, to, amount) => post('/tx', { tx: transferTx(w, to.address, amount, MIN_FEE, await seq(w)) });
+const pay = async (w, to, amount) => post('/tx', { tx: transferTx(w, to.address, amount, MIN_FEE, await seq(w), 'sites-1') });
 // signed file list; `types` can override a file's content type (the list is signed by the owner, so the owner decides it)
 function manifest(w, map, version, types = {}, owner = w.address) {
   const files = {};
@@ -79,13 +79,13 @@ try {
   const jjA = writeAddress(wA.address), jjB = writeAddress(wB.address), jjC = writeAddress(wC.address), jjNobody = writeAddress(nobody.address);
   mkdirSync(data, { recursive: true });
   // feeHeight 1: the node is strict (site stake, stray-file cleanup); transferHeight 1: names can be transferred
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1, feeHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'sites-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));
   proc = spawn(NODE, ['--port', String(PORT), '--name', 'sites', '--data', data, '--difficulty', '8', '--rate', '4000', '--reward', wA.address, '--file-hold', '3', '--cleanup-interval', '1'], { stdio: 'ignore' });
   await until(async () => !!(await get('/tip')), 60000);
   await until(async () => (await balance(wA)) >= 30 * UNIT, 120000);
   await pay(wA, wB, 5 * UNIT); await sleep(200); await pay(wA, wC, 3 * UNIT);
   const funded = await until(async () => (await balance(wB)) >= 5 * UNIT && (await balance(wC)) >= 3 * UNIT, 60000);
-  const n1 = await post('/tx', { tx: nameTx(wA, 'alpha1', await seq(wA)) }), n2 = await post('/tx', { tx: nameTx(wB, 'beta22', await seq(wB)) });
+  const n1 = await post('/tx', { tx: nameTx(wA, 'alpha1', await seq(wA), 'sites-1') }), n2 = await post('/tx', { tx: nameTx(wB, 'beta22', await seq(wB), 'sites-1') });
   const named = await until(async () => (await get('/name/alpha1'))?.sahip === wA.address && (await get('/name/beta22'))?.sahip === wB.address, 60000);
   check('setup: B and C got JJ for the site stake, A registered alpha1 and B registered beta22', funded >= 0 && named >= 0 && n1?.sonuc === null && n2?.sonuc === null, JSON.stringify([n1, n2]));
 
@@ -253,7 +253,7 @@ try {
   check(`a file no site lists is deleted after --file-hold (3 s here; gone after ${(gone / 1000).toFixed(1)} s); published files stay`, was && gone >= 0 && keptA && (await req(PORT, '/file/' + stray?.ozet)).code === 404, JSON.stringify({ was, gone, keptA }));
 
   console.log('site follows its name (F196)');
-  const nt = await post('/tx', { tx: nameTransferTx(wA, 'alpha1', wB.address, MIN_FEE, await seq(wA)) });
+  const nt = await post('/tx', { tx: nameTransferTx(wA, 'alpha1', wB.address, MIN_FEE, await seq(wA), 'sites-1') });
   const moved = await until(async () => (await get('/name/alpha1'))?.sahip === wB.address, 40000);
   const afterName = await gw('/', HA), afterS = await req(PORT, '/s/alpha1.jj/'), afterJj = await gw('/', `${jjA}.localhost:${SP}`);
   check('after alpha1 moved to B, alpha1.jj.localhost and /s/alpha1.jj/ show B\'s site; A\'s jj1 address still shows A', nt?.sonuc === null && moved >= 0 && afterName.buf.equals(B['index.html']) && afterS.buf.equals(B['index.html']) && afterJj.buf.equals(A2['index.html']), JSON.stringify([nt, moved, afterName.code]));

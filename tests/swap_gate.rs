@@ -50,7 +50,7 @@ impl Setup {
         }
     }
 }
-fn ask(buyer: &Account, coin: &str) -> Ask { Ask { network: "".into(), buyer: buyer.address.clone(), jj: 5 * UNIT, coin: coin.into(), other: 100_000, pays_from: "NQ7700000000000000000000000000000001".into(), until: 4_000_000_000_000, nonce: sha("n") } }
+fn ask(buyer: &Account, coin: &str) -> Ask { Ask { network: "gate-1".into(), buyer: buyer.address.clone(), jj: 5 * UNIT, coin: coin.into(), other: 100_000, pays_from: "NQ7700000000000000000000000000000001".into(), until: 4_000_000_000_000, nonce: sha("n") } }
 fn deal(a: &Ask, seller: &Account) -> Deal { Deal { ask: a.clone(), seller: seller.address.clone(), receives_at: "NQ7700000000000000000000000000000001".into(), lock: sha("l"), hash: sha("h") } }
 
 #[test]
@@ -112,7 +112,7 @@ fn open_swaps_are_named_before_the_password() {
     }
     assert!(s.dir.join("takas").join("x-seller.json").exists());
 }
-/// On a JJ network without a name nothing new begins, and that is said before the password. What is open there still goes on (the test above: `swaps` asks for it)
+/// On a JJ network without a name, one of jjnet 0.2, nothing new begins, and that is said before the password
 #[test]
 fn no_offer_and_no_new_swap_on_a_network_without_a_name() {
     let s = setup("unnamed");

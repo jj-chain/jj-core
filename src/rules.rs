@@ -2,23 +2,18 @@
 //!   1. rules.json in the data directory (a broken file refuses the start; with --rules-hash it must also match the hash);
 //!   2. --rules-hash <sha256>: the file is fetched from a peer and taken only if its canonical form has exactly that hash, so
 //!      the plain connection it comes over does not matter;
-//!   3. a new chain: the options (--block-time ...) make the rules locally; no peer is asked.
-//! With none of these a node that names a network, or whose peers serve the rules of a network made by this software, does not
-//! start. After the start a peer's /rules is only compared, as they apply at the current tip (`compare`).
-//!
-//! LEGACY EXCEPTION, the weaker mode: the live network that predates these rules has neither `network` nor `p2pEncryption` in
-//! its rules, and nodes join it with --peers alone, taking the rules from a peer over plain HTTP. That is kept for rules of that
-//! shape only. An attacker on the path can give such a node other legacy-shaped rules; --rules-hash closes that too.
+//!   3. a new chain: the options (--network, --block-time ...) make the rules locally; no peer is asked.
+//! With none of these a node does not start, whatever its peers serve. After the start a peer's /rules is only compared, as they apply at the
+//! current tip (`compare`).
 use crate::chain::sha;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Canonical form: compact JSON, keys in the order the file carries them (the rule of the block byte measure, PROTOCOL.md)
 pub fn canonical(rules: &Value) -> String { rules.to_string() }
 /// SHA-256 of the canonical form, lower-case hex: what --rules-hash takes and /status `rulesHash` shows
 pub fn hash(rules: &Value) -> String { sha(&canonical(rules)) }
-/// rules of the live network from before named networks and the encrypted transport
-pub fn is_legacy(rules: &Value) -> bool { rules.is_object() && rules.get("network").is_none() && rules.get("p2pEncryption").is_none() }
+/// the name of the network. Every network has one; empty: these are no rules that this program follows (`Config::check_params`)
 pub fn network(rules: &Value) -> &str { rules.get("network").and_then(|v| v.as_str()).unwrap_or("") }
 
 /// What comparing a peer's rules with ours says at a tip
@@ -53,21 +48,18 @@ fn facts(rules: &Value) -> BTreeMap<(Option<i64>, &str), Vec<&Value>> {
     f
 }
 /// Compares a peer's rules with ours as they apply at `tip`. A difference in force (no height, or a height at or below the tip)
-/// drops the peer; one that only starts above the tip does not, until the tip reaches it. Between two legacy rule sets
-/// only keys with a height count: their other keys may differ, as before, and a node without any rules yet (`{}`) is not judged.
+/// drops the peer; one that only starts above the tip does not, until the tip reaches it.
 /// This decides only whom a node keeps as a peer. What a peer announces never makes its blocks valid, whether it says `{}` or repeats our own rules:
 /// every block is checked with this node's rules (`Chain::add_block`).
 pub fn compare(ours: &Value, theirs: &Value, tip: i64) -> Verdict {
     if network(ours) != network(theirs) { return Verdict::Drop(format!("other network): network '{}', ours '{}'", network(theirs), network(ours))); }
-    let legacy = is_legacy(ours) && is_legacy(theirs);
-    if ours == theirs || (legacy && [ours, theirs].iter().any(|k| k.as_object().map_or(false, |o| o.is_empty()))) { return Verdict::Same; }
+    if ours == theirs { return Verdict::Same; }
     let drop = || Verdict::Drop(format!("other rules): rules hash {}, ours {}", hash(theirs), hash(ours)));
     if !theirs.is_object() { return drop(); }
     let (us, them) = (facts(ours), facts(theirs));
     let (mut from_them, mut from_us): (Option<i64>, Option<i64>) = (None, None);
     for (one, other, first) in [(&them, &us, &mut from_them), (&us, &them, &mut from_us)] {
         for (k, _) in one.iter().filter(|(k, v)| other.get(*k) != Some(*v)) {
-            if legacy && k.0.is_none() { continue; }
             match k.0 { Some(h) if h > tip => *first = Some(first.map_or(h, |x: i64| x.min(h))), _ => return drop() }
         }
     }
@@ -80,14 +72,8 @@ pub fn future_notes(peer: &str, theirs: Option<i64>, ours: Option<i64>) -> Vec<S
     if let Some(h) = ours { l.push(format!("{}: this node has rules from height {} that the peer does not announce", peer, h)); }
     l
 }
-/// May a discovered node become a peer? Legacy nodes need equal rules, as before, or rules that differ only from a height ahead on.
-pub fn may_admit(ours: &Value, theirs: &Value, tip: i64) -> bool {
-    match compare(ours, theirs, tip) {
-        Verdict::Same => ours == theirs || !(is_legacy(ours) && is_legacy(theirs)),
-        Verdict::Future { .. } => true,
-        Verdict::Drop(_) => false,
-    }
-}
+/// May a discovered node become a peer?
+pub fn may_admit(ours: &Value, theirs: &Value, tip: i64) -> bool { !matches!(compare(ours, theirs, tip), Verdict::Drop(_)) }
 /// The future-only differences of the current peers: the lines for /status, and what was logged already (once per peer, again only
 /// when its lines change).
 #[derive(Default)]
@@ -137,12 +123,8 @@ pub enum Start {
     /// from a peer, with exactly the hash the operator gave
     Verified(Value),
     Create,
-    /// the legacy exception: from a peer, unverified
-    Legacy(Value),
-    /// the legacy default: no rules, and no peer that has any
-    Bare,
 }
-const BOTH: &str = "give this node the network's rules first: put the rules file in the data directory as rules.json, or pass --rules-hash <sha256 of the canonical rules> (an operator you trust reads it from /status rulesHash or the start log) to take exactly that file from a peer. (Only a NEW chain starts from options: --block-time)";
+const BOTH: &str = "give this node the network's rules first: put the rules file in the data directory as rules.json, or pass --rules-hash <sha256 of the canonical rules> (an operator you trust reads it from /status rulesHash or the start log) to take exactly that file from a peer. (Only a NEW network starts from options: --network <name> --block-time <seconds>)";
 
 /// Decides where the rules come from. `fetch` asks one peer for /rules; `pause` waits between rounds. Err: the node must not start.
 pub fn load(g: &Given, mut fetch: impl FnMut(&str) -> Option<Value>, mut pause: impl FnMut()) -> Result<Start, String> {
@@ -165,18 +147,10 @@ pub fn load(g: &Given, mut fetch: impl FnMut(&str) -> Option<Value>, mut pause: 
         }
         return Err(if seen.is_empty() { "RULES NOT FOUND: --rules-hash was given but no peer answered with rules (is --peers right, and is one of them up?)".to_string() } else { format!("RULES HASH MISMATCH: no peer serves the rules with hash {} ({})", h, seen.join("; ")) });
     }
-    if g.create { return Ok(Start::Create); }
+    if g.create { return if g.network.is_some() { Ok(Start::Create) } else { Err("NETWORK NAME MISSING: a new network needs a name: --network <name> (lowercase letters, digits, hyphen; at most 32)".into()) }; }
     if g.has_chain && g.network.is_none() { return Err(format!("RULES MISSING: the data directory has a chain (zincir.jsonl) but no rules.json. Without its rules the chain cannot be read, and blocks of another chain would be added to the same file; {}", BOTH)); }
-    if let Some(n) = g.network { return Err(format!("RULES MISSING: joining network '{}' needs its rules; {}", n, BOTH)); }
-    let mut refused = None;
-    for round in 0..g.rounds.max(1) {
-        if g.peers.is_empty() { break; }
-        if round > 0 { pause(); }
-        for e in g.peers { if let Some(k) = fetch(e) { if is_legacy(&k) { return Ok(Start::Legacy(k)); } refused = Some(e.clone()); } }
-        if refused.is_some() { break; }
-    }
-    match refused { Some(e) => Err(format!("RULES MISSING: {} serves rules, but rules are not taken from a peer unchecked; {}", e, BOTH)), None => Ok(Start::Bare) }
+    Err(match g.network {
+        Some(n) => format!("RULES MISSING: joining network '{}' needs its rules; {}", n, BOTH),
+        None => format!("RULES MISSING: this node does not know which network to join, and rules are not taken from a peer unchecked; {}", BOTH),
+    })
 }
-
-/// An empty rule set (Start::Bare)
-pub fn bare() -> Value { json!({}) }

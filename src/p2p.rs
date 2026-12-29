@@ -12,11 +12,10 @@
 //!              Both sides rekey (Noise REKEY) every REKEY_EVERY frames in each direction.
 //!   time     : each part of an exchange (upgrade answer and handshake; request; answer) has one end for all of it, on both sides (`Timed`):
 //!              the timeout of a socket bounds a single read only, and bytes that come one at a time would never let it run out.
-//!   modes    : --p2p-encryption off|prefer|require. A network created by this binary writes "p2pEncryption": "require" into its
-//!              rules, so new networks never fall back to plain. "prefer" is for the legacy network during migration only: under
-//!              "prefer" an ACTIVE attacker who answers 404 in a peer's place gets plain HTTP to a peer this node has never spoken
-//!              Noise with (first contact). Once a peer completed a handshake its identity and static key are pinned and a 404
-//!              from it is refused as a downgrade.
+//!   modes    : "require" is the mode of every network, also of one whose rules do not say so: a peer that does not speak Noise is refused.
+//!              --p2p-encryption off (or the rules) turns the transport off, for tests: the node then speaks plain HTTP only and never
+//!              tries the upgrade. There is no mode between the two, so nothing falls back to plain by itself. Once a peer completed a
+//!              handshake its identity and static key are pinned, and a 404 from it is refused as a downgrade.
 //!   pins     : URL -> identity and identity -> static key, kept in peer-ids.json across restarts; a known identity that shows
 //!              another static key is refused and logged. There is NO key rotation in v1: a node that loses noise-key.json must
 //!              be unpinned by hand on its peers (delete its entries from their peer-ids.json), or wait 30 days without contact.
@@ -48,8 +47,6 @@ pub const REKEY_EVERY: u64 = 64;
 /// largest tunnelled request and response (the plain limits are 9 MB bodies and 32 MB responses)
 pub const REQUEST_LIMIT: usize = 10 * 1024 * 1024;
 pub const RESPONSE_LIMIT: usize = 32 * 1024 * 1024;
-/// a URL that answered like an old node is used in plain for this long under "prefer", then the upgrade is tried again
-pub const PLAIN_RETRY_MS: i64 = 3_600_000;
 /// a pin without any successful contact for this long is forgotten
 pub const PIN_EXPIRY_MS: i64 = 30 * 86_400_000;
 
@@ -59,17 +56,17 @@ fn bad(what: &'static str) -> io::Error { io::Error::new(io::ErrorKind::InvalidD
 
 // ---------------------------------------------------------------- mode
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Mode { Off, Prefer, Require }
+pub enum Mode { Off, Require }
 impl Mode {
-    pub fn parse(s: &str) -> Option<Mode> { match s { "off" => Some(Mode::Off), "prefer" => Some(Mode::Prefer), "require" => Some(Mode::Require), _ => None } }
-    pub fn as_str(&self) -> &'static str { match self { Mode::Off => "off", Mode::Prefer => "prefer", Mode::Require => "require" } }
+    pub fn parse(s: &str) -> Option<Mode> { match s { "off" => Some(Mode::Off), "require" => Some(Mode::Require), _ => None } }
+    pub fn as_str(&self) -> &'static str { match self { Mode::Off => "off", Mode::Require => "require" } }
 }
-/// The mode: the --p2p-encryption option, else the rules' "p2pEncryption", else "prefer" (the legacy network, whose rules
-/// predate the key). Err for an unknown value. The second value is a warning when the option is weaker than the rules.
+/// The mode: the --p2p-encryption option, else the rules' "p2pEncryption", else "require".
+/// Err for an unknown value. The second value is a warning when the option is weaker than the rules.
 pub fn resolve_mode(option: Option<&str>, rules: &Value) -> Result<(Mode, Option<String>), String> {
-    let from_rules = match rules.get("p2pEncryption") { None => None, Some(v) => Some(v.as_str().and_then(Mode::parse).ok_or_else(|| format!("rules: p2pEncryption must be off, prefer or require, not {}", v))?) };
-    let from_option = match option { None => None, Some(s) => Some(Mode::parse(s).ok_or_else(|| format!("--p2p-encryption must be off, prefer or require, not '{}'", s))?) };
-    let mode = from_option.or(from_rules).unwrap_or(Mode::Prefer);
+    let from_rules = match rules.get("p2pEncryption").filter(|v| !v.is_null()) { None => None, Some(v) => Some(v.as_str().and_then(Mode::parse).ok_or_else(|| format!("rules: p2pEncryption must be off or require, not {}", v))?) };
+    let from_option = match option { None => None, Some(s) => Some(Mode::parse(s).ok_or_else(|| format!("--p2p-encryption must be off or require, not '{}'", s))?) };
+    let mode = from_option.or(from_rules).unwrap_or(Mode::Require);
     let warning = match (from_option, from_rules) { (Some(o), Some(r)) if o < r => Some(format!("P2P ENCRYPTION WEAKENED: --p2p-encryption {} although the rules say {}", o.as_str(), r.as_str())), _ => None };
     Ok((mode, warning))
 }
@@ -253,9 +250,9 @@ pub enum Answer { Upgraded, OldPeer, Failed }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinState { None, Same, OtherIdentity, ChangedKey }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action { Encrypted, Plain, Refuse(&'static str) }
-/// The downgrade rules (NOISE-DESIGN.md section 5). A broken handshake never falls back to plain.
-pub fn decide(mode: Mode, answer: Answer, pin: PinState) -> Action {
+pub enum Action { Encrypted, Refuse(&'static str) }
+/// The downgrade rules (NOISE-DESIGN.md section 5). Nothing falls back to plain.
+pub fn decide(answer: Answer, pin: PinState) -> Action {
     match answer {
         Answer::Failed => Action::Refuse("handshake-failed"),
         Answer::Upgraded => match pin {
@@ -263,26 +260,21 @@ pub fn decide(mode: Mode, answer: Answer, pin: PinState) -> Action {
             PinState::OtherIdentity => Action::Refuse("identity-mismatch"),
             PinState::ChangedKey => Action::Refuse("static-key-changed"),
         },
-        Answer::OldPeer => match (mode, pin) {
-            (Mode::Off, _) => Action::Plain,
-            (Mode::Require, PinState::None) => Action::Refuse("plain-peer"),
-            (Mode::Prefer, PinState::None) => Action::Plain,
-            (_, _) => Action::Refuse("downgrade"),          // it spoke Noise before, so it is not an old node; it stays in the peer list
+        Answer::OldPeer => match pin {
+            PinState::None => Action::Refuse("plain-peer"),
+            _ => Action::Refuse("downgrade"),          // it spoke Noise before, so it is not an old node; it stays in the peer list
         },
     }
 }
-/// What to try first for a URL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Plan { Plain, Noise }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Pin { id: String, seen: i64 }
 #[derive(Clone, Debug, PartialEq)]
 struct KeyPin { key: String, seen: i64 }
 /// Pins (URL -> identity, identity -> static key) with their last contact, kept across restarts; and, in memory, the URLs
-/// known to be plain peers.
+/// refused as plain peers.
 #[derive(Default, Debug)]
-pub struct PinStore { urls: BTreeMap<String, Pin>, keys: BTreeMap<String, KeyPin>, plain_until: HashMap<String, i64>, refused_plain: HashMap<String, i64>, path: Option<PathBuf> }
+pub struct PinStore { urls: BTreeMap<String, Pin>, keys: BTreeMap<String, KeyPin>, refused_plain: HashMap<String, i64>, path: Option<PathBuf> }
 /// One key for one host and port, in whatever letters they are written: an answer to another spelling is held to the same pin
 fn pin_key(url: &str) -> String { format!("http://{}", crate::names::server(url)) }
 impl PinStore {
@@ -331,44 +323,31 @@ impl PinStore {
         let new = self.urls.get(&pin_key(url)).map(|x| x.id != id).unwrap_or(true) || self.keys.get(id).map(|k| k.key != hex::encode(key)).unwrap_or(true);
         self.urls.insert(pin_key(url), Pin { id: id.to_string(), seen: now });
         self.keys.insert(id.to_string(), KeyPin { key: hex::encode(key), seen: now });
-        self.plain_until.remove(&pin_key(url));
         self.refused_plain.remove(&pin_key(url));
         new
     }
-    pub fn plan(&self, url: &str, mode: Mode, now: i64) -> Plan {
-        match mode {
-            Mode::Off => Plan::Plain,
-            Mode::Require => Plan::Noise,
-            Mode::Prefer => if self.plain_until.get(&pin_key(url)).map(|&t| t > now).unwrap_or(false) && !self.pinned(url, now) { Plan::Plain } else { Plan::Noise },
-        }
-    }
-    /// the peer answered like an old node: the action, with its side effects (plain memory, refused list)
-    pub fn on_old_peer(&mut self, url: &str, mode: Mode, now: i64) -> Action {
-        let pin = if self.pinned(url, now) { PinState::Same } else { PinState::None };
-        let a = decide(mode, Answer::OldPeer, pin);
-        match a {
-            Action::Plain => { self.plain_until.insert(pin_key(url), now + PLAIN_RETRY_MS); }
-            Action::Refuse("plain-peer") => { self.refused_plain.insert(pin_key(url), now); }
-            _ => {}
-        }
+    /// the peer answered like an old node: why it is refused, and one that never spoke Noise is put on the refused list
+    pub fn on_old_peer(&mut self, url: &str, now: i64) -> Action {
+        let a = decide(Answer::OldPeer, if self.pinned(url, now) { PinState::Same } else { PinState::None });
+        if a == Action::Refuse("plain-peer") { self.refused_plain.insert(pin_key(url), now); }
         a
     }
-    /// URLs refused as plain peers under "require" (the node drops them from its peer list)
+    /// URLs refused as plain peers (the node drops them from its peer list)
     pub fn refused_plain(&self) -> Vec<String> { self.refused_plain.keys().cloned().collect() }
 }
 
 // ---------------------------------------------------------------- node context and the client side
-pub struct Context { pub mode: Mode, pub local: Local, pub pins: Mutex<PinStore>, pub names: crate::names::Names, pub name: String, pub encrypted: AtomicU64, pub plain: AtomicU64, pub refused: AtomicU64 }
+pub struct Context { pub mode: Mode, pub local: Local, pub pins: Mutex<PinStore>, pub names: crate::names::Names, pub name: String, pub encrypted: AtomicU64, pub refused: AtomicU64 }
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 pub fn install(c: Context) -> bool { CONTEXT.set(c).is_ok() }
 pub fn context() -> Option<&'static Context> { CONTEXT.get() }
 impl Context {
     pub fn log(&self, m: &str) { println!("{} {} {}", clock_text(), self.name, m); }
     pub fn status(&self) -> Value {
-        json!({ "mode": self.mode.as_str(), "encrypted": self.encrypted.load(Ordering::Relaxed), "plain": self.plain.load(Ordering::Relaxed), "refused": self.refused.load(Ordering::Relaxed) })
+        json!({ "mode": self.mode.as_str(), "encrypted": self.encrypted.load(Ordering::Relaxed), "refused": self.refused.load(Ordering::Relaxed) })
     }
 }
-pub enum Outcome { Response(Vec<u8>), Plain, Refused }
+pub enum Outcome { Response(Vec<u8>), Refused }
 /// A socket with one end for everything that is read from it and written to it. The socket's own timeout bounds a single read only: a peer that sends one
 /// byte just before each of them runs out would hold an exchange open for hours, and with it the thread that waits. Here the timeout of every read and
 /// write is cut to the time that is left, and at the end nothing more is read or written.
@@ -457,8 +436,8 @@ pub fn classify_upgrade_answer(head: &str) -> Answer {
     }
     if status == 404 || status == 403 { Answer::OldPeer } else { Answer::Failed }
 }
-/// Sends one HTTP request to `url` (http://host:port) over Noise. Plain: the peer is an old node and the rules allow plain HTTP
-/// (the caller then sends it in plain); Refused: nothing may be sent to it now (logged and counted).
+/// Sends one HTTP request to `url` (http://host:port) over Noise. Refused: nothing was sent, or no answer
+/// came; what the transport itself refuses is logged and counted.
 /// Time: `duration` to connect; the upgrade answer HANDSHAKE_TIMEOUT and then the handshake HANDSHAKE_TIMEOUT; sending twice `duration` (more for a large
 /// request); the answer twice `duration`. Each is an end for the whole part (`Timed`), not for one read; one read has `duration`, 5 s at most before the request.
 pub fn request(ctx: &Context, address: &SocketAddr, host: &str, url: &str, request_: &[u8], duration: Duration) -> Outcome { request_until(ctx, address, host, url, request_, duration, Span::Parts) }
@@ -480,8 +459,8 @@ pub fn request_until(ctx: &Context, address: &SocketAddr, host: &str, url: &str,
     let now = now_ms();
     match answer {
         Answer::OldPeer => {
-            let a = ctx.pins.lock().unwrap().on_old_peer(url, ctx.mode, now);
-            match a { Action::Plain => { ctx.plain.fetch_add(1, Ordering::Relaxed); Outcome::Plain } Action::Refuse("downgrade") => refuse("P2P DOWNGRADE REFUSED: a pinned peer answered like an old node"), Action::Refuse(w) => refuse(w), Action::Encrypted => Outcome::Refused }
+            let a = ctx.pins.lock().unwrap().on_old_peer(url, now);
+            refuse(match a { Action::Refuse("downgrade") => "P2P DOWNGRADE REFUSED: a pinned peer answered like an old node", Action::Refuse(w) => w, Action::Encrypted => "bad upgrade answer" })
         }
         Answer::Failed => if head.is_empty() { Outcome::Refused } else { refuse("bad upgrade answer") },
         Answer::Upgraded => {
@@ -489,10 +468,9 @@ pub fn request_until(ctx: &Context, address: &SocketAddr, host: &str, url: &str,
             let (mut ch, peer) = match initiate(&mut s, &ctx.local) { Ok(x) => x, Err(e) => return refuse(e) };
             {
                 let mut pins = ctx.pins.lock().unwrap();
-                match decide(ctx.mode, Answer::Upgraded, pins.pin_state(url, &peer.id, &peer.static_key, now)) {
+                match decide(Answer::Upgraded, pins.pin_state(url, &peer.id, &peer.static_key, now)) {
                     Action::Encrypted => { if pins.record(url, &peer.id, &peer.static_key, now) { pins.save(); } }
                     Action::Refuse(w) => { drop(pins); return refuse(w); }
-                    Action::Plain => return Outcome::Refused,
                 }
             }
             s.limit(duration, within(time_to_send(request_.len(), duration * 2)));

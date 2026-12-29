@@ -2,7 +2,7 @@
 // identity binding, tampered bindings, frames and rekeying, the downgrade rules, pinning, the mode setting and the client side
 // against an old (plain) server and a new one. In process over loopback TCP; no node is started.
 // Run: cargo test --release --test p2p_noise
-use jj_core::p2p::{self, Action, Answer, Context, Local, Mode, Outcome, PinState, PinStore, Plan, MAX_FRAME, MAX_PLAIN, PATTERN, REKEY_EVERY};
+use jj_core::p2p::{self, Action, Answer, Context, Local, Mode, Outcome, PinState, PinStore, MAX_FRAME, MAX_PLAIN, PATTERN, REKEY_EVERY};
 use jj_core::services::Identity;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -11,7 +11,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const ROOT: &str = "0";                 // root hash of the unnamed test network
+/// the root of the test network, any hash
+const ROOT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const T: i64 = 1_800_000_000_000;
 
 fn local(id: &Identity, k: u8, root: &str) -> Local { Local::new(id, [k; 32], root) }
@@ -103,7 +104,7 @@ fn noise_test_vector_for_xx_25519_chachapoly_sha256() {
 fn binding_text_and_check() {
     let id = Identity::new_();
     let l = local(&id, 3, ROOT);
-    assert_eq!(p2p::binding_text(ROOT, &l.public), format!("JJ noise static\n0\n{}", hex::encode(l.public)));
+    assert_eq!(p2p::binding_text(ROOT, &l.public), format!("JJ noise static\n{}\n{}", ROOT, hex::encode(l.public)));
     assert_eq!(p2p::check_binding(&l.binding, ROOT, &l.public), Ok(id.address.clone()));
     let b: Value = serde_json::from_slice(&l.binding).unwrap();
     assert_eq!(b.as_object().unwrap().keys().collect::<Vec<_>>(), ["id", "sig"]);
@@ -243,48 +244,33 @@ fn oversized_or_slow_handshake_messages_are_refused() {
 fn downgrade_rules_table() {
     use Action::*;
     use Answer::*;
-    for mode in [Mode::Off, Mode::Prefer, Mode::Require] {
-        for pin in [PinState::None, PinState::Same, PinState::OtherIdentity, PinState::ChangedKey] {
-            assert_eq!(p2p::decide(mode, Failed, pin), Refuse("handshake-failed"), "a broken handshake never falls back to plain");
-            let up = p2p::decide(mode, Upgraded, pin);
-            match pin {
-                PinState::None | PinState::Same => assert_eq!(up, Encrypted),
-                PinState::OtherIdentity => assert_eq!(up, Refuse("identity-mismatch")),
-                PinState::ChangedKey => assert_eq!(up, Refuse("static-key-changed")),
-            }
-        }
+    for pin in [PinState::None, PinState::Same, PinState::OtherIdentity, PinState::ChangedKey] {
+        assert_eq!(p2p::decide(Failed, pin), Refuse("handshake-failed"), "a broken handshake never falls back to plain");
+        assert_eq!(p2p::decide(Upgraded, pin), match pin {
+            PinState::None | PinState::Same => Encrypted,
+            PinState::OtherIdentity => Refuse("identity-mismatch"),
+            PinState::ChangedKey => Refuse("static-key-changed"),
+        });
+        assert_eq!(p2p::decide(OldPeer, pin), Refuse(if pin == PinState::None { "plain-peer" } else { "downgrade" }), "one that spoke Noise before is not an old node: refused now, but it stays a peer");
     }
-    assert_eq!(p2p::decide(Mode::Prefer, OldPeer, PinState::None), Plain, "prefer: an unknown old peer is used in plain");
-    for pin in [PinState::Same, PinState::OtherIdentity, PinState::ChangedKey] { assert_eq!(p2p::decide(Mode::Prefer, OldPeer, pin), Refuse("downgrade"), "a pinned peer is never used in plain"); }
-    assert_eq!(p2p::decide(Mode::Require, OldPeer, PinState::None), Refuse("plain-peer"));
-    assert_eq!(p2p::decide(Mode::Require, OldPeer, PinState::Same), Refuse("downgrade"), "it spoke Noise before: not an old node, so it is refused now but stays a peer");
-    assert_eq!(p2p::decide(Mode::Off, OldPeer, PinState::None), Plain);
 }
 
 #[test]
-fn plan_and_old_peer_memory() {
+fn a_plain_peer_is_refused_and_put_on_the_list_of_those_to_drop() {
     let url = "http://127.0.0.1:7801";
     let mut s = PinStore::new(None);
-    assert_eq!(s.plan(url, Mode::Off, T), Plan::Plain);
-    assert_eq!(s.plan(url, Mode::Require, T), Plan::Noise);
-    assert_eq!(s.plan(url, Mode::Prefer, T), Plan::Noise, "prefer tries Noise first");
-    assert_eq!(s.on_old_peer(url, Mode::Prefer, T), Action::Plain);
-    assert_eq!(s.plan(url, Mode::Prefer, T + 1), Plan::Plain, "remembered as plain");
-    assert_eq!(s.plan(url, Mode::Prefer, T + p2p::PLAIN_RETRY_MS + 1), Plan::Noise, "after an hour the upgrade is tried again");
-    // require: refused and listed for dropping
-    assert_eq!(s.on_old_peer("http://127.0.0.1:7802", Mode::Require, T), Action::Refuse("plain-peer"));
-    assert_eq!(s.refused_plain(), ["http://127.0.0.1:7802"]);
-    // a pinned peer that seems to answer like an old node is not put on the list of peers to drop
+    assert_eq!(s.on_old_peer(url, T), Action::Refuse("plain-peer"));
+    assert_eq!(s.refused_plain(), [url]);
+    // a pinned peer that seems to answer like an old node is not put on the list
     let known = "http://127.0.0.1:7803";
     s.record(known, &Identity::new_().address, &[7; 32], T);
-    assert_eq!(s.on_old_peer(known, Mode::Require, T), Action::Refuse("downgrade"));
-    assert_eq!(s.refused_plain(), ["http://127.0.0.1:7802"]);
-    // pinned: a 404 is a downgrade, and the plain memory never applies to it
+    assert_eq!(s.on_old_peer(known, T), Action::Refuse("downgrade"));
+    assert_eq!(s.refused_plain(), [url]);
+    // whoever completes a handshake later leaves it, and a 404 is a downgrade from then on
     s.record(url, &Identity::new_().address, &[1; 32], T);
-    assert!(s.refused_plain().iter().all(|u| u != url));
-    assert_eq!(s.plan(url, Mode::Prefer, T + 2), Plan::Noise);
-    assert_eq!(s.on_old_peer(url, Mode::Prefer, T + 3), Action::Refuse("downgrade"));
-    assert_eq!(s.plan(url, Mode::Prefer, T + 4), Plan::Noise);
+    assert!(s.refused_plain().is_empty());
+    assert_eq!(s.on_old_peer(url, T + 3), Action::Refuse("downgrade"));
+    assert!(s.refused_plain().is_empty());
 }
 
 // ------------------------------------------------------------------ pinning
@@ -328,16 +314,18 @@ fn pins_identities_and_static_keys_and_keeps_them_across_restarts() {
 
 // ------------------------------------------------------------------ mode setting
 #[test]
-fn mode_comes_from_the_option_then_the_rules_then_prefer() {
-    let r = |v: Value| v;
-    assert_eq!(p2p::resolve_mode(None, &r(json!({}))).unwrap(), (Mode::Prefer, None), "the legacy network (rules without the key)");
-    assert_eq!(p2p::resolve_mode(None, &r(json!({ "p2pEncryption": "require" }))).unwrap().0, Mode::Require, "a new network");
-    assert_eq!(p2p::resolve_mode(Some("require"), &r(json!({}))).unwrap().0, Mode::Require);
-    let (m, w) = p2p::resolve_mode(Some("off"), &r(json!({ "p2pEncryption": "require" }))).unwrap();
+fn mode_comes_from_the_option_then_the_rules_and_is_otherwise_require() {
+    assert_eq!(p2p::resolve_mode(None, &json!({})).unwrap(), (Mode::Require, None), "rules that do not say it");
+    assert_eq!(p2p::resolve_mode(None, &json!({ "p2pEncryption": "require" })).unwrap(), (Mode::Require, None));
+    assert_eq!(p2p::resolve_mode(None, &json!({ "p2pEncryption": null })).unwrap(), (Mode::Require, None), "null is absent, as for every key");
+    assert_eq!(p2p::resolve_mode(None, &json!({ "p2pEncryption": "off" })).unwrap(), (Mode::Off, None));
+    assert_eq!(p2p::resolve_mode(Some("require"), &json!({ "p2pEncryption": "off" })).unwrap(), (Mode::Require, None));
+    let (m, w) = p2p::resolve_mode(Some("off"), &json!({ "p2pEncryption": "require" })).unwrap();
     assert_eq!(m, Mode::Off);
-    assert!(w.unwrap().contains("WEAKENED"), "weakening the rules is allowed (tests, rollback) but logged");
-    assert!(p2p::resolve_mode(Some("maybe"), &r(json!({}))).is_err());
-    assert!(p2p::resolve_mode(None, &r(json!({ "p2pEncryption": 1 }))).is_err());
+    assert!(w.unwrap().contains("WEAKENED"), "weakening the rules is allowed (tests) but logged");
+    // "prefer" was the mode between the two in jjnet 0.2
+    for no in ["maybe", "prefer", "", "Off"] { assert!(p2p::resolve_mode(Some(no), &json!({})).is_err() && p2p::resolve_mode(None, &json!({ "p2pEncryption": no })).is_err(), "{no}"); }
+    assert!(p2p::resolve_mode(None, &json!({ "p2pEncryption": 1 })).is_err());
 }
 
 // ------------------------------------------------------------------ upgrade answers and the client side
@@ -355,7 +343,7 @@ fn upgrade_request_and_answers() {
 }
 
 fn ctx(mode: Mode, k: u8) -> Context {
-    Context { mode, local: local(&Identity::new_(), k, ROOT), pins: Mutex::new(PinStore::new(None)), names: Default::default(), name: "test".into(), encrypted: AtomicU64::new(0), plain: AtomicU64::new(0), refused: AtomicU64::new(0) }
+    Context { mode, local: local(&Identity::new_(), k, ROOT), pins: Mutex::new(PinStore::new(None)), names: Default::default(), name: "test".into(), encrypted: AtomicU64::new(0), refused: AtomicU64::new(0) }
 }
 /// a server for one connection: `old` answers 404 like today's node; otherwise the upgrade and an echo of the request
 fn server(old: bool, l: Option<Local>) -> std::net::SocketAddr {
@@ -380,13 +368,7 @@ fn server(old: bool, l: Option<Local>) -> std::net::SocketAddr {
 fn client_against_old_and_new_servers() {
     let req = b"GET /tip HTTP/1.0\r\nHost: x\r\n\r\n";
     let d = Duration::from_secs(5);
-    // prefer + old server: plain (the caller then sends it in plain), remembered
-    let c = ctx(Mode::Prefer, 1);
-    let a = server(true, None);
-    let url = format!("http://{}", a);
-    assert!(matches!(p2p::request(&c, &a, &a.to_string(), &url, req, d), Outcome::Plain));
-    assert_eq!(c.pins.lock().unwrap().plan(&url, Mode::Prefer, jj_now()), Plan::Plain);
-    // require + old server: refused, listed for dropping
+    // an old server: refused, listed for dropping
     let c = ctx(Mode::Require, 1);
     let a = server(true, None);
     let url = format!("http://{}", a);
@@ -399,8 +381,8 @@ fn client_against_old_and_new_servers() {
     let url = format!("http://{}", a);
     match p2p::request(&c, &a, &a.to_string(), &url, req, d) { Outcome::Response(r) => assert!(String::from_utf8_lossy(&r).ends_with(&format!("{{\"echo\":{}}}", req.len()))), _ => panic!("no response") }
     assert_eq!(c.pins.lock().unwrap().pinned_id(&url), Some(srv_id.address.as_str()));
-    // the same URL now answers like an old node: a downgrade, refused even under prefer
-    let c2 = Context { mode: Mode::Prefer, ..ctx(Mode::Prefer, 1) };
+    // the same URL now answers like an old node: a downgrade
+    let c2 = ctx(Mode::Require, 1);
     c2.pins.lock().unwrap().record(&url, &srv_id.address, &local(&srv_id, 5, ROOT).public, jj_now());
     let old = server(true, None);
     assert!(matches!(p2p::request(&c2, &old, &old.to_string(), &url, req, d), Outcome::Refused));
@@ -590,19 +572,17 @@ fn a_pin_holds_in_whatever_letters_the_address_is_written() {
     let mut s = PinStore::new(None);
     s.record("http://peer.example:7803", &id, &[7; 32], now);
     for u in ["http://PEER.example:7803", "http://peer.example:07803"] {
-        assert!(matches!(s.on_old_peer(u, Mode::Require, now), Action::Refuse("downgrade")), "{u}");
+        assert!(matches!(s.on_old_peer(u, now), Action::Refuse("downgrade")), "{u}");
         assert!(s.refused_plain().is_empty() && s.pinned_id(u) == Some(id.as_str()));
         // another identity is not taken in, and the same one is no new peer
         assert!(s.pin_state(u, &Identity::new_().address, &[8; 32], now) == PinState::OtherIdentity && s.pin_state(u, &id, &[7; 32], now) == PinState::Same);
     }
-    // the operator names the identity in capitals; an old node under one spelling is one under the other
+    // the operator names the identity in capitals
     let named = Identity::new_().address;
     s.pin_explicit("http://NAMED.example:1", &named, now);
     assert_eq!(s.pinned_id("http://named.example:1"), Some(named.as_str()));
-    assert!(matches!(s.on_old_peer("http://plain.example:1", Mode::Prefer, now), Action::Plain));
-    assert!(matches!(s.plan("http://PLAIN.example:1", Mode::Prefer, now), Plan::Plain));
     // one without a pin, and its handshake under the other spelling
-    assert!(matches!(s.on_old_peer("http://OLD.example:1", Mode::Require, now), Action::Refuse("plain-peer")));
+    assert!(matches!(s.on_old_peer("http://OLD.example:1", now), Action::Refuse("plain-peer")));
     s.record("http://old.example:1", &id, &[7; 32], now);
     assert!(s.refused_plain().is_empty());
     // a file with two spellings: the later contact counts

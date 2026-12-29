@@ -1936,7 +1936,7 @@ def folders():
     check('one that the setup made: without a question, as it was set up', code == 0 and s.startswith('node --data') and '--check-entry' not in s and not asked, f'{code} {s} {asked}')
     # a folder from somebody else brings rules, options and a chain. With a node's own files in it there is no question and no yes, only the sentence that names them
     ini.unlink()
-    for name in ('hizmet.jsonl', 'anchors.json', 'known-peers.json', 'peer-ids.json', 'noise-key.json', 'saat.json', 'kimlik.json', 'kural.json', 'verified-chain.json', 'oy-kaydi.jsonl', 'dosya'):
+    for name in ('hizmet.jsonl', 'anchors.json', 'known-peers.json', 'peer-ids.json', 'noise-key.json', 'saat.json', 'kimlik.json', 'verified-chain.json', 'oy-kaydi.jsonl', 'dosya'):
         shutil.rmtree(inside)
         shutil.copytree(far, inside)
         ours(inside, own=False)

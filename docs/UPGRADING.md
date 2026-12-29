@@ -28,14 +28,25 @@ is not one, so it probably runs a release from before this field). **It is a cla
 **Builds from source made before the first release** (up to 2026-12-15, before the work stamps of mail and messages covered the whole envelope) do not fit together with later ones. They share one chain, but refuse each
 other's mail and messages, and their probers mark each other's nodes down. If you run such a build, upgrade all nodes, wallets and probers at once. The first release will be made after that change.
 
-**Private networks made with `--network` by 0.2.0 or earlier:** their `rules.json` has no `strictBlockHeight`, and `feeHeight` only if you asked for it. Later programs do not start with it
-(`RULES INVALID: a network with a name needs ...`). The three keys must be 1 from the first block, so they cannot be added to a running chain: make a new network, or stay on the old program.
-
 **Wallets of one account on several computers:** update all of them together. A newer wallet announces that the account knows messages with a permission (`izin1`, PROTOCOL.md, "A permitted key"). From then on an older one shows messages
 that somebody wrote in a session as "signature invalid", and does not show what you sent from a session yourself. The same holds if you go back to an older wallet, until the next 30-day period begins; after the update the messages are right again, as long as the nodes hold them (a week).
 
 Upgrade one node at a time. If you run several finality members, wait until one votes again (`/status`
 `finalityV2`: `voteQuarantine` is null, and `voteWarning` is null or only names the height where finality v2 starts) before you stop the next.
+
+## From 0.2 to 0.3
+
+**0.3 is a program for new networks. It does not go on with a chain of 0.2.** It follows one form of blocks and transactions, the one that a network has from its first block, and the older forms are taken out of it. A chain
+cannot be converted, because its blocks are signed and hashed in the old form. So for a network of 0.2 stay on 0.2, which still gets fixes, and use 0.3 for a new network, in a data directory of its own.
+
+If 0.3 is started in a data directory of 0.2, it says `RULES INVALID` with the reason and ends with exit code 3. It writes nothing there: put the old program back and the node goes on. The reasons so far:
+
+- The rules name no network (`these rules name no network ...`). `jjnet node --network <name> --block-time <seconds>` in an empty directory starts a network; one without a name cannot be started any more.
+- `timedHeight`, `strictBlockHeight` or `feeHeight` is not 1 (`a network needs ...`). They hold from the first block, so they cannot be added to a running chain.
+- A key that this program does not know (`rules: unknown key ...`): a typing mistake, or a file for another program. 0.2 followed such a file and said nothing.
+- `p2pEncryption` is `prefer`. The node-to-node transport is either required or off.
+
+A data directory with a `kural.json` and no `rules.json` is not converted any more; 0.2 does that once at its start. `--p2p-encryption prefer` is refused, and `/status` `p2p` has no `plain`. The list of known networks in 0.3 is empty.
 
 ## The desktop program
 

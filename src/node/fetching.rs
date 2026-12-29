@@ -9,10 +9,7 @@ use std::collections::BTreeSet;
 
 type Hash = [u8; 32];
 pub(super) fn key(h: &str) -> Option<Hash> { if !lower_hex(h, 64) { return None; } hex::decode(h).ok()?.try_into().ok() }
-/// What the first block of a network without a name follows on: "0"
-const ZERO: Hash = [0; 32];
-/// 64 zeros are no hash, and no other way to write "0"
-fn before(b: &Value) -> Option<Hash> { match b["onceki"].as_str()? { "0" => Some(ZERO), h => key(h).filter(|h| *h != ZERO) } }
+fn before(b: &Value) -> Option<Hash> { key(b["onceki"].as_str()?) }
 
 /// So long one peer is asked for its chain while another one waits; the answer that is under way still comes
 const TURN: Duration = Duration::from_secs(120);
@@ -382,7 +379,7 @@ impl Way for Peer<'_> {
     fn now(&self) -> Instant { Instant::now() }
     fn pause(&self, time: Duration) { std::thread::sleep(time); }
     fn known(&self, l: &[Hash]) -> Option<(usize, Option<i64>)> {
-        let l: Vec<String> = l.iter().map(|h| if *h == ZERO { "0".into() } else { hex::encode(h) }).collect();
+        let l: Vec<String> = l.iter().map(hex::encode).collect();
         // the child of an ignored block is refused: there is no need to go further down
         read(self.main_, move |z| l.iter().position(|h| z.states.contains_key(h) || z.is_ignored(h)).map(|i| (i, z.height_of(&l[i]))))?
     }
@@ -466,9 +463,10 @@ mod tests {
     use std::cell::{Cell, RefCell};
     const S: fn(u64) -> Duration = Duration::from_secs;
 
-    /// A chain above ZERO: blocks of about `size` bytes, the lowest first
+    const ROOT: Hash = [7; 32];
+    /// A chain above ROOT: blocks of about `size` bytes, the lowest first
     fn chain(name: &str, n: usize, size: usize) -> Vec<(Hash, Value)> {
-        let (mut l, mut prev) = (Vec::new(), "0".to_string());
+        let (mut l, mut prev) = (Vec::new(), hex::encode(ROOT));
         for i in 1..=n {
             let mut b = json!({ "yukseklik": i, "onceki": prev, "kazan": name, "zorluk": 8, "txler": ["x".repeat(size.saturating_sub(250))], "odeme": {}, "nonce": 0 });
             prev = crate::chain::block_hash(&b);
@@ -486,7 +484,7 @@ mod tests {
     /// The node, its clock, and its peers by name. `limit`: no trial takes longer. `comes`: blocks that somebody else brings at the n-th request
     struct World { start: Instant, now: Cell<Duration>, limit: Cell<Duration>, comes: RefCell<Option<(usize, Vec<Hash>)>>, chain: RefCell<HashMap<Hash, i64>>, path: RefCell<Vec<Hash>>, why: RefCell<HashMap<Hash, String>>, peers: BTreeMap<String, Line>, all: Mutex<Fetching>, said: RefCell<Vec<String>>, size: usize, floor: i64, pin: Option<(i64, String, bool)>, most_held: Cell<usize>, most_path: Cell<usize>, looked: Cell<usize> }
     fn world(peers: Vec<(&str, Line)>) -> World {
-        World { start: Instant::now(), now: Cell::new(S(10_000)), limit: Cell::new(S(30_000)), comes: Default::default(), chain: RefCell::new(HashMap::from([(ZERO, 0)])), path: Default::default(), why: Default::default(), peers: peers.into_iter().map(|(n, l)| (n.to_string(), l)).collect(), all: Default::default(), said: Default::default(), size: 1_000_000, floor: 0, pin: None, most_held: Cell::new(0), most_path: Cell::new(0), looked: Cell::new(0) }
+        World { start: Instant::now(), now: Cell::new(S(10_000)), limit: Cell::new(S(30_000)), comes: Default::default(), chain: RefCell::new(HashMap::from([(ROOT, 0)])), path: Default::default(), why: Default::default(), peers: peers.into_iter().map(|(n, l)| (n.to_string(), l)).collect(), all: Default::default(), said: Default::default(), size: 1_000_000, floor: 0, pin: None, most_held: Cell::new(0), most_path: Cell::new(0), looked: Cell::new(0) }
     }
     impl World {
         fn has(&self, h: &Hash) -> bool { self.chain.borrow().contains_key(h) }
@@ -740,7 +738,7 @@ mod tests {
         let c = chain("h", 40, 5_000);
         let w = world(vec![("h", line(&c, 50, 1_000_000))]);
         let mut s = Store::with(20_000, 100);
-        for i in 0..20 { let (h, b) = &chain(&format!("l{i}"), 1, 700)[0]; s.put(*h, 1, ZERO, b.to_string(), &format!("l{i}"), None); }
+        for i in 0..20 { let (h, b) = &chain(&format!("l{i}"), 1, 700)[0]; s.put(*h, 1, ROOT, b.to_string(), &format!("l{i}"), None); }
         w.all.lock().unwrap().store = s;
         w.limit.set(S(200));
         assert_eq!(w.turn("h"), End::Here);
@@ -748,19 +746,19 @@ mod tests {
         // of a few blocks only the highest quarter goes at once: the lowest ones are needed next
         let mut s = Store::with(60_000, 100);
         let few = chain("f", 30, 2_000);
-        for (i, (h, b)) in few.iter().enumerate().rev() { s.put(*h, i as i64 + 1, few.get(i.wrapping_sub(1)).map_or(ZERO, |x| x.0), b.to_string(), "f", None); }
+        for (i, (h, b)) in few.iter().enumerate().rev() { s.put(*h, i as i64 + 1, few.get(i.wrapping_sub(1)).map_or(ROOT, |x| x.0), b.to_string(), "f", None); }
         assert!(s.bytes > 40_000 && s.bodies.contains_key(&few[0].0) && s.bodies.contains_key(&few[9].0), "{} bytes, {} blocks", s.bytes, s.count());
         // the highest ones go down to it, on another branch than most: it stays
         let mut s = Store::with(0, 100);
         let (low, high) = (chain("low", 8, 2_000), chain("high", 2, 100));
-        for (i, (h, b)) in low.iter().enumerate() { s.most = usize::MAX; s.put(*h, i as i64 + 1, ZERO, b.to_string(), "h", None); }
+        for (i, (h, b)) in low.iter().enumerate() { s.most = usize::MAX; s.put(*h, i as i64 + 1, ROOT, b.to_string(), "h", None); }
         s.put(high[1].0, 20, high[0].0, high[1].1.to_string(), "h", None);
         s.most = s.bytes;
-        s.put(high[0].0, 19, ZERO, high[0].1.to_string(), "h", None);
+        s.put(high[0].0, 19, ROOT, high[0].1.to_string(), "h", None);
         assert!(s.bodies.contains_key(&high[0].0) && !s.bodies.contains_key(&high[1].0));
         // one block that is larger than everything
         let mut s = Store::with(1_000, 100);
-        s.put(c[0].0, 1, ZERO, c[0].1.to_string(), "h", None);
+        s.put(c[0].0, 1, ROOT, c[0].1.to_string(), "h", None);
         assert_eq!(s.count(), 1);
     }
     /// Many may wait before it: its blocks stay as long as it waits, and an hour longer
@@ -768,7 +766,7 @@ mod tests {
     fn what_was_brought_stays_as_long_as_its_peer_waits() {
         let (c, now) = (chain("a", 1, 500), Instant::now());
         let mut f = Fetching::default();
-        f.store.put(c[0].0, 1, ZERO, c[0].1.to_string(), "a", None);
+        f.store.put(c[0].0, 1, ROOT, c[0].1.to_string(), "a", None);
         for i in 0..=90 { let t = now + S(120 * i); f.lane.waits("a", t); f.clear(t); }
         f.clear(now + S(120 * 90 + 3600));
         assert_eq!(f.store.count(), 1);
@@ -876,7 +874,7 @@ mod tests {
     #[test]
     fn heights_that_are_not_true_are_refused() {
         let mut c = Vec::new();
-        let mut prev = "0".to_string();
+        let mut prev = hex::encode(ROOT);
         for i in 101..=150 {
             let mut b = json!({ "yukseklik": i, "onceki": prev, "kazan": "x", "zorluk": 8, "txler": [], "odeme": {}, "nonce": 0 });
             prev = crate::chain::block_hash(&b);
@@ -885,7 +883,7 @@ mod tests {
         }
         let w = world(vec![("a", Line { tip: (c[49].0, 150), ..line(&c, 50, 100_000) })]);
         assert_eq!((w.turn("a"), w.kept(), w.chain.borrow().len()), (End::Refused("height".into()), 0, 1));
-        assert!(before(&json!({ "onceki": "0".repeat(64) })).is_none() && before(&json!({ "onceki": "0" })) == Some(ZERO));
+        assert!(before(&json!({ "onceki": "0" })).is_none() && before(&json!({ "onceki": hex::encode(ROOT) })) == Some(ROOT));
     }
     /// The hash does not cover what else stands in a block. A copy with something more in it does not cost the honest peer its chain
     #[test]

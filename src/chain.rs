@@ -248,9 +248,9 @@ pub struct Config {
     pub finality_members: Vec<String>,
     /// how many blocks back from the tip states are kept (default 300)
     pub state_depth: Option<i64>,
-    /// network name (rules file "network"); none means the first (unnamed) network. The chain root depends on it: blocks of another network cannot join this chain.
-    pub network: Option<String>,
-    /// on a named network every tx from this height on must carry the network name (field `ag`, covered by the signature); 1 on a new named network
+    /// network name (rules file "network"). The chain root depends on it: blocks of another network cannot join this chain. Empty: `check_params` refuses
+    pub network: String,
+    /// every tx from this height on must carry the network name (field `ag`, covered by the signature); 1 on a new named network
     pub network_sig_height: Option<i64>,
     /// from this height on, a new name registration needs a prior commitment (`isim-niyet`, commit-reveal); unset: the old one-step registration
     pub name_commit_height: Option<i64>,
@@ -310,9 +310,17 @@ const INTEGERS: &[(&str, i64, i64)] = &[
     ("randomxVersion", 1, 2), ("randomxEpoch", 0, MAX), ("randomxLag", 0, MAX), ("stateDepth", 0, MAX), ("finalityMin", 0, MAX),
 ];
 const MAX: i64 = SAFE as i64;
+/// The other keys of a rules file
+const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "finalityMembers", "finalityV2Start"];
+/// What is said of rules without a name for the network
+const NO_NAME: &str = "these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network. Nothing was changed";
 /// The first value of a rules file that is not what its key needs. Such a value used to count as absent, so a typo could leave a rule off without
-/// a word. `null` is absent; unknown keys are allowed. `params` has `params_of`, `finalityV2Start` its own message in `check_params`.
+/// a word. `null` is absent. `params` has `params_of`, `finalityV2Start` its own message in `check_params`. A key that is not known is refused too: it
+/// is a typing mistake, or a rule that this program would not follow.
 fn shape_error(k: &Value) -> Option<String> {
+    if let Some(x) = k.as_object().into_iter().flatten().map(|(x, _)| x).find(|x| !OTHER_KEYS.contains(&x.as_str()) && !INTEGERS.iter().any(|i| i.0 == x.as_str())) {
+        return Some(format!("rules: unknown key '{}': a typing mistake, or the file is for a newer program", x.chars().take(80).collect::<String>()));
+    }
     let there = |name: &str| k.get(name).filter(|v| !v.is_null());
     let no = |name: &str, want: String, v: &Value| { let t = v.to_string(); Some(format!("rules: {} must be {}, not {}", name, want, if t.chars().count() > 80 { t.chars().take(80).collect::<String>() + "..." } else { t })) };
     for (name, lo, hi) in INTEGERS {
@@ -322,6 +330,7 @@ fn shape_error(k: &Value) -> Option<String> {
     let key = |s: &str| is_address(s) && s.starts_with(SPKI);
     const KEYS: &str = "a list of addresses (88 lower-case hexadecimal characters, beginning with 302a300506032b6570032100)";
     if let Some(v) = there("network").filter(|v| !v.is_string()) { return no("network", "a text".into(), v); }
+    if let Some(v) = there("p2pEncryption").filter(|v| !matches!(v.as_str(), Some("off" | "require"))) { return no("p2pEncryption", "\"require\" or \"off\"".into(), v); }
     if let Some(v) = there("probers").filter(|v| !list(v, &key)) { return no("probers", KEYS.into(), v); }
     if let Some(v) = there("seeds").filter(|v| !list(v, &|_| true)) { return no("seeds", "a list of texts".into(), v); }
     if let Some(v) = there("proberSchedule") {
@@ -369,7 +378,7 @@ impl Config {
             randomx_initial_work: k.get("randomxInitialWork").and_then(|v| v.as_f64()),
             finality_members: k.get("finalityMembers").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
             state_depth: k.get("stateDepth").and_then(|v| v.as_f64()).map(|x| x as i64),
-            network: k.get("network").and_then(|v| v.as_str()).filter(|a| !a.is_empty()).map(String::from),
+            network: k.get("network").and_then(|v| v.as_str()).unwrap_or("").into(),
             network_sig_height: height("networkSigHeight"),
             prober_schedule: {
                 let mut l: Vec<(i64, Vec<String>)> = k.get("proberSchedule").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|e| {
@@ -414,12 +423,10 @@ impl Config {
     /// nameGraceBlocks (default and every entry). The last rule is what keeps `name_free_at` complete (see there) across schedule changes.
     pub fn check_params(&self) -> Result<(), String> {
         if let Some(e) = &self.rules_error { return Err(e.clone()); }
-        // the old forms of blocks and transactions exist only on the first, unnamed chain: a network with a name has times, the strict
-        // block form and the fee rule (with it the limits of the queue) from its first block on
-        if self.network.is_some() {
-            for (key, from) in [("timedHeight", self.timed_height), ("strictBlockHeight", self.strict_block_height), ("feeHeight", self.fee_height)] {
-                if from != Some(1) { return Err(format!("a network with a name needs {} 1 (it is {})", key, from.map_or("not set".into(), |h| h.to_string()))); }
-            }
+        if self.network.is_empty() { return Err(NO_NAME.into()); }
+        // a network has times, the strict block form and the fee rule (with it the limits of the queue) from its first block on
+        for (key, from) in [("timedHeight", self.timed_height), ("strictBlockHeight", self.strict_block_height), ("feeHeight", self.fee_height)] {
+            if from != Some(1) { return Err(format!("a network needs {} 1 (it is {})", key, from.map_or("not set".into(), |h| h.to_string()))); }
         }
         for (h, m) in &self.params {
             if *h < 0 { return Err("params: every entry needs a non-negative integer height".into()); }
@@ -485,7 +492,7 @@ impl Config {
                 if !from.map_or(false, |x| x <= s) { return Err(format!("swapHeight {} needs {} at or below it", s, key)); }
             }
             // the longest claim has to fit into a transaction (`swap::SECRET_MAX`)
-            if self.network.as_ref().map_or(false, |n| n.encode_utf16().count() > 32) { return Err("swapHeight needs a network name of at most 32 characters".into()); }
+            if self.network.encode_utf16().count() > 32 { return Err("swapHeight needs a network name of at most 32 characters".into()); }
             for h in std::iter::once(s).chain(self.params.iter().map(|(h, _)| *h).filter(|h| *h > s)) {
                 if self.param("swapMinBlocks", h) > self.param("swapMaxBlocks", h) { return Err(format!("params: swapMinBlocks must not be above swapMaxBlocks (height {})", h)); }
                 if self.param("swapMin", h) < self.min_fee.unwrap_or(MIN_FEE) { return Err(format!("params: swapMin must be at least minFee (height {})", h)); }
@@ -849,17 +856,13 @@ pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static st
     }
     if strict {
         let permission = match kind.and_then(|k| allowed_fields(k, commit_on, bonds.is_some(), swaps.is_some())) { Some(i) => i, None => return Some("kind") };
-        if t.keys().any(|k| !permission.contains(&k.as_str()) && !(k == "ag" && config.network.is_some())) || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
+        if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
     }
-    // Network name: on a named network a tx carries the network name (field `ag`; the signature covers the whole body, so it covers this too).
-    // A tx carrying another network's name never passes; a tx without a name does not pass after `networkSigHeight`. On the unnamed (first)
-    // network a tx carrying an `ag` field never passes (with the fee rule on it was already rejected as "format"; now "network" at every height).
-    // So a tx of one network cannot be replayed on another.
-    match (config.network.as_deref(), t.get("ag")) {
-        (Some(a), Some(v)) => if v.as_str() != Some(a) { return Some("network"); },
-        (Some(_), None) => if config.network_sig_height.map(|b| d.height >= b).unwrap_or(false) { return Some("network"); },
-        (None, Some(_)) => return Some("network"),          // on the unnamed network a tx carrying a network name (another network's tx) never passes
-        (None, None) => {}
+    // Network name: a tx carries the name of its network (field `ag`; the signature covers the whole body, so it covers this too). A tx carrying another
+    // network's name never passes; a tx without a name does not pass after `networkSigHeight`. So a tx of one network cannot be replayed on another.
+    match t.get("ag") {
+        Some(v) => if v.as_str() != Some(&config.network) { return Some("network"); },
+        None => if config.network_sig_height.map(|b| d.height >= b).unwrap_or(false) { return Some("network"); },
     }
     let from_ = text(t.get("gon"));
     if !sig_ok(t, from_) { return Some("sig"); }
@@ -992,8 +995,8 @@ fn count_result(p: &mut f64, good: bool) { *p = *p * 0.9 + if good { 0.1 } else 
 /// this, so a silent prober deletes nothing and a block without records costs nothing.
 fn apply_record(d: &mut State, t: &Map<String, Value>, config: &Config) -> Option<&'static str> {
     let nodes_max = config.param("proberNodesMax", d.height);
-    let r = match probes::parse(t, config.network.is_some(), probes::size_limit(nodes_max)) { Some(r) => r, None => return Some("format") };
-    if r.network != config.network.as_deref() { return Some("network"); }
+    let r = match probes::parse(t, probes::size_limit(nodes_max)) { Some(r) => r, None => return Some("format") };
+    if r.network != config.network { return Some("network"); }
     if !probers_at(config, d.height).iter().any(|p| p == r.from) { return Some("unauthorized"); }
     if !sig_ok(t, Some(r.from)) { return Some("sig"); }
     if r.seq != *d.seq.get(r.from).unwrap_or(&0) { return Some("seq"); }
@@ -1203,7 +1206,7 @@ fn tx_name(r: &'static str) -> &'static str {
 
 pub struct Chain {
     pub config: Config,
-    /// chain root: the `onceki` field of the first block. "0" on the unnamed network, `root_hash(name)` on a named one.
+    /// chain root: the `onceki` field of the first block, `root_hash` of the network's name
     pub root: String,
     /// of every known block its parent, height, time, work and total work. Its contents: `Chain::block`.
     pub blocks: Headers,
@@ -1284,14 +1287,12 @@ impl BlockTree for Chain {
 fn txs(b: &Value) -> &[Value] {
     b.get("txler").and_then(|t| t.as_array()).map(|v| v.as_slice()).unwrap_or(&[])
 }
-/// Root of a network. "0" on the unnamed (first) network; the hash of the name on a named one. Since the first block's `onceki` field
+/// Root of a network: the hash of its name. Since the first block's `onceki` field
 /// is part of the block hash, the chains of two networks never meet: a block of one is rejected on the other with "unknown-parent".
-pub fn root_hash(network: Option<&str>) -> String {
-    match network { Some(a) => sha(&format!("JJ ag {}", a)), None => "0".into() }
-}
+pub fn root_hash(network: &str) -> String { sha(&format!("JJ ag {}", network)) }
 impl Chain {
     pub fn new_(config: Config) -> Chain {
-        let root = root_hash(config.network.as_deref());
+        let root = root_hash(&config.network);
         let mut z = Chain { config, root: root.clone(), blocks: Headers::new(&root), contents: Box::<Memory>::default(), states: HashMap::new(), tip: root.clone(), finality_votes: HashSet::new(), finalized_height: 0, finality_tip: None, state_order: VecDeque::new(), pending: Vec::new(), replaced: 0, queue: None, rx: RefCell::new(Vec::new()), allow_deep_reorg: false, checkpoint: None, pin: None, left: None, old_tip_rule: false, pending_votes: Vec::new(), pending_evidence: Vec::new(), ignored: VecDeque::new(), ignored_blocks: HashSet::new(), ignored_new: Vec::new(), settled_seen: VecDeque::new(), clock: None, rx_checks: Default::default() };
         let mut d = State::empty();
         // a new network with finality v2 from block 1: its root is the start checkpoint

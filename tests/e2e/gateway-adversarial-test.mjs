@@ -72,15 +72,15 @@ const CANONICAL = /^(0|[1-9][0-9]*)(\.[0-9]{0,7}[1-9])?$/;
 
 try {
   // ---- setup
-  rc('alice.json', 'create'); rc('bob.json', 'create');
+  for (const k of ['alice.json', 'bob.json']) rc(k, 'create', '--network', 'gateway-2');
   const jjA = rc('alice.json', 'address').output.trim(), inA = rc('alice.json', 'address', '--internal', '1').output.trim();
   const jjB = rc('bob.json', 'address').output.trim(), inB = rc('bob.json', 'address', '--internal', '1').output.trim();
   for (const d of [data, data2, data3]) mkdirSync(d, { recursive: true });
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-2', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
   // no --reward: node 1 mines to its own identity, then hands JJ to Alice with its test faucet (/pay)
   processes.push(spawn(JJNET, ['node', '--port', String(P1), '--data', data, '--difficulty', '8', '--rate', '4000', '--gateway-wait', '15', '--faucet', '1'], { stdio: 'ignore' }));
-  processes.push(spawn(JJNET, ['node', '--port', String(P2), '--data', data2, '--mine', '0'], { stdio: 'ignore' }));
-  processes.push(spawn(JJNET, ['node', '--port', String(P3), '--data', data3, '--mine', '0'], { stdio: 'ignore' }));
+  processes.push(spawn(JJNET, ['node', '--port', String(P2), '--data', data2, '--network', 'gateway-3', '--block-time', '1', '--mine', '0'], { stdio: 'ignore' }));
+  processes.push(spawn(JJNET, ['node', '--port', String(P3), '--data', data3, '--network', 'gateway-4', '--block-time', '1', '--mine', '0'], { stdio: 'ignore' }));
   await until(async () => !!(await get(D + '/tip')) && !!(await get(D2 + '/tip')) && !!(await get(D3 + '/tip')), 60000);
   const nodeAddress = (await get(D + '/status'))?.adres, nodeJj = nodeAddress ? writeAddress(nodeAddress) : 'none';
   const balance = async (address) => (await get(D + '/status'))?.bakiye?.[address] ?? 0;

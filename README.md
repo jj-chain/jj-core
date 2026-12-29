@@ -247,9 +247,9 @@ the 24 words are never accepted on the command line. They are not shown while yo
 them, the wallet says so first.
 
 `create --network <name>` (and `restore --network <name>`) makes a keystore for one network only. With a node of any other network the wallet
-refuses it before it asks for the password. A keystore without this is for the chain without a name; with a node of a named network, such as every
-test network, the wallet refuses it with `OTHER NETWORK`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
-A program that calls the wallet can add `--expect-network <name>` (`UNNAMED` for the chain without a name): then nothing is done if the node or the
+refuses it before it asks for the password. A keystore without a network is one of jjnet 0.2; with a node of this
+program the wallet refuses it with `OTHER NETWORK`. Make a new one from its words with `restore --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
+A program that calls the wallet can add `--expect-network <name>`: then nothing is done if the node or the
 keystore is of another network. The wallet asks the node for its network once per run, and signs with the name in the keystore.
 
 **Fees.** `send`, `raise`, `name-register` (its commitment), `name-transfer`, `bond`, `unbond` and payments requested by a page pay a network
@@ -333,7 +333,7 @@ node tests/e2e/node-test.mjs        # and the other suites in tests/e2e
 - The end-to-end suites start local nodes, many of them on fixed `127.0.0.x` ports. Run them one at a time.
 - They need Node.js 21.7 or newer and no npm packages.
 - Some checks load a copy of an existing chain. Point `JJ_TEST_CHAIN` at a directory that holds `zincir.jsonl` and
-  `kural.json` or `rules.json`. Without it, those checks are reported as skipped.
+  `rules.json`. Without it, those checks are reported as skipped.
 - The bridge suites can also query real networks with `--live`.
 - [`tests/e2e/README.md`](tests/e2e/README.md) lists every suite: what it checks and its options.
 

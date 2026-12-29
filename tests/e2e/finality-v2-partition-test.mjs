@@ -44,7 +44,7 @@ const rewards = new Map(MEMBERS.map((p) => [p, wallet().address]));
 const start = (port) => {
   const relay = !MEMBERS.includes(port);
   const args = ['--port', String(port), '--name', 'p' + port, '--peers', PEERS[port].map(D).join(','), '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
-    '--data', join(temp, 'd' + port), '--block-time', '1', '--finality-epoch-blocks', String(E),
+    '--data', join(temp, 'd' + port), '--network', 'finality-2', '--block-time', '1', '--finality-epoch-blocks', String(E),
     '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2', '--state-depth', '30', '--discovery', '0'];
   if (relay) args.push('--mine', '0'); else args.push('--reward', rewards.get(port));
   const p = spawn(NODE, args, { stdio: ['ignore', 'pipe', 'pipe'] });

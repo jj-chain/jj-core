@@ -7,9 +7,18 @@
 //!   { "is": "mail-open", "kelimeler", "zarf" }              -> { kimden, konu, metin, zaman, imzaTamam } or { hata }
 //!   { "is": "tx", "kelimeler", "al", "miktar", "ucret", "sira" } -> transaction
 //!   { "is": "mailbox-manifest", "kelimeler", "surum" }      -> manifest
+//!   { "is": "stamps", "texts", "bits" }                     -> [stamp of each text], searched on all processors
 use jj_core::wallet::*;
 use serde_json::{json, Value};
 use std::io::Read;
+
+fn stamps(texts: &[&str], bits: i64) -> Vec<u64> {
+    let each = texts.len().div_ceil(std::thread::available_parallelism().map_or(1, |n| n.get())).max(1);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = texts.chunks(each).map(|l| s.spawn(move || l.iter().map(|t| prepare_stamp(t, bits)).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    })
+}
 
 fn main() {
     let mut g = String::new();
@@ -26,6 +35,7 @@ fn main() {
         "mail-open" => match open_mail(&v["zarf"], &derive_mailbox(&t, no).0) { Some(m) => json!({ "kimden": m.sender, "konu": m.subject, "metin": m.text, "zaman": m.time_, "imzaTamam": m.sig_ok }), None => json!({ "hata": "open-failed" }) },
         "tx" => transfer_tx_(&account(&t, no), s("al"), v["miktar"].as_i64().unwrap_or(0), v["ucret"].as_i64().unwrap_or(0), v["sira"].as_i64().unwrap_or(0), v["ag"].as_str().filter(|a| !a.is_empty())),
         "mailbox-manifest" => mailbox_manifest(&account(&t, no), &derive_mailbox(&t, no).1, v["surum"].as_i64().unwrap_or(1)),
+        "stamps" => json!(stamps(&v["texts"].as_array().expect("texts").iter().map(|x| x.as_str().expect("a text")).collect::<Vec<_>>(), v["bits"].as_i64().expect("bits"))),
         _ => json!({ "hata": "unknown job" }),
     };
     println!("{}", output);

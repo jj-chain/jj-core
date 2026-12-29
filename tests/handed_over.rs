@@ -195,13 +195,13 @@ struct Node(Child);
 impl Drop for Node { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
 #[test]
 fn a_node_that_is_killed_with_the_payment_in_its_queue_gets_it_again() {
-    let (dir, me) = keystore("n", None);
+    let (dir, me) = keystore("n", Some(NET));
     let (port, to) = (node_port(), recipient());
     let node = format!("http://127.0.0.1:{port}");
     let get = |path: &str| jj_core::client::get_json(&format!("{node}{path}"));
     let start = |mine: &str| {
         let log = std::fs::File::create(dir.join("node.log")).unwrap();
-        let n = Node(Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--difficulty", "8", "--fee-height", "1", "--discovery", "0", "--mine", mine, "--reward", &me[0].address, "--port", &port.to_string(), "--data"]).arg(dir.join("chain"))
+        let n = Node(Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--network", NET, "--block-time", "1", "--difficulty", "8", "--discovery", "0", "--mine", mine, "--reward", &me[0].address, "--port", &port.to_string(), "--data"]).arg(dir.join("chain"))
             .env("LOCALAPPDATA", &dir).env("XDG_STATE_HOME", &dir).env_remove("JJ_INPUT").stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap());
         let end = Instant::now() + Duration::from_secs(60);
         while get("/tip").is_none() { assert!(Instant::now() < end, "{}", std::fs::read_to_string(dir.join("node.log")).unwrap()); std::thread::sleep(Duration::from_millis(100)); }

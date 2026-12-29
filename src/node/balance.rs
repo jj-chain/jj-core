@@ -203,11 +203,12 @@ mod tests {
         d.z = Chain::new_(Config::from_rules(&rules, 1));
         let (a, members): (Identity, Vec<Identity>) = (Identity::new_(), (0..4).map(|_| Identity::new_()).collect());
         let root = d.z.root.clone();
+        let on = root.clone();
         let mut state = (*d.z.states[&root]).clone();
         for m in &members { state.score.entry("mesaj").or_default().insert(m.address.clone(), 1.0); }
         d.z.states.insert(root, Arc::new(state));
         let vote = |d: &mut Node, s: &Checkpoint, t: &Checkpoint| for m in &members[..3] {
-            let l = Link::new("0", s.clone(), t.clone());
+            let l = Link::new(&on, s.clone(), t.clone());
             d.z.add_vote(Vote { voter: m.address.clone(), sig: m.sign_(l.text().as_bytes()), link: l }).unwrap();
         };
         let mut at = vec![Checkpoint::new(0, &d.z.tip)];          // at[h]: the block at height h

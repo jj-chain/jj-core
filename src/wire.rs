@@ -7,8 +7,6 @@
 //! stay as they are. This module lists every one of them with its English meaning; the rest of the code base is English.
 //! See PROTOCOL.md for the same tables in prose.
 
-use serde_json::{Map, Value};
-use std::path::Path;
 
 /// Record kinds: transaction kinds (`tur` field, inside signed transaction bodies: para, isim, isim-niyet, devir, bag, deneme, denemeler, uye-ol, uye-cik, takas-kilit, takas-al) and
 /// service record kinds (`t` field in hizmet.jsonl: site, kutu, bag, bag-sil, mail, and mail-gone: the identities of expired mail).
@@ -295,45 +293,3 @@ pub const SUPERVISOR_CONFIG: &[(&str, &str)] = &[
     ("kapi", "control port"), ("yedek", "daily backup on/off"), ("isler", "jobs"), ("ad", "job name"), ("komut", "program"), ("arg", "arguments"),
     ("kayit", "log file"), ("bekle", "restart delay"), ("nabiz", "heartbeat URL"), ("@jjag", "placeholder: this program"), ("@veri", "placeholder: the data directory"),
 ];
-
-/// Rule keys before the English rename. `rules.json` replaced `kural.json`; an old file is converted once at startup.
-pub const LEGACY_RULE_KEYS: &[(&str, &str)] = &[
-    ("zamanliBoy", "timedHeight"),
-    ("blokSuresi", "blockTime"),
-    ("pencere", "window"),
-    ("ilkIs", "initialWork"),
-    ("puanBoyu", "scoreHeight"),
-    ("ucretBoyu", "feeHeight"),
-    ("enAzUcret", "minFee"),
-    ("devirBoyu", "transferHeight"),
-    ("zamanBoyu", "timeHeight"),
-    ("ileriSinir", "futureLimit"),
-    ("randomxBoyu", "randomxHeight"),
-    ("randomxSurum", "randomxVersion"),
-    ("randomxDonem", "randomxEpoch"),
-    ("randomxGecikme", "randomxLag"),
-    ("randomxIlkIs", "randomxInitialWork"),
-    ("kilitUyeleri", "finalityMembers"),
-    ("kilitEnAz", "finalityMin"),
-    ("durumDerinligi", "stateDepth"),
-    ("agImzaBoyu", "networkSigHeight"),
-    ("deneyiciler", "probers"),
-    ("ag", "network"),
-];
-
-/// Name of the rules file before the rename.
-pub const LEGACY_RULES_FILE: &str = "kural.json";
-
-/// If `rules` does not exist but the legacy rules file does, writes `rules` with the keys renamed.
-/// The legacy file is left in place. Unknown keys are copied unchanged.
-pub fn migrate_legacy_rules(data_dir: &Path, rules: &Path) {
-    let old = data_dir.join(LEGACY_RULES_FILE);
-    if rules.exists() || !old.exists() { return; }
-    let v: Value = match std::fs::read_to_string(&old).ok().and_then(|s| serde_json::from_str(&s).ok()) { Some(v) => v, None => return };
-    if let Some(o) = v.as_object() {
-        let _ = crate::chain_file::replace(rules, Value::Object(rename_rule_keys(o)).to_string().as_bytes());
-    }
-}
-pub fn rename_rule_keys(o: &Map<String, Value>) -> Map<String, Value> {
-    o.iter().map(|(k, v)| (LEGACY_RULE_KEYS.iter().find(|(a, _)| a == k).map(|(_, b)| b.to_string()).unwrap_or_else(|| k.clone()), v.clone())).collect()
-}

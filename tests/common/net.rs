@@ -11,7 +11,7 @@ pub const NAME: &str = "tests";
 /// what the makers of transactions in `wallet` take as their last argument
 pub const NET: Option<&str> = Some(NAME);
 /// the root of this network: the parent of its first block, and what the votes of its members name
-pub fn root() -> String { root_hash(NET) }
+pub fn root() -> String { root_hash(NAME) }
 
 /// The rules, with `more` on top. A block may come 1 ms after its parent and that is also the block time: so the required work stays 16, every
 /// block weighs the same, and "heavier" means "longer".
@@ -29,8 +29,16 @@ pub fn config(more: Value) -> Config {
     c
 }
 pub fn chain(more: Value) -> Chain { Chain::new_(config(more)) }
-/// Rules of the first, unnamed chain, exactly as given: only for what a test says about its old forms.
-pub fn old(rules: Value) -> Config { Config::from_rules(&rules, 1) }
+/// Exactly these rules, with the name: only for what a test says about the old forms of blocks and transactions, or about a height at which they end.
+/// `check_params` refuses them for these forms and for nothing else.
+pub fn old(rules: Value) -> Config {
+    let mut today = rules.clone();
+    for (k, v) in [("network", json!(NAME)), ("timedHeight", json!(1)), ("strictBlockHeight", json!(1)), ("feeHeight", json!(1))] { today[k] = v; }
+    assert_eq!(Config::from_rules(&today, 1).check_params(), Ok(()));
+    let c = Config { network: NAME.into(), ..Config::from_rules(&rules, 1) };
+    if let Err(e) = c.check_params() { assert!(e.starts_with("a network needs "), "{e}"); }
+    c
+}
 
 /// A block on `parent` with exactly these txs (in this order, valid or not), the right payouts and its proof of work. On the chain of a test
 /// about the old forms, which has no times yet, it is an old block.
@@ -62,8 +70,8 @@ pub fn put(z: &mut Chain, b: &Value) -> Result<(), &'static str> {
 }
 /// signs these fields for this network
 pub fn signed(a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(add_network(fields, NET)) }
-/// signs them for the network of these rules, which may be the unnamed one
-pub fn signed_for(c: &Config, a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(add_network(fields, c.network.as_deref())) }
+/// signs them for the network of these rules
+pub fn signed_for(c: &Config, a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(add_network(fields, Some(&c.network))) }
 /// what a prober says about a node
 pub fn probe(prober: &Account, node: &str, kind: &str, good: bool, seq: i64) -> Value {
     signed(prober, vec![("tur", json!("deneme")), ("gon", json!(prober.address)), ("dugum", json!(node)), ("is", json!(kind)), ("basari", json!(good)), ("sira", json!(seq))])

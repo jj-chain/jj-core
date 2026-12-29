@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on, chain, config as checked, old, probe, signed_for, unchecked, NET};
+use net::{block_on, chain, config as checked, probe, unchecked, NET};
 
 const KINDS: [&str; 4] = ["mesaj", "site", "mail", "isim"];
 /// the size limit of a record with the default `proberNodesMax` of 5000: 2 x 5000 + 2000 bytes
@@ -138,11 +138,10 @@ fn every_other_form_is_refused_and_changes_nothing() {
     refused("unsigned", &t, "format");
     let mut first = json!({ "imza": sig }); for (k, v) in good() { first[k] = v; }
     refused("signature in front", &first, "format");
-    // on the unnamed network a record names none
-    let mut r = rules(&[&p]); r["feeHeight"] = json!(1);
-    let (unnamed, new) = (old(r), [(n[2].clone(), 0x80)]);
-    assert_eq!(apply_tx(&mut at(10), &signed_for(&unnamed, &p, fields(&p, &[], &[], &new, 0, None)), &unnamed), None);
-    assert_eq!(apply_tx(&mut at(10), &p.signed(fields(&p, &[], &[], &new, 0, Some("x"))), &unnamed), Some("format"));
+    // a record without the name of the network, and one with the name of another
+    let without = |net: Option<&str>| p.signed(fields(&p, &list, &[0x80, 0x40], &[], 1, net));
+    refused("no name", &without(None), "format");
+    refused("another network", &without(Some("other")), "network");
     // who signs
     refused("signed by another key", &other.signed(good()), "sig");
     let mut t = p.signed(good()); t["sonuc"] = json!("4080"); refused("changed after signing", &t, "sig");
@@ -150,7 +149,7 @@ fn every_other_form_is_refused_and_changes_nothing() {
     refused("another kind of the same form", &with("tur", json!("denemeleri")), "kind");
 }
 #[test]
-fn on_a_named_network_a_record_always_names_it() {
+fn a_record_always_names_its_network() {
     let p = acct(1);
     let mut r = rules(&[&p]);
     r["network"] = json!("a\u{11f}-1");
@@ -422,7 +421,7 @@ fn a_prober_that_comes_back_into_the_rules_starts_with_an_empty_list() {
 fn the_limits_for_giving_up_a_node() {
     let c = Config::from_rules(&json!({}), 1);
     assert_eq!((c.param("proberNodeIdle", 1), c.param("proberNodeIdleRounds", 1)), (10_080, 50));
-    for (v, ok) in [(1, false), (2, true), (100_000, true), (100_001, false)] { assert_eq!(Config::from_rules(&json!({ "params": [{ "height": 1, "values": { "proberNodeIdleRounds": v } }] }), 1).check_params().is_ok(), ok, "{}", v); }
+    for (v, ok) in [(1, false), (2, true), (100_000, true), (100_001, false)] { assert_eq!(net::unchecked(json!({ "params": [{ "height": 1, "values": { "proberNodeIdleRounds": v } }] })).check_params().is_ok(), ok, "{}", v); }
     // with any list length the first round, all nodes new, fits into fewer records than that
     for max in [1i64, 100, 5000, 20_000] { assert!((90 * max) / (2 * max + 2000 - 450) + 1 < 50); }
 }
