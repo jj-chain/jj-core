@@ -573,34 +573,60 @@ static const Ceviri HATA_CUMLE[] = {
     {"*: a file can be at most * MB", "{1}: bir dosya en çok {2} MB olabilir."},
     {"a site can be at most * MB (this one is * MB)", "Bir site en çok {1} MB olabilir; bu {2} MB."},
     // a payment that was signed waits until a block has it (jjnet, handed.rs)
-    {"the same payment waits already: the payment of * JJ to *, signed *. It is in no block yet*",
-     "Aynı ödeme zaten bekliyor: {1} JJ, alıcı {a2}, {3}. Yeniden göndermen gerekmiyor; bir bloğa girince tamamlanır. Şimdi hiçbir şey gönderilmedi."},
-    {"you have made the same payment before, and it has not gone: the payment of * JJ to *, signed *. The node does not have it now*",
-     "Aynı ödemeyi daha önce yaptın ve o henüz gitmedi: {1} JJ, alıcı {a2}, {3}. Önce onun sonucunu bekle. Şimdi hiçbir şey gönderilmedi."},
-    {"another run of this wallet has just sent the same: the payment of * JJ to *, signed *. Nothing was sent now*",
-     "Aynı ödeme bu cüzdandan az önce gönderildi: {1} JJ, alıcı {a2}, {3}. Yeniden göndermen gerekmiyor. Şimdi hiçbir şey gönderilmedi."},
     {"the same payment waits already: *",
-     "Aynı ödeme zaten bekliyor. Yeniden göndermen gerekmiyor; Hareketler'e bak. Şimdi hiçbir şey gönderilmedi."},
+     "Aynı ödeme zaten bekliyor: {o1}. Yeniden göndermen gerekmiyor; bir bloğa girince tamamlanır. İkinci kez ödemek istiyorsan o zamana kadar bekle. Şimdi hiçbir şey gönderilmedi."},
     {"you have made the same payment before, and it has not gone: *",
-     "Aynı ödemeyi daha önce yaptın ve o henüz gitmedi. Önce onun sonucunu bekle. Şimdi hiçbir şey gönderilmedi."},
+     "Aynı ödemeyi daha önce yaptın ve o henüz gitmedi: {o1}. Düğümde yok; yeniden verilmesi gerekiyor. İkinci kez ödemek istiyorsan önce onun bir bloğa girmesini bekle. Şimdi hiçbir şey gönderilmedi."},
+    {"the same payment waits behind an earlier one: *To hand over the earlier one: send-again *",
+     "Aynı ödeme önceki bir işlemin arkasında bekliyor: {o1}. O işlem düğümde yok; önce onu yeniden ver. Yeniden gönderme: ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi."},
+    {"the same payment waits behind an earlier one: *",
+     "Aynı ödeme önceki bir işlemin arkasında bekliyor: {o1}. O işlem düğümde yok; sırası gelmeden bu da gidemez. Yeniden gönderme: ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi."},
+    {"another transaction waits in place of the same payment: *",
+     "Aynı ödemenin yerinde başka bir işlem bekliyor: {o1}. O bir bloğa girip kalana kadar yeniden gönderme: ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi."},
+    {"the same payment may not go: *",
+     "Aynı ödeme gitmeyebilir, ama bu daha kesin değil: {o1}. Bekle, yeniden gönderme: ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi."},
+    {"the same payment may have been paid: *",
+     "Aynı ödeme ödenmiş olabilir: {o1}. Sırası kullanıldı, ama bu düğüm neyin kullandığını göstermiyor. Yeniden ödemeden önce alıcıya sor ya da başka bir düğümde ara. Şimdi hiçbir şey gönderilmedi."},
+    {"not known what became of the same payment: *",
+     "Aynı ödemenin ne olduğu bilinmiyor: {o1}. Bu düğüm şimdi söylemiyor. Önce Hareketler'e bak; yeniden gönderirsen ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi."},
     {"another run of this wallet has just sent the same: *",
-     "Aynı ödeme bu cüzdandan az önce gönderildi. Yeniden göndermen gerekmiyor. Şimdi hiçbir şey gönderilmedi."},
+     "Aynı ödeme bu cüzdandan az önce gönderildi: {o1}. Yeniden göndermen gerekmiyor. Şimdi hiçbir şey gönderilmedi."},
     {"BUSY: another run of this wallet is sending at this moment*",
      "Bu cüzdan şu anda başka bir yerden gönderim yapıyor. Hiçbir şey gönderilmedi; biraz sonra yeniden dene."},
-    {"the same payment may not go: the payment of * JJ to *, signed *. *",
-     "Aynı ödeme gitmeyebilir, ama bu daha kesin değil: {1} JJ, alıcı {a2}, {3}. Bekle, yeniden gönderme: ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi."},
-    {"the same payment may not go: *",
-     "Aynı ödeme gitmeyebilir, ama bu daha kesin değil. Bekle, yeniden gönderme: ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi."},
+    {"this node is behind: *send-again *",
+     "Bu düğüm geride: bu cüzdanın bir işleminin görüldüğü bloğu daha almadı. Yetişmesini bekle. Ağ baştan kurulduysa ve o blok hiç gelmeyecekse önceki işlemi yeniden ver. Hiçbir şey gönderilmedi."},
     {"this node is behind: *",
      "Bu düğüm geride: son blokları daha almadı. Hiçbir şey gönderilmedi; yetişince yeniden dene."},
+    {"this node does not say what became of *",
+     "Bu düğüm önceki bir işlemin ne olduğunu şimdi söylemiyor: {o1}. Yeni bir işlem onun yerini alabilir. Hiçbir şey gönderilmedi; biraz sonra yeniden dene."},
     {"the node's answer changed while this command ran: *",
      "Düğümün cevabı bu sırada değişti. Hiçbir şey gönderilmedi. Önce Hareketler'e bak, sonra yeniden dene."},
-    {"no payment * is kept for this wallet*",
-     "Bu ödeme artık bekleyenler arasında değil. Hiçbir şey gönderilmedi; ne olduğunu görmek için Hareketler'e bak."},
-    {"the payment was not taken. It is still kept*",
-     "Düğüm ödemeyi kabul etmedi. Bekleyenler arasında duruyor."},
-    {"*: DID NOT GO, and cannot go any more: *",
-     "Bu ödeme gitmedi, artık gidemez: sırasını aynı hesabın başka bir işlemi aldı. Hiçbir şey gönderilmedi."},
+    {"NOT WRITTEN: *",
+     "Bekleyen ödemelerin dosyası yazılmadı: yazılsaydı bir daha okunamazdı. Olduğu gibi duruyor. Hiçbir şey gönderilmedi."},
+    {"NOT TAKEN: * (the balance does not cover it now)*",
+     "Düğüm almadı: {o1}. Bakiyen şu an yetmiyor. Saklanıyor; sonra yeniden verebilirsin."},
+    {"NOT TAKEN: * (an earlier transaction of this account is missing there)*",
+     "Düğüm almadı: {o1}. Bu hesabın ondan önceki bir işlemi düğümde yok. Saklanıyor; önce o gitmeli."},
+    {"NOT TAKEN: *",
+     "Düğüm almadı: {o1}. Düğüm onu şu an kabul etmiyor. Saklanıyor; sonra yeniden verebilirsin."},
+    {"NO CLEAR ANSWER: *",
+     "Düğüm açık bir cevap vermedi: {o1}. Saklanıyor ve yalnız bir kez ödenebilir; biraz sonra yeniden dene."},
+    {"ANOTHER ONE WAITS IN PLACE OF: *",
+     "Yerinde başka bir işlem bekliyor: {o1}. O işlem bir bloğa girip kalırsa bu artık gidemez. O zamana kadar yeniden gönderme: ikisi de ödenebilir. Hiçbir şey gönderilmedi."},
+    {"MAY NOT GO: *",
+     "Gitmeyebilir: {o1}. Sırasını başka bir işlem aldı, ama bu daha kesin değil. Bekle, yeniden gönderme: ikisi de ödenebilir. Hiçbir şey gönderilmedi."},
+    {"DID NOT GO: *",
+     "Gitmedi: {o1}. Sırasını bu hesabın başka bir işlemi aldı, artık gidemez. Şimdi hiçbir şey gönderilmedi."},
+    {"NOT KNOWN WHAT BECAME OF: *",
+     "Ödenmiş olabilir: {o1}. Sırası kullanıldı, ama bu düğüm neyin kullandığını göstermiyor. Yeniden ödemeden önce alıcıya sor ya da başka bir düğümde ara. Hiçbir şey gönderilmedi."},
+    {"SEEN EARLIER: *: another transaction of this account*",
+     "Yerini alan bir işlem daha önce bir blokta görüldü: {o1}. Bu düğüm o bloğu şimdi göstermiyor. Saklanıyor; bekle, yeniden gönderme. Hiçbir şey gönderilmedi."},
+    {"SEEN EARLIER: *",
+     "Daha önce bir blokta görüldü: {o1}. Bu düğüm o bloğu şimdi göstermiyor. Saklanıyor; bekle, yeniden gönderme. Hiçbir şey gönderilmedi."},
+    {"ALREADY PAID: *",
+     "Zaten yapıldı: {o1}. Bir blokta. Yeniden göndermen gerekmiyor. Hiçbir şey gönderilmedi."},
+    {"NOT KEPT: *",
+     "Bu cüzdan böyle bir ödeme saklamıyor: ya hiç olmadı ya da biteli yedi günden çok oldu. Yeniden göndermeden önce Hareketler'e bak. Hiçbir şey gönderilmedi."},
     {"UNREADABLE FILE: *",
      "Bekleyen ödemelerin dosyası (handed-over.json, kasanın yanında) okunamıyor. Şimdi hiçbir şey gönderilmedi. Dosyayı silme: başka bir klasöre taşı ve Hareketler'e bak; içindeki bir ödeme yine de gidebilir."},
     {"recipient and text required", "Alıcı ve metin gerekli."},
@@ -619,50 +645,36 @@ static const Ceviri HATA_CUMLE[] = {
     {"cipher", "Kasa şifrelenemedi; yeniden dene."},
     {"* (the commitment is kept in *", "İsim alma yarım kaldı; ön kaydın duruyor. Aynı ismi yeniden al."},
 };
-// Said beside any work, on stderr: what became of earlier payments that wait in handed-over.json. The last ones of each kind are for words that have changed there: such a line is never only in the log
+// Said beside any work, on stderr: what became of earlier payments that wait in handed-over.json. {o1} is such a payment (odemeOku); if its words have changed there the sentence stands without it, and the line is never only in the log
 static const Ceviri ELDE_CUMLE[] = {
-    {"handed over again: the payment of * JJ to *, signed *. The node did not have it*",
-     "Bekleyen ödeme düğüme yeniden verildi: {1} JJ, alıcı {a2}, {3}. Aynı işlemdir, ikinci kez yapılmaz."},
-    {"handed over again: the payment of * JJ to *, signed *. The node gave no answer*",
-     "Bekleyen ödeme düğüme yeniden verildi, ama düğüm cevap vermedi: {1} JJ, alıcı {a2}, {3}. Aynı işlemdir, ikinci kez yapılmaz."},
-    {"NOT PAID YET, AS FAR AS THIS NODE KNOWS: the payment of * JJ to *, signed *. This node does not have it. It is more than a day old*",
-     "Henüz ödenmedi: {1} JJ, alıcı {a2}, {3}. Bu düğümde yok; bir günden eski olduğu için kendiliğinden yeniden verilmiyor, ama yine de gidebilir."},
-    {"NOT PAID YET, AS FAR AS THIS NODE KNOWS: the payment of * JJ to *, signed *. The node does not have it and does not take it now (the balance does not cover it now)*",
-     "Henüz ödenmedi: {1} JJ, alıcı {a2}, {3}. Bakiyen şu an yetmiyor. Saklanıyor ve yeniden denenecek."},
-    {"NOT PAID YET, AS FAR AS THIS NODE KNOWS: the payment of * JJ to *, signed *. The node does not have it and does not take it now*",
-     "Henüz ödenmedi: {1} JJ, alıcı {a2}, {3}. Düğüm şu an kabul etmiyor. Saklanıyor ve yeniden denenecek."},
-    {"DID NOT GO: the payment of * JJ to *, signed *. Block * has another transaction of this account*",
-     "Gitmedi: {1} JJ, alıcı {a2}, {3}. Onun sırasını bu hesabın başka bir işlemi aldı, artık gidemez. Hâlâ istiyorsan yeniden gönder."},
-    {"handed over again: the transfer of *.jj to *, signed *. The node did not have it*",
-     "Bekleyen isim devri düğüme yeniden verildi: {1}.jj, yeni sahibi {a2}, {3}. Aynı işlemdir, ikinci kez yapılmaz."},
-    {"handed over again: the transfer of *.jj to *, signed *. The node gave no answer*",
-     "Bekleyen isim devri düğüme yeniden verildi, ama düğüm cevap vermedi: {1}.jj, yeni sahibi {a2}, {3}. Aynı işlemdir, ikinci kez yapılmaz."},
-    {"NOT PAID YET, AS FAR AS THIS NODE KNOWS: the transfer of *.jj to *, signed *. This node does not have it. It is more than a day old*",
-     "İsim henüz devredilmedi: {1}.jj, yeni sahibi {a2}, {3}. Bu düğümde yok; bir günden eski olduğu için kendiliğinden yeniden verilmiyor, ama yine de gidebilir."},
-    {"NOT PAID YET, AS FAR AS THIS NODE KNOWS: the transfer of *.jj to *, signed *. The node does not have it and does not take it now (the balance does not cover it now)*",
-     "İsim henüz devredilmedi: {1}.jj, yeni sahibi {a2}, {3}. Bakiyen şu an yetmiyor. Saklanıyor ve yeniden denenecek."},
-    {"NOT PAID YET, AS FAR AS THIS NODE KNOWS: the transfer of *.jj to *, signed *. The node does not have it and does not take it now*",
-     "İsim henüz devredilmedi: {1}.jj, yeni sahibi {a2}, {3}. Düğüm şu an kabul etmiyor. Saklanıyor ve yeniden denenecek."},
-    {"DID NOT GO: the transfer of *.jj to *, signed *. Block * has another transaction of this account*",
-     "Gitmedi: {1}.jj, yeni sahibi {a2}, {3}. Onun sırasını bu hesabın başka bir işlemi aldı, artık gidemez. Hâlâ istiyorsan yeniden gönder."},
     {"handed over again: *",
-     "Bekleyen bir işlem düğüme yeniden verildi. Aynı işlemdir, ikinci kez yapılmaz."},
-    {"NOT PAID YET*",
-     "Bekleyen bir işlem bu düğümde yok; henüz yapılmadı."},
+     "Bekleyen işlem düğüme yeniden verildi: {o1}. Aynı işlemdir, ikinci kez yapılmaz."},
+    {"tried again, no clear answer: *",
+     "Bekleyen işlem yeniden verildi, ama düğüm açık bir cevap vermedi: {o1}. Aynı işlemdir, ikinci kez yapılmaz."},
+    {"TOO OLD TO GO BY ITSELF: *",
+     "Henüz gitmedi: {o1}. Bu düğümde yok; bir günden eski olduğu için kendiliğinden verilmiyor. Vermek için cüzdan odasının listesindeki satırına tıkla."},
+    {"GIVEN UP FOR A NEWER ONE: *",
+     "Yerine yenisini istedin: {o1}. Bu düğümde yok ve kendiliğinden verilmiyor; ikisinden yalnız biri ödenebilir. Yine de bunu vermek için cüzdan odasının listesindeki satırına tıkla."},
+    {"REFUSED FOR NOW: * (the balance does not cover it now)*",
+     "Düğüm şimdilik almadı: {o1}. Bakiyen şu an yetmiyor. Saklanıyor ve yeniden denenecek."},
+    {"REFUSED FOR NOW: *",
+     "Düğüm şimdilik almadı: {o1}. Saklanıyor ve yeniden denenecek."},
+    {"ANOTHER ONE WAITS IN PLACE OF: *",
+     "Yerinde başka bir işlem bekliyor: {o1}. O işlem bir bloğa girip kalırsa bu artık gidemez. O zamana kadar yeniden gönderme: ikisi de ödenebilir."},
     {"DID NOT GO: *",
-     "Gitmedi: bekleyen bir işlem artık gidemez. Hangisi olduğunu görmek için Hareketler'e bak."},
-    {"MAY NOT GO: the payment of * JJ to *, signed *. *",
-     "Gitmeyebilir: {1} JJ, alıcı {a2}, {3}. Sırasını bu hesabın başka bir işlemi aldı, ama bu daha kesin değil. Bekle, şimdi yeniden gönderme: ikisi de ödenebilir."},
-    {"MAY NOT GO: the transfer of *.jj to *, signed *. *",
-     "Gitmeyebilir: {1}.jj, yeni sahibi {a2}, {3}. Sırasını bu hesabın başka bir işlemi aldı, ama bu daha kesin değil. Bekle, şimdi yeniden devretme."},
+     "Gitmedi: {o1}. Sırasını bu hesabın başka bir işlemi aldı, artık gidemez. Hâlâ istiyorsan yeniden gönder."},
     {"MAY NOT GO: *",
-     "Gitmeyebilir: bekleyen bir işlemin sırasını başka bir işlem aldı, ama bu daha kesin değil. Bekle, şimdi yeniden gönderme: ikisi de gidebilir."},
-    {"NOT KNOWN WHAT BECAME OF: the payment of * JJ to *, signed *. *",
-     "Ne olduğu bilinmiyor: {1} JJ, alıcı {a2}, {3}. Sırası kullanıldı, ama son bloklarda görünmüyor. Artık saklanmıyor. Yeniden göndermeden önce Hareketler'e bak."},
-    {"NOT KNOWN WHAT BECAME OF: the transfer of *.jj to *, signed *. *",
-     "Ne olduğu bilinmiyor: {1}.jj, yeni sahibi {a2}, {3}. Sırası kullanıldı, ama son bloklarda görünmüyor. Artık saklanmıyor. İsimlerine ve Hareketler'e bak."},
+     "Gitmeyebilir: {o1}. Sırasını bu hesabın başka bir işlemi aldı, ama bu daha kesin değil. Bekle, şimdi yeniden gönderme: ikisi de ödenebilir."},
     {"NOT KNOWN WHAT BECAME OF: *",
-     "Ne olduğu bilinmiyor: bekleyen bir işlem son bloklarda görünmüyor, artık saklanmıyor da. Yeniden göndermeden önce Hareketler'e bak."},
+     "Ödenmiş olabilir: {o1}. Sırası kullanıldı, ama bu düğüm neyin kullandığını göstermiyor. Artık kendiliğinden verilmiyor. Yeniden ödemeden önce alıcıya sor ya da başka bir düğümde ara."},
+    {"WARNING: this takes the number of *",
+     "UYARI: Bu işlem başka birinin sırasını alıyor: {o1}. Bu bir bloğa girip kalırsa öteki artık gidemez. O zamana kadar onu yeniden gönderme: ikisi de ödenebilir."},
+    {"WARNING: this node is behind: * in which * was seen, and this takes its number*",
+     "UYARI: Bu düğüm geride ve bu işlem başka birinin sırasını alıyor: {o2}. Onun görüldüğü blok geri gelirse o ödenmiş olur. Onu yeniden gönderme."},
+    {"WARNING: what was seen of the kept payments could not be noted: *",
+     "UYARI: Bekleyen ödemelerin son durumu dosyaya yazılamadı. Diskte yer var mı, klasöre yazılabiliyor mu, bak."},
+    {"WARNING: * was written, but it may be lost if the computer loses its power now*",
+     "UYARI: Bekleyen ödemelerin dosyası yazıldı, ama bilgisayarın elektriği şimdi giderse kaybolabilir."},
     {"note: another run of this wallet is using the file of kept payments*",
      "Bekleyen ödemelere şimdi bakılmadı: bu cüzdan başka bir yerde de çalışıyor."},
     {"note: it is kept, and the next command hands it over again*",
@@ -677,8 +689,21 @@ static const Ceviri ELDE_CUMLE[] = {
      "UYARI: Bekleyen ödemelerin dosyası yazılamadı. Diskte yer var mı, klasöre yazılabiliyor mu, bak."},
     {"WARNING: UNREADABLE FILE: *",
      "UYARI: Bekleyen ödemelerin dosyası (handed-over.json, kasanın yanında) okunamıyor. Silme: başka bir klasöre taşı ve Hareketler'e bak; içindeki bir ödeme yine de gidebilir."},
+    {"WARNING: NOT WRITTEN: *",
+     "UYARI: Bekleyen ödemelerin dosyası yazılmadı: yazılsaydı bir daha okunamazdı. Olduğu gibi duruyor."},
+    {"WARNING: * The purchase goes on without it.",
+     "UYARI: Bekleyen ödemelere bakılamadı. İsim alma onlarsız sürüyor."},
+    {"WARNING: * The swaps go on without it.",
+     "UYARI: Bekleyen ödemelere bakılamadı. Takaslar onlarsız sürüyor."},
 };
 static const Ceviri SONUC_CUMLE[] = {
+    // send-again <id>
+    {"AT THE NODE: *",
+     "Düğümde: {o1}. Bir sonraki bloğu bekliyor."},
+    {"IN A BLOCK: *",
+     "Bir blokta: {o1}. O blok kesinleşene kadar saklanıyor. Yeniden göndermen gerekmiyor."},
+    {"DONE: *",
+     "Gitti: {o1}. Yeniden göndermen gerekmiyor."},
     // lines of work that succeeded (lines with an empty translation are not shown)
     {"step 1/2: *", ""},
     {"commitment is * blocks deep *", ""},
@@ -755,25 +780,55 @@ static bool ilkDegerOlur(const char* kalip, const char* ceviri, const std::strin
   if (kalip[0] != '*' || !strstr(ceviri, "{1}")) return true;
   return ilk.size() <= 260 && ilk.find(':') == std::string::npos && ilk.rfind("node ", 0) != 0 && ilk.find('"') == std::string::npos;
 }
+// A payment or the transfer of a name, as the wallet names one that is kept: "the payment of 5,00 JJ to jj1..., signed 28.12.2026 10:00" (handed.rs)
+struct Odeme {
+  bool isim = false;
+  std::string ne, kime, an; // amount or name · its recipient, in full · when it was signed
+};
+static bool odemeOku(const std::string& l, Odeme& o) { // it stands at the beginning of l, and more can follow
+  const size_t son = std::min({l.find(". "), l.find(": "), l.find(", and "), l.find(" is in block "), l.size()}); // none of these stands in one
+  const std::string s = l.substr(0, son && son == l.size() && l[son - 1] == '.' ? son - 1 : son);
+  std::vector<std::string> y;
+  o.isim = !kalipTut(s.c_str(), "the payment of * JJ to *, signed *", y);
+  if (o.isim && !kalipTut(s.c_str(), "the transfer of *.jj to *, signed *", y)) return false;
+  for (const std::string& x : y)
+    if (x.empty() || x.size() > 70) return false;
+  o.ne = o.isim ? y[0] + ".jj" : rakam(y[0]) + " JJ";
+  o.kime = y[1] == "(no valid address)" ? D("(geçersiz adres)") : y[1];
+  o.an = y[2] == "while the clock of this computer was ahead" ? D("bilgisayarın saati ileriyken imzalandı") : y[2];
+  return true;
+}
+static std::string adresOrtasiz(const std::string& v) { return v.size() == 62 && v.rfind("jj1", 0) == 0 ? v.substr(0, 12) + "…" + v.substr(56) : v; } // as adresKisa
+static std::string odemeYaz(const std::string& l) {
+  Odeme o;
+  if (!odemeOku(l, o)) return D("hangisi olduğu okunamadı"); // other words there one day
+  return tekSatir(o.ne + (o.isim ? D(", yeni sahibi ") : D(", alıcı ")) + adresOrtasiz(o.kime) + ", " + o.an);
+}
 template <size_t N> static bool cevir(const std::string& l, const Ceviri (&t)[N], std::string& o) {
   for (const Ceviri& c : t) {
     std::vector<std::string> y;
     if (!kalipTut(l.c_str(), c.en, y) || (!y.empty() && !ilkDegerOlur(c.en, c.tr, y[0]))) continue;
     o.clear();
     for (const char* p = D(c.tr); *p; p++) {
-      const bool ret = p[0] == '{' && p[1] == 'k', adres = p[0] == '{' && p[1] == 'a';
-      const char* r = p + (ret || adres ? 2 : 1);
+      const bool ret = p[0] == '{' && p[1] == 'k', adres = p[0] == '{' && p[1] == 'a', odeme = p[0] == '{' && p[1] == 'o';
+      const char* r = p + (ret || adres || odeme ? 2 : 1);
       if (*p != '{' || !isdigit((unsigned char)*r) || (size_t)(*r - '1') >= y.size()) {
         o += *p;
         continue;
       }
+      if (odeme) {
+        o += odemeYaz(y[(size_t)(*r - '1')]);
+        p = r + 1;
+        continue;
+      }
       std::string v = tekSatir(y[(size_t)(*r - '1')]);
+      if (v == "(no valid address)") v = D("(geçersiz adres)"); // in place of what a node wrote there
       if (v.size() > 300) {
         size_t n = 300;
         while (n && ((unsigned char)v[n] & 0xC0) == 0x80) n--; // not in the middle of a letter
         v = v.substr(0, n) + "…";
       }
-      if (adres && v.size() == 62 && v.rfind("jj1", 0) == 0) v = v.substr(0, 12) + "…" + v.substr(56); // as adresKisa
+      if (adres) v = adresOrtasiz(v);
       p = r + 1; // p is at '}' now
       if (ret) {
         if (v.size() > 1 && v[0] == '"') v = v.substr(1, v.size() - 2);
@@ -806,13 +861,69 @@ static std::string hataTurkce(const std::string& en) {
 static void cokmeKaydi(const std::string& komut, const std::string& c, DWORD kod) {
   if (kod <= 3) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
 }
+// A payment that is kept and that the node does not have: the wallet hands it over when it is told to (send-again <id>, no password: it is signed already). The picture offers that beside the
+// refusal of the same payment (ret) and on a line of its own in the lists. It never passes --second-payment or --instead: they sign a new one
+struct Yine {
+  std::string id, soz; // soz: the sentence with which it is offered. The offer stands as long as that stands
+  Odeme odeme;         // which one; empty where the wallet does not say it
+  bool ret = false, yenisiVar = false;
+};
+static std::mutex yineKilit;
+static std::vector<Yine> yineler;
+static bool yineOku(const std::string& l, Yine& y) { // l: a line of the wallet. The id stands behind "send-again " in the wallet's own lines only: no other one offers anything
+  const struct {
+    const char *bas, *odeme;
+    bool ret;
+  } T[] = {{"ERROR: you have made the same payment before, and it has not gone: ", "it has not gone: ", true},
+           {"ERROR: the same payment waits behind an earlier one: ", "is missing there: ", true}, // the earlier one is handed over, not the one that was asked for
+           {"ERROR: this node is behind: ", nullptr, true},
+           {"TOO OLD TO GO BY ITSELF: ", "TOO OLD TO GO BY ITSELF: ", false},
+           {"GIVEN UP FOR A NEWER ONE: ", "GIVEN UP FOR A NEWER ONE: ", false}};
+  for (const auto& t : T) {
+    if (l.rfind(t.bas, 0) != 0) continue;
+    const std::string once = "send-again ";
+    const size_t i = l.find(once);
+    if (i == l.npos) return false;
+    y.id = l.substr(i + once.size(), 8);
+    const std::string sonra = l.substr(std::min(l.size(), i + once.size() + 8));
+    if (y.id.size() != 8 || y.id.find_first_not_of("0123456789abcdef") != y.id.npos || !(sonra.empty() || sonra.rfind(". ", 0) == 0 || sonra == ".")) return false;
+    y.ret = t.ret;
+    y.yenisiVar = l.rfind("GIVEN UP", 0) == 0;
+    y.odeme = {};
+    if (t.odeme)
+      if (const size_t k = l.find(t.odeme); k == l.npos || !odemeOku(l.substr(k + strlen(t.odeme)), y.odeme)) y.odeme = {};
+    return true;
+  }
+  return false;
+}
+static void yineKoy(const std::vector<Yine>& bu, const std::set<std::string>& denen) { // of one run of the wallet. denen: all its sentences; one that came without an offer this time has none any more
+  std::lock_guard<std::mutex> k(yineKilit);
+  yineler.erase(std::remove_if(yineler.begin(), yineler.end(), [&](const Yine& e) { return denen.count(e.soz) || std::any_of(bu.begin(), bu.end(), [&](const Yine& b) { return b.ret == e.ret && b.id == e.id; }); }), yineler.end());
+  yineler.insert(yineler.end(), bu.begin(), bu.end());
+  if (yineler.size() > 100) yineler.erase(yineler.begin(), yineler.end() - 100);
+}
+// what is said beside the work of earlier payments, alone: for work whose own sentence is put together elsewhere. uyari: only the warnings
+static std::string eldeSozu(const std::string& c, bool uyari = false) {
+  std::string s, o;
+  for (size_t a = 0; a < c.size();) {
+    const size_t j = std::min(c.find('\n', a), c.size());
+    std::string l = c.substr(a, j - a);
+    a = j + 1;
+    if (!l.empty() && l.back() == '\r') l.pop_back();
+    if ((!uyari || l.rfind("WARNING: ", 0) == 0) && cevir(l, ELDE_CUMLE, o) && !o.empty()) s += o + "\r\n";
+  }
+  return s;
+}
 // the whole output. Lines of lists (accounts, names, messages and mail) stay as they are: odaListeKur reads them; the text of messages and mail is not touched.
 // belirsiz: nobody knows whether it went: the wallet says so, or it was stopped, or it ended without a word. For what goes out once and cannot be taken back; a purchase is known to the wallet, which goes on with it
 static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod, bool* belirsiz = nullptr) {
-  const bool gider = kod && (komut == "send" || komut == "name-transfer" || komut == "msg-send" || komut == "mail-send");
+  const bool gider = kod && (komut == "send" || komut == "name-transfer" || komut == "msg-send" || komut == "mail-send" || komut == "send-again");
   bool bilinmez = gider && kod == 998;
   const bool kayit = !kod && (komut == "msg-read" || komut == "mail-read" || komut == "history");
   std::string s, o, elde; // elde: of earlier payments. It comes last, and is no answer to this work
+  std::vector<Yine> yine;
+  std::set<std::string> denen;
+  Yine y;
   size_t i = 0;
   while (i < c.size()) {
     size_t j = c.find('\n', i);
@@ -821,7 +932,8 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
     if (!l.empty() && l.back() == '\r') l.pop_back();
     i = j + 1;
     if (komut != "msg-read" && komut != "mail-read" && cevir(l, ELDE_CUMLE, o)) {
-      if (!o.empty()) elde += o + "\r\n";
+      if (!o.empty()) elde += o + "\r\n", denen.insert(o);
+      if (yineOku(l, y)) yine.push_back(y), yine.back().soz = o;
       continue;
     }
     if (kayit && l != "no messages" && l != "no mail in the mailbox") {
@@ -830,8 +942,12 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
     }
     if (l.empty() || l.rfind("Keystore password", 0) == 0 || l.rfind("Type the password again", 0) == 0) continue;
     bilinmez |= gider && l.rfind("ERROR: NOT KNOWN: ", 0) == 0;
-    if (l.rfind("ERROR: ", 0) == 0) s += "HATA: " + hataTurkce(l.substr(7)) + "\r\n";
-    else if ((kod >= 998 && l.rfind("HATA: ", 0) == 0) /* our own (calistirIs) */ || (komut == "balance" && (l.rfind("account ", 0) == 0 || l.rfind("chain height", 0) == 0)) ||
+    if (l.rfind("ERROR: ", 0) == 0) {
+      const std::string h = "HATA: " + hataTurkce(l.substr(7));
+      s += h + "\r\n";
+      denen.insert(h);
+      if (yineOku(l, y)) yine.push_back(y), yine.back().soz = h;
+    } else if ((kod >= 998 && l.rfind("HATA: ", 0) == 0) /* our own (calistirIs) */ || (komut == "balance" && (l.rfind("account ", 0) == 0 || l.rfind("chain height", 0) == 0)) ||
              (komut == "names" && l.find(".jj  (account ") != std::string::npos) || (komut == "address" && l.rfind("jj1", 0) == 0))
       s += l + "\r\n";
     else if (cevir(l, SONUC_CUMLE, o)) {
@@ -846,6 +962,7 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
             : D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
   }
   if (belirsiz) *belirsiz = bilinmez;
+  if (!denen.empty()) yineKoy(yine, denen);
   return s + elde;
 }
 static int olc(int v) { return MulDiv(v, GetDpiForSystem(), 96); }

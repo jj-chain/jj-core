@@ -625,7 +625,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   //   this window: 1 a frame · 4 a site asks · 6 the own node · 7 the icon · 9 started a second time · 12 a message or mail · 13 a purchase has ended · 14 a notice of another thread
   //                15 JJ or a name has come · 16 a line of the open messages · 17 the reading behind a sent message · 18 purchases that were cut off · 19 a step of a purchase; check build: 3, 10, 11
   //   a room (room.h): 2 its first list · 5 the result of a purchase · 20 a purchase has begun
-  //   the swap desk (swaps.h, TKM_...): 1 to 5, from before this list
+  //   the swap desk (swaps.h, TKM_...): 1 to 6, from before this list
   switch (m) {
   case WM_APP + 1:
     kareBekliyor = false;

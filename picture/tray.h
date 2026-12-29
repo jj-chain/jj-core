@@ -160,7 +160,7 @@ static bool bildirimVar() { // one is on the screen
   }
   return false;
 }
-// On Windows 10 and its servers a notice that was taken back stays now and then, and saying it again does nothing: for Windows it has gone. It goes with its icon. Once for each that was taken back, and only if one stands there
+// On Windows 10 and its servers a notice that was taken back or clicked stays now and then, and saying it again does nothing: for Windows it has gone. It goes with its icon. Once for each, and only if one stands there
 static void haberKaldir(ULONGLONG simdi) {
   const ULONGLONG ms = simdi - haberCekAn;
   if (haberVerildi && !haberGoruldu) return; // the next one was given and has not come up: it takes the place of this one, or is held up by it (20 s, haberBak)

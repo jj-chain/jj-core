@@ -2121,7 +2121,8 @@ def waits_until_it_is_seen(p, node, mine, sender):
             closed(o)
             read()
         # a room is opened just after the notice has come: remarks
-        for ms in (100, 300, 1000):
+        rounds, missed = [100, 300, 1000], set()
+        for ms in rounds:
             begun, h = message(f'a room {ms} ms later'), body(p)
             c.place(h, True)
             if not c.until(p, notices_there, 20):
@@ -2142,9 +2143,11 @@ def waits_until_it_is_seen(p, node, mine, sender):
                     seen_for = time.time() - came
                 time.sleep(0.005)
             if curtain is None:
-                print(f'::warning title=not tried::a room {ms} ms after a notice: the click missed the picture', flush=True)
-                step(p, 'the notice goes', lambda: not notices_there(), 40)
-                read()
+                print(f'::warning title=not tried::a room {ms} ms after a notice: the click missed the picture{", the second time" if ms in missed else ": once more, at the end"}', flush=True)
+                if ms not in missed:
+                    missed.add(ms)
+                    rounds.append(ms)
+                read()  # it takes the notice along: nobody has seen to it, and it can stand there for as long as the mouse lies still
                 continue
             o = arrived(p, window(p, ROOM), 0)
             print(f'::notice title=a room {ms} ms after a notice::its curtain came {curtain * 1000:.0f} ms after the notice was seen; the notice was there for {"more than 6 s" if seen_for is None else f"{seen_for * 1000:.0f} ms"}; the program: {" / ".join(re.findall("(?:Windows dedi|Windows said) .*", written()[begun:]))}; counted as unseen: {unseen(begun)}', flush=True)

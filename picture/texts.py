@@ -22,7 +22,7 @@ FREE = {'Türkçe', r'Metin dosyası\0*.txt\0Her dosya\0*.*\0', r'Text file\0*.t
 
 
 def places(x):
-    return re.findall(r'%[-.0-9]*(?:ll|l|h)?[a-zA-Z]', x), sorted(re.findall(r'\{k?\d\}', x))
+    return re.findall(r'%[-.0-9]*(?:ll|l|h)?[a-zA-Z]', x), sorted(re.findall(r'\{[ako]?\d\}', x))
 
 
 for (wide, tr), en in entries.items():
@@ -154,6 +154,7 @@ ALLOW = {
     'odaSonucSoz odaIsimListe odaYine isimBiten': 'what stands below the button and which name the list is read again for: shown afterwards, never signed',
     'isimAcik': 'what is said about a purchase that has ended and which the node had not shown by then, and what is said once the list has the name: written by the thread of that purchase after the wallet program has ended (isimAlVe), so after its yes, and read only for the sentence in the room (isimSonucAl)',
     'isimSuruyor isimKilit isimSonuc isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
+    'yineKilit yineler': 'earlier payments that can be handed over again: written while an answer of the wallet is read. No question about a new payment takes anything from it',
     'yarimlar yarimYer yarimYeni yarimKilit yarimYazildi yarimOkunan yarimIstek': 'what became of an earlier purchase of the name, read for the place that is approved: it can add a warning to the question, and choose the way that locks no deposit',
     'yarimBizim isimYol isimSayfa isimBakar': 'that no notice comes about a purchase of this run, and how far a purchase is: shown afterwards',
     'sorPan sorPencere sorEvet sorCevap sorKime sorOkundu sorBaslik sorEvetYazi sorYuk sorTam sorKay sorTeker sorYazi sorSonra': 'the window of the question about a folder: its text is given to it',

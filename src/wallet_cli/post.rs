@@ -63,9 +63,11 @@ fn a_short_time_is_shared_with_the_node() {
     let s = Duration::from_secs;
     assert_eq!([s(25), s(10), s(4), s(0)].map(to_work), [s(20), s(5), s(2), s(0)]);
     // no time is left: nothing is worked, and the node is not said to ask for more
+    // for a record whose stamp is not found before the search looks at the time
+    let z = (0..).map(|n| json!({ "icerik": format!("{n:04x}") })).find(|z| crate::wallet::stamp_within(&message_stamp_text("ab", z), MESSAGE_BITS + size_bits(z), 65_535, None).is_none()).unwrap();
     let web = Web::new("http://127.0.0.1:9");
     web.within(s(0));
-    assert!(matches!(web.put("ab", &json!({ "icerik": "00" })), Put::NotSent) && web.refused.borrow().is_empty());
+    assert!(matches!(web.put("ab", &z), Put::NotSent) && web.refused.borrow().is_empty());
 }
 /// An answer begins within this time
 const QUIET: Duration = Duration::from_secs(10);

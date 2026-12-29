@@ -12,6 +12,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
   that make blocks final are nodes run by the author, so a final then means that the author's nodes voted for it. Membership goes
   by rule: a node that serves well and, once the network asks for a bond, puts it up becomes a member, whoever runs it ([`THREAT_MODEL.md`](THREAT_MODEL.md), "Finality v2").
 - A public test network is being prepared: [`docs/TESTNET.md`](docs/TESTNET.md). It does not run yet.
+- The next version changes the format once, among other things to signatures that are made to withstand quantum computers. Its design, not built yet: [`docs/NEXT-NETWORK.md`](docs/NEXT-NETWORK.md).
 - The code runs on 64-bit Windows and Linux (x86-64), and on 64-bit ARM Linux.
 - Some field names are Turkish, because the project started in Turkish and existing data
   is signed over those names. Each one is listed with its meaning in [`src/wire.rs`](src/wire.rs) and
