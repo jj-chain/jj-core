@@ -42,7 +42,7 @@ pub const PROBE_WORK_KINDS: &[(&str, &str)] = &[("site", "site"), ("mail", "mail
 /// addresses or proof-of-work.
 pub const SIGNED_TEXTS: &[(&str, &str)] = &[
     ("JJ site imzasi\nsite: {}\n{}", "site manifest signature text"),
-    ("JJ baglama\nisim: {}\nadres: {}\nzaman: {}", "name-bridge binding text, signed by an external wallet (Ethereum, Solana)"),
+    ("JJ baglama\nisim: {}\nadres: {}\nzaman: {}", "name-bridge binding text, signed by the wallet of the other network (EIP-191)"),
     ("JJ ag {}", "root hash input of a named network"),
     ("kilit|{}", "finality vote text, signed by a finality member"),
     ("kilit2|{}|{}|{}|{}|{}", "finality v2 vote text (chain root, target height, target hash, source height, source hash), signed by a member"),

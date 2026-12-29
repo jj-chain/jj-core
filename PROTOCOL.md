@@ -24,7 +24,8 @@ agree on to talk to each other, without effect on which blocks are valid).
 - **Blocks.** The block hash is computed over a separate object with one-letter keys (specification, 3.3), so block field names do not enter
   the hash. They are still the storage and exchange format.
 - **Names of other networks.** Binding a name from another network signs a text with that network's wallet, so the text is
-  fixed too.
+  fixed too. In use are the names that end in `.eth`
+  (`.base.eth` too). A record for any other name of another network is refused with `bridge-off`.
 - **Keys.** Mailbox keys and envelope keys are derived with fixed labels.
 
 ## Record kinds
@@ -150,7 +151,7 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 |---|---|
 | `jj-checkpoint 1\nnetwork {}\nrules {}\nheight {}\nblock {}\ndate {}\n` | signed checkpoint (see "Known networks and the entry checkpoint") |
 | `JJ site imzasi\nsite: {}\n{}` | site manifest signature text |
-| `JJ baglama\nisim: {}\nadres: {}\nzaman: {}` | name-bridge binding text, signed by an external wallet (Ethereum, Solana) |
+| `JJ baglama\nisim: {}\nadres: {}\nzaman: {}` | name-bridge binding text, signed by the wallet of the other network (EIP-191) |
 | `JJ ag {}` | root hash input of a named network |
 | `kilit\|{}` | finality vote text, signed by a finality member |
 | `kilit2\|{}\|{}\|{}\|{}\|{}` | finality v2 vote text (chain root, target height, target hash, source height, source hash), signed by a member |

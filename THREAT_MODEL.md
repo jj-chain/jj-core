@@ -244,8 +244,8 @@ The prober list is part of the rules. If a key is lost or misused, operators mus
 
 ## Names from other networks
 
-A node can read names from ENS, Basenames, Kaia Name Service, Unstoppable Domains and Solana Name Service, if its operator configures
-endpoints for them. The owner signs the binding with the wallet of that network. Bindings are not on the chain: every node checks for
+A node can read names from ENS (`.eth`) and Basenames (`.base.eth`), if its operator configures endpoints for them. Names of other networks
+(`.sol`, `.kaia`, those of Unstoppable Domains) are not read: none can be bound, none resolves, and the wallet sends nothing to one. The owner signs the binding with the wallet of that network. Bindings are not on the chain: every node checks for
 itself.
 
 | Risk | Detail |

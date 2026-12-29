@@ -35,13 +35,12 @@
   <div class="step">
     <h2>1. Connect your wallet</h2>
     <button id="connect">Connect wallet</button>
-    <button id="bindSol">Connect Solana wallet (.sol names)</button>
     <pre id="wallet">Not connected yet.</pre>
   </div>
 
   <div class="step">
     <h2>2. Name and JJ address</h2>
-    <label for="name">Name to bind (example: example.eth, example.base.eth, example.kaia, example.polygon, example.sol)</label>
+    <label for="name">Name to bind (it ends in .eth: example.eth, example.base.eth)</label>
     <input id="name" autocomplete="off" spellcheck="false" placeholder="example.eth">
     <label for="address">Your JJ address (starts with jj1)</label>
     <input id="address" autocomplete="off" spellcheck="false" placeholder="jj1...">
@@ -58,7 +57,7 @@
 </main>
 <script>
   const el = (id) => document.getElementById(id);
-  let account = null, solWallet = null, time = Date.now();      // if solWallet is set, the signature is made with the Solana wallet
+  let account = null, time = Date.now();
   // link parameters are read once and removed from the address bar
   const p = new URLSearchParams(location.search);
   if (p.get('name')) el('name').value = p.get('name');
@@ -77,27 +76,17 @@
 
   el('connect').addEventListener('click', async () => {
     if (!window.ethereum) { el('wallet').textContent = 'No wallet extension found in this browser.'; return; }
-    try { const h = await window.ethereum.request({ method: 'eth_requestAccounts' }); account = h[0]; solWallet = null; el('wallet').textContent = 'Connected wallet: ' + account; refresh(); }
+    try { const h = await window.ethereum.request({ method: 'eth_requestAccounts' }); account = h[0]; el('wallet').textContent = 'Connected wallet: ' + account; refresh(); }
     catch (e) { el('wallet').textContent = 'Wallet not connected: ' + (e && e.message ? e.message : e); }
   });
 
-  el('bindSol').addEventListener('click', async () => {
-    const s = (window.phantom && window.phantom.solana) || window.solana;
-    if (!s) { el('wallet').textContent = 'No Solana wallet extension found in this browser.'; return; }
-    try { const r = await s.connect(); account = r.publicKey.toString(); solWallet = s; el('wallet').textContent = 'Connected Solana wallet: ' + account; refresh(); }
-    catch (e) { el('wallet').textContent = 'Wallet not connected: ' + (e && e.message ? e.message : e); }
-  });
-
-  const REASONS = { 'not-owner': 'This name does not belong to the signing wallet.', 'no-name': 'No such name was found.', 'name': 'Name format not recognized (lower case letters, digits, hyphen; .eth, .base.eth, .kaia, .sol or an Unstoppable Domains name).', 'address': 'Invalid JJ address.', 'sig': 'The signature could not be read.', 'time': "Your computer's clock appears to be ahead.", 'bridge-off': 'The bridge for this network is not enabled on this node.', 'unreadable': "The name's owner could not be read right now; try again shortly.", 'expired': 'This name has expired on its network; renew it first.', 'tombstone': 'This binding was removed after this signature was made; sign again.', 'too-old': 'This signature is older than this node accepts; sign again.' };
+  const REASONS = { 'not-owner': 'This name does not belong to the signing wallet.', 'no-name': 'No such name was found.', 'name': 'Name format not recognized (lower case letters, digits, hyphen; it ends in .eth).', 'address': 'Invalid JJ address.', 'sig': 'The signature could not be read.', 'time': "Your computer's clock appears to be ahead.", 'bridge-off': 'This name cannot be bound on this node. Only names that end in .eth are in use, and the node must have been told whom to ask about them.', 'unreadable': "The name's owner could not be read right now; try again shortly.", 'expired': 'This name has expired on its network; renew it first.', 'tombstone': 'This binding was removed after this signature was made; sign again.', 'too-old': 'This signature is older than this node accepts; sign again.' };
   el('sign').addEventListener('click', async () => {
     time = Date.now(); refresh();
     const message = text();
     try {
       const record = { isim: el('name').value.trim().toLowerCase(), adres: el('address').value.trim(), zaman: time };
-      if (solWallet) {          // Solana: the bytes of the text are signed; the signer address is added to the record
-        const r = await solWallet.signMessage(new TextEncoder().encode(message), 'utf8');
-        record.imza = Array.from(r.signature).map((b) => b.toString(16).padStart(2, '0')).join(''); record.imzalayan = account;
-      } else record.imza = await window.ethereum.request({ method: 'personal_sign', params: [message, account] });
+      record.imza = await window.ethereum.request({ method: 'personal_sign', params: [message, account] });
       const c = await fetch('/bind', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ bag: record }) });
       const v = await c.json();
       if (v.tamam) status(true, record.isim + ' is bound. This name now points to your JJ address.');

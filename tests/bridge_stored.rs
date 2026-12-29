@@ -16,18 +16,19 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const NAME: &str = "somebody.x";
+const NAME: &str = "somebody.eth";
 const T: i64 = 1_765_500_000_000;
 fn keccak(v: &[u8]) -> [u8; 32] { Keccak256::digest(v).into() }
 fn key(n: u8) -> SecretKey { SecretKey::from_slice(&[n; 32]).unwrap() }
 fn owner(k: &SecretKey) -> String { format!("0x{}", hex::encode(&keccak(&PublicKey::from_secret_key(&Secp256k1::new(), k).serialize_uncompressed()[1..])[12..])) }
 /// the line of the service file: `NAME` belongs to `to`, signed by `k`; `beside`: the owner that the line names beside the record
-fn line(k: &SecretKey, to: &str, beside: &str) -> String {
+fn line(k: &SecretKey, to: &str, beside: &str) -> String { line_of(NAME, k, to, beside) }
+fn line_of(name: &str, k: &SecretKey, to: &str, beside: &str) -> String {
     let jj1 = write_address(to).unwrap();
-    let text = bind_text(NAME, &jj1, T);
+    let text = bind_text(name, &jj1, T);
     let hash = keccak(format!("\x19Ethereum Signed Message:\n{}{}", text.len(), text).as_bytes());
     let (id, rs) = Secp256k1::new().sign_ecdsa_recoverable(&Message::from_slice(&hash).unwrap(), k).serialize_compact();
-    json!({ "t": "bag", "kayit": { "isim": NAME, "adres": jj1, "zaman": T, "imza": format!("0x{}{:02x}", hex::encode(rs), 27 + id.to_i32()) }, "sahip": beside }).to_string() + "\n"
+    json!({ "t": "bag", "kayit": { "isim": name, "adres": jj1, "zaman": T, "imza": format!("0x{}{:02x}", hex::encode(rs), 27 + id.to_i32()) }, "sahip": beside }).to_string() + "\n"
 }
 /// the read endpoint of the other network: says who holds the name, or answers nothing useful
 fn endpoint(holder: Arc<Mutex<Option<String>>>) -> String {
@@ -58,7 +59,7 @@ impl Node {
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         let n = Node { p, dir, url: format!("http://127.0.0.1:{port}") };
         n.until("the node answers", || n.get("/status").0 == 200);
-        assert_eq!(n.get("/status").1["bagSayisi"], 1, "the line was read");
+        assert_eq!(n.get("/status").1["bagSayisi"], stored.contains(NAME) as u8, "the line was read");
         let (ok, t) = n.wallet(&["create", "--network", "bridge-stored-1"], "throwaway password\nthrowaway password\n");
         assert!(ok, "{t}");
         n
@@ -99,7 +100,7 @@ fn a_stored_name_does_not_resolve_on_a_node_without_that_network() {
 #[test]
 fn a_stored_name_resolves_only_after_its_owner_was_read() {
     let (to, holder) = (Identity::new_().address, Arc::new(Mutex::new(None)));
-    let n = Node::start("read", &line(&key(7), &to, &owner(&key(7))), &["--polygon-rpc", &endpoint(holder.clone()), "--bind-fail-limit", "1000"]);
+    let n = Node::start("read", &line(&key(7), &to, &owner(&key(7))), &["--eth-rpc", &endpoint(holder.clone()), "--bind-fail-limit", "1000"]);
     // failed checks are no check
     n.until("two checks failed", || n.bind().1["basarisiz"].as_i64() >= Some(2));
     n.refuses(&to);
@@ -116,8 +117,30 @@ fn a_stored_name_resolves_only_after_its_owner_was_read() {
 #[test]
 fn the_owner_of_a_stored_name_is_who_signed_it() {
     let (to, holder) = (Identity::new_().address, Arc::new(Mutex::new(Some(owner(&key(9))))));
-    let n = Node::start("signed", &line(&key(7), &to, &owner(&key(9))), &["--polygon-rpc", &endpoint(holder)]);
+    let n = Node::start("signed", &line(&key(7), &to, &owner(&key(9))), &["--eth-rpc", &endpoint(holder)]);
     if n.bind().0 != 404 { n.refuses(&to); }
     n.until("the planted name is dropped, or taken for true", || n.bind().0 != 503);
     assert_eq!(n.bind().0, 404, "{}", n.bind().1);
+}
+/// Bindings of names that an earlier version took and that are not in use now. The options of their networks do not stop a start, and nobody is asked there
+#[test]
+fn a_stored_name_that_is_not_in_use_does_not_resolve() {
+    let (to, asked) = (Identity::new_().address, Arc::new(Mutex::new(Some(owner(&key(7))))));
+    let names = ["somebody.sol", "somebody.kaia", "somebody.polygon", "somebody.x"];
+    let stored: String = names.iter().map(|n| line_of(n, &key(7), &to, &owner(&key(7)))).collect();
+    let rpc = endpoint(asked);
+    let n = Node::start("closed", &stored, &["--eth-rpc", &rpc, "--sol-rpc", &rpc, "--kaia-rpc", &rpc, "--polygon-rpc", &rpc]);
+    std::thread::sleep(Duration::from_secs(8));          // the first look at bound names comes after 5 seconds or less
+    for name in names {
+        assert_eq!(n.get(&format!("/bind/{name}")), (404, n.get("/bind/nobody.eth").1), "{name}");
+        let record: Value = serde_json::from_str(&line_of(name, &key(7), &to, "")).unwrap();
+        let again = request("POST", &format!("{}/bind", n.url), Some(&json!({ "bag": record["kayit"] }).to_string()), 5000).map(|(_, b)| serde_json::from_slice::<Value>(&b).unwrap()).unwrap();
+        assert_eq!(again["hata"], "bridge-off", "{name}: {again}");
+        for a in [vec!["send", name, "1"], vec!["msg-send", name, "hello"], vec!["mail-send", name, "a", "b"], vec!["resolve", name]] {
+            let (ok, t) = n.wallet(&a, "throwaway password\nyes\n");
+            assert!(!ok && t.contains(&format!("{name} cannot be used here")) && t.contains("Nothing was sent"), "{a:?}: {t}");
+        }
+    }
+    assert_eq!(n.get(&format!("/binds-by-address/{to}")).1, json!([]));
+    assert_eq!(std::fs::read_to_string(n.dir.join("node").join("hizmet.jsonl")).unwrap(), stored, "the lines stay in the file");
 }

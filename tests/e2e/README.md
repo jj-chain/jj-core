@@ -79,9 +79,7 @@ node tests/e2e/<name>.mjs
 |---|---|---|
 | `bridge-test.mjs` | An `.eth` name is bound to a JJ address with a wallet signature, and the binding follows the owner of the name. | `--live`: also reads real networks; needs the internet |
 | `bridge-paths-test.mjs` | Messages, mail and payments to an external name reach the right wallet for every supported network, and false or outdated bindings do not work. | `--live`: also reads real networks; needs the internet |
-| `bridge-base-kaia-test.mjs` | The bridge for `.base.eth` and `.kaia` names, with mock Base and Kaia endpoints. | `--live`: also reads real networks; needs the internet |
-| `bridge-sol-test.mjs` | The bridge for `.sol` names, with a mock Solana endpoint. | `--live`: also reads real networks; needs the internet |
-| `bridge-ud-test.mjs` | The bridge for the names of Unstoppable Domains, with mock Polygon and Ethereum endpoints. | `--live`: also reads real networks; needs the internet |
+| `bridge-base-kaia-test.mjs` | The bridge for `.base.eth` names, with a mock Base endpoint, and `.kaia` as one of the names that are not in use. | `--live`: also reads real networks; needs the internet |
 
 ### Supervisor
 
