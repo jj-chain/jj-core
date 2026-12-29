@@ -468,7 +468,7 @@ fn a_lock_whose_number_is_taken_ends() {
     for (left, last) in [(false, true), (false, false), (true, false)] {
         let b = Both::new("NIM");
         let a = b.asked();
-        b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None)).unwrap();
+        b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap();
         let state = |r: Result<Said, String>| match r { Ok(Said::Wait(t)) => (t.0, false, t.1), Ok(Said::Done(t)) => (t.0, true, t.1), x => panic!("{x:?}") };
         // it waits at the node, which has its number already
         assert_eq!(state(b.go(&b.seller)).0, "locking-jj");
@@ -519,7 +519,7 @@ impl Jj for Forges<'_> {
 fn only_a_signed_transaction_takes_the_number() {
     let b = Both::new("NIM");
     let a = b.asked();
-    b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None)).unwrap();
+    b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap();
     b.jj.z.borrow_mut().pending.clear();
     let mut other = jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, 7, MIN_FEE, 0, Some("jj-x"));
     assert_eq!(b.jj.z.borrow_mut().admit_tx(&other, 5000, 100), None);
