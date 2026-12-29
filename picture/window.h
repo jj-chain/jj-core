@@ -723,7 +723,6 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
       POINT p = ekranda();
       merkezX = surukMX + p.x - surukBas.x;
       merkezY = surukMY + p.y - surukBas.y;
-      if (abs(p.x - surukBas.x) + abs(p.y - surukBas.y) >= 5) klavyeGeri(h); // dragged, not clicked
       gorusTasi();
     } else {
       TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
@@ -753,7 +752,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
         } else durumPenceresiAc(); // the JJ in the middle: the window of the network (which one, its state, choosing one)
 
       } else {
-        klavyeGeri(h);
+        klavyeGeri(h); // and not while the button is down: with the keyboard Windows takes the mouse away, and the picture stands still
         ayarYaz();
         gunluk("tasindi: merkez %d,%d", merkezX, merkezY);
       }
