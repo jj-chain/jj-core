@@ -350,9 +350,14 @@ fn a_node_that_asks_for_more_work() {
     }
     assert_eq!(n.one({ n.fake().asks = vec![40]; n.with(&a, &message, &[("as", "json")], PASSWORD) }), json!({ "tamam": false, "hata": "yogun" }));
     // the size counts: 4,096 characters of envelope are the usual work, and each doubling is one bit more
-    for (letters, bits) in [(100, 19), (5_000, 21)] {
-        let o = ran(&["mail-send", &to, "subject", &"y".repeat(letters)], &[("pad", "0")], &[]);
-        assert!(o.0 && n.fake().stamps[0] >= bits, "{letters}: {:?} {}", n.fake().stamps, o.2);
+    let long = "y".repeat(9_000);
+    let o = ran(&["msg-send", &to, &long], &[("pad", "0")], &[]);
+    assert!(o.0 && n.fake().stamps.len() == 2 && n.fake().stamps.iter().all(|s| *s >= 18 + 3), "{:?} {}", n.fake().stamps, o.2);
+    // three times: a stamp with fewer bits has three more by luck once in eight
+    let long = "y".repeat(12_000);
+    for _ in 0..3 {
+        let o = ran(&["mail-send", &to, "subject", &long], &[("pad", "0")], &[]);
+        assert!(o.0 && n.fake().stamps[0] >= 19 + 3, "{:?} {}", n.fake().stamps, o.2);
     }
 }
 

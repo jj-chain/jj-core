@@ -103,6 +103,10 @@ pub fn size_bits(envelope: &Value) -> i64 {
     let n = envelope["icerik"].as_str().map_or(0, str::len);
     (0..).find(|b| n <= STAMP_SIZE.saturating_mul(1usize << (*b).min(40))).unwrap_or(40)
 }
+#[test]
+fn each_doubling_above_4096_characters_is_one_bit() {
+    for (n, bits) in [(0, 0), (1, 0), (4096, 0), (4097, 1), (8192, 1), (8193, 2), (16_384, 2), (16_385, 3), (400_000, 7)] { assert_eq!(size_bits(&serde_json::json!({ "icerik": "a".repeat(n), "iv": "a".repeat(9000) })), bits, "{n}"); }
+}
 /// does the hash of `what|stamp` start with `bit` zero bits (stamp: non-negative integer)
 pub fn stamp_ok(what: &str, stamp: Option<&Value>, bit: i64) -> bool {
     match full(stamp) { Some(d) if d >= 0 => work_ok(&sha(&format!("{}|{}", what, d)), bit), _ => false }

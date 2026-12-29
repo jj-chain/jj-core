@@ -95,8 +95,9 @@ mod tests {
     #[test]
     fn long_work_is_not_begun_without_a_word() {
         // 2^31 hashes at 10 million a second: 215 seconds
+        let begin = Instant::now();
         let (given, r) = run(&[30], ALONE, FAST);
-        assert_eq!(given.len(), 1, "nothing was made for the second time");
+        assert!(given.len() == 1 && begin.elapsed() < ALONE / 2, "nothing was begun for the second time");
         let says = r.unwrap_err().to_string();
         assert!(says.starts_with("THE NETWORK IS BUSY: ") && says.contains("about 4 minutes") && says.contains("up to 11 minutes") && says.contains("for 1 minute at most") && says.ends_with("--work-minutes 11"), "{says}");
         // a number without sense does not become an option
