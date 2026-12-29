@@ -160,7 +160,7 @@ static bool bildirimVar() { // one is on the screen
   }
   return false;
 }
-// On Windows 10 and its servers a notice that was taken back stays now and then, and saying it again does nothing: for Windows it has gone. It goes with its icon. Once for each that was taken back, and only if one stands there
+// On Windows 10 and its servers a notice that was taken back or clicked stays now and then, and saying it again does nothing: for Windows it has gone. It goes with its icon. Once for each, and only if one stands there
 static void haberKaldir(ULONGLONG simdi) {
   const ULONGLONG ms = simdi - haberCekAn;
   if (haberVerildi && !haberGoruldu) return; // the next one was given and has not come up: it takes the place of this one, or is held up by it (20 s, haberBak)
@@ -352,7 +352,6 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
 static int surenIs() { return ((isimSuruyor && !isimBakar) || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
 // Closing the program also cuts off a message, a mail or a page (8), and takes what was written in a room and not sent (4). So does another network: the program begins anew there
 static int birakilan() { return surenIs() | (paraYolda[4] ? 8 : 0) | (yaziBekler() ? 4 : 0); }
-static std::wstring kapanYazi; // the texts of which it was said that they may go
 static int kapanKalan() {        // and is not agreed to yet. The yes for the texts was for those: one that was written after it is asked about like any other
   if ((kapanEvet & 4) && yaziHepsi() != kapanYazi) kapanEvet &= ~4;
   return birakilan() & ~kapanEvet;
@@ -363,6 +362,7 @@ static AgSecenek kapanAg;
 static void kapanBitti() {
   if (kapanPencere || takasCikis) return;
   kapanEvet = 0;
+  sil(kapanYazi);
   takasBirak = kapanKur = false;
 }
 static void takasVazgec() {

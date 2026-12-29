@@ -76,6 +76,9 @@ static bool kosucu() { return true; }
 static bool kendiMasasi() { return true; }
 #endif
 static bool ekranaAcilir() { return kosucu() || kendiMasasi(); }
+#ifdef JJ_DENETIM
+static std::function<void(const std::wstring&)> denemeVerirken; // check build: told of each text that Windows is given, while it is given
+#endif
 static bool tepsiGonder(DWORD ne, NOTIFYICONDATAW* t) {
   if (!denetim && !denemeKay && kosucu()) {
 #ifdef JJ_DENETIM
@@ -86,6 +89,9 @@ static bool tepsiGonder(DWORD ne, NOTIFYICONDATAW* t) {
   static bool var = false; // check build: no icon, only what Windows would say; a second one of the same name is refused
   if (ne == NIM_DELETE) return std::exchange(var, false);
   if (denemeHaberYok || (ne == NIM_ADD && var)) return false;
+#ifdef JJ_DENETIM
+  if (t->uFlags & NIF_INFO && denemeVerirken) denemeVerirken(t->szInfo);
+#endif
   if (ne == NIM_ADD) var = true;
   return true;
 }

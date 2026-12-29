@@ -22,11 +22,29 @@ static void taslakVerilen(int renk) { // what was given to a job, and is done, d
   const std::array<int, 3> y = isAlanlari(renk, t.alan, t.sekme);
   t.var = false;
   for (int i = 0; i < 3; i++) {
-    if (y[i] == IS_BITTI) t.alan[i].clear();
+    if (y[i] == IS_BITTI) sil(t.alan[i]);
     t.var |= !t.alan[i].empty(); // of one that still runs: it may come back
   }
   if (renk == 1) formVerilen();
   if (!t.var && (renk != 1 || !formYazili(-1))) t = OdaTaslak{};
+}
+static void gidenBitti(int renk, const std::string& komut) { // a message or a mail has gone, wherever the user is by now: its text stays neither with the job nor with what waits. Only in a field in which it stands again it is seen, and stays until that changes
+  const bool burada = ozPencere && !odaSonuyor && ozRenk == renk; // one that fades is left
+  if (!burada) taslakVerilen(renk);
+  else if (renk == 1) formVerilen();
+  for (OdaIs& s : odaIsler[renk])
+    for (int i = 1; i < 3; i++)
+      if (s.komut == komut && !s.surer && s.soz.empty() && !(burada && s.form == isForm(renk) && alanHam(ozAlan[i]) == s.alan[i])) sil(s.alan[i]);
+  if (!burada || renk != 1 || mesajVar || std::none_of(odaSatirlar.begin(), odaSatirlar.end(), [](const OdaSatir& r) { return r.taslak; })) return;
+  const std::wstring form = odaForm; // the messages have ended while it was on its way: the list was made when its text still waited, and shows it as a draft
+  mesajSatirlari();
+  mesajBosGoster();
+  mesajYenidenAc(form);
+  if (const auto f = formlar.find({formHesap, form}); f != formlar.end() && odaForm != form) { // its row is gone with the draft: that it was sent is said where the user stands now
+    odaSatirEkle(std::exchange(f->second.soz, L""));
+    formVerilen();
+  }
+  odaYenile();
 }
 static void isGeriKoy(int renk, const std::optional<OdaIs>& eski, int no) { // the user said no: it is again as it was, done, if no other one began meanwhile and the text is still the same. no: the room of the press
   if (!eski || std::any_of(odaIsler[renk].begin(), odaIsler[renk].end(), [&](const OdaIs& s) { return s.komut == eski->komut; })) return;
@@ -52,6 +70,7 @@ static void taslakAl() { // the room is left for another one
     SendMessageW(ozAlan[i], EM_GETSEL, (WPARAM)&t.bas, (LPARAM)&t.son);
   }
   odaTaslak[ozRenk] = std::move(t);
+  for (std::wstring& s : t.alan) sil(s); // a short one is still there
   if (ozRenk == 1) formKalir = true;
   taslakVerilen(ozRenk);
 }

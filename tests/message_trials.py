@@ -9,12 +9,11 @@ picture_trials.py reads a message, opens a person, keeps a draft and sends one. 
 - the messages stay open without the password: a room that is entered again shows them, a new one comes by itself, and whoever reads an older part stays there and is told, and it counts as unread
   until it is seen;
 - they end when their process ends, when the user leaves the computer, and with the picture: nothing that was read or sent
-  stands there or is in the memory any more, a text that was not sent stands there;
-- what was not sent goes with the room; closed with "Close now", no text is in the memory of the program or in a file beside the wallet, and nothing stands in the form of the next one;
+  stands there, and nothing that was read is in the memory any more, a text that was not sent stands there;
+- what was not sent goes with the room; closed with "Close now", no text that was read is in the memory of the program, and none at all in a file beside the wallet, and nothing stands in the form of the next one;
 - mail: "Back to the list", "Reply" to whoever wrote, and the answer arrives.
 What it does not prove: a message whose signature does not hold, a text that is too long, more messages than are read at once (picture/self_test.h has these with made-up readings); messages that are
-older than a day; that a text which was sent is wiped from the memory (KNOWN, see wiped());
-that the messages end by themselves after 15 minutes without use and after an hour (it would take that long). That the user leaves the computer is only said to the program, as Windows
+older than a day; that the program holds no text that was typed (wiped()); that the messages end by themselves after 15 minutes without use and after an hour (it would take that long). That the user leaves the computer is only said to the program, as Windows
 says it: a locked computer has no mouse for the rest of the trial.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
@@ -70,16 +69,22 @@ def held(p, texts):
     return sorted({x for kind in (t.HEAP, t.VARIABLES) for _, b in t.memory(p, kind) for x in texts if x.encode('utf-16-le') in b or x.encode() in b})
 
 
-def wiped(p, read_, sent, what):
-    """the messages are closed: what was read is nowhere in the memory. KNOWN fault of the program, seen once on 28.12.2026, in the first four jobs that looked after these two endings: a text that the user has sent can still be there. ozCalistir
-    (picture/jobs.h) holds it in `kalan`, `v` and `verilen`, and the memory of these is given back without being wiped; whether something else has overwritten it by then is chance. With the mend this
-    is to ask for both"""
-    texts = [*read_, sent]
+def typed_still(p, x, typed):
+    """said with the job, with its number, so that a change in what Windows does is seen: which of the typed texts are among those that were found"""
+    if n := len(set(x) & set(typed)):
+        print(f'::notice title=typed texts in the memory::{n} of {len(typed)} that were typed are still in the memory of the picture (process {p.pid}), held by it or given back by Windows as they are ({t.trial.now})', flush=True)
+
+
+def wiped(p, read_, typed, what):
+    """the messages are closed: what was read is nowhere in the memory of the picture. Red is only what Windows' own copies do not explain: it copies a line that is typed into a field with many lines, or shown
+    in one, and gives the copy back as it is (picture/README.md); whether something else has overwritten it by then is chance, and from outside it cannot be told from a piece that the program holds.
+    So a typed text is counted, and no more. A message that was read never stood in such a field: it is drawn. Should this trial ever read a mail, which does stand in one, that belongs to the typed ones.
+    That the program itself holds nothing is asked for by picture/self_test.h, which can tell the two apart"""
+    texts = [*read_, *typed]
     t.wait(lambda: not held(p, texts), 20)
     x = held(p, texts)
-    c.said(not set(x) - {sent}, what, f'{x}')
-    if sent in x:
-        print(f'::warning title=KNOWN fault of the program::the messages are closed, and a text that the user has sent is still in the memory of the picture ({t.trial.now})', flush=True)
+    c.said(not set(x) - set(typed), what, f'{x}')
+    typed_still(p, x, typed)
 
 
 def seen_marks():
@@ -297,12 +302,14 @@ def nothing_stays(p, node, mine, sender, who):
     c.said(held(p, texts) == sorted((came, sent, left)), 'as long as the room is open its texts are found in the memory: they can be found', f'{held(p, texts)}')
     t.leave(p, o)
     t.wait(lambda: held(p, texts) == sorted((came, sent)), 20)
-    c.said((x := held(p, texts)) == sorted((came, sent)), 'the room gone and the messages still open, the text that was not sent is gone, and only that', f'{x}')
+    x = held(p, texts)
+    c.said({came, sent} <= set(x), 'the room gone and the messages still open, their texts are still there', f'{x}')
+    typed_still(p, x, (left,))
     o = t.room(p, 1)
     t.list_has_lines(p, o, 'the messages stand there again')
     t.line_of_the_list(o, -24, 580)  # "Close now"
     closed(p, o)
-    wiped(p, (came, left), sent, 'closed, what was read or not sent is not there any more, with the room still there')
+    wiped(p, (came,), (sent, left), 'closed, what was read is not there any more, with the room still there')
     t.leave(p, o)
     files = [f for d in (t.home, t.exe.parent, t.work / 'state') if d.exists() for f in d.rglob('*') if f.is_file() and f.name != 'jjnet.exe']
     c.said(not (x := [f.name for f in files if any(y.encode(k) in f.read_bytes() for y in (came, sent, left) for k in ('utf-8', 'utf-16-le'))]), f'and none in the {len(files)} files of the program', f'{x}')
@@ -375,7 +382,7 @@ def without_the_password(p, node, mine, sender, who):
     def nothing_but_the_draft():
         c.said((field(o, 0), field(o, 1)) == (who, draft), 'the text that was not sent still stands there, with its person', f'{field(o, 0)} {field(o, 1)}')
         c.said(not (x := newest(o) + newest(o, 560)), 'and nothing that was read or sent', x)
-        wiped(p, (by_itself, further_down), own, 'and nothing that was read is in the memory')
+        wiped(p, (by_itself, further_down), (own,), 'and nothing that was read is in the memory')
     all_there()
     for x in t.room_processes():
         t.subprocess.run(['taskkill', '/f', '/pid', str(x)], capture_output=True, creationflags=t.NO_WINDOW)

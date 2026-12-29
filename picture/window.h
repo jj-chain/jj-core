@@ -396,7 +396,7 @@ static void odaKapat();
 static void kendiSor();
 static void kapiPenceresiAc();
 static void kutuHaber(int ne);
-enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16, HB_YARIM = 32 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk, a purchase of a name that was cut off
+enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16, HB_YARIM = 32, HB_UYARI = 64 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk, a purchase of a name that was cut off
 static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
 static bool haberGeri(int kutu, int oda = -1);
 static void acikBasla(HWND pencere, bool resimde = false), acikBitti(HWND pencere); // tray.h: a menu (nullptr; resimde: the one on the picture) or the window of the icon opens · it is closed
@@ -406,6 +406,7 @@ static void odaSec(int renk);
 static void zincirKart(bool baska);
 static void kartSil(int odalar, bool isikDa);
 static bool haberTiklandi(UINT ne);
+static void haberDondu(), haberSor(); // news.h: the user is back at this program · asks soon whether the screen is free
 enum { PAROLA_SAAT = 3 }; // timer of the main window: watch.h
 static void parolaBekci(ULONGLONG simdi, bool ayrildi);
 static void parolaBos();
@@ -737,6 +738,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
       surukleniyor = false;
       ReleaseCapture();
       if (abs(p.x - surukBas.x) + abs(p.y - surukBas.y) < 5) { // not dragged: a click. The feature of the colour that was clicked opens
+        haberDondu();
         if (merkezX != surukMX || merkezY != surukMY) {
           merkezX = surukMX;
           merkezY = surukMY;

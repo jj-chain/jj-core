@@ -8,14 +8,20 @@ along the web to the next colour; the desktop is not shown in between.
 ## What it does and does not do
 
 - It holds no key. Everything that needs the wallet is done by `jjnet`, started for one job at a time; the password goes to it through a pipe, never on a command line,
-  and is wiped after use. Only `jjnet` opens the keystore. One job stays open:
+  and is wiped after use. Only `jjnet` opens the keystore. In the window that makes a wallet, a password that was shown, the words that are asked back and the 24 words are wiped from the program and from their
+  fields once they are not needed; a copy that Windows made of a longer text while it was typed or drawn can stay in the memory of this process until it is used again or the program ends. One job stays open:
 - Messages stay open for a while after the password was typed once in their room, an hour at most and less if nobody uses them (`session.h`, `talk.h`). First everything is read once with the
   password, since only that reaches messages under older mailbox keys; after a message that was sent with it, this happens behind the room, and the password waits for it. Whoever leaves the room or locks the computer before a reading with the password has ended ends it, whether it was asked for or goes on behind a message: its program is closed, the password goes with it, and nothing stays open. A message that is being sent goes on to its end. The process that goes on
   (`jjnet`, asked for `msg-room`) has neither the password nor the 24 words, only what it takes to read and to sign messages: it cannot pay or register a name. Its two mailbox keys
   would open mails as well, for whoever could read its memory. The room says until when they are open and has a button that ends it. They also end after 15 minutes without use, when the user leaves the computer, when the network, the wallet or the account is another one, when the clock
   jumps, when that process does not answer, and with the picture. Everything that was read is then wiped from the room, and until then it stays in the memory of the picture, also when the room
   is left: the open process cannot read all of it again.
-- The room of messages keeps the texts that were read, received and sent, in its memory until it is left (while the messages stay open: until they are closed), and then wipes them. A text that was not sent
+- The room of messages keeps the texts that were read, received and sent, in its memory until it is left (while the messages stay open: until they are closed), and then wipes them. The same goes for a message or
+  a mail that was sent, once it has gone. Wiped are the texts that the program holds itself (with the job, with what waits, in the list, in the question before closing) and the fields they stood in: other letters are written over the whole place of a field, which has its full size from the beginning, also before a window goes.
+  Not reached is what Windows copies for itself and gives back as it is: a copy of a line that is typed into a field with many lines or shown there, what was marked and deleted in a
+  field (kept to be able to undo it), and the copies made while a text is drawn, as every message in a conversation is. Of a line typed into a field with many lines the whole was found
+  there in 11 or 12 of 12 tries for most lengths, after the field had been wiped. These copies stay in the memory of this process until it is used again. That the room is left does not end them, the end of the program does; to read
+  them somebody has to read the memory of this process while it runs. A text that was not sent
   belongs to the conversation it was written in; it waits there, also while another room is open, until the room is closed. Nothing of them is written to the disk; what is kept
   there is only which envelopes were read. Who wrote a message is told by the full address; one whose signature does not hold stands in no conversation (`messages.h`).
 - Before anything is sent the full terms are shown and the amount (or the name) has to be typed again (`confirm.h`, `swaps.h`). What is signed is what was shown.
@@ -120,7 +126,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `talk.h` | those messages in the room: until when they are open, the button that ends it, and what is wiped when it ends |
 | `session.h` | messages that stay open for a while: the process of the wallet program that goes on without the password, its lines, and the one way it ends |
 | `edges.h` | from room to room: the edges, the way over the seam, the text that waits |
-| `news.h` | notices of Windows: one way for all of them, one at a time; the title is JJ, the text one short sentence that says what has happened |
+| `news.h` | notices of Windows: one way for all of them, one at a time; one waits as long as our room is in front or the computer is locked, and ten minutes at most while a film fills the screen or Windows says that it is busy; behind another program a room holds none back, unless that window stays above all others (one that covers the whole curtain was not measured); one that nobody saw is given again (on Server 2022 the earlier try stayed in the list of Windows beside it in 2 of 7 rounds); the title is JJ, the text one short sentence that says what has happened |
 | `notices.h` | news of another room inside a room: card and light; JJ and names that come in |
 | `panels.h` | look and parts of the small windows |
 | `wallet_window.h` | making a wallet, the 24 words |
