@@ -75,6 +75,7 @@ static int masaEni() { // from the light in the corner to the light beside the n
 struct MasaOlcu {
   int w, h, yazi, alt, tus; // yazi, alt: size of the letters · tus: width of the key
   float metinEn, metinBoy;
+  bool sar, iki; // the sentence may take a second line · the name of the desk stands below it
   bool sigar;
 };
 static const wchar_t* masaAlti() { return D(L"Takas masası"); }
@@ -91,17 +92,22 @@ static MasaOlcu masaOlc(const std::wstring& y, bool kart) {
     o.tus = (int)ceilf(r.Width) + ow(8);
     const int bos = 2 * ow(16) + ow(12) + o.tus;
     o.alt = oyazi(15);
-    for (o.yazi = oyazi(kart ? 20.f : 16.f);; o.yazi--) { // smaller letters where it would not fit otherwise, but never below the smallest of the room
+    o.sar = o.iki = kart;
+    for (o.yazi = oyazi(kart ? 20.f : 16.f);;) { // where it would not fit otherwise: smaller letters, but never below the smallest of the room; then the card goes without the name of the desk, and the line takes a second one
       Gdiplus::Font f(&aile, (float)o.yazi, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
       Gdiplus::StringFormat s;
-      if (!kart) s.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-      g.MeasureString(y.c_str(), -1, &f, Gdiplus::RectF(0, 0, kart ? (float)(cok - bos) : 10000.f, 10000.f), &s, &r);
+      if (!o.sar) s.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+      g.MeasureString(y.c_str(), -1, &f, Gdiplus::RectF(0, 0, o.sar ? (float)(cok - bos) : 10000.f, 10000.f), &s, &r);
       o.metinEn = ceilf(r.Width) + 1;
       o.metinBoy = ceilf(r.Height);
       o.w = (int)o.metinEn + bos;
-      o.h = (int)o.metinBoy + (kart ? (int)ceilf(o.alt * 1.33f) + 2 * ow(6) : 2 * ow(5));
+      o.h = (int)o.metinBoy + (o.iki ? (int)ceilf(o.alt * 1.33f) : 0) + 2 * ow(kart ? 6.f : 5.f);
       o.sigar = o.w <= cok && o.h <= boy;
-      if (o.sigar || o.yazi <= oyazi(0)) break;
+      if (o.sigar) break;
+      if (o.yazi > oyazi(0)) o.yazi--;
+      else if (o.iki) o.iki = false;
+      else if (!o.sar) o.sar = true;
+      else break;
     }
     o.w = std::min(o.w, cok);
   }
@@ -130,14 +136,14 @@ static bool masaCiz(const std::wstring& y, bool kart) {
   Gdiplus::Font f(&aile, (float)o.yazi, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), fa(&aile, (float)o.alt, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel),
       ft(&aile, (float)odaTusYazi(), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
   Gdiplus::StringFormat s, orta;
-  if (!kart) s.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+  if (!o.sar) s.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
   s.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
   orta.SetAlignment(Gdiplus::StringAlignmentCenter);
   orta.SetLineAlignment(Gdiplus::StringAlignmentCenter);
   orta.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
   const float x = (float)ow(16), ust = (float)ow(kart ? 6.f : 5.f), en = (float)(o.w - 2 * ow(16) - ow(12) - o.tus);
   g.DrawString(y.c_str(), -1, &f, Gdiplus::RectF(x, ust, en + 1, o.metinBoy + 1), &s, &beyaz);
-  if (kart) g.DrawString(masaAlti(), -1, &fa, Gdiplus::PointF(x, ust + o.metinBoy), &beyaz);
+  if (o.iki) g.DrawString(masaAlti(), -1, &fa, Gdiplus::PointF(x, ust + o.metinBoy), &beyaz);
   const float tb = std::min((float)o.h - 6, odaTusYazi() * 1.33f + ow(4));
   const Gdiplus::RectF t((float)(o.w - ow(16) - o.tus), (o.h - tb) / 2, (float)o.tus, tb);
   yuvarlak(tus, t, std::min((float)ow(6), tb / 2 - 1));
@@ -217,6 +223,7 @@ static void takasSoruGor(const std::string& no) { // seen: no notice says it
 static void takasGeldik() { // the desk was opened or came to the front: what was said about it is over, and what is not seen now is said when it goes
   haberGeri(HB_SORU | HB_TAKAS | HB_UYARI);
   for (auto& h : takasSoruHal) h.second.dendi = false;
+  if (takasPencere && !takasSoru.empty()) SetTimer(takasPencere, TAKAS_SORU_SAAT, 500, nullptr); // it is left again soon, perhaps
 }
 static void takasSoruBak(double gecen) { // gecen: 0 when a question has just come; else twice a second while one is neither seen nor said
   static int disarida = 0;

@@ -100,6 +100,7 @@ static void masaGizle();
 static std::wstring masaCizilen; // what its window holds: k or s for a card or a line, and the text
 static void kartSil(int odalar, bool isikDa);
 static bool kartMi(HWND h) { return h && std::find(std::begin(kartPen), std::end(kartPen), h) != std::end(kartPen); }
+static int kartRenk(int i) { return i == KART_MASA ? 0 : i < 4 ? i : kartSira.empty() ? -1 : kartSira[0].renk; } // for which room it stands
 static LRESULT CALLBACK kartIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   const int i = (int)GetWindowLongPtrW(h, GWLP_USERDATA) - 1;
   switch (m) {
@@ -107,12 +108,12 @@ static LRESULT CALLBACK kartIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   case WM_TIMER: kartSaat(); return 0;
   case WM_LBUTTONDOWN:
     kartBas = i;
-    kartBasRenk = i < 4 ? i : kartSira.empty() ? -1 : kartSira[0].renk;
+    kartBasRenk = kartRenk(i);
     if (!denemeKay) SetCapture(h); // let go somewhere else, it is no click
     return 0;
   case WM_CAPTURECHANGED: kartBas = -1; return 0;
   case WM_LBUTTONUP: {
-    const int bas = kartBas, renk = i < 4 ? i : kartSira.empty() ? -1 : kartSira[0].renk;
+    const int bas = kartBas, renk = kartRenk(i);
     kartBas = -1;
     if (GetCapture() == h) ReleaseCapture();
     RECT r;

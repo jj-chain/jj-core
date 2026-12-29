@@ -1685,6 +1685,11 @@ static void masaDene(const std::function<void(const char*, bool)>& bak) {
   denemeKay = 30000;
   denemeArkada = false;
   haberAcik = true;
+  if (sabit.empty()) { // a room is entered from the picture
+    varsayilanYer();
+    boyutHesapla();
+    sabitCiz();
+  }
   MSG m;
   auto kapa = [] {
     if (sahne) DestroyWindow(sahne);
@@ -1780,10 +1785,10 @@ static void masaDene(const std::function<void(const char*, bool)>& bak) {
     denemeTut = TUT_PERDE;
     kapa();
     bak("desk in a room: the room was left before that: Windows has it to say", bekler(HB_SORU) && masaSoz[1].kart);
-    denemeTut = 0;
-    haberIleri();
-    haberVerildi = false; // it was shown, and its time is over
-    denemeTut = TUT_PERDE;
+    if (!haberSira.empty()) haberBu = haberSira[0]; // Windows has shown it, and its time is over
+    haberSira.clear();
+    haberVar = haberGoruldu = true;
+    haberVerildi = false;
     gir(1);
     kartSaat();
     bak("desk in a room: Windows has said it meanwhile: the next room has the line and no card", !masaKarti() && gorunur() && masaCizilen[0] == L's');
@@ -1908,7 +1913,7 @@ static void masaDene(const std::function<void(const char*, bool)>& bak) {
     takasSoruBak(500);
     bak("the desk goes out of sight before its question was seen: it is said, though not for a moment without any window in front", sus && bir && bekler(HB_SORU));
     takasGeldik();
-    const bool geri = !bekler(HB_SORU);
+    const bool geri = !bekler(HB_SORU) && KillTimer(takasPencere, TAKAS_SORU_SAAT);
     denemeMasaOnde = true;
     for (int i = 0; i < 4; i++) takasSoruBak(500);
     denemeMasaOnde = false;
