@@ -470,6 +470,13 @@ Node.
 | `bekci.txt` | supervisor log |
 | `kazici.txt` | mining node log |
 | `zincir` | default data directory of the node |
+| `rules.json` | the chain's rules ("Rules file") |
+| `kural.json` | rules file from before the rename; converted once at startup and left in place |
+| `anchors.json` | the 2 outgoing peers that answered most recently ("Peer selection") |
+| `known-peers.json` | outgoing peers that answered under the same rules ("Peer selection") |
+| `supervisor-key.txt` | control key of the running supervisor, new at every start |
+| `name-commits.json` | next to the keystore: purchases of names that were begun, with the secret that finishes them. Do not delete it |
+| `takas` | next to the keystore: files of open swaps (directory). Do not delete one while its swap is open |
 
 ## Supervisor config (`bekci.json`)
 
@@ -502,6 +509,8 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `oy` | | | a kind of finality record and the field with its vote text |
 | `t` | | | a time; in `hizmet.jsonl` the kind of the record |
 | `ozet` | | commitment hash | a block hash or file hash |
+| `kilit` | | id of the lock in a `takas-al` | finality |
+| `son` | | end height of a `takas-kilit` | last |
 
 | Name | Meaning |
 |---|---|
@@ -699,6 +708,22 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `zarf` | envelope |
 | `zincir` | chain |
 | `zorluk` | difficulty |
+| `acar` | secret that opens the lock of a swap |
+| `ag` | name of the network |
+| `basarisiz` | number of failed checks in a row |
+| `baslar` | begins (UNIX ms) |
+| `biter` | ends (UNIX ms) |
+| `bitti` | ended, with the reason |
+| `bosluk` | time without use after which a session ends (ms) |
+| `dogrulama` | time of the last successful verification |
+| `dogrulanamiyor` | a re-check fails; still resolved |
+| `dogrulandi` | verified |
+| `eskiAnahtar` | messages may lie under an older key |
+| `izin` | permission for another key |
+| `kanit` | proof that a node holds a site file |
+| `liste` | digest of a prober's node list |
+| `vakit` | end time of a lock |
+| `yeni` | new: in a prober's record the nodes that are not in the list yet; as a value of `kutu` the mailbox of this epoch |
 
 ## Rules file
 

@@ -6,14 +6,16 @@
 // N blocks. A name expiring at or after nameCommitHeight stays taken for G more blocks (grace), renewable only by its owner.
 // K, N, the deposit ratio and the per-sender limit come from the parameter schedule (rules `params`, defaults in chain::PARAMS).
 // Supply invariant: supply = sum of balances + sum of locked deposits (checked after every block added here).
-// Rules that need a block context use an in-memory chain with a tiny SHA-256 difficulty; the rest uses apply_tx on a state whose height is set directly.
+// Rules that need a block context use an in-memory chain of a small named network (tests/common/net.rs); the rest uses apply_tx on a state whose height is set directly.
 // Run: cargo test --release --test name_commit_rules
-use jj_core::chain::{apply_tx, find_work, min_name_deposit, name_commit_hash, name_price, payouts_sorted, tx_fee, Chain, Commit, Config, Name, State, MIN_FEE, NAME_YEAR, UNIT};
+use jj_core::chain::{apply_tx, min_name_deposit, name_commit_hash, name_price, tx_fee, Chain, Commit, Config, Name, State, MIN_FEE, NAME_YEAR, UNIT};
 use jj_core::wallet::{account_from_seed, name_commit_tx, name_register_action, name_reveal_tx, name_tx, transfer_tx, transfer_tx_, Account, NameAction};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, chain, config, old, signed, NET};
 
 // ---------------------------------------------------------------- helpers (same style as tests/name_rules.rs)
-const DIFF: i64 = 1;
 /// default parameters (checked against chain::PARAMS in `parameter_schedule`)
 const K: i64 = 3;
 const N: i64 = 1440;
@@ -25,31 +27,13 @@ const S3: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const P: i64 = UNIT;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn chain(rules: Value) -> Chain { Chain::new_(Config::from_rules(&rules, DIFF)) }
-fn config(rules: Value) -> Config { Config::from_rules(&rules, DIFF) }
 fn on() -> Config { config(json!({ "nameCommitHeight": 1, "transferHeight": 1 })) }
 fn salt(i: usize) -> String { format!("{:032x}", i) }
-fn commit(a: &Account, name: &str, salt: &str, deposit: i64, seq: i64) -> Value { name_commit_tx(a, name, salt, deposit, MIN_FEE, seq, None) }
-fn reveal(a: &Account, name: &str, salt: &str, seq: i64) -> Value { name_reveal_tx(a, name, salt, seq, None) }
+fn commit(a: &Account, name: &str, salt: &str, deposit: i64, seq: i64) -> Value { name_commit_tx(a, name, salt, deposit, MIN_FEE, seq, NET) }
+fn reveal(a: &Account, name: &str, salt: &str, seq: i64) -> Value { name_reveal_tx(a, name, salt, seq, NET) }
 fn locked(d: &State) -> i64 { d.commits.values().map(|c| c.deposit).sum() }
 fn invariant(d: &State) { assert_eq!(d.supply, d.balance.values().sum::<i64>() + locked(d), "supply = balances + locked deposits (height {})", d.height); }
 fn key(a: &Account, name: &str, salt: &str) -> (String, String) { (a.address.clone(), name_commit_hash(name, salt, &a.address)) }
-fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let height = z.height_at(parent) + 1;
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = Map::new();
-    b.insert("yukseklik".into(), json!(height));
-    b.insert("onceki".into(), json!(parent));
-    b.insert("kazan".into(), json!(miner));
-    b.insert("zorluk".into(), json!(z.config.difficulty));
-    b.insert("txler".into(), Value::Array(txs));
-    b.insert("odeme".into(), Value::Object(payouts));
-    b.insert("nonce".into(), json!(0));
-    let mut b = Value::Object(b);
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
-    b
-}
 /// adds a block (it must be accepted) and checks the supply invariant on its state
 fn add_on(z: &mut Chain, parent: &str, miner: &str, txs: Vec<Value>) -> String {
     let b = block_on(z, parent, miner, txs);
@@ -82,15 +66,14 @@ fn invariant_fees(d: &State, fees: i64) { assert_eq!(d.supply, d.balance.values(
 fn commit_kind_gating_fee_and_deposit() {
     let a = acct(1);
     let c = config(json!({ "nameCommitHeight": 10 }));
-    let strict = config(json!({ "nameCommitHeight": 10, "feeHeight": 1 }));
     let mut d = state_with(9, &[(&a, 10 * UNIT)]);
     assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S1, P, 0), &c), Some("kind"), "before the height: unknown kind");
-    assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S1, P, 0), &strict), Some("kind"), "before the height, strict: unknown kind");
+    assert_eq!(apply_tx(&mut d, &name_commit_tx(&a, "alice", S1, P, MIN_FEE, 0, None), &old(json!({ "nameCommitHeight": 10 }))), Some("kind"), "the same without the fee rule");
     d.height = 10;
-    assert_eq!(apply_tx(&mut d, &name_commit_tx(&a, "alice", S1, P, MIN_FEE - 1, 0, None), &c), Some("fee"));
+    assert_eq!(apply_tx(&mut d, &name_commit_tx(&a, "alice", S1, P, MIN_FEE - 1, 0, NET), &c), Some("fee"));
     let custom = config(json!({ "nameCommitHeight": 10, "minFee": 500 }));
-    assert_eq!(apply_tx(&mut d.clone(), &name_commit_tx(&a, "alice", S1, P, 499, 0, None), &custom), Some("fee"), "minFee from the rules");
-    assert_eq!(apply_tx(&mut d.clone(), &name_commit_tx(&a, "alice", S1, P, 500, 0, None), &custom), None);
+    assert_eq!(apply_tx(&mut d.clone(), &name_commit_tx(&a, "alice", S1, P, 499, 0, NET), &custom), Some("fee"), "minFee from the rules");
+    assert_eq!(apply_tx(&mut d.clone(), &name_commit_tx(&a, "alice", S1, P, 500, 0, NET), &custom), None);
     // malformed fields
     let hash = name_commit_hash("alice", S1, &a.address);
     let raw = |ozet: Value, deposit: Option<Value>, extra: Option<(&str, Value)>| {
@@ -99,7 +82,7 @@ fn commit_kind_gating_fee_and_deposit() {
         f.push(("sira", json!(0)));
         f.push(("ucret", json!(MIN_FEE)));
         if let Some(e) = extra { f.push(e); }
-        a.signed(f)
+        signed(&a, f)
     };
     for bad in [json!("ABC"), json!(hash.to_uppercase()), json!(&hash[1..]), json!(7), Value::Null] {
         assert_eq!(apply_tx(&mut d.clone(), &raw(bad.clone(), Some(json!(P)), None), &c), Some("format"), "ozet {bad}");
@@ -107,13 +90,13 @@ fn commit_kind_gating_fee_and_deposit() {
     for bad in [Some(json!(-1)), Some(json!(1.5)), Some(json!("100")), Some(Value::Null), None] {
         assert_eq!(apply_tx(&mut d.clone(), &raw(json!(hash), bad.clone(), None), &c), Some("amount"), "depozito {bad:?}");
     }
-    assert_eq!(apply_tx(&mut d.clone(), &raw(json!(hash), Some(json!(P)), Some(("isim", json!("alice")))), &strict), Some("format"), "the name never travels with the commitment");
+    assert_eq!(apply_tx(&mut d.clone(), &raw(json!(hash), Some(json!(P)), Some(("isim", json!("alice")))), &c), Some("format"), "the name never travels with the commitment");
     // fee and deposit both come from the balance
     assert_eq!(apply_tx(&mut state_with(10, &[(&a, MIN_FEE + P - 1)]), &commit(&a, "alice", S1, P, 0), &c), Some("balance"));
     let mut exact = state_with(10, &[(&a, MIN_FEE + P)]);
     assert_eq!(apply_tx(&mut exact, &commit(&a, "alice", S1, P, 0), &c), None);
     assert_eq!(bal(&exact, &a), 0);
-    assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S1, 2 * UNIT, 0), &strict), None);
+    assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S1, 2 * UNIT, 0), &c), None);
     assert_eq!(bal(&d, &a), 10 * UNIT - MIN_FEE - 2 * UNIT);
     assert_eq!(d.commits[&key(&a, "alice", S1)], Commit { height: 10, deposit: 2 * UNIT, used: false });
     assert_eq!(tx_fee(&commit(&a, "alice", S1, P, 0)), MIN_FEE, "the fee goes to the miner; the deposit does not");
@@ -201,7 +184,7 @@ fn commitment_used_once() {
     d.height = 13;
     assert_eq!(apply_tx(&mut d, &reveal(&a, "alice", S1, 1), &c), None);
     assert!(d.commits.values().all(|x| x.used && x.deposit == 0));
-    assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 2, None), &c), None, "no waiting period before a transfer");
+    assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 2, NET), &c), None, "no waiting period before a transfer");
     assert_eq!(apply_tx(&mut d, &reveal(&a, "alice", S1, 3), &c), Some("name-commit"), "the used commitment cannot be revealed again");
     assert_eq!(owner(&d, "alice"), Some(b.address.as_str()));
 }
@@ -241,7 +224,7 @@ fn duplicate_commitment_hash() {
     assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S1, P, 0), &c), None);
     assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S1, P, 1), &c), Some("commit-exists"));
     // someone else copying the hash from the queue: accepted (the hash covers the sender, so the copy can never be revealed) and it does not block the owner
-    let copy = b.signed(vec![("tur", json!("isim-niyet")), ("gon", json!(b.address)), ("ozet", json!(name_commit_hash("alice", S1, &a.address))), ("depozito", json!(P)), ("sira", json!(0)), ("ucret", json!(MIN_FEE))]);
+    let copy = signed(&b, vec![("tur", json!("isim-niyet")), ("gon", json!(b.address)), ("ozet", json!(name_commit_hash("alice", S1, &a.address))), ("depozito", json!(P)), ("sira", json!(0)), ("ucret", json!(MIN_FEE))]);
     assert_eq!(apply_tx(&mut d, &copy, &c), None);
     d.height = 13;
     assert_eq!(apply_tx(&mut d, &reveal(&b, "alice", S1, 1), &c), Some("name-commit"));
@@ -260,19 +243,13 @@ fn reveal_must_match_name_salt_and_sender() {
     assert_eq!(apply_tx(&mut d, &reveal(&a, "alice", S2, 1), &c), Some("name-commit"), "wrong salt");
     assert_eq!(apply_tx(&mut d, &reveal(&a, "alicf", S1, 1), &c), Some("name-commit"), "wrong name");
     assert_eq!(apply_tx(&mut d, &reveal(&b, "alice", S1, 0), &c), Some("name-commit"), "wrong sender");
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, None), &c), Some("name-commit"), "no salt");
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, NET), &c), Some("name-commit"), "no salt");
     for bad in [json!(S1.to_uppercase()), json!(&S1[1..]), json!(format!("{S1}0")), json!(12), Value::Null] {
-        let t = a.signed(vec![("tur", json!("isim")), ("gon", json!(a.address)), ("isim", json!("alice")), ("sira", json!(1)), ("tuz", bad.clone())]);
+        let t = signed(&a, vec![("tur", json!("isim")), ("gon", json!(a.address)), ("isim", json!("alice")), ("sira", json!(1)), ("tuz", bad.clone())]);
         assert_eq!(apply_tx(&mut d, &t, &c), Some("format"), "tuz {bad}");
     }
     assert!(d.names.is_empty() && d.seq[&a.address] == 1);
     assert_eq!(apply_tx(&mut d, &reveal(&a, "alice", S1, 1), &c), None);
-    // strict rule: tuz is an allowed field of isim now
-    let strict = config(json!({ "nameCommitHeight": 1, "feeHeight": 1 }));
-    let mut e = state_with(10, &[(&a, 10 * UNIT)]);
-    assert_eq!(apply_tx(&mut e, &commit(&a, "bobby", S1, P, 0), &strict), None);
-    e.height = 13;
-    assert_eq!(apply_tx(&mut e, &reveal(&a, "bobby", S1, 1), &strict), None);
 }
 
 // ---------------------------------------------------------------- 8. deposit: minimum for a free name, remainder from the balance, excess refunded
@@ -367,7 +344,7 @@ fn renewal_plain_or_from_deposit() {
     assert_eq!(bal(&d, &a), 10 * UNIT - MIN_FEE - P);
     // plain renewal (no tuz): no commitment, no waiting
     d.height = 20;
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 2, None), &c), None);
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 2, NET), &c), None);
     assert_eq!((d.names["alice"].expiry, bal(&d, &a)), (13 + 2 * NAME_YEAR, 10 * UNIT - MIN_FEE - 2 * P));
     // the owner's tuz reveal is a renewal paid from the deposit, excess refunded
     assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S2, 3 * UNIT, 3), &c), None);
@@ -383,22 +360,22 @@ fn renewal_plain_or_from_deposit() {
     assert!(!poor.commits[&key(&a, "alice", S3)].used);
     assert_eq!(apply_tx(&mut d, &reveal(&a, "alice", S3, 6), &c), None);
     assert_eq!((d.names["alice"].expiry, bal(&d, &a)), (13 + 4 * NAME_YEAR, 10 * UNIT - 3 * MIN_FEE - 4 * P));
-    assert_eq!(apply_tx(&mut d, &name_tx(&b, "alice", 0, None), &c), Some("name-commit"), "someone else needs a commitment");
+    assert_eq!(apply_tx(&mut d, &name_tx(&b, "alice", 0, NET), &c), Some("name-commit"), "someone else needs a commitment");
 
     // a name registered before the height renews without a commitment; it expires after the height, so it gets grace (renewable by its
     // owner, from the old expiry); after the grace even its former owner needs a commitment
     let c = config(json!({ "nameCommitHeight": 100 }));
     let mut d = state_with(50, &[(&a, 10 * UNIT)]);
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 0, None), &c), None);
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 0, NET), &c), None);
     assert_eq!((d.names["carol"].reg, d.names["carol"].prev_end), (-1, -1), "a record from before the height");
     d.height = 150;
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 1, None), &c), None);
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 1, NET), &c), None);
     assert_eq!(d.names["carol"].expiry, 50 + 2 * NAME_YEAR);
     d.height = 50 + 2 * NAME_YEAR + 1;
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 2, None), &c), None, "in grace: the owner renews");
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 2, NET), &c), None, "in grace: the owner renews");
     assert_eq!(d.names["carol"].expiry, 50 + 3 * NAME_YEAR, "from the old expiry");
     d.height = 50 + 3 * NAME_YEAR + G + 1;
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 3, None), &c), Some("name-commit"));
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "carol", 3, NET), &c), Some("name-commit"));
 }
 
 // ---------------------------------------------------------------- 11. reorg: the commitment block is dropped, so the deposit is back and the reveal is invalid
@@ -417,13 +394,13 @@ fn reorg_dropping_commit_block_invalidates_reveal() {
     let x6 = add_on(&mut z, &x5, &m.address, vec![tr.clone()]);
     assert_eq!((z.tip.clone(), owner(z.state(), "alice")), (x6, Some(a.address.as_str())));
     // heavier fork without the commitment; a's seq 0 is used by a transfer there, so the reveal's seq (1) fits
-    let mut y = add_on(&mut z, &fork_point, &b.address, vec![transfer_tx_(&a, &b.address, 1, 0, 0, None)]);
+    let mut y = add_on(&mut z, &fork_point, &b.address, vec![transfer_tx_(&a, &b.address, 1, MIN_FEE, 0, NET)]);
     for _ in 0..4 { y = add_on(&mut z, &y, &b.address, vec![]); }
     assert_eq!(z.tip, y, "heavier fork wins");
     let d = z.state();
     assert_eq!(owner(d, "alice"), None);
     assert!(d.commits.is_empty());
-    assert_eq!(bal(d, &a), 5 * UNIT - 1, "neither the fee nor the deposit was taken on this fork");
+    assert_eq!(bal(d, &a), 5 * UNIT - MIN_FEE - 1, "the transfer and its fee; neither the commitment's fee nor the deposit was taken on this fork");
     // the reveal went back to the queue but can no longer enter a block
     assert!(z.pending.iter().any(|t| t["imza"] == tr["imza"]));
     let (cand, _) = z.candidate(&m.address, 200, 0);
@@ -438,13 +415,13 @@ fn supply_invariant_mixed_sequence() {
     let (a, b, c, m) = (acct(1), acct(2), acct(3), acct(4));
     let mut z = chain(json!({ "nameCommitHeight": 3, "transferHeight": 1, "params": [{ "height": 1, "values": { "nameCommitMaxAge": 8 } }] }));
     mine(&mut z, &a.address, vec![]);                                              // 1
-    mine(&mut z, &b.address, vec![name_tx(&a, "old-name", 0, None)]);             // 2: before the height, one step
+    mine(&mut z, &b.address, vec![name_tx(&a, "old-name", 0, NET)]);             // 2: before the height, one step
     mine(&mut z, &c.address, vec![commit(&a, "alice", S1, 2 * UNIT, 1), commit(&b, "alice", S2, P, 0)]);   // 3
-    mine(&mut z, &m.address, vec![transfer_tx_(&b, &c.address, UNIT, MIN_FEE, 1, None), commit(&c, "bob-1", S3, 0, 0), commit(&c, "never", S1, 4 * UNIT, 1)]);   // 4
-    mine(&mut z, &m.address, vec![name_tx(&a, "old-name", 2, None)]);             // 5: plain renewal
+    mine(&mut z, &m.address, vec![transfer_tx_(&b, &c.address, UNIT, MIN_FEE, 1, NET), commit(&c, "bob-1", S3, 0, 0), commit(&c, "never", S1, 4 * UNIT, 1)]);   // 4
+    mine(&mut z, &m.address, vec![name_tx(&a, "old-name", 2, NET)]);             // 5: plain renewal
     mine(&mut z, &m.address, vec![reveal(&a, "alice", S1, 3), reveal(&b, "alice", S2, 2)]);   // 6: a wins (excess back), b refunded
     reject(&mut z, &m.address, vec![reveal(&c, "bob-1", S3, 2)], "tx-deposit-low");
-    mine(&mut z, &m.address, vec![transfer_tx(&a, "alice", &c.address, MIN_FEE, 4, None), commit(&a, "old-name", S2, UNIT / 2, 5)]);   // 7
+    mine(&mut z, &m.address, vec![transfer_tx(&a, "alice", &c.address, MIN_FEE, 4, NET), commit(&a, "old-name", S2, UNIT / 2, 5)]);   // 7
     for _ in 0..3 { mine(&mut z, &m.address, vec![]); }                            // 8..10
     mine(&mut z, &m.address, vec![reveal(&a, "old-name", S2, 6)]);                // 11: renewal, half from the deposit, half from the balance
     assert_eq!(z.state().names["old-name"].expiry, 2 + 3 * NAME_YEAR);
@@ -487,7 +464,7 @@ fn parameter_schedule() {
         // earlier ownership that ended with the old grace: refused by the schedule-wide rule max(N) < min(G)
         (json!([{ "height": 0, "values": { "nameCommitMaxAge": 10_080, "nameGraceBlocks": 10_081 } }, { "height": 5000, "values": { "nameCommitMaxAge": 1_000_000, "nameGraceBlocks": 1_000_001 } }]), "schedule-wide"),
     ] {
-        assert!(config(json!({ "params": bad })).check_params().is_err(), "{why}: {bad}");
+        assert!(net::unchecked(json!({ "params": bad })).check_params().is_err(), "{why}: {bad}");
     }
 
     // every rule reads its value at the height of the block being applied
@@ -533,14 +510,14 @@ fn grace_period() {
     // only the owner renews, counted from the old expiry
     let mut e = d.clone();
     e.height = E + 5;
-    assert_eq!(apply_tx(&mut e, &name_tx(&b, "alice", 0, None), &c), Some("name-commit"));
-    assert_eq!(apply_tx(&mut e, &name_tx(&a, "alice", 2, None), &c), None);
+    assert_eq!(apply_tx(&mut e, &name_tx(&b, "alice", 0, NET), &c), Some("name-commit"));
+    assert_eq!(apply_tx(&mut e, &name_tx(&a, "alice", 2, NET), &c), None);
     assert_eq!((e.names["alice"].expiry, e.names["alice"].reg), (E + NAME_YEAR, 13));
     invariant_fees(&e, MIN_FEE);
     // a transfer in grace is refused like on an expired name
     let mut e = d.clone();
     e.height = E + 1;
-    assert_eq!(apply_tx(&mut e, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 2, None), &c), Some("name-owner"));
+    assert_eq!(apply_tx(&mut e, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 2, NET), &c), Some("name-owner"));
     // someone else's reveal in grace takes the "taken" path: valid, nothing registered, deposit burned (A registered long before the commitment)
     assert_eq!(apply_tx(&mut e, &commit(&b, "alice", S2, P, 0), &c), None);
     e.height = E + 4;
@@ -668,7 +645,7 @@ fn ambush_on_owned_name_burns() {
     d.height = E - 2;
     assert_eq!(apply_tx(&mut d, &commit(&x, "alice", S2, 5 * UNIT, 0), &c), None);
     d.height = E - 1;
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 2, None), &c), None);      // the owner renews
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 2, NET), &c), None);      // the owner renews
     d.height = E + 1;
     let supply = d.supply;
     assert_eq!(apply_tx(&mut d, &reveal(&x, "alice", S2, 1), &c), None);
@@ -684,11 +661,11 @@ fn expiry_before_activation_has_no_grace() {
     let activation = 600_000;
     let c = config(json!({ "nameCommitHeight": activation }));
     let mut d = state_with(10, &[(&a, 10 * UNIT), (&b, 10 * UNIT)]);
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 0, None), &c), None);      // old rules, expiry 10 + NAME_YEAR < activation
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 0, NET), &c), None);      // old rules, expiry 10 + NAME_YEAR < activation
     let k = d.names["alice"].clone();
     assert!(!jj_core::chain::name_taken(&k, &c, 10 + NAME_YEAR + 1), "no grace: nothing comes back to life");
     d.height = activation + 1;
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, None), &c), Some("name-commit"), "the former owner needs a commitment");
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, NET), &c), Some("name-commit"), "the former owner needs a commitment");
     assert_eq!(apply_tx(&mut d, &commit(&b, "alice", S1, P, 0), &c), None);
     d.height = activation + 4;
     assert_eq!(apply_tx(&mut d, &reveal(&b, "alice", S1, 1), &c), None);
@@ -735,15 +712,14 @@ fn wallet_name_register_action() {
 #[test]
 fn without_name_commit_height_nothing_changes() {
     let (a, b) = (acct(1), acct(2));
-    for rules in [json!({}), json!({ "feeHeight": 1 })] {
-        let c = config(rules.clone());
+    for c in [old(json!({})), config(json!({}))] {
         assert_eq!(c.name_commit_height, None);
-        let strict = rules.get("feeHeight").is_some();
+        let (net, strict) = (c.network.as_deref(), c.fee_height.is_some());
         let mut d = state_with(10, &[(&a, 10 * UNIT), (&b, 10 * UNIT)]);
-        assert_eq!(apply_tx(&mut d, &commit(&a, "alice", S1, P, 0), &c), Some("kind"), "{rules}");
+        assert_eq!(apply_tx(&mut d, &name_commit_tx(&a, "alice", S1, P, MIN_FEE, 0, net), &c), Some("kind"), "{net:?}");
         // a name with a salt: the old rules ignore unknown fields when not strict, reject them when strict
-        assert_eq!(apply_tx(&mut d, &reveal(&a, "alice", S1, 0), &c), if strict { Some("format") } else { None }, "{rules}");
-        assert_eq!(apply_tx(&mut d, &name_tx(&b, "bobby", 0, None), &c), None, "one-step registration, {rules}");
+        assert_eq!(apply_tx(&mut d, &name_reveal_tx(&a, "alice", S1, 0, net), &c), if strict { Some("format") } else { None }, "{net:?}");
+        assert_eq!(apply_tx(&mut d, &name_tx(&b, "bobby", 0, net), &c), None, "one-step registration, {net:?}");
         assert!(d.commits.is_empty());
     }
     // a key of 0 counts as unset, like every other height
@@ -755,9 +731,9 @@ fn without_name_commit_height_nothing_changes() {
     let mut new = chain(json!({ "transferHeight": 1, "nameCommitHeight": 1_000_000 }));
     let script: Vec<(&Account, Vec<Value>)> = vec![
         (&a, vec![]), (&b, vec![]),
-        (&m, vec![name_tx(&a, "alice", 0, None), name_tx(&b, "bobby", 0, None)]),
-        (&m, vec![transfer_tx(&a, "alice", &b.address, MIN_FEE, 1, None), transfer_tx_(&b, &a.address, UNIT, 0, 1, None)]),
-        (&m, vec![name_tx(&b, "alice", 2, None)]),
+        (&m, vec![name_tx(&a, "alice", 0, NET), name_tx(&b, "bobby", 0, NET)]),
+        (&m, vec![transfer_tx(&a, "alice", &b.address, MIN_FEE, 1, NET), transfer_tx_(&b, &a.address, UNIT, MIN_FEE, 1, NET)]),
+        (&m, vec![name_tx(&b, "alice", 2, NET)]),
     ];
     for (miner, txs) in script {
         let blk = block_on(&old, &old.tip.clone(), &miner.address, txs);
@@ -769,7 +745,7 @@ fn without_name_commit_height_nothing_changes() {
     assert_eq!((&x.balance, &x.seq, &x.names, x.supply), (&y.balance, &y.seq, &y.names, y.supply));
     assert!(y.commits.is_empty());
     // a block rejected by the old rules is rejected the same way
-    let both = block_on(&old, &old.tip.clone(), &m.address, vec![name_tx(&a, "carol", 2, None), name_tx(&b, "carol", 3, None)]);
+    let both = block_on(&old, &old.tip.clone(), &m.address, vec![name_tx(&a, "carol", 2, NET), name_tx(&b, "carol", 3, NET)]);
     assert_eq!(old.add_block(&both, i64::MAX), Err("tx-name-taken"));
     assert_eq!(new.add_block(&both, i64::MAX), Err("tx-name-taken"));
     let commitment = block_on(&old, &old.tip.clone(), &m.address, vec![commit(&a, "dave1", S1, P, 2)]);

@@ -216,6 +216,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   number. Use it instead of the lists of all balances in `/status` and `/confirmed`: a later release takes those off the public port. See
   "Balance of one address" in [PROTOCOL.md](PROTOCOL.md).
 - For the other options, see the header of [`src/node.rs`](src/node.rs).
+- The environment variables that the programs, the build and the tests read: [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md).
 
 ## Wallet
 
