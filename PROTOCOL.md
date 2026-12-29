@@ -169,11 +169,11 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 
 ## Room for mail and messages
 
-Node behaviour, no consensus effect (`src/node/room.rs`). A node keeps messages for 7 days and mail for 30, on a network with fees (`feeHeight`) up to a limit: 250,000,000 characters of `icerik` and 250,000 pieces for messages, 500,000,000 characters and
-125,000 pieces for mail. `--message-room` and `--mail-room` set other numbers of characters; the number of pieces follows (one for each 1,000 characters, 4,000 for mail).
+Node behaviour, no consensus effect (`src/node/room.rs`). A node keeps messages for 7 days and mail for 30, on a network with fees (`feeHeight`) up to a limit: 250,000,000 bytes of `icerik` and 250,000 pieces for messages, 500,000,000 bytes and
+125,000 pieces for mail. `--message-room` and `--mail-room` set other numbers of bytes; the number of pieces follows (one for each 1,000 bytes, 4,000 for mail).
 
-- **What a stamp must have**: 18 zero bits for a message, 19 for a mail, one more for each doubling of `icerik` above 4,096 characters. Less is `stamp`, without a number. What it has beyond that are its *extra* bits; above 10 they count as 10.
-- **The bounds**: for each k from 0 to 10, all records with at most k extra bits together take at most 50 % + 5 % x k of the characters, and of the pieces. A record with e extra bits is taken if every bound from e to 10 still holds with it. So the usual stamp is enough up to half.
+- **What a stamp must have**: 18 zero bits for a message, 19 for a mail, and the bits more for the size of `icerik` (see "Work-stamp inputs"). Less is `stamp`, without a number. What it has beyond that are its *extra* bits; above 10 they count as 10.
+- **The bounds**: for each k from 0 to 10, all records with at most k extra bits together take at most 50 % + 5 % x k of the bytes, and of the pieces. A record with e extra bits is taken if every bound from e to 10 still holds with it. So the usual stamp is enough up to half.
 - **The answer**, if only the stamp stands in the way: `{"hata":"stamp","bits":n}` with the smallest number of zero bits that is enough for this record now. `full` if none is. What has ended leaves before a node says either.
 - The rule is the same for everybody, wallet or node. It hangs on the record and on what is there, not on who brings it or when. Every part of a set that is allowed is allowed too, in any order. So a node that joins, or was off, can take all that its peer holds, and two nodes come
   to the same set. They can only differ where both sets together would be over a bound. Then each keeps its own; it asks for what it had no room for once an hour, and records end.

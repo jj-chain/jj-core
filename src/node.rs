@@ -15,7 +15,7 @@
 //!        [--finality-epoch-blocks E] [--finality-inactivity-blocks L] [--finality-span-epochs K] [--state-depth n] (a NEW test chain only)
 //!        [--recheck] (computes the proof of work of every stored block again at start, also of those this node verified before; verified.rs)
 //!        [--mail-envelope-max bytes] [--message-envelope-max bytes] (largest encrypted mail / message body taken; node settings)
-//!        [--mail-room characters] [--message-room characters] (how much mail and how many messages this node keeps; node settings)
+//!        [--mail-room bytes] [--message-room bytes] (how much mail and how many messages this node keeps; node settings)
 //!        [--rules-hash <sha256>] (joining: take exactly the rules file with this hash from a peer, rules.rs; else rules.json must
 //!        be in the data directory; --block-time makes the rules of a NEW chain from the options)
 //!        [--mine-alone 1] (mines also on an old chain of which no peer has said that it knows it: `Node::hold`; off by default)
@@ -71,7 +71,7 @@ const TX_BODY: usize = 48 * 1024;
 /// any other transaction has at most this much; a larger body that is no prober record goes no further than its connection's thread
 const TX_BODY_OTHER: usize = 8192;
 fn tx_body_ok(body: &[u8]) -> bool { body.len() <= TX_BODY_OTHER || serde_json::from_slice::<Value>(body).map_or(false, |v| crate::probes::is_record(&v["tx"])) }
-// Room for messages and for mail, in characters of `icerik` (--message-room / --mail-room), and how many characters a record counts for at least on average: so many
+// Room for messages and for mail, in bytes of `icerik` (--message-room / --mail-room), and how many bytes a record counts for at least on average: so many
 // pieces fit. Not consensus. With the defaults the two need about 1 GB of memory when they are full.
 const MESSAGE_ROOM: usize = 250_000_000;
 const MESSAGE_AVERAGE: usize = 1000;
