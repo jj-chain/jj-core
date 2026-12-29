@@ -551,8 +551,34 @@ fn a_lock_whose_fee_was_raised_is_still_the_lock() {
     assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "locking-jj"));
     let k = b.file(&b.seller);
     assert_eq!((&k.notes["lockTx"], b.jj.get(&format!("/swap/{}", k.deal.unwrap().lock)).unwrap()["lock"].is_null()), (&raised, false));
-    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "jj-locked"));
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "jj-locked" && t.1.contains("the fee of the lock was raised")));
     for _ in 0..25 * 60 { b.minute(); }
+    assert!(matches!(b.go(&b.seller), Ok(Said::Done(t)) if t.0 == "returned"));
+}
+/// A lock that was seen in a block which is left has not returned: it is handed over again
+#[test]
+fn a_lock_whose_block_is_left_goes_again() {
+    let b = Both::new("NIM");
+    let before: Vec<Value> = { let z = b.jj.z.borrow(); let (mut at, mut l) = (z.tip.clone(), Vec::new()); while let Some(x) = z.block(&at).map(|x| x.into_owned()) { if x["yukseklik"].as_i64().unwrap() < 1 { break; } at = x["onceki"].as_str().unwrap_or("").to_string(); l.push(x); } l.reverse(); l };
+    b.locked();
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "jj-locked"));
+    let mut fresh = Node::new();
+    for x in &before { fresh.z.get_mut().add_block(x, i64::MAX).unwrap(); }
+    b.jj.z.swap(&fresh.z);
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "locking-jj"));
+    b.minute();
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "jj-locked"));
+}
+/// The other person gives the JJ back long before the end of the lock
+#[test]
+fn a_lock_that_was_given_back_ends_as_returned() {
+    let b = Both::new("NIM");
+    let d = b.locked();
+    assert!(matches!(b.go(&b.seller), Ok(Said::Wait(t)) if t.0 == "jj-locked"));
+    // the fee is paid out of the lock
+    let t = b.buyer.keys.jj.signed(vec![("tur", json!("takas-al")), ("gon", json!(d.ask.buyer)), ("kilit", json!(d.lock)), ("ucret", json!(MIN_FEE)), ("sira", json!(0)), ("ag", json!("jj-x"))]);
+    assert_eq!(b.jj.z.borrow_mut().admit_tx(&t, 5000, 100), None);
+    for _ in 0..4 { b.minute(); }
     assert!(matches!(b.go(&b.seller), Ok(Said::Done(t)) if t.0 == "returned"));
 }
 /// Its number is still free, but no block takes it any more
