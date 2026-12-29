@@ -57,6 +57,7 @@ static void ornekMasaustu(uint32_t* px, int w, int h) {
 }
 static bool sahneCizgiYalniz = false;
 static int denemeKay = 0, denemeSekme = 0, denemeUc = 0, denemeTikla = 0;
+static bool ekranDisi() { return denemeKay != 0; } // a trial, whose windows nobody sees: the keyboard stays with the user
 #ifdef JJ_DENETIM
 // A check build on a computer that somebody uses puts nothing on its screen, whatever started it: no icon, no notice, no picture. The runners say CI=true
 static bool kosucu() {
