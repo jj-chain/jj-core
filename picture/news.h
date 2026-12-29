@@ -331,10 +331,9 @@ static bool haberDuruyor(int kutu, int oda) { // one of these waits, or was give
 // Nothing is lost: the row of a room says what is new there, and a result itself waits on. Not haberGeri: nothing was read. When nothing of ours is out, Windows is told nothing
 static bool haberGec = false;    // Windows has not shown it yet: taken back before that it stayed for good on Windows 10. So it goes when it is shown, or with the closing
 static void haberKaldir(ULONGLONG simdi);
-static void haberBosalt() {
-  haberGec = false;
+static void haberIzle() { // it should leave the screen now: looked for soon (haberKaldir)
   haberBakildi = false;
-  haberBakis = 1; // whatever it was taken back for: one that stays lies over everything that opens later, and over the next program
+  haberBakis = 1; // whatever it is over for: one that stays lies over everything that opens later, and over the next program
   haberCekAn = GetTickCount64();
   if (!haberSaat) haberSaat = SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR no, DWORD) { // it goes on in the loop of a menu too
     haberKaldir(GetTickCount64());
@@ -342,6 +341,10 @@ static void haberBosalt() {
     KillTimer(nullptr, no);
     haberSaat = 0;
   });
+}
+static void haberBosalt() {
+  haberGec = false;
+  haberIzle();
   const bool oldu = haberGonder(L"", L"");
   kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
 }
@@ -743,7 +746,8 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
     haberListede = false; // Windows takes it away itself
   }
   if (haberVar) haberYerDus(haberBu);
-  haberVar = haberVerildi = false; // one that was clicked is not looked for: Windows takes it away itself
+  haberVar = haberVerildi = false;
+  if (bildirimVar()) haberIzle(); // Windows takes away the one that was clicked, but on Server 2022 it stayed once until the program ended. Clicked in the list of Windows: none stands there, and one that comes up later is not touched
   if (h.oda >= 0 || takasMi(h)) haberAc(h);
   haberIleri();
   return h.oda >= 0 || takasMi(h);

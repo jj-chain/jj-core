@@ -20,7 +20,7 @@ enum {
   TK_A3,
   TK_SATIR = 640
 };
-enum { TKM_SATIR = WM_APP + 1, TKM_BITTI, TKM_ILAN, TKM_ACIK, TKM_IS };
+enum { TKM_SATIR = WM_APP + 1, TKM_BITTI, TKM_ILAN, TKM_ACIK, TKM_IS, TKM_UYARI };
 enum TakasGorunum { TG_ILANLAR, TG_TAKASLAR, TG_ISTEK, TG_ONAY, TG_ILANVER, TG_ILANIM, TG_KAPAT };
 struct TakasPara {
   const char* ad;
@@ -372,8 +372,15 @@ static bool takasSurec(const std::string& girdi) {
       korumali("takas masasi", [&] {
         char t[1024];
         DWORD n;
-        while (ReadFile(hata, t, sizeof t, &n, nullptr) && n)
+        std::string satir;
+        while (ReadFile(hata, t, sizeof t, &n, nullptr) && n) {
           if (son.size() < 65536) son.append(t, n);
+          for (DWORD i = 0; i < n; i++) // a warning is said when it comes: the desk can stay open for days
+            if (t[i] == '\n') {
+              if (satir.rfind("WARNING: ", 0) == 0) takasPosta(p, TKM_UYARI, nesil, satir);
+              satir.clear();
+            } else if (satir.size() < 4096) satir += t[i];
+        }
       });
     });
     korumali("takas masasi", [&] {
@@ -1292,17 +1299,23 @@ static void takasKomut(int k) {
     else takasKur(TG_ISTEK);
   }
 }
+// A step of a swap cannot wait: it takes the number of a payment that is not at the node. That is the affair of the wallet, so its room says it, where it stays until it was seen
+static void takasUyari(const std::string& satir) {
+  const std::string y = eldeSozu(satir, true);
+  if (!y.empty()) odaKalanVer(0, odaSozu(y, 0));
+}
 static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   LRESULT s;
   if (panelOrtak(takasPan, h, m, w, l, s)) return s;
-  if (m >= TKM_SATIR && m <= TKM_IS) {
+  if (m >= TKM_SATIR && m <= TKM_UYARI) {
     std::string y;
     if (!takasPostaAl(l, y)) return 0;
     if (m == TKM_SATIR) {
       if ((int)w == takasNesil && takasYaz) takasGeldi(y);
     } else if (m == TKM_BITTI) {
       if ((int)w == takasNesil && takasYaz) takasBitti(y);
-    } else if (m == TKM_ILAN || m == TKM_ACIK) {
+    } else if (m == TKM_UYARI) takasUyari(y);
+    else if (m == TKM_ILAN || m == TKM_ACIK) {
       if ((int)w != takasYerNo) return 0; // read for a place that is no longer on the screen
     }
     if (m == TKM_ILAN) {

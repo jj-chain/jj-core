@@ -443,6 +443,8 @@ static void isimAlVe(const std::string& girdi, const std::string& ad, const Kasa
   DWORD k;
   const std::string ham = cuzdanUcretli(girdi, k, 0, [](const std::wstring&) { return false; });
   std::string c = turkceCikti("name-register", ham, k);
+  const std::string elde = eldeSozu(ham); // of earlier payments. It stands last, behind the sentence about the name
+  if (!elde.empty() && c.size() >= elde.size() && !c.compare(c.size() - elde.size(), std::string::npos, elde)) c.resize(c.size() - elde.size());
   yarimSonuc(ham, k, ad, yer);
   const bool belirsiz = belirsizMi(ham, k), gitti = k && isimGitti(ham);
   const IsimYol yol = isimYolu();
@@ -452,6 +454,7 @@ static void isimAlVe(const std::string& girdi, const std::string& ad, const Kasa
   if (!verildi) c = isimKesikSozu(c, ham, yol);
   else if (!isimBekle(ad, once, uzar, k != 0, gitti, yer, c, k)) acik = {c, isimSonSozu(uzar ? IS_UZADI : IS_SENIN, ad), biten, yer};
   if (verildi) c += isimEskisi(ham); // isimBekle has put its own sentence in the place of all others
+  if (!elde.empty()) c += (c.empty() || c.back() == '\n' ? "" : "\n") + elde;
   {
     std::lock_guard<std::mutex> kl(isimKilit);
     isimBiten = biten;

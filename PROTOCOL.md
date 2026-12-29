@@ -189,8 +189,8 @@ Node behaviour, no consensus effect (`src/node/room.rs`). A node keeps messages 
 | `teklif-al\|{}` | stamp of a word about an offer (sha256 of its JSON) |
 
 For mail and envelopes the two values are the tag and the sha256 of the whole envelope: compact JSON of its fields in the order `gecici`, `iv`, `etiket`, `icerik`, a missing one left out. So a stamp fits one envelope only.
-A wallet makes it with 18 zero bits for a message and 19 for a mail, and with one bit more for each doubling of `icerik` above 4,096 characters. A node that wants more for this record says so: `{"hata":"stamp","bits":n}`, status 400 (see "Room for mail and messages"). The wallet
-then makes one with `n + 1` bits, twice at most, and works for a minute in all, or for as long as the user allows (`--work-minutes`). Otherwise it ends with an error that begins `THE NETWORK IS BUSY: `, and nothing was sent.
+A wallet makes it with 18 zero bits for a message and 19 for a mail, and with `b` bits more for a long one: `b` is the smallest number for which `icerik` has at most 4,096 × 2^b bytes in UTF-8 (4,096 bytes: 0, 4,097: 1, 8,193: 2). Wallets write `icerik` in hexadecimal, where a letter is a byte. A node that wants more for this record says so: `{"hata":"stamp","bits":n}`, status 400 (see "Room for mail and messages"). The wallet
+then makes one with `n + 1` bits, twice at most, and takes a minute for all of it, or as long as the user allows (`--work-minutes`). Otherwise it ends with an error, and nothing was sent: it begins `THE NETWORK IS BUSY: ` when a node named more, and `THIS NEEDS LONGER WORK: ` when the size alone is too much for this computer.
 Test vectors: `tests/vectors/spec/stamps.json`. Older programs stamped `mail|` or `zarf|`, the tag and the sha256 of `icerik` alone; such a stamp is refused (`stamp`). Records that a node has stored before stay readable there, but other nodes do not take them any more.
 
 ## Envelope plaintext (padding)
@@ -301,7 +301,7 @@ there is none. With `kopya` false and an `id` the node did not say whether it ho
 | `saat` | the clock of this computer has jumped, or is more than an hour from the node's or its peers' | no |
 | `dugum` | the node did not answer before anything was posted | no |
 | `ret` | the node refused the message, in one of its own words and with the status that belongs to it | no |
-| `yogun` | the node asks for more work with the message than was to be done (see "Work-stamp inputs") | no |
+| `yogun` | the message needs more work than was to be done: the node asks for it, or this computer is too slow for the size (see "Work-stamp inputs") | no |
 | `dolu` | the node said yes and does not hold it | not known: other nodes may have it |
 | `bilinmiyor` | the node did not say, after it was posted, what became of it, and does not show it | not known |
 

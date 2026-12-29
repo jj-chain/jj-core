@@ -322,13 +322,17 @@ fn stamps() -> Value {
     let tag = &fake_hash(4)[..24];
     let with = |k: &str, v: Option<Value>| { let mut o = z.clone(); match v { Some(v) => o[k] = v, None => { o.as_object_mut().unwrap().remove(k); } } o };
     let list = [("an envelope", z.clone()), ("the same fields in another order", json!({ "icerik": z["icerik"], "iv": z["iv"], "gecici": z["gecici"], "etiket": z["etiket"] })), ("another iv", with("iv", Some(json!(&fake_hash(5)[..24])))),
-        ("without gecici", with("gecici", None)), ("content in base64", with("icerik", Some(json!("AP8=/+"))))];
+        ("without gecici", with("gecici", None)), ("content in base64", with("icerik", Some(json!("AP8=/+")))), ("4,097 bytes of icerik: one bit more", with("icerik", Some(json!("a".repeat(4097)))))];
     let cases: Vec<Value> = list.into_iter().map(|(what, e)| {
         let (m, n) = (services::mail_stamp_text(tag, &e), services::message_stamp_text(tag, &e));
         let least = |t: &str, bits: i64| (0u64..).find(|k| chain::work_ok(&sha(&format!("{}|{}", t, k)), bits)).unwrap();
-        json!({ "what": what, "tag": tag, "envelope": e, "mailText": m, "leastMailStamp": least(&m, services::MAIL_BITS), "messageText": n, "leastMessageStamp": least(&n, services::MESSAGE_BITS) })
+        let more = services::size_bits(&e);
+        let mut o = json!({ "what": what, "tag": tag, "envelope": e });
+        if more > 0 { o["sizeBits"] = json!(more); }
+        for (k, v) in [("mailText", json!(m)), ("leastMailStamp", json!(least(&m, services::MAIL_BITS + more))), ("messageText", json!(n)), ("leastMessageStamp", json!(least(&n, services::MESSAGE_BITS + more)))] { o[k] = v; }
+        o
     }).collect();
-    json!({ "about": "PROTOCOL.md, Work-stamp inputs. sha256(text + \"|\" + stamp) begins with `mailBits` or `messageBits` zero bits; given is the least such stamp.", "mailBits": services::MAIL_BITS, "messageBits": services::MESSAGE_BITS, "cases": cases })
+    json!({ "about": "PROTOCOL.md, Work-stamp inputs. sha256(text + \"|\" + stamp) begins with `mailBits` or `messageBits` zero bits; given is the least such stamp. `sizeBits`: so many bits more, for the size of `icerik`.", "mailBits": services::MAIL_BITS, "messageBits": services::MESSAGE_BITS, "cases": cases })
 }
 fn names() -> Value {
     let price: Vec<Value> = ["a", "jj", "abc", "abcd", "abcde", "a-long-name"].iter().map(|n| json!({ "name": n, "price": name_price(n), "leastDepositAt1000Bps": chain::min_name_deposit(name_price(n), 1000), "leastDepositAt3Bps": chain::min_name_deposit(name_price(n), 3) })).collect();

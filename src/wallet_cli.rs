@@ -19,7 +19,7 @@
 //!          --fee-exact <JJ>: the same, but never raised. If the node asks for more, nothing is sent.
 //!          --second-payment: `send` and a gateway payment, although the same payment (recipient and amount) is in no block yet: one more.
 //!          --instead <id>: `send`, a new payment in the place of that kept one, which the node does not have: only one of the two can be paid.
-//!          --work-minutes <n>: `mail-send`, `msg-send` and a gateway mail may work so long for their stamp when the network is busy. Without it a minute.
+//!          --work-minutes <n>: `mail-send`, `msg-send` and a gateway mail may work so long for their stamp when the network is busy or the mail is large. Without it a minute.
 //!          --expect-network <name>: nothing is done unless the node and the keystore are of this network; UNNAMED stands for the chain without a name.
 //! Recipient: jj1... address, .jj name (alice or alice.jj) or another network's name bound to JJ (example.eth).
 //! SECRET RULE: the password and the words are never written on the command line; the password is asked (hidden in the terminal) or piped in.
@@ -59,19 +59,22 @@ fn plain_reasons(mut v: Value) -> Value {
     v
 }
 fn send_to(url: &str, body: &Value) -> Option<Value> { crate::client::send_to(url, body).filter(|v| v.is_object()).map(plain_reasons) }
-/// A mail with its stamp. `work`: so long the stamp may take
+/// A mail with its stamp. `work`: so long the stamp may take. What no node takes gets none: the larger a mail is, the more work it would be
 fn give_mail(node_: &str, tag: &str, envelope: &Value, work: std::time::Duration) -> Outcome<Value> {
+    let size = envelope["icerik"].as_str().map_or(0, str::len) / 2;
+    if size > MAIL_ENVELOPE_MAX { return Err(format!("the mail is too long: it has {} bytes with its subject and what belongs to it, and {} is the most. Nothing was sent.", size, MAIL_ENVELOPE_MAX)); }
     stamp::with_stamp(&mail_stamp_text(tag, envelope), MAIL_BITS + size_bits(envelope), work, |stamp| {
-        let r = give(node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": stamp }));
-        let asks = r.as_ref().ok().and_then(stamp::named);
-        (r, asks)
+        let r = give_with_status(node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": stamp }));
+        let asks = match &r { Ok((400, v)) => stamp::named(v), _ => None };
+        (r.map(|(_, v)| v), asks)
     }).map_err(|busy| busy.to_string())?
 }
 /// Hands over what must not go out twice. If the answer is lost nobody may say that nothing was sent
-fn give(node_: &str, path_: &str, body: &Value) -> Outcome<Value> {
+fn give(node_: &str, path_: &str, body: &Value) -> Outcome<Value> { give_with_status(node_, path_, body).map(|(_, v)| v) }
+fn give_with_status(node_: &str, path_: &str, body: &Value) -> Outcome<(u16, Value)> {
     match crate::client::hand_over(&format!("{}{}", node_, path_), body) {
         // an answer that does not say what became of a transaction (a node that still opens gives a reason only) is no yes
-        Ok((_, mut v)) if v.is_object() => { if path_ == "/tx" && v.get("sonuc").is_none() { v["sonuc"] = v.get("hata").cloned().unwrap_or(json!("")); } Ok(plain_reasons(v)) }
+        Ok((status, mut v)) if v.is_object() => { if path_ == "/tx" && v.get("sonuc").is_none() { v["sonuc"] = v.get("hata").cloned().unwrap_or(json!("")); } Ok((status, plain_reasons(v))) }
         Err(Lost::NotSent) => Err(format!("cannot reach node: {}", node_)),
         _ => Err(NOT_KNOWN.into()),
     }
@@ -1805,6 +1808,12 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_mail_that_no_node_takes_gets_no_stamp() {
+        let give = |bytes: usize| give_mail("http://127.0.0.1:9", "ab", &json!({ "icerik": "00".repeat(bytes) }), std::time::Duration::ZERO).unwrap_err();
+        assert!(give(MAIL_ENVELOPE_MAX + 1).starts_with("the mail is too long: it has 200001 bytes "));
+        assert!(give(MAIL_ENVELOPE_MAX).starts_with("THIS NEEDS LONGER WORK: "));
+    }
     #[test]
     fn what_is_said_about_a_site() {
         assert_eq!(site_live(false, 1, 2049, "http://a.jj/"), "Your site is live (1 file, 3 KB). Address: http://a.jj/");

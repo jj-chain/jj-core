@@ -101,7 +101,8 @@ enum {
   O_HESAP = 211,
   O_DUGME = 220,
   O_SEC = 230,
-  O_AYAR = 240
+  O_AYAR = 240,
+  O_YINE = 250
 }; // O_AYAR + 0 one thread less, + 1 one more, + 2 only while idle
 static HFONT yaziTipi() {
   if (!kYazi) {
