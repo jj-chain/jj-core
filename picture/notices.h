@@ -8,14 +8,18 @@ struct Kart {
   std::wstring ust, alt;
   long long para = 0;            // what the text says: a newer one is added to it while the card is there
   std::vector<std::string> isim;
+  bool yarim = false;            // it is about a purchase that was cut off
+  bool goruldu = false;          // of such a one: it was seen here, and Windows does not say it any more
+  double gor = 0;
 };
 static std::vector<Kart> kartSira; // [0]: the one shown, or the next one
 static double kartT = -1;          // how long it has been shown (ms); -1: not yet
 static bool kartIsik[4];           // something new is in that room
-static HWND kartPen[5];            // 0..3 the lights, 4 the card
-static HDC kartDC[5];
-static HBITMAP kartBm[5];
-static SIZE kartBoy[5];
+static const int KART_MASA = 5;
+static HWND kartPen[6];            // 0..3 the lights, 4 the card, 5 what the swap desk says (desk_strip.h)
+static HDC kartDC[6];
+static HBITMAP kartBm[6];
+static SIZE kartBoy[6];
 static bool kartCizili = false;
 static float kartKoyu = 0;            // how much of the card is there now (0..1)
 static const double KART_TUT = 30000; // the longest time that the mouse holds a card
@@ -90,6 +94,10 @@ static Gdiplus::Color kartZemin(int renk) {
 }
 static void kartSaat();
 static bool kartGit(int renk);
+static bool masaGit(), masaKarti(); // desk_strip.h
+static RECT masaSaat(double gecen, bool onde, const RECT& kart);
+static void masaGizle();
+static std::wstring masaCizilen; // what its window holds: k or s for a card or a line, and the text
 static void kartSil(int odalar, bool isikDa);
 static bool kartMi(HWND h) { return h && std::find(std::begin(kartPen), std::end(kartPen), h) != std::end(kartPen); }
 static LRESULT CALLBACK kartIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -109,7 +117,7 @@ static LRESULT CALLBACK kartIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (GetCapture() == h) ReleaseCapture();
     RECT r;
     GetClientRect(h, &r);
-    if (i >= 0 && bas == i && renk >= 0 && renk == kartBasRenk && PtInRect(&r, POINT{(short)LOWORD(l), (short)HIWORD(l)})) kartGit(renk);
+    if (i >= 0 && bas == i && renk >= 0 && renk == kartBasRenk && PtInRect(&r, POINT{(short)LOWORD(l), (short)HIWORD(l)})) i == KART_MASA ? masaGit() : kartGit(renk);
     return 0;
   }
   case WM_NCDESTROY:
@@ -120,6 +128,7 @@ static LRESULT CALLBACK kartIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       kartDC[i] = nullptr;
       kartBm[i] = nullptr;
       if (i == 4) kartCizili = false;
+      if (i == KART_MASA) masaCizilen.clear();
     }
     break;
   }
@@ -161,7 +170,7 @@ static void kartGoster(int i, int x, int y, float a) { // x, y in the room; what
 }
 static void kartGizle(int i) {
   if (kartBas == i) kartBas = -1;
-  if (i == 4 && kartPen[4]) KillTimer(kartPen[4], 1);
+  if (i >= 4 && kartPen[i]) KillTimer(kartPen[i], 1);
   if (kartPen[i] && IsWindowVisible(kartPen[i])) ShowWindow(kartPen[i], SW_HIDE);
 }
 struct KartOlcu {
@@ -236,12 +245,28 @@ static void kartIsikCiz(int renk) {
   g.FillEllipse(&beyaz, r - b, r - b, 2 * b, 2 * b);
 }
 static void kartYerles() { // the room has another size: the card and the lights are drawn anew for it
-  for (int i = 0; i < 5; i++) {
+  masaCizilen.clear();
+  for (int i = 0; i < 6; i++) {
     if (!kartPen[i]) continue;
     kartGizle(i);
     if (i < 4) kartIsikCiz(i);
   }
   kartCizili = false;
+}
+// A purchase that was cut off waits for its user: what Windows cannot say while a room is open is said there, at the corner of its room
+static bool yarimMi(const Haber& h) { return (h.kutu & HB_YARIM) != 0; }
+static void yarimKart() {
+  const bool borc = std::any_of(haberSira.begin(), haberSira.end(), yarimMi) || std::any_of(haberBorc.begin(), haberBorc.end(), yarimMi) || (haberVar && yarimMi(haberBu));
+  if (!borc && !kartSira.empty() && std::any_of(kartSira.begin(), kartSira.end(), [](const Kart& k) { return k.yarim && !k.goruldu; })) { // finished or read meanwhile
+    kartSil(1 << 3, true);
+    return;
+  }
+  if (!borc || ozRenk == 3 || (haberVar && yarimMi(haberBu)) || std::any_of(kartSira.begin(), kartSira.end(), [](const Kart& k) { return k.renk == 3; }) || !odaOnde()) return;
+  kartIsik[3] = true;
+  if (!haberAcik) return;
+  Kart k{3, D(L"Yarım kalan isim alımı"), kenarAdi(3)};
+  k.yarim = true;
+  kartSira.push_back(k);
 }
 static void kartSaat() { // every 33 ms while a room is there (odaSaat), and every 15 ms while a card is shown
   static double son = 0;
@@ -255,10 +280,13 @@ static void kartSaat() { // every 33 ms while a room is there (odaSaat), and eve
   }
   if (!ozPencere || !odaHazir || !odaYaziBitti || !IsWindowEnabled(ozPencere)) { // a question is open, or the room is being left: the card waits and comes again
     for (int i = 0; i < 5; i++) kartGizle(i);
+    masaGizle();
     kartT = -1;
     return;
   }
   const bool onde = odaOnde();
+  yarimKart();
+  const RECT masa = masaSaat(gecen, onde, kartT >= 0 && !kartSira.empty() && kartCizili ? kartYer(ozRenk, kartSira[0].renk, kartBoy[4].cx, kartBoy[4].cy) : RECT{});
   if (!kartSira.empty()) {
     POINT f = denemeFare;
     if (!denemeKay) {
@@ -266,7 +294,7 @@ static void kartSaat() { // every 33 ms while a room is there (odaSaat), and eve
       f.x -= penX;
       f.y -= penY;
     }
-    if (kartT < 0 && onde) {
+    if (kartT < 0 && onde && !masaKarti()) {
       kartT = kartTutulan = 0;
       kartDisi = false;
     }
@@ -275,6 +303,14 @@ static void kartSaat() { // every 33 ms while a room is there (odaSaat), and eve
       kartDisi |= !PtInRect(&r, f);
       const bool ustunde = kartT >= KART_GELIS && kartT < KART_SURE && PtInRect(&r, f) && kartDisi && kartTutulan < KART_TUT;
       if (onde) (ustunde ? kartTutulan : kartT) += gecen; // nobody sees it behind another program; under a mouse that was moved there it does not run away, for a while
+      if (Kart& k = kartSira[0]; k.yarim && !k.goruldu && onde && kartT >= KART_GELIS && kartT < KART_SURE && kartAcik(r) && (k.gor += gecen) >= 2000) {
+        if (ekranTut() & TUT_YOK) k.gor = 0;
+        else {
+          k.goruldu = true;
+          haberAyikla(yarimMi);
+          haberIleri();
+        }
+      }
       if (!kartAcik(r)) kartSil(1 << kartSira[0].renk, false); // only its light
       else if (kartT >= KART_SURE + KART_GIDIS) {
         kartGizle(4);
@@ -298,7 +334,7 @@ static void kartSaat() { // every 33 ms while a room is there (odaSaat), and eve
     const POINT p = kartIsikYer(ozRenk, i);
     const RECT isik{p.x - ow(24), p.y - ow(24), p.x + ow(24), p.y + ow(24)};
     RECT kesen;
-    if (!kartIsik[i] || i == ozRenk || (kart.right && kartSira[0].renk == i) || IntersectRect(&kesen, &isik, &kart)) { // a light never lies on a card
+    if (!kartIsik[i] || i == ozRenk || (kart.right && kartSira[0].renk == i) || IntersectRect(&kesen, &isik, &kart) || IntersectRect(&kesen, &isik, &masa)) { // a light never lies on a card
       kartGizle(i);
       continue;
     }

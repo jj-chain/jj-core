@@ -1678,6 +1678,336 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
   denemeHiz = 1;
   denemeKay = kay0;
 }
+// what the swap desk says inside an open room (desk_strip.h)
+static void masaDene(const std::function<void(const char*, bool)>& bak) {
+  const int kay0 = denemeKay, tut0 = denemeTut;
+  const bool acik0 = haberAcik, arkada0 = denemeArkada;
+  denemeKay = 30000;
+  denemeArkada = false;
+  haberAcik = true;
+  MSG m;
+  auto kapa = [] {
+    if (sahne) DestroyWindow(sahne);
+    if (ozPencere) DestroyWindow(ozPencere);
+  };
+  auto gir = [&](int r) {
+    ozellikAc(r);
+    for (const ULONGLONG son = GetTickCount64() + 20000; !(odaHazir && odaYaziBitti) && GetTickCount64() < son; Sleep(2))
+      while (GetTickCount64() < son && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+    kartSaat();
+    return ozPencere && ozRenk == r && odaHazir;
+  };
+  auto temiz = [] {
+    haberSira.clear();
+    haberBorc.clear();
+    haberVar = haberVerildi = haberListede = haberSessiz = false;
+    for (int& n : haberYerSay) n = 0;
+    haberBakis = 0;
+    masaGeri(HB_SORU | HB_TAKAS | HB_UYARI);
+    takasSoru.clear();
+    takasSoruHal.clear();
+    kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    kartT = -1;
+  };
+  auto soru = [](const char* takas, long long son) {
+    const std::string jj = "{\"units\":1,\"places\":8,\"coin\":\"JJ\"}", nim = "{\"units\":1,\"places\":5,\"coin\":\"NIM-test\"}";
+    return "{\"step\":\"lock-jj\",\"swap\":\"" + std::string(takas) + "\",\"terms\":\"" + std::string(64, 'a') + "\",\"with\":\"jj1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqlnm62e\",\"getAt\":\"a\",\"paysFrom\":\"b\",\"until\":" + std::to_string(son) +
+           ",\"fee\":" + jj + ",\"otherFeeEach\":null,\"give\":" + jj + ",\"get\":" + nim + ",\"lockedForMs\":1,\"otherLockedForMs\":1}";
+  };
+  auto hal = [](const std::string& sorular) { takasGeldi("{\"type\":\"state\",\"questions\":[" + sorular + "],\"swaps\":[],\"ended\":[],\"offers\":[]}"); };
+  auto gorunur = [] { return kartPen[KART_MASA] && IsWindowVisible(kartPen[KART_MASA]); };
+  auto pencereYazisi = [](HWND h) {
+    wchar_t y[300] = L"";
+    GetWindowTextW(h, y, 300);
+    return std::wstring(y);
+  };
+  auto yazi = [&] { return pencereYazisi(kartPen[KART_MASA]); };
+  auto bekler = [](int kutu) { return std::any_of(haberSira.begin(), haberSira.end(), [&](const Haber& h) { return h.kutu == kutu; }) || (haberVar && haberBu.kutu == kutu); };
+  auto dur = [](double t) { // as if so much of its time had passed, in front and in full
+    kartSaat();
+    masaT = t;
+    masaGor = std::max(0.0, t - KART_GELIS);
+    Sleep(20);
+    kartSaat();
+  };
+  const long long simdi = _time64(nullptr) * 1000, saat = 3600000;
+  if (takasPencere) DestroyWindow(takasPencere);
+  temiz();
+  for (int r = 0; r < 4; r++) {
+    denemeTut = TUT_PERDE;
+    gir(r);
+    hal(soru("s1", simdi + 2 * saat) + "," + soru("s2", simdi + saat));
+    kartSaat();
+    const std::wstring y = gorunur() ? yazi() : L"";
+    bak(("desk in room " + std::to_string(r) + ": a question comes as a card, with the earliest hour and the key").c_str(),
+        masaKarti() && y.find(yerKoy(D(L"Bir takas kararını bekliyor, en geç {1}."), takasSaat(simdi + saat))) == 0 && y.find(masaAlti()) != std::wstring::npos && y.find(L"F2") != std::wstring::npos);
+    dur(KART_GELIS + 1000);
+    bak("desk in a room: a card of one second was not seen: Windows still has to say it", masaKarti() && !masaSoz[1].goruldu && bekler(HB_SORU));
+    dur(KART_GELIS + MASA_GOR + 1);
+    bak("desk in a room: after two seconds in front it was seen, and Windows does not say it", masaSoz[1].goruldu && !bekler(HB_SORU));
+    dur(KART_SURE + KART_GIDIS);
+    kartSaat();
+    bak("desk in a room: after seven seconds it is a line, and stays", !masaKarti() && gorunur() && masaCizilen[0] == L's');
+    hal(soru("s1", simdi + 2 * saat));
+    kartSaat();
+    bak("desk in a room: one was answered: the line says the hour of the other, and no notice comes", gorunur() && !masaKarti() && yazi().find(takasSaat(simdi + 2 * saat)) != std::wstring::npos && !bekler(HB_SORU));
+    hal(soru("s1", simdi + 2 * saat) + "," + soru("s3", simdi + saat));
+    kartSaat();
+    bak("desk in a room: a new question after one that was seen is said", masaKarti() && bekler(HB_SORU));
+    takasSoru[0].son = takasSoru[1].son = simdi - 1;
+    kartSaat();
+    bak("desk in a room: its hour has passed: it goes", !gorunur() && !masaSoz[1].var);
+    hal("");
+    temiz();
+    kapa();
+  }
+  { // who has seen it
+    gir(0);
+    hal(soru("s1", simdi + saat));
+    kartSaat();
+    denemeArkada = true;
+    masaT = KART_GELIS + 1;
+    masaGor = MASA_GOR - 1;
+    Sleep(20);
+    kartSaat();
+    kartSaat();
+    bak("desk in a room: behind another program its time stands still, and nobody has seen it", !masaSoz[1].goruldu && masaT == KART_GELIS + 1 && bekler(HB_SORU));
+    denemeArkada = false;
+    denemeTut = TUT_YOK;
+    dur(KART_GELIS + MASA_GOR + 1);
+    bak("desk in a room: on a locked computer nobody has seen it", !masaSoz[1].goruldu && masaGor == 0 && bekler(HB_SORU));
+    denemeTut = TUT_PERDE;
+    kapa();
+    bak("desk in a room: the room was left before that: Windows has it to say", bekler(HB_SORU) && masaSoz[1].kart);
+    denemeTut = 0;
+    haberIleri();
+    haberVerildi = false; // it was shown, and its time is over
+    denemeTut = TUT_PERDE;
+    gir(1);
+    kartSaat();
+    bak("desk in a room: Windows has said it meanwhile: the next room has the line and no card", !masaKarti() && gorunur() && masaCizilen[0] == L's');
+    temiz();
+    kapa();
+  }
+  { // money in danger, plain news, and which comes first
+    gir(3);
+    auto uyari = [&](int onem, long long son, const wchar_t* y) {
+      Haber h;
+      h.kutu = HB_UYARI, h.ust = L"JJ", h.yazi = y, h.masa = L"k", h.onem = onem, h.son = son;
+      haberKoy(h);
+    };
+    takasHaber("bitti", D(L"Bir takas bitti."));
+    hal(soru("s1", simdi + saat));
+    uyari(2, simdi + saat, L"uyari");
+    kartSaat();
+    const bool once = masaNe == 0;
+    masaSoz[0].goruldu = true;
+    dur(KART_SURE + KART_GIDIS);
+    kartSaat();
+    const bool sonra = masaNe == 1;
+    dur(KART_SURE + KART_GIDIS);
+    kartSaat();
+    bak("desk in a room: money in danger, then a question, then news", once && sonra && masaNe == 2);
+    dur(KART_SURE + KART_GIDIS);
+    kartSaat();
+    bak("desk in a room: one line for all of them, the most urgent", !masaKarti() && gorunur() && yazi().find(L"uyari") == 0);
+    masaSoz[0].son = simdi - 1;
+    kartSaat();
+    bak("desk in a room: the hour of a warning has passed: it says now", yazi().find(takasHemen()) == 0);
+    uyari(-1, 0, L"");
+    kartSaat();
+    bak("desk in a room: nothing is in danger any more: the next one stands there", gorunur() && !masaSoz[0].var && yazi().find(yerKoy(D(L"Bir takas kararını bekliyor, en geç {1}."), takasSaat(simdi + saat))) == 0);
+    haberAcik = false;
+    temiz();
+    takasHaber("bitti", D(L"Bir takas bitti."));
+    hal(soru("s1", simdi + saat));
+    kartSaat();
+    bak("desk in a room: with the notices off only what waits is shown", !masaSoz[2].var && masaSoz[1].var && gorunur());
+    haberAcik = true;
+    temiz();
+  }
+  { // beside the cards of the rooms
+    kartVer(1);
+    kartSaat();
+    kartT = 1000;
+    hal(soru("s1", simdi + saat));
+    kartSaat();
+    const bool bekledi = !masaKarti() && kartT >= 1000;
+    kartT = KART_SURE + KART_GIDIS;
+    kartVer(2);
+    kartSaat();
+    kartSaat();
+    kartSaat();
+    bak("desk in a room: it pushes no card away, and comes before the next", bekledi && masaKarti() && kartT < 0 && kartSira.size() == 1);
+    temiz();
+    EnableWindow(ozPencere, FALSE);
+    hal(soru("s1", simdi + saat));
+    kartSaat();
+    const bool yok = !gorunur() && !masaGit();
+    EnableWindow(ozPencere, TRUE);
+    kartSaat();
+    bak("desk in a room: nothing over a question of the program, and it comes after it", yok && masaKarti() && gorunur());
+    temiz();
+    kapa();
+  }
+  { // a click and F2
+    auto f2 = [] {
+      MSG t{};
+      t.hwnd = ozAlan[0], t.message = WM_KEYDOWN, t.wParam = VK_F2, t.lParam = 1;
+      return odaTusu(t);
+    };
+    for (int n = 0; n < 2; n++) {
+      gir(0);
+      SetWindowTextW(ozAlan[0], L"ayse.jj");
+      SetWindowTextW(ozParola, L"parola-7");
+      const HWND once = ozPencere;
+      const bool bos = !f2() && !takasPencere;
+      hal(soru("s1", simdi + saat));
+      kartSaat();
+      if (n) f2();
+      else {
+        SendMessageW(kartPen[KART_MASA], WM_LBUTTONDOWN, 0, 0);
+        SendMessageW(kartPen[KART_MASA], WM_LBUTTONUP, 0, 0);
+      }
+      kartSaat();
+      bak(n ? "desk in a room: F2 opens it, and does nothing when nothing stands there; the room stays as it is" : "desk in a room: a click opens it, and the room stays as it is",
+          bos && takasVar() && ozPencere == once && ozRenk == 0 && alanOku(ozAlan[0]) == "ayse.jj" && alanOku(ozParola) == "parola-7" && !gorunur() && !masaSoz[1].var);
+      SetWindowTextW(ozParola, L"");
+      SetWindowTextW(ozAlan[0], L"");
+      if (takasPencere) DestroyWindow(takasPencere);
+      temiz();
+      kapa();
+    }
+    bool bos = true;
+    for (int r = 0; r < 4; r++) { // the key is nobody else's
+      gir(r);
+      for (const HWND a : {ozAlan[0], ozAlan[1], ozAlan[2], ozParola, ozHesap, ozCikti}) {
+        if (!a) continue;
+        const std::string y = alanOku(a);
+        const HWND once = ozPencere;
+        SendMessageW(a, WM_KEYDOWN, VK_F2, 1);
+        bos &= alanOku(a) == y && ozPencere == once && !takasPencere;
+      }
+      for (int id = 0; id < 200; id++)
+        if (const HWND d = GetDlgItem(ozPencere, id)) bos &= pencereYazisi(d).find(L"F2") == std::wstring::npos;
+      kapa();
+    }
+    bak("F2 is free in every field of the four rooms", bos);
+  }
+  { // a question, and whether the desk is in front
+    denemeTut = TUT_PERDE;
+    takasAc();
+    takasKur(TG_TAKASLAR);
+    denemeMasaOnde = true;
+    hal(soru("s1", simdi + saat));
+    const bool sus = !bekler(HB_SORU);
+    denemeMasaOnde = false;
+    takasSoruBak(500);
+    const bool bir = !bekler(HB_SORU);
+    takasSoruBak(500);
+    bak("the desk goes out of sight before its question was seen: it is said, though not for a moment without any window in front", sus && bir && bekler(HB_SORU));
+    takasGeldik();
+    const bool geri = !bekler(HB_SORU);
+    denemeMasaOnde = true;
+    for (int i = 0; i < 4; i++) takasSoruBak(500);
+    denemeMasaOnde = false;
+    for (int i = 0; i < 4; i++) takasSoruBak(500);
+    bak("the desk is in front again for two seconds: its question was seen, and is not said any more", geri && !bekler(HB_SORU));
+    hal(soru("s1", simdi + saat) + "," + soru("s2", simdi + saat));
+    bak("the desk is open but not in front: a new question is said at once", bekler(HB_SORU));
+    temiz();
+    denemeMasaOnde = true;
+    takasKur(TG_ILANLAR);
+    hal(soru("s4", simdi + saat));
+    for (int i = 0; i < 6; i++) takasSoruBak(500);
+    denemeMasaOnde = false;
+    for (int i = 0; i < 2; i++) takasSoruBak(500);
+    bak("the desk shows another list: its question was not seen", bekler(HB_SORU));
+    temiz();
+    takasKur(TG_TAKASLAR);
+    denemeMasaOnde = true;
+    denemeTut = TUT_YOK;
+    hal(soru("s5", simdi + saat));
+    for (int i = 0; i < 6; i++) takasSoruBak(500);
+    bak("the desk stands there on a locked computer: its question was not seen", !takasSoruHal["s5 lock-jj"].goruldu);
+    denemeTut = 0;
+    ShowWindow(takasPencere, SW_SHOWMINNOACTIVE);
+    bak("a desk that is minimised is not in front", !takasOnde());
+    DestroyWindow(takasPencere);
+    temiz();
+  }
+  { // a purchase that was cut off, in the other rooms
+    bool hepsi = true;
+    denemeTut = TUT_PERDE;
+    for (int r = 0; r < 3; r++) {
+      gir(r);
+      haberVer(3, L"JJ", D(L"Yarım kalan bir isim alımı var. Bitirmek için süre sınırlı."), HB_YARIM);
+      kartSaat();
+      kartSaat();
+      const bool var = kartSira.size() == 1 && kartSira[0].renk == 3 && kartSira[0].ust == D(L"Yarım kalan isim alımı") && kartPen[4] && IsWindowVisible(kartPen[4]) && bekler(HB_YARIM);
+      kartT = KART_GELIS + 1000;
+      kartSira[0].gor = 2000;
+      Sleep(20);
+      kartSaat();
+      const bool goruldu = !bekler(HB_YARIM) && kartSira.size() == 1;
+      kartT = KART_SURE + KART_GIDIS;
+      kartSaat();
+      kartSaat();
+      hepsi &= var && goruldu && kartSira.empty() && kartIsik[3];
+      haberVer(3, L"JJ", L"x", HB_YARIM);
+      kartSaat();
+      haberGeri(HB_YARIM, 3);
+      kartSaat();
+      hepsi &= kartSira.empty() && !kartIsik[3];
+      temiz();
+      kapa();
+    }
+    bak("a purchase that was cut off: a card in each other room, seen there it is not said by Windows, and it goes when it is finished", hepsi);
+  }
+  { // places: every room, several screens and scales
+    const int w0 = penW, h0 = penH, renk0 = ozRenk, dpi0 = denemeDpi;
+    const float s0 = penS;
+    std::string olmaz;
+    auto kes = [](const RECT& a, const RECT& b) {
+      RECT c;
+      return IntersectRect(&c, &a, &b) != 0;
+    };
+    const std::wstring z = takasSaat(simdi);
+    for (const auto& e : {std::array<int, 3>{1920, 1080, 96}, {1920, 1080, 144}, {2560, 1440, 96}, {2560, 1440, 168}, {3840, 2160, 192}, {1366, 768, 96}, {1366, 768, 120}, {1280, 1024, 96}, {1024, 768, 96}, {3440, 1440, 96}, {1080, 1920, 96}}) {
+      penW = e[0], penH = e[1], denemeDpi = e[2];
+      penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
+      const int sag = penW - ow(154);
+      for (ozRenk = 0; ozRenk < 4; ozRenk++)
+        for (const std::wstring& y : {yerKoy(D(L"Bir takas kararını bekliyor, en geç {1}."), z), yerKoy(D(L"Takas masası {1} olmadan açılmazsa paranı kaybedebilirsin."), z), takasHemen(), std::wstring(D(L"Takas masası kapalı olduğu için açık takasın ilerlemiyor."))})
+          for (const bool kart : {true, false}) {
+            const MasaOlcu o = masaOlc(y, kart);
+            const RECT r = masaYer(o.w, o.h);
+            bool iyi = o.sigar && r.top >= 0 && r.bottom <= ow(96) + 1 && !kes(r, RECT{sag - ow(180), ow(54), sag, ow(98)}) && !kes(r, RECT{ow(154), ow(100), sag, penH});
+            for (int k = 0; k < 4; k++) {
+              if (k == ozRenk) continue;
+              const POINT p = kartIsikYer(ozRenk, k);
+              iyi &= !kes(r, RECT{p.x - ow(24), p.y - ow(24), p.x + ow(24), p.y + ow(24)});
+            }
+            for (int yon = 0; yon < 4; yon++)
+              if (const int k2 = KOMSU[ozRenk][yon]; k2 >= 0) {
+                RECT ad = kenarYaziYeri(yon);
+                if (yon == UST || yon == ALT) ad = RECT{penW / 2 - kartAdEni(k2) / 2, ad.top, penW / 2 + kartAdEni(k2) / 2, ad.bottom};
+                iyi &= !kes(r, ad);
+              }
+            if (!iyi) olmaz += " " + std::to_string(e[0]) + "x" + std::to_string(e[1]) + "@" + std::to_string(e[2]) + ":" + std::to_string(ozRenk) + (kart ? "k" : "s") + std::to_string(o.w) + "/" + std::to_string(masaEni()) + "," + std::to_string(o.h) + "/" + std::to_string(ow(94));
+          }
+    }
+    ozRenk = renk0;
+    penW = w0, penH = h0, penS = s0, denemeDpi = dpi0;
+    bak(("desk in a room: its strip lies over nothing else, and its text stands there to its end" + olmaz).c_str(), olmaz.empty());
+  }
+  denemeMasaOnde = true;
+  denemeTut = tut0;
+  haberAcik = acik0;
+  denemeArkada = arkada0;
+  denemeKay = kay0;
+}
 static int kendiniDene(const std::wstring& yol) {
   if (agKlasor.empty()) return 4; // it writes and deletes settings
   if (GetEnvironmentVariableW(L"JJ_SELF_TRIAL", nullptr, 0)) return 5; // started by a trial that has lost its guard (agGec)
@@ -1697,6 +2027,7 @@ static int kendiniDene(const std::wstring& yol) {
   denemeGiris = 6; // a room is entered more than two hundred times
   akisDene(bak);
   ekranDene(bak);
+  masaDene(bak);
   // the JSON reader takes what can be read in one way only
   for (const char* s : {"{\"a\":1,\"a\":2}", "{\"\\u0061\":1}", "{\"x\":{\"b\":1,\"c\":[],\"b\":2}}", "[1,]", "{\"a\":1}x", "[\"\\ud800\"]", "[\"\\udc00\\ud800\"]", "\"\xC0\xAF\"", "\"\xED\xA0\x80\"",
                         "\"a\nb\"", "[01]", "[+1]", "{a:1}", "{\"a\" 1}", "[1 2]", "", " ", "\"\\x\"", "nul", "{\"a\":1,}"})

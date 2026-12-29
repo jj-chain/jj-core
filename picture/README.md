@@ -134,6 +134,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `network_window.h` | state of the network, and the question about a folder |
 | `trial.h`, `self_test.h` | check build: images and trials outside the screen; the picture tries its own rules |
 | `swaps.h` | the swap desk |
+| `desk_strip.h` | what that desk says inside an open room: a card, then a line until the desk is opened (click or F2); a question that nobody has seen is said when the desk goes out of sight |
 | `tray.h` | closing, icon next to the clock |
 | `watch.h` | typed passwords go when the user leaves the computer |
 | `jj.cpp` | includes, start, options |
