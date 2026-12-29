@@ -155,7 +155,7 @@ jobs:
   picture:
     needs: file
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50 # the first trial stops itself after 33, the second after 8
+    timeout-minutes: 50 # the first trial stops itself after 38, the second after 8
     strategy:
       fail-fast: false
       matrix:
@@ -186,7 +186,7 @@ jobs:
 
       # the screen at each red step, and what the picture and the nodes wrote
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure() || cancelled()
+        if: always() # its remarks are never red, and some of them need their photo
         with:
           name: screens-${{ matrix.language }}
           path: ${{ runner.temp }}/shots
@@ -197,7 +197,7 @@ jobs:
   screens:
     needs: file
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40 # the trial stops itself after 33
+    timeout-minutes: 45 # the trial stops itself after 38
     strategy:
       fail-fast: false
       matrix:

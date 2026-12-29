@@ -86,6 +86,10 @@ static void ayrilisBak(UINT m, WPARAM w) { // what Windows says to the main wind
     parolaBekci(GetTickCount64(), true);
     oturumAyrildi(); // at once, also behind an open question or a job
   }
+  if (m == WM_WTSSESSION_CHANGE && (w == WTS_SESSION_UNLOCK || w == WTS_CONSOLE_CONNECT || w == WTS_REMOTE_CONNECT)) { // the user is back: the notices that nobody saw, and those that have waited meanwhile
+    haberDondu();
+    haberSor();
+  }
 }
 static bool oturumDinlenir = false; // Windows says to the main window when the session is locked or left
 static int denemeDinlenmez = 0; // check build: so many attempts fail
