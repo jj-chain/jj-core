@@ -28,6 +28,9 @@ pub const BASE_REGISTRY: &str = "0xb94704422c2a1e396835a571837aa5ae53285a95";
 /// `nameExpires(labelhash("vitalik"))` answers a date in 2049, the NameWrapper's `name()` is "NameWrapper".
 pub const ENS_BASE_REGISTRAR: &str = "0x57f1887a8BF19b14fC0dF6Fd9B2acc9Af147eA85";
 pub const ENS_NAME_WRAPPER: &str = "0xD4416b13d2b3a9aBae7AcD5D6C2BbDBE25686401";
+/// ENS version 2: the registry of .eth names (Ethereum mainnet, `getState(uint256 labelhash)`). Names registered since it opened, and those whose holders moved
+/// them, are only there. Source: docs.ens.domains/learn/deployments, read on 29.12.2026; its code there is verified as `PermissionedRegistry` of github.com/ensdomains/contracts-v2.
+pub const ENS_ETH_REGISTRY: &str = "0xf60aba43e1f7f3dab1186ff03b561401c9df85e2";
 /// Basenames base registrar (Base mainnet; ENS-style `nameExpires(uint256 labelhash)`). Source: github.com/base/basenames README, "Base Mainnet";
 /// checked on chain 12.12.2026: Basenames registry `owner(namehash("base.eth"))` is this contract and `nameExpires(labelhash("jesse"))` answers a date.
 /// Basenames has no NameWrapper: the registry owner is the holder.
@@ -213,25 +216,47 @@ pub enum Verdict {
     NoName,
     /// the name's registration has ended (ENS-style names only)
     Expired,
-    /// the name has ended, and for a time (`GRACE_SECS`) only its holder can renew it. Nobody can bind it, and a binding is not used until it is renewed;
+    /// the name has ended, and for a time (`GRACE_SECS`, `GRACE_SECS_V2`) only its holder can renew it. Nobody can bind it, and a binding is not used until it is renewed;
     /// nothing is removed
     Unsettled,
 }
-/// An ENS-style name system: base registrar (tokens and their end) and, for ENS, the NameWrapper.
-pub struct EnsStyle { pub registrar: &'static str, pub wrapper: Option<&'static str>, pub root: &'static str }
-pub const ENS: EnsStyle = EnsStyle { registrar: ENS_BASE_REGISTRAR, wrapper: Some(ENS_NAME_WRAPPER), root: "eth" };
-pub const BASENAMES: EnsStyle = EnsStyle { registrar: BASE_REGISTRAR, wrapper: None, root: "base.eth" };
+/// An ENS-style name system: base registrar (tokens and their end) and, for ENS, the NameWrapper and the registry of version 2 (`after`), which is asked first.
+pub struct EnsStyle { pub registrar: &'static str, pub wrapper: Option<&'static str>, pub after: Option<&'static str>, pub root: &'static str }
+pub const ENS: EnsStyle = EnsStyle { registrar: ENS_BASE_REGISTRAR, wrapper: Some(ENS_NAME_WRAPPER), after: Some(ENS_ETH_REGISTRY), root: "eth" };
+pub const BASENAMES: EnsStyle = EnsStyle { registrar: BASE_REGISTRAR, wrapper: None, after: None, root: "base.eth" };
 /// Whether an expiry time (seconds) has passed
 pub fn is_expired(expires: u64, now_secs: u64) -> bool { expires <= now_secs }
 fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
-/// So long after its end a name can still be renewed by its holder and by nobody else: 90 days in the registrars of .eth and .base.eth
+/// So long after its end a name can still be renewed by its holder and by nobody else: 90 days in the registrars of .eth and .base.eth,
+/// 28 in version 2 of ENS (`GRACE_PERIOD` of its ETHRegistrar)
 pub const GRACE_SECS: u64 = 90 * 86_400;
+pub const GRACE_SECS_V2: u64 = 28 * 86_400;
+/// `getState` in version 2 of ENS: status, end and latest owner of a name (the last two words, token and access numbers, are not needed)
+pub fn ens_state(words: &str) -> Result<(u64, u64, Option<String>), &'static str> {
+    if words.len() != 5 * 64 { return Err(UNREADABLE); }
+    let status = word_u64(&words[..64])?;
+    if status > 2 { return Err(UNREADABLE); }
+    Ok((status, word_u64(&words[64..128])?, word_address(&words[128..192])?))
+}
 /// Whether the signer holds a registered name: the owner of its token at the registrar (`ownerOf`), through the NameWrapper if that holds the token.
+/// The whole rule, step by step: PROTOCOL.md, "Names of other networks".
 /// A sale moves the token and nothing else. The registry's owner follows only when the new holder takes the entry over, which only they can do, and the address
 /// record says where the name points, not whose it is: neither is asked.
 /// A definite "no" is returned as soon as it is known; any unreadable step makes the whole answer unreadable.
 pub fn ens_style_check(rpcs: &[String], system: &EnsStyle, name_: &str, signer: &str, now: u64) -> Result<Verdict, &'static str> {
     let id = hex::encode(keccak(registrar_label(name_, system.root).ok_or("name")?.as_bytes()));
+    let whose = |owner: Option<String>| match owner { None => Verdict::NoName, Some(o) if o == signer => Verdict::Owner, Some(_) => Verdict::NotOwner };
+    // version 2 of ENS first: it knows every name. Reserved: the name has not moved, and the contracts of version 1 say whose it is
+    if let Some(registry) = system.after {
+        let state = eth_read(rpcs, registry, &format!("{}{}", selector("getState(uint256)"), id))?.ok_or(UNREADABLE)?;
+        match ens_state(&state)? {
+            (2, _, None) => return Err(UNREADABLE),
+            (2, _, owner) => return Ok(whose(owner)),
+            (0, 0, _) => return Ok(Verdict::NoName),
+            (0, end, owner) => return Ok(if owner.is_some() && !is_expired(end.saturating_add(GRACE_SECS_V2), now) { Verdict::Unsettled } else { Verdict::Expired }),
+            _ => {}
+        }
+    }
     // the end first: after it the registrar names no owner
     let expires = match eth_read(rpcs, system.registrar, &format!("{}{}", selector("nameExpires(uint256)"), id))? { Some(w) => word_u64(&w)?, None => return Err(UNREADABLE) };
     if expires == 0 { return Ok(Verdict::NoName); }
@@ -242,7 +267,7 @@ pub fn ens_style_check(rpcs: &[String], system: &EnsStyle, name_: &str, signer: 
     if let Some(w) = system.wrapper.filter(|w| owner.as_ref().is_some_and(|o| w.eq_ignore_ascii_case(o))) {
         owner = read_address_call(rpcs, w, &format!("{}{}", selector("ownerOf(uint256)"), hex::encode(ens_namehash(name_))), false)?;
     }
-    Ok(match owner { None => Verdict::NoName, Some(o) if o == signer => Verdict::Owner, Some(_) => Verdict::NotOwner })
+    Ok(whose(owner))
 }
 /// Ethereum address a .eth name points to (0x + 40 lowercase hex): its address record only (for the test tool; binding uses `check_owner`).
 /// Ok(None): no such name or no address set · Err: unreadable (network error or malformed reply; the binding is NOT dropped in this case)

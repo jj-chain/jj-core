@@ -175,12 +175,32 @@ again every `--bind-renew` seconds (600).
 
 | Name | Who holds it |
 |---|---|
-| `ayse.eth`, `ayse.base.eth` | the owner of its token at the registrar (`ownerOf`); if that is the NameWrapper, the owner that the NameWrapper names. The registry and the address record are not asked: a sale moves the token alone |
+| `ayse.eth` | the one that the steps below name |
+| `ayse.base.eth` | the one that steps 4 to 6 name, asked of the registrar of Basenames; it has no NameWrapper |
 | `pay.ayse.eth`, `pay.ayse.base.eth` | nobody: only the registered name itself is in use (`sub-name`) |
 | any other name of another network | nobody: these names are not in use (`bridge-off`) |
 
+Who holds a `.eth` name. Every step asks contracts on Ethereum about `labelhash = keccak256("ayse")`:
+
+1. The registry of `.eth` in version 2 of ENS (`getState(labelhash)`) comes first; it knows every name. Status "registered": the latest owner it names holds the name, and no other contract is asked.
+2. Status "available": nobody holds it. Never registered: no such name. Ended with an owner less than 28 days ago: not settled, only that owner can renew it. Else: ended.
+3. Status "reserved": the name has not moved to version 2, and the contracts of version 1 decide by steps 4 to 6.
+4. The end at the registrar (`nameExpires(labelhash)`). 0: no such name. Ended less than 90 days ago: not settled, only the holder can renew it. Longer ago: ended.
+5. The owner of the token at the registrar (`ownerOf(labelhash)`) holds the name.
+6. If that owner is the NameWrapper, the owner that the NameWrapper names (`ownerOf(namehash)`) holds it.
+7. A contract as the owner is not looked into. That includes the accounts that ENS makes for its users: their published code accepts no names, and they can be upgraded, so who controls one is not fixed for good.
+
+The registry's owner of version 1 and the address record are not asked: a sale moves the token alone, and the record says where a name points, not whose it is.
+
+| Contract | Address | Source |
+|---|---|---|
+| Registry of `.eth`, ENS version 2 | `0xf60aba43e1f7f3dab1186ff03b561401c9df85e2` | docs.ens.domains, "Deployments", read on 29.12.2026 |
+| Registrar of `.eth`, ENS version 1 | `0x57f1887a8BF19b14fC0dF6Fd9B2acc9Af147eA85` | the same |
+| NameWrapper | `0xD4416b13d2b3a9aBae7AcD5D6C2BbDBE25686401` | the same |
+| Registrar of `.base.eth` | `0x03c4738Ee98aE44591e1A4A4F3CaB6641d95DD9a` | github.com/base/basenames, README |
+
 - **Somebody else holds it, or it has ended for good**: a binding is removed at the next look, and older records for it are not taken again.
-- **Not settled** (`unsettled`): the name has ended and only its holder can still renew it (90 days). No binding is taken; one that is there is suspended from that look on, and kept.
+- **Not settled** (`unsettled`): the name has ended and only its holder can still renew it. No binding is taken; one that is there is suspended from that look on, and kept.
 - **Not readable** (`unreadable`): a binding stays, and is suspended after `--bind-fail-limit` looks in a row (6).
 
 A suspended binding does not resolve, and nothing is sent to it. When a look finds the signer as the holder again, it resolves again.

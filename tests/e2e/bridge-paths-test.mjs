@@ -60,7 +60,8 @@ const REGISTRAR_OF = { eth: '0x57f1887a8bf19b14fc0df6fd9b2acc9af147ea85', base: 
 const WRAPPER = '0xd4416b13d2b3a9abae7acd5d6c2bbdbe25686401', FUTURE = Math.floor(Date.now() / 1000) + 365 * 86400;
 const ROOT_LABELS = { eth: 1, base: 2 };          // labels in the root: .eth, .base.eth
 const ENS_REGISTRY_OF = { eth: ENS_REG, base: BASE_REG };
-const LABEL = { [REGISTRAR_OF.eth]: 'ENS registrar', [REGISTRAR_OF.base]: 'Basenames registrar', [WRAPPER]: 'NameWrapper', [ENS_REG]: 'ENS registry', [BASE_REG]: 'Basenames registry', [RESOLVER]: 'resolver' };
+const REGISTRY_V2 = '0xf60aba43e1f7f3dab1186ff03b561401c9df85e2';
+const LABEL = { [REGISTRY_V2]: 'ENS registry, version 2', [REGISTRAR_OF.eth]: 'ENS registrar', [REGISTRAR_OF.base]: 'Basenames registrar', [WRAPPER]: 'NameWrapper', [ENS_REG]: 'ENS registry', [BASE_REG]: 'Basenames registry', [RESOLVER]: 'resolver' };
 const pad = (address) => '0x' + address.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const hashCache = new Map(), nh = (name) => { if (!hashCache.has(name)) hashCache.set(name, tool('node', name)); return hashCache.get(name); };
 const labelCache = new Map(), lh = (label) => { if (!labelCache.has(label)) labelCache.set(label, tool('label', label)); return labelCache.get(label); };
@@ -75,6 +76,8 @@ function evmAnswer(m, rq) {
   m.calls.add((LABEL[target] || target) + ':' + sel);
   if (m.mode === 'short') return { result: '0x1234' };
   const reg = ENS_REGISTRY_OF[m.chain];
+  // version 2 of ENS (getState): reserved, so version 1 decides
+  if (m.chain === 'eth' && target === REGISTRY_V2) return { result: '0x' + ['1', FUTURE.toString(16), '0', arg, '0'].map((w) => pad(w).slice(2)).join('') };
   if (m.mode === 'lie') return { result: pad(reg && target === reg && sel !== SEL_OWNER ? RESOLVER : m.liar) };
   if (reg && target === reg) { const r = ens[m.chain].get(arg); return { result: pad(sel === SEL_OWNER ? (r ? (r.wrapped ? WRAPPER : r.owner) : '0x0') : (r ? RESOLVER : '0x0')) }; }
   if (reg && target === RESOLVER) { const r = ens[m.chain].get(arg); return { result: pad(r?.addr || '0x0') }; }

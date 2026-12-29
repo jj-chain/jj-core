@@ -39,6 +39,9 @@ const table = new Map(), expired = new Set(), grace = new Set(), tokens = new Ma
 const REGISTRY = '0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e', REGISTRAR = '0x57f1887a8bf19b14fc0df6fd9b2acc9af147ea85', WRAPPER = '0xd4416b13d2b3a9abae7acd5d6c2bbdbe25686401';
 const RESOLVER = '0x00000000000000000000000000000000000000c0', SEL_OWNER = '02571be3', FUTURE = Math.floor(Date.now() / 1000) + 365 * 86400;
 const pad = (address) => '0x' + address.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+// version 2 of ENS, getState(labelhash): [status, end, owner]; a name that is not listed has not moved there (1 = reserved)
+const REGISTRY_V2 = '0xf60aba43e1f7f3dab1186ff03b561401c9df85e2', moved = new Map();
+const stateOf = (label) => { const [status, end, owner] = moved.get(label) || [1, FUTURE, '0x0']; return '0x' + [status.toString(16), end.toString(16), owner, label, '0'].map((w) => pad(w).slice(2)).join(''); };
 const mock = http.createServer((req, res) => {
   let g = ''; req.on('data', (d) => { g += d; }); req.on('end', () => {
     if (!online) { req.socket.destroy(); return; }
@@ -46,6 +49,7 @@ const mock = http.createServer((req, res) => {
     const [{ to, data }] = JSON.parse(g).params, target = to.toLowerCase(), sel = data.slice(2, 10), arg = data.slice(10), r = table.get(arg);
     let result;
     if (mode === 'short') result = '0x1234';
+    else if (target === REGISTRY_V2) result = stateOf(arg);
     else if (target === REGISTRY) result = pad(sel === SEL_OWNER ? (r ? (r.wrapped ? WRAPPER : r.owner) : '0x0') : (r ? RESOLVER : '0x0'));      // owner(node) · resolver(node)
     else if (target === WRAPPER) result = pad(r?.wrapped ? r.owner : '0x0');                                                                     // ownerOf(uint256(node))
     else if (target === REGISTRAR && sel === '6352211e') result = pad(tokens.get(arg) || '0x0');                                                 // ownerOf(labelhash)
@@ -151,6 +155,13 @@ try {
   const sd = await until(async () => (await get(u(A) + '/bind/sold.eth')) === null, 15000);
   check(`after a sale the seller's binding is dropped at the next look (${(sd / 1000).toFixed(1)} s)`, sb?.tamam === true && sd >= 0 && sd < 9000, JSON.stringify(sb));
   check('the seller cannot bind it again (not-owner); the buyer can, without another transaction', (await post(u(A) + '/bind', { bag: signed(s1, 'sold.eth', j1, Date.now()) }))?.hata === 'not-owner' && (await post(u(A) + '/bind', { bag: signed(s2, 'sold.eth', j2, Date.now()) }))?.tamam === true);
+  // the name moves to version 2 of ENS and is sold there; version 1 still names the holder of before
+  setOwner('moved.eth', a1);
+  const mb = await post(u(A) + '/bind', { bag: signed(s1, 'moved.eth', j1, Date.now()) });
+  moved.set(labelOf('moved.eth'), [2, FUTURE, a2]);
+  const md = await until(async () => (await get(u(A) + '/bind/moved.eth')) === null, 15000);
+  check(`a name in version 2 of ENS belongs to the owner there: the binding of the holder in version 1 is dropped (${(md / 1000).toFixed(1)} s), the owner in version 2 can bind it`, mb?.tamam === true && md >= 0 && md < 9000
+    && (await post(u(A) + '/bind', { bag: signed(s1, 'moved.eth', j1, Date.now()) }))?.hata === 'not-owner' && (await post(u(A) + '/bind', { bag: signed(s2, 'moved.eth', j2, Date.now()) }))?.tamam === true, JSON.stringify(mb));
   // the time in which only the holder can renew
   setOwner('late.eth', a1);
   const gb = await post(u(A) + '/bind', { bag: signed(s1, 'late.eth', j1, Date.now()) });
@@ -262,7 +273,7 @@ try {
   start(A, ['--eth-rpc', RPC, '--bind-renew', '2']); await ready(A);
   await until(async () => (await get(u(A) + '/bind/second.eth'))?.durum === 'dogrulandi', 20000);       // a name from the disk resolves once its owner was read again
   const d = await get(u(A) + '/status');
-  check('after the node restarted, bindings came back from disk (the dropped ones did not)', d?.bagSayisi === 9 && d?.kopru === true && (await get(u(A) + '/bind/test.eth'))?.sahip === a2 && (await get(u(A) + '/bind/second.eth'))?.adres === w1.address && (await get(u(A) + '/bind/xfer.eth')) === null, `binding count ${d?.bagSayisi}`);
+  check('after the node restarted, bindings came back from disk (the dropped ones did not)', d?.bagSayisi === 10 && d?.kopru === true && (await get(u(A) + '/bind/test.eth'))?.sahip === a2 && (await get(u(A) + '/bind/second.eth'))?.adres === w1.address && (await get(u(A) + '/bind/xfer.eth')) === null, `binding count ${d?.bagSayisi}`);
   setOwner('xfer.eth', a1);                                                            // xfer.eth comes back to a1; its old record (dropped before the restart) must not bind
   check('after the restart the signed tombstone came back from disk: the deleted binding replayed is refused', (await post(u(A) + '/bind', { bag: og }))?.hata === 'tombstone');
   check('after the restart a record older than the removal (read back from disk) is refused (tombstone)', (await post(u(A) + '/bind', { bag: signed(s1, 'xfer.eth', j1, t0 + 30) }))?.hata === 'tombstone');

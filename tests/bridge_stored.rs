@@ -16,7 +16,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const NAME: &str = "somebody.eth";
+const NAME: &str = "somebody.base.eth";
 const T: i64 = 1_765_500_000_000;
 fn keccak(v: &[u8]) -> [u8; 32] { Keccak256::digest(v).into() }
 fn key(n: u8) -> SecretKey { SecretKey::from_slice(&[n; 32]).unwrap() }
@@ -100,7 +100,7 @@ fn a_stored_name_does_not_resolve_on_a_node_without_that_network() {
 #[test]
 fn a_stored_name_resolves_only_after_its_owner_was_read() {
     let (to, holder) = (Identity::new_().address, Arc::new(Mutex::new(None)));
-    let n = Node::start("read", &line(&key(7), &to, &owner(&key(7))), &["--eth-rpc", &endpoint(holder.clone()), "--bind-fail-limit", "1000"]);
+    let n = Node::start("read", &line(&key(7), &to, &owner(&key(7))), &["--base-rpc", &endpoint(holder.clone()), "--bind-fail-limit", "1000"]);
     // failed checks are no check
     n.until("two checks failed", || n.bind().1["basarisiz"].as_i64() >= Some(2));
     n.refuses(&to);
@@ -117,7 +117,7 @@ fn a_stored_name_resolves_only_after_its_owner_was_read() {
 #[test]
 fn the_owner_of_a_stored_name_is_who_signed_it() {
     let (to, holder) = (Identity::new_().address, Arc::new(Mutex::new(Some(owner(&key(9))))));
-    let n = Node::start("signed", &line(&key(7), &to, &owner(&key(9))), &["--eth-rpc", &endpoint(holder)]);
+    let n = Node::start("signed", &line(&key(7), &to, &owner(&key(9))), &["--base-rpc", &endpoint(holder)]);
     if n.bind().0 != 404 { n.refuses(&to); }
     n.until("the planted name is dropped, or taken for true", || n.bind().0 != 503);
     assert_eq!(n.bind().0, 404, "{}", n.bind().1);

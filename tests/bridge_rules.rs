@@ -264,6 +264,8 @@ impl OtherNetwork {
             let (to, data) = (body["params"][0]["to"].as_str().unwrap().to_lowercase(), body["params"][0]["data"].as_str().unwrap().to_string());
             let answer = match there.lock().unwrap().get(&format!("{to}|{data}")).map(String::as_str) {
                 Some("revert") => json!({ "error": { "code": 3, "message": "execution reverted" } }),
+                // a whole answer of several words, or one word
+                Some(w) if w.len() > 64 => json!({ "result": format!("0x{w}") }),
                 w => json!({ "result": format!("0x{:0>64}", w.unwrap_or("0")) }),
             }.to_string();
             let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", answer.len(), answer).as_bytes());
@@ -275,6 +277,11 @@ impl OtherNetwork {
     }
     fn ends(&self, of: &EnsStyle, label: &str, at: u64) { self.set(of.registrar, "nameExpires(uint256)", keccak(label.as_bytes()), &format!("{at:x}")); }
     fn token(&self, of: &EnsStyle, label: &str, owner: &str) { self.set(of.registrar, "ownerOf(uint256)", keccak(label.as_bytes()), owner); }
+    /// version 2 of ENS: status (0 available, 1 reserved, 2 registered), end, latest owner
+    fn state(&self, label: &str, status: u64, end: u64, owner: &str) {
+        let number = keccak(label.as_bytes());
+        self.set(ENS_ETH_REGISTRY, "getState(uint256)", number, &format!("{status:064x}{end:064x}{:0>64}{}{}", owner.trim_start_matches("0x"), hex::encode(number), hex::encode(number)));
+    }
     fn wrapped(&self, name: &str, owner: &str) { self.set(ENS_NAME_WRAPPER, "ownerOf(uint256)", ens_namehash(name), owner); }
     fn look(&self, of: &EnsStyle, name: &str, signer: &str) -> Result<Verdict, &'static str> { ens_style_check(&[self.1.clone()], of, name, signer, NOW) }
 }
@@ -287,6 +294,7 @@ const BUYER: &str = "0x2222222222222222222222222222222222222222";
 fn after_a_plain_sale_the_buyer_holds_the_name_and_not_the_seller() {
     for of in [ENS, BASENAMES] {
         let (n, name) = (OtherNetwork::new(), format!("ayse.{}", of.root));
+        n.state("ayse", 1, NOW + 5000, "");
         assert_eq!(n.look(&of, &name, SELLER), Ok(Verdict::NoName), "never registered");
         n.ends(&of, "ayse", NOW + 1000);
         n.token(&of, "ayse", SELLER);
@@ -298,6 +306,7 @@ fn after_a_plain_sale_the_buyer_holds_the_name_and_not_the_seller() {
 #[test]
 fn a_wrapped_name_belongs_to_the_one_the_wrapper_names() {
     let n = OtherNetwork::new();
+    n.state("ayse", 1, NOW + 5000, "");
     n.ends(&ENS, "ayse", NOW + 1000);
     n.token(&ENS, "ayse", ENS_NAME_WRAPPER);
     assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Ok(Verdict::NoName), "the wrapper names nobody");
@@ -308,6 +317,7 @@ fn a_wrapped_name_belongs_to_the_one_the_wrapper_names() {
 #[test]
 fn an_ended_name_is_not_settled_for_ninety_days_and_then_gone() {
     let n = OtherNetwork::new();
+    n.state("ayse", 1, NOW + 5000, "");
     n.token(&ENS, "ayse", "revert");
     for (at, is) in [(NOW, Verdict::Unsettled), (NOW - 90 * 86_400 + 1, Verdict::Unsettled), (NOW - 90 * 86_400, Verdict::Expired)] {
         n.ends(&ENS, "ayse", at);
@@ -315,4 +325,49 @@ fn an_ended_name_is_not_settled_for_ninety_days_and_then_gone() {
     }
     n.ends(&ENS, "ayse", NOW + 1);
     assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Err("unreadable"), "a name that has not ended has a token");
+}
+/// Version 2 of ENS: a name that moved there leaves a token behind in version 1, which says nothing about it any more
+#[test]
+fn a_name_in_the_second_version_of_ens_belongs_to_the_owner_there() {
+    let n = OtherNetwork::new();
+    n.ends(&ENS, "ayse", NOW + 1000);
+    n.token(&ENS, "ayse", SELLER);
+    n.state("ayse", 1, NOW + 5000, "");
+    assert_eq!((n.look(&ENS, "ayse.eth", SELLER), n.look(&ENS, "ayse.eth", BUYER)), (Ok(Verdict::Owner), Ok(Verdict::NotOwner)), "not moved yet");
+    n.state("ayse", 2, NOW + 5000, BUYER);
+    assert_eq!((n.look(&ENS, "ayse.eth", SELLER), n.look(&ENS, "ayse.eth", BUYER)), (Ok(Verdict::NotOwner), Ok(Verdict::Owner)), "moved");
+    // registered there and never known to version 1
+    n.state("yeni", 2, NOW + 5000, BUYER);
+    assert_eq!((n.look(&ENS, "yeni.eth", SELLER), n.look(&ENS, "yeni.eth", BUYER)), (Ok(Verdict::NotOwner), Ok(Verdict::Owner)));
+    // available: what version 1 still says does not count
+    n.state("ayse", 0, 0, "");
+    assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Ok(Verdict::NoName));
+    for (end, owner, is) in [(NOW, BUYER, Verdict::Unsettled), (NOW - 28 * 86_400 + 1, BUYER, Verdict::Unsettled), (NOW - 28 * 86_400, BUYER, Verdict::Expired), (NOW, "", Verdict::Expired)] {
+        n.state("ayse", 0, end, owner);
+        for who in [SELLER, BUYER] { assert_eq!(n.look(&ENS, "ayse.eth", who), Ok(is), "{end} {owner}"); }
+    }
+    // Basenames has contracts of its own
+    n.ends(&BASENAMES, "ayse", NOW + 1000);
+    n.token(&BASENAMES, "ayse", SELLER);
+    assert_eq!(n.look(&BASENAMES, "ayse.base.eth", SELLER), Ok(Verdict::Owner));
+}
+/// A contract as the owner is not asked whom it belongs to, whatever it would say
+#[test]
+fn a_contract_that_claims_an_owner_is_not_believed() {
+    let (n, account) = (OtherNetwork::new(), "0x3333333333333333333333333333333333333333");
+    n.0.lock().unwrap().insert(format!("{account}|0x{}", hex::encode(&keccak(b"owner()")[..4])), SELLER.trim_start_matches("0x").to_string());
+    n.state("ayse", 2, NOW + 5000, account);
+    assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Ok(Verdict::NotOwner));
+}
+#[test]
+fn an_unexpected_answer_of_the_second_version_is_unknown() {
+    let word = |n: u64| format!("{n:064x}");
+    assert_eq!(ens_state(&[word(2), word(7), format!("{:0>64}", &BUYER[2..]), word(0), word(0)].concat()), Ok((2, 7, Some(BUYER.to_string()))));
+    for bad in [String::new(), word(1), [word(1), word(7), word(0), word(0)].concat(), [word(3), word(7), word(0), word(0), word(0)].concat(), [word(2), word(7), "f".repeat(64), word(0), word(0)].concat()] { assert_eq!(ens_state(&bad), Err("unreadable"), "{bad}"); }
+    let n = OtherNetwork::new();
+    n.ends(&ENS, "ayse", NOW + 1000);
+    n.token(&ENS, "ayse", SELLER);
+    assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Err("unreadable"), "one word instead of five");
+    n.state("ayse", 2, NOW + 5000, "");
+    assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Err("unreadable"), "registered to nobody");
 }
