@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { findStamp, MESSAGE_BITS, MAIL_BITS } from './lib/protocol.mjs';
+import { findStamp, stampOk, MESSAGE_BITS, MAIL_BITS } from './lib/protocol.mjs';
 import { envelopeDigest } from './lib/mailbox.mjs';
 import { joinArgs } from './lib/rules.mjs';
 import { freePorts, started } from './lib/ports.mjs';
@@ -37,7 +37,9 @@ const hasAll = async (port, mails, envelopes) => (await Promise.all([...mails.ma
 const fingerprint = (port) => get(u(port) + '/mail-summary');
 const traffic = async (port) => { const t = (await get(u(port) + '/status'))?.trafik; return t ? t.giden + t.gelen : 0; };
 const envelopeLines = (port, z) => readFileSync(join(dirOf(port), 'zarflar.jsonl'), 'utf8').split('\n').filter(Boolean).map((s) => JSON.parse(s)).filter((x) => x.z?.icerik === z.zarf.icerik);
-const [A, B, C, D, E] = await freePorts(5);
+// a message whose stamp has exactly so many zero bits more than the usual ones
+const newExact = (extra) => { const z = newEnvelope(false), text = 'zarf2|' + z.etiket + '|' + envelopeDigest(z.zarf), bits = MESSAGE_BITS + extra; let n = 0; while (!stampOk(text, n, bits) || stampOk(text, n, bits + 1)) n++; return { ...z, damga: n }; };
+const [A, B, C, D, E, F, G] = await freePorts(7);
 
 try {
   // ---------- part 1: a network with fees (stamps required). A's disk holds a large old mail without a stamp: B cannot take it.
@@ -121,6 +123,36 @@ try {
   // traffic once in sync: with equal fingerprints reconciliation only asks for the short summary
   const s0 = await traffic(E); await sleep(12000); const s1 = await traffic(E);
   check(`once in sync E sent and received ${((s1 - s0) / 1024).toFixed(0)} KB in 12 s (the id lists are not fetched again)`, s1 - s0 < 120 * 1024, `${s1 - s0} bytes`);
+  for (const p of [D, E]) await stop(p);
+
+  // ---------- part 3: two nodes with little room (8 messages), each with another set that is allowed; both sets together are over a bound
+  console.log('little room (F mines, G does not; 8 messages)');
+  const little = ['--message-room', '8000'];
+  start(F, ['--block-time', '1', '--fee-height', '1', ...little]); await ready(F);
+  const joined = await joinArgs(u(F));
+  await until(async () => (await get(u(F) + '/tip'))?.yukseklik >= 2, 20000);
+  start(G, ['--peers', u(F), ...joined, '--mine', '0', ...little]); await ready(G);
+  await until(async () => (await get(u(G) + '/tip'))?.yukseklik >= 2, 20000);
+  await stop(G);
+  const ofF = [0, 0, 0, 0, 1].map(newExact), ofG = [0, 0, 2].map(newExact);
+  for (const z of ofF) await post(u(F) + '/envelope', z);
+  const no = await post(u(F) + '/envelope', newExact(0));
+  check('at five of eight the node names five bits more than the usual ones', JSON.stringify(no) === JSON.stringify({ hata: 'stamp', bits: MESSAGE_BITS + 5 }), JSON.stringify(no));
+  start(G, ['--mine', '0', ...little]); await ready(G);
+  for (const z of ofG) await post(u(G) + '/envelope', z);
+  check('each node took its own set', await hasAll(F, [], ofF) && await hasAll(G, [], ofG) && !(await hasEnvelope(F, ofG[0])) && !(await hasEnvelope(G, ofF[0])));
+  await stop(G); start(G, ['--peers', u(F), '--mine', '0', ...little]); await ready(G);
+  // the rounds of both (one a second) come to rest
+  await sleep(12000);
+  const [rf, rg] = [await fingerprint(F), await fingerprint(G)], r0 = [await traffic(F), await traffic(G)];
+  await sleep(12000);
+  const r1 = [await traffic(F), await traffic(G)];
+  check('both keep what they have, and G took from F what still had room', JSON.stringify([rf?.zarf, rg?.zarf]) === JSON.stringify([(await fingerprint(F))?.zarf, (await fingerprint(G))?.zarf]) && await hasAll(F, [], ofF) && await hasAll(G, [], ofG) && rg.zarf[0] > ofG.length && JSON.stringify(rf.zarf) !== JSON.stringify(rg.zarf), JSON.stringify([rf, rg]));
+  check('what had no room is not asked for again and again', Math.max(r1[0] - r0[0], r1[1] - r0[1]) < 120 * 1024, JSON.stringify([r0, r1]));
+  const strong = newExact(6);
+  await post(u(F) + '/envelope', strong);
+  const y5 = await until(() => hasEnvelope(G, strong), 20000);
+  check(`a message with enough work goes to both all the same (${(y5 / 1000).toFixed(1)} s)`, y5 >= 0 && await hasEnvelope(F, strong));
 } finally {
   for (const p of processes.values()) p.kill();
   await sleep(600);

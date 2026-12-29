@@ -112,6 +112,14 @@ pub fn stamp_ok(what: &str, stamp: Option<&Value>, bit: i64) -> bool {
     match full(stamp) { Some(d) if d >= 0 => work_ok(&sha(&format!("{}|{}", what, d)), bit), _ => false }
 }
 
+/// how many bits a stamp has beyond the `bit` that it needs; below 0: it is no stamp, or too few
+pub fn stamp_extra(what: &str, stamp: Option<&Value>, bit: i64) -> i64 {
+    let Some(d) = full(stamp).filter(|d| *d >= 0) else { return -1 };
+    let h: [u8; 32] = Sha256::digest(format!("{}|{}", what, d)).into();
+    let zeros = h.iter().position(|x| *x != 0).map_or(256, |i| 8 * i as i64 + i64::from(h[i].leading_zeros()));
+    zeros - bit
+}
+
 // ---------------------------------------------------------------- site manifest
 pub struct SiteFile { pub path_: String, pub hash_: String, pub height: usize, pub kind: String }
 pub struct Site { pub owner: String, pub version: i64, pub files: Vec<SiteFile> }

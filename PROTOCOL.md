@@ -167,6 +167,17 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | `JJ noise static\n{}\n{}` | node-to-node transport: the node identity signs (network root, Noise static public key hex) |
 | `jj-noise/1\|{}` | node-to-node transport: Noise prologue (network root); also the HTTP Upgrade token `jj-noise/1` |
 
+## Room for mail and messages
+
+Node behaviour, no consensus effect (`src/node/room.rs`). A node keeps messages for 7 days and mail for 30, on a network with fees (`feeHeight`) up to a limit: 250,000,000 characters of `icerik` and 250,000 pieces for messages, 500,000,000 characters and
+125,000 pieces for mail. `--message-room` and `--mail-room` set other numbers of characters; the number of pieces follows (one for each 1,000 characters, 4,000 for mail).
+
+- **What a stamp must have**: 18 zero bits for a message, 19 for a mail, one more for each doubling of `icerik` above 4,096 characters. Less is `stamp`, without a number. What it has beyond that are its *extra* bits; above 10 they count as 10.
+- **The bounds**: for each k from 0 to 10, all records with at most k extra bits together take at most 50 % + 5 % x k of the characters, and of the pieces. A record with e extra bits is taken if every bound from e to 10 still holds with it. So the usual stamp is enough up to half.
+- **The answer**, if only the stamp stands in the way: `{"hata":"stamp","bits":n}` with the smallest number of zero bits that is enough for this record now. `full` if none is. What has ended leaves before a node says either.
+- The rule is the same for everybody, wallet or node. It hangs on the record and on what is there, not on who brings it or when. Every part of a set that is allowed is allowed too, in any order. So a node that joins, or was off, can take all that its peer holds, and two nodes come
+  to the same set. They can only differ where both sets together would be over a bound. Then each keeps its own; it asks for what it had no room for once an hour, and records end.
+
 ## Work-stamp inputs
 
 | Name | Meaning |
@@ -178,7 +189,7 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | `teklif-al\|{}` | stamp of a word about an offer (sha256 of its JSON) |
 
 For mail and envelopes the two values are the tag and the sha256 of the whole envelope: compact JSON of its fields in the order `gecici`, `iv`, `etiket`, `icerik`, a missing one left out. So a stamp fits one envelope only.
-A wallet makes it with 18 zero bits for a message and 19 for a mail, and with one bit more for each doubling of `icerik` above 4,096 characters. A node that wants more for this record says so: `{"hata":"stamp","bits":n}`, status 400. The wallet
+A wallet makes it with 18 zero bits for a message and 19 for a mail, and with one bit more for each doubling of `icerik` above 4,096 characters. A node that wants more for this record says so: `{"hata":"stamp","bits":n}`, status 400 (see "Room for mail and messages"). The wallet
 then makes one with `n + 1` bits, twice at most, and works for a minute in all, or for as long as the user allows (`--work-minutes`). Otherwise it ends with an error that begins `THE NETWORK IS BUSY: `, and nothing was sent.
 Test vectors: `tests/vectors/spec/stamps.json`. Older programs stamped `mail|` or `zarf|`, the tag and the sha256 of `icerik` alone; such a stamp is refused (`stamp`). Records that a node has stored before stay readable there, but other nodes do not take them any more.
 
@@ -243,7 +254,7 @@ computer has the same clock, so the wallet also takes what that node says of its
 answer has at most 2 MB). By such a clock no
 mailbox is announced either. If the node does not say its time, the message is sent all the same; and with fewer than two peers a node on this computer cannot know that the clock is wrong. After
 posting, it asks the node for the tag and looks for its envelope, up to three times. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
-without keeping it.
+without keeping it or handing it on.
 
 **How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, the key that its
 published manifest names, however old that one is, and those of the epochs in its `onceki`.

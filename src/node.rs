@@ -15,6 +15,7 @@
 //!        [--finality-epoch-blocks E] [--finality-inactivity-blocks L] [--finality-span-epochs K] [--state-depth n] (a NEW test chain only)
 //!        [--recheck] (computes the proof of work of every stored block again at start, also of those this node verified before; verified.rs)
 //!        [--mail-envelope-max bytes] [--message-envelope-max bytes] (largest encrypted mail / message body taken; node settings)
+//!        [--mail-room characters] [--message-room characters] (how much mail and how many messages this node keeps; node settings)
 //!        [--rules-hash <sha256>] (joining: take exactly the rules file with this hash from a peer, rules.rs; else rules.json must
 //!        be in the data directory; --block-time makes the rules of a NEW chain from the options)
 //!        [--mine-alone 1] (mines also on an old chain of which no peer has said that it knows it: `Node::hold`; off by default)
@@ -35,7 +36,7 @@
 //!        (one discovered outgoing peer per /16 or /32 group unless 0) [--peer-drop s] (drop a silent found peer, default 600) [--stall-warn s]
 //!        for tests: [--cleanup-interval s] [--file-hold s] [--peer-interval s] [--discovery-interval s] [--queue-limit n] [--site-grace blocks] [--gateway-wait s]
 //!        [--exit-with-parent] (exits when the parent process exits)
-use crate::services::{mail_stamp_text, message_stamp_text, ENVELOPE_FIELDS, content_type_ok, read_address, write_address, base64_decode, stamp_ok, file_hash, verify_mailbox_manifest, verify_site, site_proof, parse_percent, Identity, SiteFile, FILE_LIMIT, SITE_LIMIT, MAILBOX_BITS, MAIL_BITS, MESSAGE_BITS};
+use crate::services::{mail_stamp_text, message_stamp_text, ENVELOPE_FIELDS, content_type_ok, read_address, write_address, base64_decode, stamp_extra, stamp_ok, size_bits, file_hash, verify_mailbox_manifest, verify_site, site_proof, parse_percent, Identity, SiteFile, FILE_LIMIT, SITE_LIMIT, MAILBOX_BITS, MAIL_BITS, MESSAGE_BITS};
 use crate::services::is_address;
 use crate::bridge::{bind_decode, bind_fresh, bind_state, check_owner, endpoints, is_bridge_name, tomb_decode, tomb_fresh, tomb_key_jj, BindState, BridgeConfig, TombBy, Verdict, BIND_FAIL_LIMIT, BIND_MAX_AGE_MS};
 use crate::randomx::{work_value, Light};
@@ -70,19 +71,28 @@ const TX_BODY: usize = 48 * 1024;
 /// any other transaction has at most this much; a larger body that is no prober record goes no further than its connection's thread
 const TX_BODY_OTHER: usize = 8192;
 fn tx_body_ok(body: &[u8]) -> bool { body.len() <= TX_BODY_OTHER || serde_json::from_slice::<Value>(body).map_or(false, |v| crate::probes::is_record(&v["tx"])) }
-const ENVELOPE_LIMIT: usize = 200_000;
+// Room for messages and for mail, in characters of `icerik` (--message-room / --mail-room), and how many characters a record counts for at least on average: so many
+// pieces fit. Not consensus. With the defaults the two need about 1 GB of memory when they are full.
+const MESSAGE_ROOM: usize = 250_000_000;
+const MESSAGE_AVERAGE: usize = 1000;
+const MAIL_ROOM: usize = 500_000_000;
+const MAIL_AVERAGE: usize = 4000;
+/// most messages that are kept under one tag, and most mails
+const PER_TAG: usize = 200;
+const PER_MAILBOX: usize = 500;
 // Largest encrypted body (icerik) taken for a mail and for a message, in characters (wallets write hex: two per byte).
 // Node settings (--mail-envelope-max / --message-envelope-max, in bytes), not consensus: envelopes never enter the chain, the
 // limit only bounds what this node stores and relays (see the padding note in wallet.rs). The defaults match the wallet's padding.
 static MAIL_ENVELOPE_CHARS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2 * crate::wallet::MAIL_ENVELOPE_MAX);
 static MESSAGE_ENVELOPE_CHARS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(2 * crate::wallet::MESSAGE_ENVELOPE_MAX);
-const MAIL_BYTE_LIMIT: usize = 1_000_000_000;
 const PENDING_FILE_LIMIT: usize = 64 * 1024 * 1024;
 // files arriving with a signed site list wait in a separate pool: someone filling the unsigned pool with junk cannot block a real publish.
 // Only files listed by an owner who has stake enter this pool; one site size per owner, 256 MB in total.
 const SIGNED_FILE_LIMIT: usize = 256 * 1024 * 1024;
 const WEEK: i64 = 7 * 86_400_000;
 const MONTH: i64 = 30 * 86_400_000;
+/// so long after its end a message is still known, so that a peer whose copy ends a little later does not bring it back
+const KNOWN_AFTER: i64 = 86_400_000;
 /// network traffic counters (bytes): everything this node sends and receives
 static OUTGOING: AtomicU64 = AtomicU64::new(0);
 static INCOMING: AtomicU64 = AtomicU64::new(0);
@@ -521,6 +531,8 @@ mod offers;
 mod peer_http;
 pub use peer_http::read_rules;
 mod resync_run;
+mod room;
+use room::{No, Refused, Room};
 mod discovery;
 mod service_file;
 mod totals;
@@ -537,6 +549,8 @@ fn j(code_: u16, v: Value) -> Reply {
 fn own_only(mut y: Reply) -> Reply { y.extra.retain(|(k, _)| *k != "access-control-allow-origin"); y }
 fn ok_() -> Reply { j(200, json!({ "tamam": true })) }
 fn error(what: &str) -> Reply { j(400, json!({ "hata": what })) }
+/// a mail or message that is not taken; `bits`: the zero bits of a stamp with which it would be now
+fn refused(n: No) -> Reply { match n { No(what, Some(bits)) => j(400, json!({ "hata": what, "bits": bits })), No(what, None) => error(what) } }
 /// WALLET GATEWAY: a job a site asks of the wallet. The site leaves the request with the node (/.jj/cuzdan on the gateway); the wallet window on this computer
 /// (live picture) sees the request (/wallet-requests), asks the user, has the wallet program do the job, and leaves the result back (/wallet-result).
 /// Neither the key nor the password ever reaches the node or the site. state: 0 waiting, 1 ok, 2 rejected
@@ -764,8 +778,16 @@ struct MailboxRecord { manifest: Value, version: i64, stamp: Option<Value> }
 /// verified since this start; such a name does not resolve) · failures: consecutive re-checks that could not read the network (at bind_fail_limit the binding is suspended)
 struct BindRecord { log: Value, address: String, time_: i64, owner: String, checked: Option<i64>, failures: u32 }
 /// who: reconciliation id (short_id); nodes find each other's missing records by this number
-struct EnvelopeRecord { envelope: Value, time_: i64, stamp: Option<Value>, who: u64 }
-struct MailRecord { envelope: Value, time_: i64, stamp: Option<Value>, who: u64 }
+/// `extra`: the bits of the stamp beyond what the size of the record asks (room.rs)
+struct EnvelopeRecord { envelope: Value, time_: i64, stamp: Option<Value>, who: u64, extra: usize }
+struct MailRecord { envelope: Value, time_: i64, stamp: Option<Value>, who: u64, extra: usize }
+/// how much room a record takes
+fn record_size(envelope: &Value) -> usize { envelope["icerik"].as_str().map_or(0, str::len) }
+/// the extra bits of a stamp; below 0: too few, or none
+fn extra_of(kind: &str, tag: &str, envelope: &Value, stamp: Option<&Value>) -> i64 {
+    let (what, bits) = if kind == "mail" { (mail_stamp_text(tag, envelope), MAIL_BITS) } else { (message_stamp_text(tag, envelope), MESSAGE_BITS) };
+    stamp_extra(&what, stamp, bits + size_bits(envelope))
+}
 /// a mail's line in `hizmet.jsonl`
 fn mail_record(tag: &str, x: &MailRecord) -> Value { object(vec![("t", Some(json!("mail"))), ("e", Some(json!(tag))), ("zarf", Some(x.envelope.clone())), ("zaman", Some(json!(x.time_))), ("d", x.stamp.clone())]) }
 /// Reconciliation id: 64 bits of the hash of the record's "seen" key. Same on every node (does not depend on local time).
@@ -862,8 +884,8 @@ struct Node {
     /// members by the state before the block (a small memory; `members_after`)
     sigs: HashMap<String, Vec<(String, String)>>, early: crate::early_sigs::EarlySigs, member_sets: HashMap<String, Arc<Vec<String>>>, sig_order: VecDeque<String>, signed_by_me: HashMap<i64, String>,
     clock: ClockGuard, clock_offset: i64, mined: u64,
-    envelopes: HashMap<String, Vec<EnvelopeRecord>>, envelope_seen: HashSet<String>,
-    mailboxes: BTreeMap<String, MailboxRecord>, mails: HashMap<String, Vec<MailRecord>>, mail_seen: HashSet<String>, mail_bytes: usize,
+    envelopes: HashMap<String, Vec<EnvelopeRecord>>, envelope_seen: HashMap<String, i64>, message_room: Room,
+    mailboxes: BTreeMap<String, MailboxRecord>, mails: HashMap<String, Vec<MailRecord>>, mail_seen: HashSet<String>, mail_room: Room, dropped_at: i64,
     offers: crate::offers::Board, takes: crate::takes::Takes, orphans: handover::Orphans,
     sites: BTreeMap<String, SiteRecord>, memory_files: HashMap<String, Vec<u8>>, pending_files: HashMap<String, (usize, i64, Option<String>)>, site_request: u64, file_hold: i64,
     binds: BTreeMap<String, BindRecord>, bridge_on: bool,
@@ -1683,38 +1705,54 @@ impl Node {
         self.mailboxes.insert(owner, MailboxRecord { manifest: manifest.clone(), version, stamp });
         Ok(())
     }
-    fn put_mail(&mut self, tag: &str, envelope: &Value, time_: i64, sender: Option<&str>, from_disk: bool, stamp: Option<Value>) -> Result<(), &'static str> {
-        let content = match envelope["icerik"].as_str() { Some(i) if lower_hex(tag, 24) && i.encode_utf16().count() <= MAIL_ENVELOPE_CHARS.load(Ordering::Relaxed) => i, _ => return Err("invalid") };
-        if !from_disk && self.strict() {
-            if !stamp_ok(&mail_stamp_text(tag, envelope), stamp.as_ref(), MAIL_BITS) { return Err("stamp"); }
-            if self.mail_bytes > MAIL_BYTE_LIMIT { return Err("full"); }
-        }
-        if !from_disk && !envelope_canonical(envelope) { return Err("invalid"); }
+    fn put_mail(&mut self, tag: &str, envelope: &Value, time_: i64, sender: Option<&str>, from_disk: bool, stamp: Option<Value>) -> Result<(), No> {
+        if !envelope["icerik"].as_str().is_some_and(|i| lower_hex(tag, 24) && i.encode_utf16().count() <= MAIL_ENVELOPE_CHARS.load(Ordering::Relaxed)) { return Err("invalid".into()); }
+        if !from_disk && !envelope_canonical(envelope) { return Err("invalid".into()); }
+        let identity = envelope_key(tag, envelope);
+        if self.mail_seen.contains(&identity) { return Err("exists".into()); }
+        let extra = extra_of("mail", tag, envelope, stamp.as_ref());
+        if !from_disk && self.strict() && extra < 0 { return Err("stamp".into()); }
         // a peer's mail keeps the time it was first seen, so its month does not start again at every node; never later than now, or it
         // would not expire. The time is no part of the mail's identity (envelope_key): nodes with other times still see the same mail.
         let time_ = time_.min(local_time());
-        if !from_disk && sender.is_some() && local_time().saturating_sub(time_) >= MONTH { return Err("expired"); }      // expired mail must not come back from a peer
-        let identity = envelope_key(tag, envelope);
-        let who = short_id(&identity);
-        if !self.mail_seen.insert(identity) { return Err("exists"); }
+        if !from_disk && sender.is_some() && local_time().saturating_sub(time_) >= MONTH { return Err("expired".into()); }      // expired mail must not come back from a peer
+        if self.mails.get(tag).is_some_and(|l| l.len() >= PER_MAILBOX) { return Err("mailbox-full".into()); }
+        if !from_disk && self.strict() { self.has_room("mail", envelope, extra)?; }
+        let (who, extra) = (short_id(&identity), extra.max(0) as usize);
+        self.mail_seen.insert(identity);
         let l = self.mails.entry(tag.to_string()).or_default();
-        if l.len() >= 500 { return Err("mailbox-full"); }
-        let record = MailRecord { envelope: envelope.clone(), time_, stamp: stamp.clone(), who };
+        let record = MailRecord { envelope: envelope.clone(), time_, stamp: stamp.clone(), who, extra };
         let line_ = mail_record(tag, &record);
         l.push(record);
-        self.mail_bytes += content.len();
+        self.mail_room.add(record_size(envelope), extra);
         if !from_disk {
             self.add("hizmet.jsonl", &line_);
             self.broadcast("/mail", object(vec![("etiket", Some(json!(tag))), ("zarf", Some(envelope.clone())), ("zaman", Some(json!(time_))), ("damga", stamp)]), sender);
         }
         Ok(())
     }
-    /// Mail older than a month and messages older than a week are not served any more and make room (`MAIL_BYTE_LIMIT`, `ENVELOPE_LIMIT`). The files are cleaned at a
+    /// Whether this node has room for a record whose stamp has so many extra bits (room.rs). What has ended leaves before it says no
+    fn has_room(&mut self, kind: &str, envelope: &Value, extra: i64) -> Result<(), No> {
+        let least = |d: &Self| if kind == "mail" { &d.mail_room } else { &d.message_room }.least(record_size(envelope)).map(|k| k as i64);
+        let enough = |l: Option<i64>| l.is_some_and(|l| extra >= l);
+        let mut l = least(self);
+        // it goes through every record, so not for each refusal
+        if !enough(l) && !(0..60_000).contains(&local_time().saturating_sub(self.dropped_at)) { self.drop_expired(local_time()); l = least(self); }
+        if enough(l) { return Ok(()); }
+        let bits = if kind == "mail" { MAIL_BITS } else { MESSAGE_BITS } + size_bits(envelope);
+        Err(match l { Some(l) => No("stamp", Some(bits + l)), None => "full".into() })
+    }
+    /// Mail older than a month and messages older than a week are not served any more and make room. The files are cleaned at a
     /// start, by the stricter rule below
     fn drop_expired(&mut self, now: i64) {
+        self.dropped_at = now;
         self.mails.retain(|_, l| { l.retain(|x| now.saturating_sub(x.time_) < MONTH); !l.is_empty() });
-        self.mail_bytes = self.mails.values().flat_map(|l| l.iter()).map(|x| x.envelope["icerik"].as_str().map(|s| s.len()).unwrap_or(0)).sum();
+        self.mail_room.empty();
+        for x in self.mails.values().flatten() { self.mail_room.add(record_size(&x.envelope), x.extra); }
         self.envelopes.retain(|_, l| { l.retain(|x| now.saturating_sub(x.time_) < WEEK); !l.is_empty() });
+        self.message_room.empty();
+        for x in self.envelopes.values().flatten() { self.message_room.add(record_size(&x.envelope), x.extra); }
+        self.envelope_seen.retain(|_, t| now.saturating_sub(*t) < WEEK + KNOWN_AFTER);
     }
     /// Whether mail or a message from `time_` may leave its file: expired after `life` ms by this computer's clock and by the newest block's time too.
     /// A clock that is far ahead hides records, but must not delete them. Without a block time nothing may go.
@@ -1735,8 +1773,10 @@ impl Node {
             let tag = x["e"].as_str().unwrap_or("").to_string();
             let env_key = envelope_key(&tag, &x["z"]);
             let who = short_id(&env_key);
-            if !self.envelope_seen.insert(env_key) { continue; }                    // if the same envelope is in the file twice, one is kept
-            self.envelopes.entry(tag).or_default().push(EnvelopeRecord { envelope: x["z"].clone(), time_, stamp: x.get("d").cloned(), who });
+            if self.envelope_seen.insert(env_key, time_).is_some() { continue; }                    // if the same envelope is in the file twice, one is kept
+            let extra = extra_of("zarf", &tag, &x["z"], x.get("d")).max(0) as usize;
+            self.message_room.add(record_size(&x["z"]), extra);
+            self.envelopes.entry(tag).or_default().push(EnvelopeRecord { envelope: x["z"].clone(), time_, stamp: x.get("d").cloned(), who, extra });
             remaining.push_str(line_); remaining.push('\n');
         }
         if remaining != text { self.replace_file("zarflar.jsonl", &remaining); }
@@ -1784,7 +1824,7 @@ impl Node {
                         let first = ahead.remove(&who).map(|(_, n)| n);
                         if for_good { cleaning.expired(&[first.unwrap_or(n), n], &identity); }
                         if let Some(l) = self.mails.get_mut(tag) {
-                            if expired { l.retain(|x| x.who != who); self.mail_bytes = self.mail_bytes.saturating_sub(k["zarf"]["icerik"].as_str().map(|i| i.len()).unwrap_or(0)); }
+                            if expired { let room = &mut self.mail_room; l.retain(|x| { if x.who == who { room.remove(record_size(&x.envelope), x.extra); } x.who != who }); }
                             for x in l.iter_mut().filter(|x| x.who == who) { x.time_ = time_; }
                             if l.is_empty() { self.mails.remove(tag); }
                         }
@@ -2254,30 +2294,30 @@ impl Node {
             }
             (true, "/mail") => {
                 let time_ = match b["zaman"].as_f64() { Some(z) if sender.is_some() => z as i64, _ => local_time() };
-                match self.put_mail(b["etiket"].as_str().unwrap_or(""), &b["zarf"], time_, sender, false, b.get("damga").cloned()) { Ok(()) | Err("exists") => ok_(), Err(n) => error(n) }
+                match self.put_mail(b["etiket"].as_str().unwrap_or(""), &b["zarf"], time_, sender, false, b.get("damga").cloned()) { Ok(()) | Err(No("exists", _)) => ok_(), Err(n) => refused(n) }
             }
             // ---- message relay: stores the encrypted envelope by its tag, serves it on request. Cannot read its content or who sent it.
             (true, "/envelope") => {
                 let tag = match (b["etiket"].as_str(), b["zarf"]["icerik"].as_str()) { (Some(e), Some(i)) if lower_hex(e, 24) && !i.is_empty() && i.encode_utf16().count() <= MESSAGE_ENVELOPE_CHARS.load(Ordering::Relaxed) && envelope_canonical(&b["zarf"]) => e.to_string(), _ => return error("invalid") };
                 let env_key = envelope_key(&tag, &b["zarf"]);
-                if self.envelope_seen.contains(&env_key) { return ok_(); }                   // same envelope: stored once, propagated once
+                if self.envelope_seen.contains_key(&env_key) { return ok_(); }                   // same envelope: stored once, propagated once
                 // an envelope from a peer carries the time it was first seen (so the one-week lifetime does not restart as it passes from node to node)
                 let now_ = local_time();
                 let time_ = match b["zaman"].as_f64() { Some(z) if sender.is_some() => (z as i64).min(now_), _ => now_ };
                 if now_.saturating_sub(time_) >= WEEK { return error("expired"); }
                 let who = short_id(&env_key);
                 let stamp = b.get("damga").cloned();
-                if self.strict() {
-                    if !stamp_ok(&message_stamp_text(&tag, &b["zarf"]), stamp.as_ref(), MESSAGE_BITS) { return error("stamp"); }
-                    if self.envelope_count() >= ENVELOPE_LIMIT { return error("full"); }
-                }
-                if self.envelope_seen.len() >= 100_000 { self.envelope_seen.clear(); }
-                self.envelope_seen.insert(env_key);
+                let extra = extra_of("zarf", &tag, &b["zarf"], stamp.as_ref());
+                if self.strict() && extra < 0 { return error("stamp"); }
+                // the 201st is answered like the others, but this node neither keeps it nor hands it on
+                if self.envelopes.get(&tag).is_some_and(|l| l.len() >= PER_TAG) { return ok_(); }
+                if self.strict() { if let Err(n) = self.has_room("zarf", &b["zarf"], extra) { return refused(n); } }
+                let extra = extra.max(0) as usize;
+                self.envelope_seen.insert(env_key, time_);
+                self.message_room.add(record_size(&b["zarf"]), extra);
                 self.broadcast("/envelope", object(vec![("etiket", Some(json!(tag))), ("zarf", Some(b["zarf"].clone())), ("zaman", Some(json!(time_))), ("damga", stamp.clone())]), sender);
-                if self.envelopes.get(&tag).map(|l| l.len()).unwrap_or(0) < 200 {
-                    self.add("zarflar.jsonl", &object(vec![("e", Some(json!(tag))), ("z", Some(b["zarf"].clone())), ("t", Some(json!(time_))), ("d", stamp.clone())]));
-                    self.envelopes.entry(tag).or_default().push(EnvelopeRecord { envelope: b["zarf"].clone(), time_, stamp, who });
-                }
+                self.add("zarflar.jsonl", &object(vec![("e", Some(json!(tag))), ("z", Some(b["zarf"].clone())), ("t", Some(json!(time_))), ("d", stamp.clone())]));
+                self.envelopes.entry(tag).or_default().push(EnvelopeRecord { envelope: b["zarf"].clone(), time_, stamp, who, extra });
                 ok_()
             }
             _ => {
@@ -2725,6 +2765,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     if number("message-envelope-max", 0) > 0 { MESSAGE_ENVELOPE_CHARS.store(2 * number("message-envelope-max", 0) as usize, Ordering::Relaxed); }
     if number("queue-limit", 0) > 0 { QUEUE_LIMIT.store(number("queue-limit", 0) as usize, Ordering::Relaxed); }
     if number("site-grace", 0) > 0 { SITE_GRACE.store(number("site-grace", 0), Ordering::Relaxed); }
+    let room_of = |option: &str, usual: usize, average: usize| { let n = usize::try_from(number(option, 0)).ok().filter(|n| *n > 0).unwrap_or(usual); Room::new(n, n.div_ceil(average)) };
     let (main_, receiver) = mpsc::channel::<Event>();
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap_or_else(|e| { println!("{} {} {} (node not starting)", clock_text(), name, port_trouble(port, &e)); crate::own_console::exit(1) });
     let gateway_listener = TcpListener::bind(("127.0.0.1", port + 10)).map_err(|e| println!("{} {} {}: pages of the network do not open on this computer", clock_text(), name, port_trouble(port + 10, &e))).ok();
@@ -2866,7 +2907,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let mut d = Node { z: Chain::new_(config), name, self_addr: self_addr.clone(), port, peers: common_peers.clone(), candidates: candidates.clone(), rules, difficulty, data,
         peer_set: peer_set.clone(), tip_seen: (String::new(), Instant::now()), stall_warn_ms, peer_warnings: Vec::new(), rule_notes: Arc::new(Mutex::new(crate::rules::Notes::default())), final_claims: crate::final_claims::Claims::new(((5.0 * block_time_ms) as i64).max(10_000)), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(), finality_on: o.get("finality").map(|k| k != "0").unwrap_or(true), finality_min, identity, reward, faucet: o.get("faucet").map(|k| k != "0").unwrap_or(false),
         sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock, clock_offset, mined: 0,
-        envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, carries_offers: offers::carried(&o), boards: Default::default(), offers: Default::default(), takes: Default::default(), orphans: Default::default(),
+        envelopes: HashMap::new(), envelope_seen: HashMap::new(), message_room: room_of("message-room", MESSAGE_ROOM, MESSAGE_AVERAGE), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_room: room_of("mail-room", MAIL_ROOM, MAIL_AVERAGE), dropped_at: 0, carries_offers: offers::carried(&o), boards: Default::default(), offers: Default::default(), takes: Default::default(), orphans: Default::default(),
         sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: number("file-hold", 900) * 1000, binds: BTreeMap::new(), bridge_on: bridge.open_(), bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: (number("bind-fail-limit", BIND_FAIL_LIMIT as i64).max(1)) as u32, bind_max_age: if o.contains_key("bind-max-age") { number("bind-max-age", 0).max(0) * 86_400_000 } else { BIND_MAX_AGE_MS }, gateway_requests: Vec::new(), gateway_key: gateway_key.clone(), gateway_wait: number("gateway-wait", 120) * 1000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_: main_.clone(), busy: Arc::new(AtomicBool::new(false)), fetching: Default::default(), busy_public: Arc::new(AtomicBool::new(false)), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
         vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() };
     d.open_store();
@@ -3144,12 +3185,13 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         let (main4, peers4, interval, rpc4, boards4) = (main_.clone(), common_peers.clone(), number("peer-interval", 20).max(1) as u64, bridge.clone(), d.carries_offers.then(|| d.boards.clone()));
         std::thread::spawn(move || {
             let mut r = Rng::new_();
-            // mail reconciliation memory: this bucket of this peer was checked in this state (not asked again until it changes); records that could not be stored are not requested again
-            let (mut checked, mut rejected): (HashMap<(String, &'static str, usize), String>, HashSet<String>) = (HashMap::new(), HashSet::new());
+            // mail reconciliation memory: this bucket of this peer was checked in this state (not asked again until it changes); records that could not be stored are not requested again, or not for an hour (room.rs)
+            let (mut checked, mut rejected): (HashMap<(String, &'static str, usize), String>, Refused) = (HashMap::new(), Refused::default());
             let mut boards = HashMap::new();
             loop {
                 std::thread::sleep(Duration::from_secs(interval));
                 let peer = match pick(&peers4, &mut r) { Some(e) => e, None => continue };
+                if rejected.again(Instant::now()) { checked.clear(); }
                 // missed mail and messages: first a short fingerprint; if equal, nothing else is asked
                 let from_us = |path_: &str| -> Value { make_request(&main4, "GET", path_, Vec::new()).and_then(|y| serde_json::from_slice::<Value>(&y.body).ok()).unwrap_or(Value::Null) };
                 if let Some(them) = peer_json(&format!("{}/mail-summary", peer), 3000) {
@@ -3167,21 +3209,20 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                             let theirs = match peer_json(&format!("{}{}", peer, identity_path), 5000).and_then(|v| v.as_array().cloned()) { Some(l) => l, None => { everything = false; continue; } };
                             let list = |v: &Value| -> HashSet<String> { v.as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
                             let our = list(&from_us(&identity_path));
-                            let missing: Vec<String> = theirs.iter().filter_map(|x| x.as_str()).filter(|k| lower_hex(k, 16) && !our.contains(*k) && !rejected.contains(*k)).map(String::from).take(2000).collect();
+                            let missing: Vec<String> = theirs.iter().filter_map(|x| x.as_str()).filter(|k| lower_hex(k, 16) && !our.contains(*k) && !rejected.holds(k)).map(String::from).take(2000).collect();
                             let (mut done, mut tried) = (missing.len() < 2000, Vec::new());
                             for part in missing.chunks(40) {
                                 let logs = match peer_json(&format!("{}/mail-fetch?kind={}&k={}", peer, kind, part.join(",")), 8000).and_then(|v| v.as_array().cloned()) { Some(l) => l, None => { done = false; break; } };
                                 if logs.len() < part.len() { done = false; }           // partial reply: the rest in the next round
                                 for x in logs {
-                                    if let Some(k) = x["k"].as_str() { tried.push(k.to_string()); }
                                     let body = object(vec![("etiket", Some(x["etiket"].clone())), ("zarf", Some(x["zarf"].clone())), ("zaman", Some(x["zaman"].clone())), ("damga", x.get("damga").cloned()), ("kimden", Some(json!(peer)))]);
-                                    make_request(&main4, "POST", if kind == "mail" { "/mail" } else { "/envelope" }, body.to_string().into_bytes());
+                                    let answer = make_request(&main4, "POST", if kind == "mail" { "/mail" } else { "/envelope" }, body.to_string().into_bytes()).and_then(|y| serde_json::from_slice::<Value>(&y.body).ok()).unwrap_or(Value::Null);
+                                    if let Some(k) = x["k"].as_str() { tried.push((k.to_string(), answer)); }
                                 }
                             }
-                            if !tried.is_empty() {            // a record that was served but did not get stored here (no stamp, mailbox full, expired) is not requested again
+                            if !tried.is_empty() {            // a record that was served but did not get stored here (no stamp, no room, mailbox full, expired) is not requested again at once
                                 let now_ours = list(&from_us(&identity_path));
-                                if rejected.len() > 200_000 { rejected.clear(); }
-                                for k in tried { if !now_ours.contains(&k) { rejected.insert(k); } }
+                                for (k, answer) in tried { if !now_ours.contains(&k) { rejected.note(k, &answer, Instant::now()); } }
                             }
                             if done { if checked.len() > 20_000 { checked.clear(); } checked.insert(key, trace); } else { everything = false; }
                         }
@@ -3484,7 +3525,7 @@ mod tests {
         Node { z: Chain::new_(Config::from_rules(&rules, 1)), name: "t".into(), self_addr: "http://127.0.0.1:1".into(), port: 1, peers: Default::default(), candidates: Default::default(), rules, difficulty: 1, data: None,
             peer_set: Arc::new(Mutex::new(PeerSet::new(PeerSettings::default(), Default::default()))), tip_seen: (String::new(), Instant::now()), stall_warn_ms: 600_000, peer_warnings: Vec::new(), rule_notes: Default::default(), final_claims: crate::final_claims::Claims::new(120_000), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(),
             finality_on: true, finality_min: 3, identity: Identity::new_(), reward: "0".repeat(88), faucet: false, sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock: ClockGuard::new(0), clock_offset: 0, mined: 0,
-            envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, carries_offers: true, boards: Default::default(), offers: Default::default(), takes: Default::default(), orphans: Default::default(),
+            envelopes: HashMap::new(), envelope_seen: HashMap::new(), message_room: Room::new(MESSAGE_ROOM, MESSAGE_ROOM / MESSAGE_AVERAGE), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_room: Room::new(MAIL_ROOM, MAIL_ROOM / MAIL_AVERAGE), dropped_at: 0, carries_offers: true, boards: Default::default(), offers: Default::default(), takes: Default::default(), orphans: Default::default(),
             sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: 900_000, binds: BTreeMap::new(), bridge_on: false, bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: 6, bind_max_age: 0,
             gateway_requests: Vec::new(), gateway_key: "k".into(), gateway_wait: 120_000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_, busy: Default::default(), fetching: Default::default(), busy_public: Default::default(), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
             vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
@@ -4337,6 +4378,91 @@ mod tests {
             assert_eq!(d.mail_count() + d.envelope_count(), 1, "{}", path_);
         }
     }
+    /// A stamp with exactly so many bits beyond what the size of the envelope asks
+    fn stamped(path_: &str, z: Value, extra: i64) -> Value {
+        let kind = if path_ == "/mail" { "mail" } else { "zarf" };
+        let d = (0u64..).find(|n| extra_of(kind, TAG, &z, Some(&json!(n))) == extra).unwrap();
+        json!({ "etiket": TAG, "zarf": z, "damga": d })
+    }
+    #[test]
+    fn the_stamp_grows_with_the_size_and_with_what_is_there() {
+        for (path_, bits) in [("/mail", MAIL_BITS), ("/envelope", MESSAGE_BITS)] {
+            let mut d = test_node(mpsc::channel().0);
+            d.rules = json!({ "feeHeight": 1 });
+            let z = |i: usize, size: usize| json!({ "icerik": format!("{i:0size$x}") });
+            // the size: one bit is missing
+            for size in [4097, 8193] { assert_eq!(post(&mut d, path_, stamped(path_, z(1, size), -1)), json!({ "hata": "stamp" }), "{path_} {size}"); }
+            assert_eq!(post(&mut d, path_, stamped(path_, z(1, 4097), 0))["tamam"], true);
+            // room for 8 records of 100: half of it for the usual work
+            let mut d = test_node(mpsc::channel().0);
+            d.rules = json!({ "feeHeight": 1 });
+            (d.mail_room, d.message_room) = (Room::new(800, 100), Room::new(800, 100));
+            for i in 0..4 { assert_eq!(post(&mut d, path_, stamped(path_, z(i, 100), 0))["tamam"], true, "{path_} {i}"); }
+            // 500 of 800 is 62.5 %: the bound of three more bits
+            for extra in 0..3 { assert_eq!(post(&mut d, path_, stamped(path_, z(5, 100), extra)), json!({ "hata": "stamp", "bits": bits + 3 }), "{path_} {extra}"); }
+            // whoever says that he is a peer gets the same answer
+            let mut from_peer = stamped(path_, z(5, 100), 0);
+            from_peer["kimden"] = "http://127.0.0.1:9".into();
+            assert_eq!(post(&mut d, path_, from_peer)["bits"], bits + 3);
+            assert_eq!(post(&mut d, path_, stamped(path_, z(5, 100), 3))["tamam"], true);
+            // what is there already is not a question of room
+            assert_eq!(post(&mut d, path_, stamped(path_, z(5, 100), 0))["tamam"], true);
+            assert_eq!(post(&mut d, path_, stamped(path_, z(6, 301), 0)), json!({ "hata": "full" }));
+            // what has ended makes room as soon as it is needed, not at the next hour
+            d.dropped_at = 0;
+            if path_ == "/mail" { for x in d.mails.get_mut(TAG).unwrap() { x.time_ -= MONTH; } } else { for x in d.envelopes.get_mut(TAG).unwrap() { x.time_ -= WEEK; } }
+            assert_eq!(post(&mut d, path_, stamped(path_, z(6, 301), 0))["tamam"], true, "{path_}");
+            assert_eq!((d.mail_count() + d.envelope_count(), d.mail_room.bytes() + d.message_room.bytes()), (1, 301));
+        }
+    }
+    /// The records read from disk count, whatever stamp they have, and the count is the same as before the restart
+    #[test]
+    fn what_is_read_from_disk_takes_room() {
+        let dir = data_dir("room-of-disk");
+        let mut d = test_node(mpsc::channel().0);
+        d.data = Some(dir.clone());
+        for path_ in ["/mail", "/envelope"] {
+            assert_eq!(post(&mut d, path_, json!({ "etiket": TAG, "zarf": mail(1) }))["tamam"], true);
+            assert_eq!(post(&mut d, path_, stamped(path_, mail(2), 2))["tamam"], true);
+        }
+        let mut e = test_node(mpsc::channel().0);
+        e.data = Some(dir.clone());
+        e.load_envelopes(); e.load_service_file();
+        assert_eq!((&e.mail_room, &e.message_room, e.mail_room.bytes(), e.message_room.bytes()), (&d.mail_room, &d.message_room, 16, 16));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A record that finds its place taken is not remembered as one that is there: when there is a place again, it is taken
+    #[test]
+    fn a_full_mailbox_does_not_remember_what_it_refused() {
+        let mut d = test_node(mpsc::channel().0);
+        for i in 0..PER_MAILBOX as u32 { assert_eq!(post(&mut d, "/mail", json!({ "etiket": TAG, "zarf": mail(i) }))["tamam"], true); }
+        for i in 0..PER_TAG as u32 { assert_eq!(post(&mut d, "/envelope", json!({ "etiket": TAG, "zarf": mail(i) }))["tamam"], true); }
+        let last = json!({ "etiket": TAG, "zarf": mail(9999) });
+        for _ in 0..2 {
+            assert_eq!(post(&mut d, "/mail", last.clone())["hata"], "mailbox-full");
+            assert_eq!(post(&mut d, "/envelope", last.clone())["tamam"], true, "whoever sends learns nothing about the tag; the wallet looks for its message there");
+        }
+        assert_eq!((d.mail_count(), d.envelope_count()), (PER_MAILBOX, PER_TAG));
+        d.mails.get_mut(TAG).unwrap()[0].time_ -= MONTH;
+        d.envelopes.get_mut(TAG).unwrap()[0].time_ -= WEEK;
+        d.drop_expired(local_time());
+        for path_ in ["/mail", "/envelope"] { assert_eq!(post(&mut d, path_, last.clone())["tamam"], true); }
+        assert_eq!((d.mail_count(), d.envelope_count()), (PER_MAILBOX, PER_TAG));
+        assert!(d.envelopes[TAG].iter().any(|x| x.envelope == mail(9999)));
+    }
+    /// A peer whose copy ends a little later does not bring back what has ended here; and what is known is forgotten in the end
+    #[test]
+    fn a_message_that_has_ended_stays_known_for_a_day() {
+        let mut d = test_node(mpsc::channel().0);
+        assert_eq!(post(&mut d, "/envelope", json!({ "etiket": TAG, "zarf": mail(1) }))["tamam"], true);
+        let t = d.envelopes[TAG][0].time_;
+        d.drop_expired(t + WEEK);
+        let copy = json!({ "etiket": TAG, "zarf": mail(1), "zaman": local_time() - 1000, "kimden": "http://127.0.0.1:9" });
+        assert_eq!(post(&mut d, "/envelope", copy)["tamam"], true);
+        assert_eq!((d.envelope_count(), d.envelope_seen.len()), (0, 1));
+        d.drop_expired(t + WEEK + KNOWN_AFTER);
+        assert_eq!(d.envelope_seen.len(), 0);
+    }
     /// What a node stored before, with a stamp of the first form, is still there after a start and is given out
     #[test]
     fn stored_mail_with_the_first_stamp_stays_readable() {
@@ -4365,7 +4491,7 @@ mod tests {
         for path_ in ["/mail", "/envelope"] { assert_eq!(post(&mut d, path_, json!({ "etiket": TAG, "zarf": mail(1) }))["tamam"], true); }
         let (of_mail, of_message) = (mail_time(&d), d.envelopes[TAG][0].time_);
         d.drop_expired(of_message + WEEK - 1);
-        assert_eq!((d.mail_count(), d.envelope_count(), d.mail_bytes), (1, 1, 8));
+        assert_eq!((d.mail_count(), d.envelope_count(), d.mail_room.bytes()), (1, 1, 8));
         d.drop_expired(of_message + WEEK);
         assert_eq!((d.mail_count(), d.envelope_count(), d.envelopes.len()), (1, 0, 0));
         assert_eq!(d.request("GET", &format!("/envelope/{TAG}"), b"").body, b"[]");
@@ -4373,7 +4499,7 @@ mod tests {
         let old = json!({ "etiket": TAG, "zarf": mail(2), "zaman": local_time() - WEEK, "kimden": "http://127.0.0.1:9" });
         assert_eq!(post(&mut d, "/envelope", old)["hata"], "expired");
         d.drop_expired(of_mail + MONTH);
-        assert_eq!((d.mail_count(), d.mail_bytes), (0, 0));
+        assert_eq!((d.mail_count(), d.mail_room.bytes()), (0, 0));
     }
     /// The time is no part of what makes two copies the same mail: nodes that stored different times still see one record.
     #[test]
@@ -4409,7 +4535,7 @@ mod tests {
         let later = std::fs::read_to_string(&file).unwrap().replace(&first.to_string(), &(first - MONTH).to_string());
         std::fs::write(&file, later).unwrap();
         let mut d = load();
-        assert_eq!((d.mail_count(), d.mail_bytes), (0, 0));
+        assert_eq!((d.mail_count(), d.mail_room.bytes()), (0, 0));
         // and a peer that still has it under a later time does not bring it back
         post(&mut d, "/mail", json!({ "etiket": TAG, "zarf": mail(1), "zaman": local_time(), "kimden": "http://127.0.0.1:9" }));
         assert_eq!(d.mail_count(), 0);
