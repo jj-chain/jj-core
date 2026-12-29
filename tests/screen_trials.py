@@ -388,6 +388,23 @@ def network(p):
     return h
 
 
+def first_openings(node, times):
+    """a program that has just started, the keyboard with the desktop, then the first click on the picture. Only this first time the window asks the wallet's program for its version
+    before it opens (picture/network_window.h, durumAc), so more time passes between the click and the window than ever after"""
+    for i in range(times):
+        p = opens(node)
+        try:
+            t.press_at(size()[0] - 40, 40)
+            print(f'    first opening {i + 1} of {times}; the keyboard before: {t.whose(user.GetForegroundWindow())}', flush=True)
+            with t.Keyboard() as k:
+                h = network(p)
+            print(f'    the program is {p.pid}; the keyboard: {k.seen}; {[x for x in t.written().splitlines() if "measured" in x]}', flush=True)
+            user.PostMessageW(h, 0x10, 0, 0)  # WM_CLOSE: this is about who has the keyboard, and the next one is to come also after a red one
+            t.gone(p, c.NETWORK)
+        finally:
+            p.stop()
+
+
 def everything(node, other, percent):
     p = opens(node)
     try:
@@ -554,6 +571,10 @@ def all_trials():
         everything(node, other, percent)
     for wanted, percent in ((LARGE, 100), (LARGE, 125), (LARGE, 150), (SMALL, 100), (SMALL, 125)):  # the first one shows what each window has (first_seen)
         t.trial(f'started at {wanted[0]}x{wanted[1]}, {percent} %', on, wanted, percent)
+        t.close_all()
+    for percent in (150, 100):
+        screen(LARGE, percent)
+        t.trial(f'the first opening of the window of the network, {percent} %', first_openings, node, 15)
         t.close_all()
     falls, rises = ((LARGE, 100), (SMALL, 100)), ((SMALL, 100), (LARGE, 100))
     for what, n in (*((f'room {x}', n) for n, x in enumerate(NAMES)), ('desk', 0), ('last check', 0)):

@@ -502,7 +502,8 @@ static void panelGoster(Panel& P) {
   if (denemeKay) ShowWindow(P.p, SW_SHOWNA);
   else {
     ShowWindow(P.p, SW_SHOW);
-    SetForegroundWindow(P.p);
+    const BOOL onde = SetForegroundWindow(P.p);
+    gunluk("measured: in front %d, it is %d", onde, GetForegroundWindow() == P.p);
   }
 }
 // on top: thin line + small spaced text, below it a large thin title (made smaller if it does not fit)
