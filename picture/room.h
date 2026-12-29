@@ -325,7 +325,7 @@ static std::wstring odaListeBasligi(Gdiplus::Graphics& g, const Gdiplus::Font& f
   return y;
 }
 static std::wstring odaParolaEtiketi(Gdiplus::Graphics& g, const Gdiplus::Font& f) { // above the password: how long it is of use only where there is room for that before the next label
-  std::wstring y = ozRenk == 1 ? D(L"Kasa parolası (mesajlar en çok bir saat açık kalır)") : D(L"Kasa parolası (yalnız bu pencerede kalır)");
+  std::wstring y = ozRenk == 1 ? D(L"Kasa parolası (mesajlar en çok bir saat açık kalır)") : D(L"Kasa parolası (yalnız cüzdan programına gider)");
   if (aralikliBoy(g, buyukHarf(y), f, ow(16) / 10.f) > odaHesapYeri.left - odaParolaYeri.left - ow(16)) y.erase(y.find(L" ("));
   return y;
 }
@@ -1934,11 +1934,11 @@ static void odaSatirAc(int i) {
   const RECT& c = odaCiktiYeri;
   odaOkunan = odaOkunanUst = -1;
   if (odaAcikSatir < 0) {
-    SetWindowTextW(ozCikti, L"");
+    alanIzsiz(ozCikti);
     MoveWindow(ozCikti, c.left, c.top, c.right - c.left, c.bottom - c.top, FALSE);
     ShowWindow(ozCikti, SW_HIDE);
   } else {
-    SetWindowTextW(ozCikti, odaSatirlar[odaAcikSatir].metin.c_str());
+    alanKoy(ozCikti, odaSatirlar[odaAcikSatir].metin.c_str());
     odaAcikYerles();
     ShowWindow(ozCikti, SW_SHOWNA);
   }
@@ -2134,7 +2134,7 @@ static void odaListeKur(const std::string& komut, const std::string& c, const Ka
     }
   }
   if (ozCikti) {
-    SetWindowTextW(ozCikti, odaSatirlar.empty() ? gorunen(kalan).c_str() : L"");
+    alanKoy(ozCikti, odaSatirlar.empty() ? gorunen(kalan).c_str() : L"");
     ShowWindow(ozCikti, odaSatirlar.empty() ? SW_SHOWNA : SW_HIDE);
   }
   if (!odaSatirlar.empty() && !kalan.empty()) odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + kalan; // lines with warnings (a name about to expire) go below the button, after a result that stands there
@@ -2987,7 +2987,7 @@ static void odaKutuBasa() { // the room of messages or mails as it opens when so
 }
 static void odaBosYaz() {
   odaBosYazi = odaBosSoz();
-  SetWindowTextW(ozCikti, odaBosYazi.c_str());
+  alanKoy(ozCikti, odaBosYazi.c_str());
 }
 static void odaBosBak() { // the network or the wallet is another one: the sentence follows, unless something else was written there meanwhile
   if (ozCikti && !OZELLIK[ozRenk].acilis && !odaBosYazi.empty() && alanOku(ozCikti) == dar(odaBosYazi)) odaBosYaz();
@@ -3548,6 +3548,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     odaSecilen = -1;
     odaAnaKutu = false;
     if (ozParola) SetWindowTextW(ozParola, L"");
+    for (const HWND a : {ozAlan[0], ozAlan[1], ozAlan[2], ozCikti}) alanIzsiz(a, true); // Windows frees the memory of a field as it is. What waits was taken before (taslakAl)
     hesapNo();
     ozHesap = ozParola = ozCikti = ozCik = ozAna = nullptr;
     if (hesapOnce >= 0) parolaYer.hesap = seciliHesap = std::exchange(hesapOnce, -1); // the account of the text that waited was that of this room only
@@ -3822,6 +3823,7 @@ static void odaPencereKur() { // the window of the room ozRenk; unseen until the
     ozAlan[i] = nullptr;
     if (!o.alan[i]) continue;
     ozAlan[i] = yaziAlani(L"", WS_TABSTOP | (o.cokSatir == i ? ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN : ES_AUTOHSCROLL), O_ALAN + i, odaYazi);
+    alanIzsiz(ozAlan[i], true); // its whole size from the beginning
   }
   ozParola = yaziAlani(L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, O_PAROLA, odaYazi);
   SendMessageW(ozParola, EM_SETPASSWORDCHAR, 0x25CF, 0);
@@ -3838,6 +3840,7 @@ static void odaPencereKur() { // the window of the room ozRenk; unseen until the
   ozCik = koy(L"BUTTON", D(L"Dışarı çık"), WS_TABSTOP | WS_VISIBLE | BS_OWNERDRAW, IDCANCEL, odaCiktiYazi);
   odaKalip();
   ozCikti = yaziAlani(L"", WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, odaCiktiYazi);
+  alanIzsiz(ozCikti, true);
   if (!OZELLIK[renk].acilis) odaBosYaz(); // stands there with the room, not a moment later
   MoveWindow(ozCikti, odaCiktiYeri.left, odaCiktiYeri.top, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaCiktiYeri.top, FALSE);
   kazmaAcik = kazmaEvet = false;

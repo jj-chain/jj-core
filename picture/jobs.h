@@ -641,11 +641,13 @@ static void alanGenis(HWND h, std::wstring& w) { // the letters of a field, with
   GetWindowTextW(h, &w[0], n + 1);
   w.resize(n);
 }
-static std::string alanOku(HWND h) {
+static Silinen<std::string> alanOku(HWND h) {
   std::wstring w;
   Silen wSil(w);
   alanGenis(h, w);
-  return dar(w);
+  std::string d = dar(w);
+  Silen dSil(d);
+  return Silinen<std::string>(d.c_str(), d.size());
 }
 // which account: the number in the box while the window is open (0 = first account); after that the last one chosen
 static int hesapNo() { // asked by every thread; the box answers only to its own. For another thread the question would wait for this one, which may be waiting for that thread
@@ -665,6 +667,7 @@ static void odaDurum(const std::wstring& y);
 static void odaSonucYaz(const std::wstring& y);
 static void odaKalanVer(int renk, const std::wstring& y);
 static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer, bool arkadan = false, bool dendi = false);
+static void gidenBitti(int renk, const std::string& komut); // edges.h
 static void odaBitti(int no, const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer, bool belirsiz = false);
 // Work that sends out JJ or a name (send, buy a name, hand over a name): the full terms are shown and the amount (for a name, the name) is typed again (onayAl). If the jjnet next to us does not know "resolve" and "fee-exact"
 // (onayHazirla looks) none of it is done: only with them is it certain that the address and fee shown are the ones signed.
@@ -1144,7 +1147,10 @@ static void isVer(int renk, const char* komut, int sekme, const std::array<std::
             for (int i = 0; i < 3; i++) ortak |= !s.surer && s.soz.empty() && !s.baska[i] && !s.alan[i].empty() && !alan[i].empty();
             return ortak;
           }), l.end());
-  l.push_back({komut, sekme, alan});
+  l.emplace_back(); // made in its place: one that is moved there leaves a short text behind
+  l.back().komut = komut;
+  l.back().sekme = sekme;
+  l.back().alan = alan;
   l.back().belki = belki;
   l.back().form = form;
 }
@@ -1222,8 +1228,8 @@ static std::wstring isSozu(int renk, int sekme) { // what became of the text tha
     if (s.sekme == sekme && s.form == isForm(renk) && !s.soz.empty()) return s.soz;
   return L"";
 }
-static std::wstring alanHam(HWND a) { // the text of a field as it stands there
-  std::wstring s((size_t)(a ? GetWindowTextLengthW(a) : 0) + 1, 0);
+static Silinen<std::wstring> alanHam(HWND a) { // the text of a field as it stands there
+  Silinen<std::wstring> s((size_t)(a ? GetWindowTextLengthW(a) : 0) + 1, 0);
   s.resize(a ? (size_t)GetWindowTextW(a, &s[0], (int)s.size()) : 0);
   return s;
 }
@@ -1233,8 +1239,8 @@ static void gidenSil(const std::vector<std::string>& giden) { // command, recipi
   for (size_t k = 1; k + 1 < giden.size() && k < 3; k++)
     if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) {
       for (OdaIs& s : odaIsler[ozRenk])
-        if (s.komut == giden[0] && s.form == isForm(ozRenk)) s.alan[k].clear(); // the same text, written once more, is a new one
-      SetWindowTextW(ozAlan[k], L"");
+        if (s.komut == giden[0] && s.form == isForm(ozRenk)) sil(s.alan[k]); // the same text, written once more, is a new one
+      alanIzsiz(ozAlan[k]);
     }
 }
 static int odaIste = 0, odaIsteNo = 0; // a job has the password it needs, and in which room (odaNo) it began: the field there is empty because of that, and nothing is asked for
@@ -1350,9 +1356,11 @@ static void ozCalistir(int i) {
   if (renk == 1 && !i && odaForm == FORM_YOK) return odaDurum(cevapYokSozu());
   std::vector<std::string> kalan{komut};
   std::array<std::wstring, 3> verilen;
+  const SilenHepsi verilenSil(verilen);
   for (const char* a = o.alanlar[i]; *a; a++) {
     verilen[*a - '0'] = alanHam(ozAlan[*a - '0']);
     std::string v = alanOku(ozAlan[*a - '0']);
+    const Silen vSil(v);
     if (*a == '0' && !isForm(renk).second.empty()) { // beside a conversation: to that person, whatever stands in the field
       verilen[0] = odaForm == FORM_YOK ? L"" : odaForm;
       v = dar(verilen[0]);
@@ -1460,5 +1468,6 @@ static void ozCalistir(int i) {
   if (kod && (komut == "msg-send" || komut == "mail-send")) c = gonderiSozu(c, belirsiz);
   if (!kod && komut == "name-transfer") odaYineEkle({isimSade(kalan[1]), "", true, 5});
   odaBitti(no, komut, c, kod, yer, belirsiz);
+  if (!kod && (komut == "msg-send" || komut == "mail-send")) gidenBitti(renk, komut);
   if (kod && no == odaNo) odaIsSozuAlta(i); // of the attempt before this one
 }

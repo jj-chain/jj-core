@@ -101,7 +101,7 @@ static void oturumBitti(const MoHaber& h) { // the one way in which it leaves th
   }
   if (mesajVar) {
     const std::wstring n = oturumNeden(h.neden);
-    mesajBosNeden = n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.");
+    mesajBosNeden = n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı, burada artık görünmüyor. Yeniden okumak için kasa parolanı yaz.");
     const std::wstring form = odaForm;
     mesajSil();
     odaListeBas = 0;
