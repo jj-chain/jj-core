@@ -2596,6 +2596,33 @@ static int kendiniDene(const std::wstring& yol) {
     haberGeldi();
     bak("the desk is unlocked: what was said about a closed one goes, also what is still on its way", !haberVar && haberSira.empty());
     takasKapat();
+    { // the number of the lock went to something else of this account: nothing is locked, and nothing says that it is. The wallet's file still holds the lock, so onAgain can come with it
+      const bool hazir1 = takasHazir;
+      takasHazir = true;
+      auto hal = [](const char* liste, const char* durum, const char* yine) {
+        const std::string t = "{\"id\":\"" + std::string(64, 'b') + "\",\"buysJJ\":false,\"jj\":{\"units\":100000000,\"places\":8,\"coin\":\"JJ\"},\"other\":{\"units\":100000,\"places\":5,\"coin\":\"NIM-test\"},\"state\":\"" + durum +
+                              "\",\"until\":1800000000000,\"onAgain\":" + yine + "}";
+        const bool biten = !strcmp(liste, "ended");
+        takasGeldi("{\"type\":\"state\",\"questions\":[],\"swaps\":[" + (biten ? "" : t) + "],\"ended\":[" + (biten ? t : "") + "],\"offers\":[]}");
+        return takasAcik.size() == 1;
+      };
+      auto soz = [] { return takasAnlat(takasAcik[0]); };
+      auto sigar = [&] { return yaziBoyu(soz(), L"Segoe UI", 16, 780) <= 46; };
+      const char* yine = "{\"by\":null,\"withinMs\":3600000,\"elseLost\":false}";
+      const std::wstring bilinmez = D(L"Bu takasın durumunu programın bu sürümü tanımıyor.");
+      const bool once = hal("swaps", "jj-locked", yine) && takasSuren() == 1 && !takasDonus(takasAcik[0]).empty();
+      bool sessiz = true;
+      for (const char* y : {yine, "null"}) sessiz &= hal("swaps", "lock-number-taken", y) && !takasSuren() && !takasAcik[0].kilitli && takasDonus(takasAcik[0]).empty();
+      bak("a swap whose lock lost its number: no hour to be back by, no JJ that return, and no question at closing", once && sessiz);
+      bak("and it is said that nothing is locked", soz() != bilinmez && takasDurumu("lock-number-taken") && !wcscmp(takasDurumu("lock-number-taken")->jj, L"kilitli değil") && sigar());
+      bak("coins that can be lost are told of all the same", hal("swaps", "lock-number-taken", "{\"by\":null,\"withinMs\":0,\"elseLost\":true}") && takasSuren() == 1 && !takasDonus(takasAcik[0]).empty());
+      bak("it is over, and nothing was locked: said in words", hal("ended", "not-locked", "null") && takasAcik[0].bitti && soz() != bilinmez && !takasSuren() && sigar());
+      takasGeldi("{\"type\":\"state\",\"questions\":[],\"swaps\":[],\"ended\":[],\"offers\":[]}");
+      takasSoz.clear();
+      takasHazir = hazir1;
+      temiz();
+      takasKapat();
+    }
     { // real questions
       auto soru = [](const char* takas) {
         const std::string jj = "{\"units\":1,\"places\":8,\"coin\":\"JJ\"}", nim = "{\"units\":1,\"places\":5,\"coin\":\"NIM-test\"}";
