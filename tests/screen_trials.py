@@ -561,6 +561,11 @@ def second_openings(node, times):
     for i in range(times):
         p = opens(node)
         try:
+            t.step(p, 'it hears the node', lambda: t.NET in '\n'.join(t.menu_once(p)), 60)  # as everything() does
+            t.menu(p)
+            t.key(0x1B)
+            t.gone(p, c.MENU)
+            start = t.whose(user.GetForegroundWindow())
             h, first = opening(p)
             if first:
                 t.key(0x1B)
@@ -570,7 +575,7 @@ def second_openings(node, times):
             t.press_at(size()[0] - 40, 40)
             before = t.whose(user.GetForegroundWindow())
             h, second = opening(p)
-            print(f'    MEASURED {"mended" if p.pid // 4 % 2 else "as before"} first {int(first)} second {int(second)} before the second: {before}', flush=True)
+            print(f'    MEASURED {"mended" if p.pid // 4 % 2 else "as before"} first {int(first)} second {int(second)} before the second: {before} BEFORE THE FIRST: {start}', flush=True)
             user.PostMessageW(h, 0x10, 0, 0)
             t.gone(p, c.NETWORK)
         finally:
@@ -607,7 +612,7 @@ def all_trials():
         everything(node, other, percent)
     for percent in (100, 150):
         screen(LARGE, percent)
-        t.trial(f'the second opening, {percent} %', second_openings, node, 90)
+        t.trial(f'the second opening, {percent} %', second_openings, node, 75)
         t.close_all()
     return
     for wanted, percent in ((LARGE, 100), (LARGE, 125), (LARGE, 150), (SMALL, 100), (SMALL, 125)):  # the first one shows what each window has (first_seen)
