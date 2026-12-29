@@ -1887,6 +1887,98 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)
         raise Red
 
 
+EARLY = r'''import ctypes, sys, time
+from ctypes import wintypes as w
+user, shell, kernel = ctypes.WinDLL('user32'), ctypes.WinDLL('shell32'), ctypes.WinDLL('kernel32')
+PROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+class CLASS(ctypes.Structure):
+    _fields_ = [('style', w.UINT), ('proc', PROC), ('a', ctypes.c_int), ('b', ctypes.c_int), ('instance', w.HINSTANCE), ('icon', w.HICON), ('cursor', w.HANDLE), ('back', w.HBRUSH), ('menu', w.LPCWSTR), ('name', w.LPCWSTR)]
+class ICON(ctypes.Structure):  # NOTIFYICONDATAW
+    _fields_ = [('size', w.DWORD), ('window', w.HWND), ('id', w.UINT), ('flags', w.UINT), ('message', w.UINT), ('icon', w.HICON), ('tip', w.WCHAR * 128), ('state', w.DWORD), ('mask', w.DWORD),
+                ('info', w.WCHAR * 256), ('version', w.UINT), ('title', w.WCHAR * 64), ('infoflags', w.DWORD), ('guid', ctypes.c_byte * 16), ('balloon', w.HICON)]
+user.DefWindowProcW.argtypes, user.DefWindowProcW.restype = [w.HWND, w.UINT, w.WPARAM, w.LPARAM], ctypes.c_ssize_t
+user.CreateWindowExW.argtypes, user.CreateWindowExW.restype = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD] + [ctypes.c_int] * 4 + [w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID], w.HWND
+user.LoadIconW.argtypes, user.LoadIconW.restype = [w.HINSTANCE, w.LPVOID], w.HICON
+kernel.GetModuleHandleW.argtypes, kernel.GetModuleHandleW.restype = [w.LPCWSTR], w.HMODULE
+shell.Shell_NotifyIconW.argtypes = [w.DWORD, ctypes.POINTER(ICON)]
+begun, said = time.perf_counter(), []
+ms = lambda: round((time.perf_counter() - begun) * 1000)
+def proc(h, m, a, b):
+    if m == 0x8001 and b & 0xFFFF in (0x402, 0x403, 0x404, 0x405):  # NIN_BALLOONSHOW, HIDE, TIMEOUT, USERCLICK
+        said.append((ms(), {0x402: 'shown', 0x403: 'gone', 0x404: 'time over', 0x405: 'clicked'}[b & 0xFFFF]))
+    return user.DefWindowProcW(h, m, a, b)
+c = CLASS(proc=PROC(proc), instance=kernel.GetModuleHandleW(None), name='EarlyTakeBack')
+user.RegisterClassW(ctypes.byref(c))
+h = user.CreateWindowExW(0, 'EarlyTakeBack', '', 0, 0, 0, 0, 0, None, None, c.instance, None)
+i = ICON(size=ctypes.sizeof(ICON), window=h, id=1, flags=7, message=0x8001, icon=user.LoadIconW(None, 32516), tip='early')
+def wait(seconds, until=lambda: False):
+    m, end = w.MSG(), time.perf_counter() + seconds
+    while time.perf_counter() < end and not until():
+        while user.PeekMessageW(ctypes.byref(m), None, 0, 0, 1):
+            user.DispatchMessageW(ctypes.byref(m))
+        time.sleep(0.001)
+def give(t):
+    i.flags, i.title, i.info, i.infoflags = 0x10, 'trial' if t else '', t, 1  # NIF_INFO; no words: taken back
+    print(ms(), 'given' if t else 'taken back', repr(t), bool(shell.Shell_NotifyIconW(1, ctypes.byref(i))), flush=True)
+def there():
+    out, x, name, cloaked, r = False, None, ctypes.create_unicode_buffer(80), w.DWORD(), w.RECT()
+    while x := user.FindWindowExW(None, x, 'Windows.UI.Core.CoreWindow', None):
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(w.HWND(x), 14, ctypes.byref(cloaked), 4)
+        user.GetWindowTextW(x, name, 80)
+        user.GetWindowRect(x, ctypes.byref(r))
+        out = out or name.value in ('New notification', 'Yeni bildirim') and bool(user.IsWindowVisible(x)) and not cloaked.value and min(r.bottom, user.GetSystemMetrics(1)) - max(r.top, 0) >= 50 and min(r.right, user.GetSystemMetrics(0)) - max(r.left, 0) >= 50
+    return out
+user.FindWindowExW.argtypes, user.FindWindowExW.restype = [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR], w.HWND
+user.GetWindowTextW.argtypes, user.GetWindowRect.argtypes, user.IsWindowVisible.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int], [w.HWND, ctypes.POINTER(w.RECT)], [w.HWND]
+way, late = sys.argv[1], int(sys.argv[2])
+shell.Shell_NotifyIconW(0, ctypes.byref(i))
+i.version = 0
+wait(0.3)
+give('the first')
+wait(late / 1000)
+if 'empty' in way:
+    give('')
+if 'next' in way:
+    give('the second')
+    wait(4, there)  # once it can be seen it is taken back as the program does it
+    print(ms(), 'seen' if there() else 'not seen', flush=True)
+    wait(1)
+    give('')
+last, seen, end = ms(), [], time.perf_counter() + 9  # one that is let be stands as long as nobody touches the mouse: the way "nothing" shows for how long here
+while time.perf_counter() < end:
+    wait(0.02)
+    if not seen or seen[-1][1] != there():
+        seen.append((ms() - last, there()))
+print('said', said)
+print('after the last taking back', seen)
+print('STAYS' if seen[-1][1] else 'gone')
+shell.Shell_NotifyIconW(2, ctypes.byref(i))
+'''
+
+
+def early_take_back(p, times=2):
+    """what Windows does with a notice that is taken back before it can be seen, and with the next one. No program of ours has a part in it, and nothing here is red"""
+    if NOT_TRIED:  # this Windows shows none
+        return
+    script, table = work / 'early.py', {}
+    script.write_text(EARLY, encoding='utf-8')
+    for way in ('nothing', 'empty', 'empty, next', 'next'):
+        for late in (0, 5, 10, 15, 30, 50) if way != 'nothing' else (0,):
+            for _ in range(times):
+                clear_the_screen()
+                wait(lambda: not notices_there(), 20)
+                out = subprocess.run([sys.executable, str(script), way, str(late)], capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
+                how = out.stdout.split('\n')[-2].strip() if out.returncode == 0 else 'broken'
+                table.setdefault((way, late), []).append(how)
+                print(f'    {way}, {late} ms: {" / ".join(out.stdout.splitlines())} {out.stderr[-600:]}', flush=True)
+                if how == 'STAYS':
+                    shot()
+    clear_the_screen()
+    for way in ('nothing', 'empty', 'empty, next', 'next'):
+        row = {late: x for (v, late), x in table.items() if v == way}
+        print(f'::notice title=taken back early ({way})::' + '; '.join(f'after {late} ms: {sum(y == "STAYS" for y in x)} of {sum(y != "broken" for y in x)} stay' for late, x in row.items()), flush=True)
+
+
 WINDOW = """import tkinter as t
 r = t.Tk(); r.title('a window of this trial'); r.configure(bg='black'); SHAPE; r.mainloop()"""
 SHAPES = dict(film="r.attributes('-fullscreen', True); r.attributes('-topmost', True)", small="r.geometry('240x90+20+20')", pinned="r.title('a window above the others'); r.geometry('240x90+20+200'); r.attributes('-topmost', True)")
@@ -3135,7 +3227,7 @@ def rooms(node, words, keystore, mine, other, sender, watched):
         went = trial('beside a node', beside_a_node, p, node, mine, watched)
         for what, f, *more in (('a new wallet', a_new_wallet, words, keystore), ('amber', amber, node, mine, other), ('turquoise', letters, node, 1, mine, 'zarf', ['hello ğüş']),
                                ('green', letters, node, 2, mine, 'mailSayisi', ['subject', 'one\ntwo']), ('a message comes in', comes_in, node, mine, sender),
-                               ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
+                               ('a notice of Windows', notice, node, mine, sender), ('a notice that is taken back early', early_take_back), ('the icon itself', the_icon),
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
                                ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
