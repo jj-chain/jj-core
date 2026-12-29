@@ -97,7 +97,8 @@ pub fn ask(k: &Keys, o: &dyn Other, network: &str, jj: i64, other: i64, until: i
     Kept { ask: Ask { network: network.into(), buyer: k.jj.address.clone(), jj, coin: o.about().coin.into(), other, pays_from: o.address(), until, nonce: hex::encode(crate::services::random32()) }, deal: None, salt: None, notes: Map::new() }
 }
 /// The seller locks the JJ for this request. The random number of the secret and the transaction are in the file before anything is sent.
-pub fn lock(a: &Ask, k: &Keys, w: &World, fee: Option<i64>) -> Outcome<Kept> {
+/// `number`: the one that the caller has looked at and holds. If the node names another one by now, nothing is signed
+pub fn lock(a: &Ask, k: &Keys, w: &World, fee: Option<i64>, number: Option<i64>) -> Outcome<Kept> {
     named(w.network)?;
     let r = rules(w, fee)?;
     if fee.map_or(false, |f| f != r.fee) { return Err("the network fee has changed since the terms were shown. Nothing was locked; look at the new terms.".into()); }
@@ -110,8 +111,10 @@ pub fn lock(a: &Ask, k: &Keys, w: &World, fee: Option<i64>) -> Outcome<Kept> {
     if w.now - tip.tip_time > TIP_AGE_MS { return Err("Your JJ node has not seen a new block for more than an hour. Wait until it has caught up.".into()); }
     let salt = hex::encode(crate::services::random32());
     let hash = hex::encode(Sha256::digest(secret(k, a, &salt)));
+    let next = free_sequence(w, &k.jj.address)?;
+    if number.is_some_and(|n| n != next) { return Err(crate::wallet_cli::CHANGED.into()); }
     let tx = k.jj.signed(with_network(vec![("tur", json!("takas-kilit")), ("gon", json!(k.jj.address)), ("al", json!(a.buyer)), ("miktar", json!(a.jj)), ("ozet", json!(hash)), ("son", json!(tip.tip + 1 + JJ_LOCK_BLOCKS)),
-        ("vakit", json!(w.now.max(tip.tip_time) + JJ_LOCK_MS)), ("ucret", json!(r.fee)), ("sira", json!(free_sequence(w, &k.jj.address)?))], w.network));
+        ("vakit", json!(w.now.max(tip.tip_time) + JJ_LOCK_MS)), ("ucret", json!(r.fee)), ("sira", json!(next))], w.network));
     let deal = Deal { ask: a.clone(), seller: k.jj.address.clone(), receives_at: w.other.address(), lock: id_of(&tx), hash };
     let kept = Kept { ask: a.clone(), deal: Some(deal), salt: Some(salt), notes: json!({ "lockTx": tx }).as_object().unwrap().clone() };
     (w.save)(&kept)?;

@@ -42,7 +42,8 @@ Upgrade one node at a time. If you run several finality members, wait until one 
 For the picture and its rooms on Windows. A node that you run yourself is upgraded as above.
 
 1. Download the new file and check it ([`RELEASING.md`](RELEASING.md)).
-2. Finish what is under way: a purchase of a name, and a swap in which coins are locked.
+2. Finish what is under way: a purchase of a name, and a swap in which coins are locked. Wait until every payment is in a block. The node that ends in step 3 loses what still waits, and a payment that
+   was made with a version before `handed-over.json` is not kept: the new one neither hands it over nor asks before you make an equal one.
 3. Choose "Close" in the menu of the picture. The node that the program started ends with it. Wait until it is gone; Windows does not replace a file that runs.
 4. Keep the old file under another name, put the new one in its place under the old name, and open it.
 
@@ -51,6 +52,7 @@ the node only: look whether yours is still there. The wallet is in the folder `J
 
 **Going back** works in the same way, with the old file in the place of the new one. The older file keeps the wallet, the names and the open swaps, and its node goes on where the newer one stopped. It shows only what its version knows:
 messages written in a session appear as "signature invalid", and one from before the room of messages shows none that you sent to others.
+An older file does not know the payments that are kept in `handed-over.json`: wait until they are in blocks, or do what "The wallet's `handed-over.json`" below says, before you go back.
 
 [`tests/update_trials.py`](../tests/update_trials.py) tries both ways with a build of 24 December 2026, and says at its top what it does not prove.
 
@@ -217,6 +219,10 @@ These files are replaced in one step (a new version is written beside the old on
 `kilit.json`, `zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, a prober's `<key file>.state`, the chain file when another chain is adopted, and the wallet's
 `name-commits.json`. `kimlik.json`, `noise-key.json`, the prober's key and the keystore are made whole or not at all, and never overwritten. A backup that fails leaves the earlier one of the
 day. A leftover `*.new` is an unfinished version and can be deleted while the node is stopped.
+The wallet's `handed-over.json` is replaced in one step too. An older wallet does not read it. So before you go back to one, run `send-again` for each keystore,
+each network and each `--identity` that you use. For every line that ends with `NOT at the node`, run `send-again <id>`. Go back when each line that is left says `DID NOT GO`, `not known what became of it`
+or `in block <height>, kept until that block stays`, or when no payment is kept. Lines of the first two kinds stay for seven days and need nothing. With `was seen in block <height> earlier` do not go back yet: wait until the node has caught up, or use another node. Otherwise the older one can take the number of a payment that has not gone.
+For scripts: `send` without a terminal refuses a payment that is equal to one in no block yet (same account, recipient and amount). One that means to pay twice adds `--second-payment`.
 
 Do not edit, replace or move the chain file while the node runs: it reads old blocks from it. The file's form has not changed, so an older program can go on with
 it, and a newer one takes over a data directory as it is.

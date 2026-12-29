@@ -94,7 +94,7 @@ impl Both {
     /// up to the seller's answer, with the JJ locked in a block
     fn locked(&self) -> Deal {
         let a = self.asked();
-        let k = self.with(&self.seller, |w| lock(&a, &self.seller.keys, w, None)).unwrap();
+        let k = self.with(&self.seller, |w| lock(&a, &self.seller.keys, w, None, None)).unwrap();
         self.minute();
         Deal::from_text(&k.deal.unwrap().text(&self.seller.keys.jj)).unwrap()
     }
@@ -189,7 +189,7 @@ fn an_answer_that_was_made_in_time_can_be_used_after_the_end() {
         let a = b.asked();
         while b.jj.now.get() + MINUTE <= a.until { b.minute(); }
         let before = b.money();
-        let k = b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None)).unwrap();
+        let k = b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap();
         for _ in 0..minutes { b.minute(); }
         assert!(matches!(b.go(&b.buyer), Ok(Said::Wait(_))));
         let paid = b.pay(k.deal.unwrap());
@@ -243,7 +243,7 @@ fn a_crash_at_every_step() {
         let mut count = 0;
         let mut dies = |p: &Person| { if count == crash { p.crash.set(true); } count += 1; };
         dies(&b.seller);
-        let r = b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None));
+        let r = b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None));
         assert_eq!(r.is_err(), crash == 0);
         for _ in 0..3 { let _ = b.go(&b.seller); b.minute(); }
         let d = b.file(&b.seller).deal.unwrap();
@@ -660,7 +660,18 @@ fn an_address_with_something_waiting_is_refused() {
     let a = b.asked();
     let t = jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, 5, MIN_FEE, 0, Some("jj-x"));
     assert_eq!(b.jj.send(&t).unwrap()["sonuc"], json!(null));
-    assert!(b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None)).unwrap_err().contains("waiting"));
+    assert!(b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap_err().contains("waiting"));
+}
+
+/// The number that was looked at and is held is the one that is signed. If the node names another one by then, nothing is
+#[test]
+fn a_lock_takes_the_number_that_was_looked_at() {
+    let b = Both::new("NIM");
+    let a = b.asked();
+    assert!(b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, Some(1))).unwrap_err().contains("answer changed"));
+    assert!(b.jj.z.borrow().pending.is_empty() && b.seller.disk.borrow().is_none(), "nothing was signed");
+    b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, Some(0))).unwrap();
+    assert_eq!(b.jj.z.borrow().pending[0]["sira"], 0);
 }
 
 /// The lock pays exactly the fee that stood in the terms, whatever the node asks for by then
@@ -668,7 +679,7 @@ fn an_address_with_something_waiting_is_refused() {
 fn a_lock_pays_the_fee_that_was_agreed_to_or_nothing_is_locked() {
     let b = Both::new("NIM-test");
     let a = b.asked();
-    let at = |least: i64, fee: Option<i64>| { let node = Costly(&b.jj, least); b.with(&b.seller, |w| lock(&a, &b.seller.keys, &World { jj: &node, network: NETWORK, other: w.other, now: w.now, save: w.save }, fee)) };
+    let at = |least: i64, fee: Option<i64>| { let node = Costly(&b.jj, least); b.with(&b.seller, |w| lock(&a, &b.seller.keys, &World { jj: &node, network: NETWORK, other: w.other, now: w.now, save: w.save }, fee, None)) };
     assert_eq!(jj_core::swap_run::fee_now(&Costly(&b.jj, MIN_FEE), NETWORK, None).unwrap(), MIN_FEE);
     // far too much: not without a fee that was chosen, and not with a lower one either
     let much = 500 * MIN_FEE;
@@ -736,7 +747,7 @@ fn nothing_is_locked_on_a_network_without_a_name() {
     let b = Both::new("NIM");
     let a = Ask { network: "".into(), ..b.asked() };
     let node = Renamed(&b.jj, None);
-    b.with(&b.seller, |w| assert!(lock(&a, &b.seller.keys, &World { jj: &node, network: "", other: w.other, now: w.now, save: w.save }, None).unwrap_err().contains("has no name")));
+    b.with(&b.seller, |w| assert!(lock(&a, &b.seller.keys, &World { jj: &node, network: "", other: w.other, now: w.now, save: w.save }, None, None).unwrap_err().contains("has no name")));
     assert!(b.jj.z.borrow().pending.is_empty() && b.seller.disk.borrow().is_none(), "nothing was signed");
     let b = Both::new("NIM");
     let d = b.locked();
@@ -752,7 +763,7 @@ fn a_node_that_changes_its_name_gets_no_lock_and_no_claim_for_another_network() 
         // the request names the network that the node names: only the wallet's own name is left to stop it
         let a = Ask { network: name.unwrap_or("").into(), ..b.asked() };
         let node = Renamed(&b.jj, name);
-        b.with(&b.seller, |w| assert!(lock(&a, &b.seller.keys, &World { jj: &node, network: NETWORK, other: w.other, now: w.now, save: w.save }, None).unwrap_err().contains("another network")));
+        b.with(&b.seller, |w| assert!(lock(&a, &b.seller.keys, &World { jj: &node, network: NETWORK, other: w.other, now: w.now, save: w.save }, None, None).unwrap_err().contains("another network")));
         assert!(b.jj.z.borrow().pending.is_empty() && b.seller.disk.borrow().is_none(), "nothing was signed");
 
         let b = Both::new("NIM");

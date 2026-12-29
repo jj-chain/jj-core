@@ -74,7 +74,7 @@ fn text(l: &[Begun]) -> String {
     }).collect::<Map<_, _>>()).to_string()
 }
 const NO_LOCKS: &str = "If this folder cannot lock files (some network folders cannot), copy the keystore and name-commits.json together to a folder of this computer and use them there.";
-fn lock_file(p: &Path) -> Outcome<File> {
+pub(super) fn lock_file(p: &Path) -> Outcome<File> {
     OpenOptions::new().read(true).write(true).create(true).truncate(false).open(p).map_err(|e| format!("cannot write {}: {}. Nothing was sent.", p.display(), e))
 }
 /// A run that was cut off while it wrote can leave the new version beside the file, with the salts in it. It is never read: the file itself is whole. Every run that
@@ -203,7 +203,7 @@ impl std::fmt::Display for Why {
 /// again costs another one. The noted height alone does not say that it is not: a node stated it, so all blocks have to have been seen. `ask`: this look does not tell whether a reveal is still taken, and the chain does (a reveal has no fee and locks nothing)
 pub(super) struct Look { pub state: State, pub height: Option<i64>, pub wait: Option<i64>, left: Option<i64>, pub deposit: i64, owner: Option<String>, pub old: bool, pub ask: bool }
 
-fn array(node_: &str, path_: &str) -> Outcome<Vec<Value>> {
+pub(super) fn array(node_: &str, path_: &str) -> Outcome<Vec<Value>> {
     get_json(&format!("{}{}", node_, path_)).and_then(|v| match v { Value::Array(l) => Some(l), _ => None }).ok_or_else(|| format!("cannot reach node: {}", node_))
 }
 /// As the chain knows it: by sender and hash. `raise` signs one that waits again, so its signature is not always the one that was kept

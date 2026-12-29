@@ -105,6 +105,7 @@ struct OdaSatir {
   bool uyari = false;
   int yeni = 0;
   bool giden = false, taslak = false;
+  std::string yine{}; // the id of a kept payment that a click hands over again
 }; // kind 3: a record of two lines (account, transaction): konu = the state at the lower right, adres = what a click copies
 static std::vector<OdaSatir> odaSatirlar; // tur: 0 one line (account, name) · 1 a person in the room of messages (yeni: so many not read; giden: the last text is our own; taslak: what stands there is written and not sent) · 2 mail; uyari: the signature does not match
 struct OdaSatirYer {
@@ -133,7 +134,7 @@ static int denemeGiris = 1; // check build: a room is entered so many times fast
 static double odaBas = 0, odaVaris = 0;
 static HFONT odaYazi = nullptr, odaCiktiYazi = nullptr;
 static HBRUSH odaAlanFirca = nullptr, odaCiktiFirca = nullptr;
-static HWND ozDugme[5] = {nullptr, nullptr, nullptr, nullptr, nullptr}, ozCik = nullptr, ozAyar[3] = {nullptr, nullptr, nullptr};
+static HWND ozDugme[5] = {nullptr, nullptr, nullptr, nullptr, nullptr}, ozCik = nullptr, ozAyar[3] = {nullptr, nullptr, nullptr}, ozYine = nullptr; // ozYine: hands an earlier payment over again (odaYineTeklif)
 static std::vector<OdaKutu> odaKutular;
 static std::vector<OdaEtiket> odaEtiketler;
 static std::vector<OdaIsik> odaIsiklar;

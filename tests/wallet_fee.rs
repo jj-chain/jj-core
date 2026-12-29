@@ -78,6 +78,8 @@ impl Setup {
         c
     }
     fn finish(&self, mut c: Command, input: &str) -> Out {
+        // this node forgets every payment at once, and a wallet that has one kept hands it over again (tests/handed_over.rs). Here every run stands alone
+        let _ = std::fs::remove_file(self.dir.join("handed-over.json"));
         let mut p = c.spawn().unwrap();
         // a command that needs no input (`names`) may be done before it is written
         if let Err(e) = p.stdin.take().unwrap().write_all(input.as_bytes()) { assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}"); }
@@ -113,10 +115,12 @@ fn setup_waiting(min_fee: i64, waiting: impl Fn(&jj_core::wallet::Account) -> Ve
     k["network"] = json!("jj-x");
     std::fs::write(s.dir.join("keystore.json"), k.to_string()).unwrap();
     let list = json!(waiting(&account(&seed(&words, ""), 0)));
+    // the next number comes after those that wait, as at a real node
+    let next = list.as_array().unwrap().iter().filter_map(|t| t["sira"].as_i64()).max().map_or(0, |n| n + 1);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let node = format!("http://{}", listener.local_addr().unwrap());
     let (rules, seen, asked) = (json!({ "network": "jj-x", "feeHeight": 1, "minFee": min_fee }), s.txs.clone(), s.paths.clone());
-    let balances: Balances = Box::new(move |p| (p == "/pending").then(|| (200, list.clone())));
+    let balances: Balances = Box::new(move |p| if p.starts_with("/seq/") { Some((200, json!({ "sira": next }))) } else { (p == "/pending").then(|| (200, list.clone())) });
     std::thread::spawn(move || for x in listener.incoming().flatten() { answer(x, &rules, "", &seen, &asked, &balances); });
     // `Setup` deletes the directory when it goes, so the new address goes into the same value
     let mut s = s;
@@ -574,6 +578,7 @@ fn a_waiting_transaction_of_another_network_is_not_signed_again() {
         let old = jj_core::wallet::transfer_tx_(&me, &jj_core::wallet::account(&[7u8; 64], 0).address, UNIT, MIN_FEE, 0, ag);
         let s = setup_with(MIN_FEE, 1, move |_| Box::new(move |p| match p {
             "/pending" => Some((200, json!([old]))),
+            p if p.starts_with("/seq/") => Some((200, json!({ "sira": 1 }))),
             "/rules" => Some((200, json!({ "network": "a-test-1", "feeHeight": 1, "minFee": MIN_FEE }))),
             _ => None,
         }));
