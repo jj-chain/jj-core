@@ -96,6 +96,13 @@ fn envelope_digest(z: &Value) -> String {
 /// that differ only in `iv` or `gecici`, and each of them is a record of its own for the nodes. `2`: the first form (`mail|<tag>|sha256(icerik)`) did that.
 pub fn mail_stamp_text(tag: &str, envelope: &Value) -> String { format!("mail2|{}|{}", tag, envelope_digest(envelope)) }
 pub fn message_stamp_text(tag: &str, envelope: &Value) -> String { format!("zarf2|{}|{}", tag, envelope_digest(envelope)) }
+/// Up to so many characters of `icerik` a mail or message needs the usual bits, and one more for each doubling above
+pub const STAMP_SIZE: usize = 4096;
+/// the bits that the size of this envelope adds
+pub fn size_bits(envelope: &Value) -> i64 {
+    let n = envelope["icerik"].as_str().map_or(0, str::len);
+    (0..).find(|b| n <= STAMP_SIZE.saturating_mul(1usize << (*b).min(40))).unwrap_or(40)
+}
 /// does the hash of `what|stamp` start with `bit` zero bits (stamp: non-negative integer)
 pub fn stamp_ok(what: &str, stamp: Option<&Value>, bit: i64) -> bool {
     match full(stamp) { Some(d) if d >= 0 => work_ok(&sha(&format!("{}|{}", what, d)), bit), _ => false }
