@@ -498,14 +498,14 @@ static bool panelAc(Panel& P, const wchar_t* sinif, WNDPROC islem, const wchar_t
   }
   return true;
 }
-static bool olcSurumsuz() { return GetCurrentProcessId() / 4 % 2; } // measurement: half of the programs do not ask for the version
+static const char* olcTur[] = {"as today", "at down", "at up"}; // measurement: when the program takes the front
 static void olcSon(const char* ne, HWND h) {
   LASTINPUTINFO l{sizeof l, 0};
   GetLastInputInfo(&l);
   const BOOL oldu = SetForegroundWindow(h);
   DWORD kim = 0;
   GetWindowThreadProcessId(GetForegroundWindow(), &kim);
-  kayit("measured: %s, version %s, taken %d, in front %d, last input %lu ms ago, the keyboard with %lu", ne, olcSurumsuz() ? "not asked" : "asked", oldu, GetForegroundWindow() == h,
+  kayit("measured: %s, %s, taken %d, in front %d, last input %lu ms ago, the keyboard with %lu", ne, olcTur[olcKol()], oldu, GetForegroundWindow() == h,
         GetTickCount() - l.dwTime, kim);
 }
 static void panelGoster(Panel& P) {
@@ -517,7 +517,7 @@ static void panelGoster(Panel& P) {
       SetTimer(P.p, 0x7171, 60, [](HWND h, UINT, UINT_PTR no, DWORD) {
         static int kac = 0;
         olcSon("again", h);
-        if (GetForegroundWindow() == h || ++kac == 20) KillTimer(h, no);
+        if (GetForegroundWindow() == h || ++kac == 2) KillTimer(h, no);
       });
   }
 }

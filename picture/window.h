@@ -387,6 +387,12 @@ static void kare() {
 }
 static void kasaPenceresiAc();
 static void durumPenceresiAc();
+static int olcKol() { return GetCurrentProcessId() / 4 % 3; }
+static void olcOne(int kol, HWND h) {
+  if (olcKol() != kol) return;
+  const BOOL oldu = SetForegroundWindow(h);
+  kayit("measured: early %d, taken %d, in front %d", kol, oldu, GetForegroundWindow() == h);
+}
 static std::wstring kasaDosyasi();
 static bool kasaYok();
 static bool agDenemeMi();
@@ -698,6 +704,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_LBUTTONDOWN:
     perdeden = false;
     resimUcBak(-1, -1);
+    olcOne(1, h);
     SetCapture(h);
     surukleniyor = true;
     surukBas = ekranda();
@@ -721,6 +728,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     if (surukleniyor) {
       POINT p = ekranda();
       surukleniyor = false;
+      olcOne(2, h);
       ReleaseCapture();
       if (abs(p.x - surukBas.x) + abs(p.y - surukBas.y) < 5) { // not dragged: a click. The feature of the colour that was clicked opens
         if (merkezX != surukMX || merkezY != surukMY) {
