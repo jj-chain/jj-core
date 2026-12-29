@@ -189,11 +189,6 @@ All RPCs in the default run are mock servers inside the test (ports 7720-7739, o
 nodes use ports 7700-7704 (gateways 7710-7714); `--live` adds node 7705.
 
 
-- **ENS-style transfer is not seen.** For .eth / .base.eth the node reads only `registry.resolver(node)` and `resolver.addr(node)`
-  (bridge.rs:162-167) and never the registry owner. If the name is transferred and the address record is left as it was, the binding stays
-  and messages, mail and payments keep going to the old owner's JJ address until the new owner changes the address record.
-- **Expiry is not read.** No expiry call is made for ENS-style names; an expired name whose records are still on chain binds and keeps its
-  binding.
 - **No tombstone after unbind.** The unbind (node.rs:1586-1588) deletes the entry; when the name comes back to the same owner, anyone can
   replay that owner's older, superseded record (public via `GET /binds`) and re-point the name to the old JJ address. Both networks.
 - **One RPC is trusted.** A node whose single endpoint lies accepts the attacker's binding; sends through that node go to the attacker.

@@ -178,7 +178,7 @@ fn bind_text_is_the_fixed_protocol_text() {
 
 #[test]
 fn bind_record_decodes_signer_and_address() {
-    for name in ["alice.eth", "pay.alice.eth", "alice.base.eth"] {
+    for name in ["alice.eth", "alice.base.eth"] {
         let sk = eth_key(7);
         let jj1 = jj1_of(7);
         let b = bind_decode(&eth_record(&sk, name, &jj1, T)).expect("valid record");
@@ -213,7 +213,7 @@ fn bind_record_field_rules() {
     let jj1 = jj1_of(10);
     let rec = eth_record(&sk, "alice.eth", &jj1, T);
     // name must be a bridge name (JJ's own .jj names and unknown forms are not bridged)
-    for bad in [json!("alice.jj"), json!("Alice.eth"), json!("eth"), json!("alice..eth"), json!("alice.eth."), json!("alice.klay"), json!(1), Value::Null] {
+    for bad in [json!("alice.jj"), json!("Alice.eth"), json!("eth"), json!("alice..eth"), json!("a..alice.eth"), json!("alice.eth."), json!("alice.klay"), json!(1), Value::Null] {
         assert_eq!(bind_decode(&with(&rec, "isim", bad.clone())).err(), Some("name"), "isim {}", bad);
     }
     // address must be a valid jj1 address (the 88-hex on-chain form is not accepted in a record)
@@ -295,8 +295,8 @@ fn ens_namehash_empty_labels_never_reach_the_hash() {
 fn bridge_name_classification() {
     // each name goes to one reader, or to none and is known as not in use
     let one = |n: &str| [is_eth_name(n), is_base_name(n), is_closed_name(n)].iter().filter(|x| **x).count();
-    for n in ["alice.eth", "a.b.eth", "alice.base.eth", "alice.kaia", "alice.sol", "a.b.sol", "alice.crypto", "alice.polygon", "a.b.wallet"] {
-        assert_eq!((one(n), is_closed_name(n), is_bridge_name(n)), (1, !n.ends_with(".eth"), true), "{} must be of exactly one kind", n);
+    for n in ["alice.eth", "a.b.eth", "alice.base.eth", "a.b.base.eth", "alice.kaia", "alice.sol", "a.b.sol", "alice.crypto", "alice.polygon", "a.b.wallet"] {
+        assert_eq!((one(n), is_closed_name(n), is_bridge_name(n)), (1, !["alice.eth", "alice.base.eth"].contains(&n), true), "{} must be of exactly one kind", n);
     }
     for n in ["alice.jj", "alice.nim", "alice.near", "alice.klay", "alice.base", "alice.btc", "alice.ton", "alice.lens", "ALICE.eth", "al ice.eth", "alice_1.eth", "Alice.sol", "alice..sol", "alice", ""] {
         assert_eq!((one(n), is_bridge_name(n)), (0, false), "{:?} must not be a bridge name", n);

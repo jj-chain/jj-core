@@ -5,7 +5,7 @@
 use jj_core::bridge::*;
 use jj_core::services::write_address;
 use jj_core::wallet::account_from_seed;
-use serde_json::json;
+use serde_json::{json, Value};
 
 const UNR: Result<u32, &str> = Err("unreadable");
 
@@ -46,12 +46,12 @@ fn network_off_and_unknown_names_need_no_read() {
     // names of other networks that are not in use: known as such, but nobody is asked whose they are, whatever endpoints there are
     let there = || endpoints("http://127.0.0.1:1");
     let all = BridgeConfig { eth_rpc: there(), base_rpc: there() };
-    for name in ["x.sol", "x.kaia", "x.polygon", "a.x.crypto"] {
+    for (name, why) in [("x.sol", "bridge-off"), ("x.kaia", "bridge-off"), ("x.polygon", "bridge-off"), ("a.x.crypto", "bridge-off"), ("a.x.eth", "sub-name"), ("a.x.base.eth", "sub-name"), ("a.b.x.eth", "sub-name")] {
         assert!(is_bridge_name(name) && is_closed_name(name));
-        assert_eq!(check_owner(&all, name, signer), Err("bridge-off"), "{name}");
+        assert_eq!(check_owner(&all, name, signer), Err(why), "{name}");
         // refused before a signature is looked at
-        assert_eq!(bind_decode(&json!({ "isim": name })).err(), Some("bridge-off"));
-        assert_eq!(tomb_decode(&json!({ "isim": name })).err(), Some("bridge-off"));
+        assert_eq!(bind_decode(&json!({ "isim": name })).err(), Some(why));
+        assert_eq!(tomb_decode(&json!({ "isim": name })).err(), Some(why));
     }
     for name in ["x.eth", "x.base.eth"] { assert!(!is_closed_name(name)); assert_eq!(check_owner(&all, name, signer), Err("unreadable"), "{name} is asked for"); }
 }
@@ -89,9 +89,9 @@ fn address_and_number_words() {
 #[test]
 fn expiry_and_registrar_label() {
     assert_eq!(registrar_label("vitalik.eth", "eth"), Some("vitalik"));
-    assert_eq!(registrar_label("pay.vitalik.eth", "eth"), Some("vitalik"), "a subname's expiry is its registered parent's");
+    assert_eq!(registrar_label("pay.vitalik.eth", "eth"), None, "below a registered name");
     assert_eq!(registrar_label("jesse.base.eth", "base.eth"), Some("jesse"));
-    assert_eq!(registrar_label("a.jesse.base.eth", "base.eth"), Some("jesse"));
+    assert_eq!((registrar_label("a.jesse.base.eth", "base.eth"), registrar_label("jesse.base.eth", "eth")), (None, None));
     assert_eq!(registrar_label("eth", "eth"), None);
     assert_eq!(registrar_label("xeth", "eth"), None);
     let now = 1_800_000_000u64;
@@ -242,4 +242,77 @@ fn tombstones_only_move_forward() {
     // a binding is accepted only if newer than the latest tombstone covering it
     assert_eq!(bind_fresh(now - 1, None, Some(now), Some((now, 0))), Err("tombstone"), "replay of the deleted binding's old signature");
     assert_eq!(bind_fresh(now + 1, None, Some(now), Some((now + 1, 0))), Ok(()), "signed after the removal");
+}
+
+// ---------------------------------------------------------------- who holds an ENS-style name
+/// Another network as these contracts show it: "contract|function|argument" -> a 32-byte word. What is not there is answered with zero; "revert" reverts
+struct OtherNetwork(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>, String);
+impl OtherNetwork {
+    fn new() -> OtherNetwork {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (url, table) = (format!("http://{}", l.local_addr().unwrap()), std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::<String, String>::new())));
+        let there = table.clone();
+        std::thread::spawn(move || for mut c in l.incoming().flatten() {
+            let (mut q, mut part) = (Vec::new(), [0u8; 4096]);
+            let body = loop {
+                match c.read(&mut part) { Ok(n) if n > 0 => q.extend_from_slice(&part[..n]), _ => break None }
+                let Some(i) = q.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                if let Ok(v) = serde_json::from_slice::<Value>(&q[i + 4..]) { break Some(v); }
+            };
+            let Some(body) = body else { continue };
+            let (to, data) = (body["params"][0]["to"].as_str().unwrap().to_lowercase(), body["params"][0]["data"].as_str().unwrap().to_string());
+            let answer = match there.lock().unwrap().get(&format!("{to}|{data}")).map(String::as_str) {
+                Some("revert") => json!({ "error": { "code": 3, "message": "execution reverted" } }),
+                w => json!({ "result": format!("0x{:0>64}", w.unwrap_or("0")) }),
+            }.to_string();
+            let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", answer.len(), answer).as_bytes());
+        });
+        OtherNetwork(table, url)
+    }
+    fn set(&self, to: &str, function: &str, argument: [u8; 32], word: &str) {
+        self.0.lock().unwrap().insert(format!("{}|0x{}{}", to.to_lowercase(), hex::encode(&keccak(function.as_bytes())[..4]), hex::encode(argument)), word.trim_start_matches("0x").to_string());
+    }
+    fn ends(&self, of: &EnsStyle, label: &str, at: u64) { self.set(of.registrar, "nameExpires(uint256)", keccak(label.as_bytes()), &format!("{at:x}")); }
+    fn token(&self, of: &EnsStyle, label: &str, owner: &str) { self.set(of.registrar, "ownerOf(uint256)", keccak(label.as_bytes()), owner); }
+    fn wrapped(&self, name: &str, owner: &str) { self.set(ENS_NAME_WRAPPER, "ownerOf(uint256)", ens_namehash(name), owner); }
+    fn look(&self, of: &EnsStyle, name: &str, signer: &str) -> Result<Verdict, &'static str> { ens_style_check(&[self.1.clone()], of, name, signer, NOW) }
+}
+const NOW: u64 = 1_800_000_000;
+const SELLER: &str = "0x1111111111111111111111111111111111111111";
+const BUYER: &str = "0x2222222222222222222222222222222222222222";
+
+/// A sale moves the token and nothing else: the registry, which still names the seller, is not asked (the stand-in would answer with nobody)
+#[test]
+fn after_a_plain_sale_the_buyer_holds_the_name_and_not_the_seller() {
+    for of in [ENS, BASENAMES] {
+        let (n, name) = (OtherNetwork::new(), format!("ayse.{}", of.root));
+        assert_eq!(n.look(&of, &name, SELLER), Ok(Verdict::NoName), "never registered");
+        n.ends(&of, "ayse", NOW + 1000);
+        n.token(&of, "ayse", SELLER);
+        assert_eq!((n.look(&of, &name, SELLER), n.look(&of, &name, BUYER)), (Ok(Verdict::Owner), Ok(Verdict::NotOwner)));
+        n.token(&of, "ayse", BUYER);
+        assert_eq!((n.look(&of, &name, SELLER), n.look(&of, &name, BUYER)), (Ok(Verdict::NotOwner), Ok(Verdict::Owner)), "{name}");
+    }
+}
+#[test]
+fn a_wrapped_name_belongs_to_the_one_the_wrapper_names() {
+    let n = OtherNetwork::new();
+    n.ends(&ENS, "ayse", NOW + 1000);
+    n.token(&ENS, "ayse", ENS_NAME_WRAPPER);
+    assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Ok(Verdict::NoName), "the wrapper names nobody");
+    n.wrapped("ayse.eth", SELLER);
+    assert_eq!((n.look(&ENS, "ayse.eth", SELLER), n.look(&ENS, "ayse.eth", BUYER)), (Ok(Verdict::Owner), Ok(Verdict::NotOwner)));
+}
+/// After the end only the holder can renew for 90 days, and the registrar names nobody in that time
+#[test]
+fn an_ended_name_is_not_settled_for_ninety_days_and_then_gone() {
+    let n = OtherNetwork::new();
+    n.token(&ENS, "ayse", "revert");
+    for (at, is) in [(NOW, Verdict::Unsettled), (NOW - 90 * 86_400 + 1, Verdict::Unsettled), (NOW - 90 * 86_400, Verdict::Expired)] {
+        n.ends(&ENS, "ayse", at);
+        assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Ok(is), "{at}");
+    }
+    n.ends(&ENS, "ayse", NOW + 1);
+    assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Err("unreadable"), "a name that has not ended has a token");
 }

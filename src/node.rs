@@ -618,6 +618,7 @@ enum Event {
     Unbind { name_: String, owner: String },
     /// name bridge: result of a periodic re-check that did not drop the bind. ok: the owner was read and matched · !ok: the network could not be read
     BindChecked { name_: String, owner: String, ok: bool },
+    BindUnsettled { name_: String, owner: String },
     /// name bridge: a signed tombstone whose signature is valid and (owner form) whose signer was verified as the name's current owner
     Tomb { log: Value, sender: Option<String>, response: mpsc::Sender<Result<(), &'static str>> },
     /// name bridge: a signed owner tombstone that could not be verified (network unreadable): kept pending, not applied, retried by the re-check thread
@@ -664,7 +665,7 @@ fn apply_bind(main_: &mpsc::Sender<Event>, bridge: &BridgeConfig, log: &Value, s
     let binding = match bind_decode(log) { Ok(b) => b, Err(n) => return error(n) };
     match check_owner(bridge, &binding.name_, &binding.signer) {
         Err("unreadable") => return j(503, json!({ "hata": "unreadable" })), Err(n) => return error(n),
-        Ok(Verdict::NoName) => return error("no-name"), Ok(Verdict::Expired) => return error("expired"), Ok(Verdict::NotOwner) => return error("not-owner"), Ok(Verdict::Owner) => {}
+        Ok(Verdict::NoName) => return error("no-name"), Ok(Verdict::Expired) => return error("expired"), Ok(Verdict::NotOwner) => return error("not-owner"), Ok(Verdict::Unsettled) => return error("unsettled"), Ok(Verdict::Owner) => {}
     }
     let (g, a) = mpsc::channel();
     if main_.send(Event::Bind { log: log.clone(), sender, response: g }).is_err() { return error("closed"); }
@@ -684,6 +685,7 @@ fn apply_unbind(main_: &mpsc::Sender<Event>, bridge: &BridgeConfig, log: &Value,
     if let Some(signer) = must_own {
         match check_owner(bridge, &t.name_, &signer) {
             Ok(Verdict::Owner) => {}
+            Ok(Verdict::Unsettled) => return error("unsettled"),
             Ok(_) => return error("not-owner"),
             Err("unreadable") => { let _ = main_.send(Event::TombPending { log: log.clone() }); return j(503, json!({ "hata": "unreadable", "bekliyor": true })); }
             Err(n) => return error(n),
@@ -3268,7 +3270,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     }
 
     // name bridge: owners of bound names are re-read periodically (--bind-renew, default 600 s; the first round runs a few seconds after startup).
-    //  - a definite answer that the signer no longer holds the name (other owner, address record changed, expired, gone): the bind is dropped (tombstone kept)
+    //  - a definite answer that the signer no longer holds the name (other owner, ended, gone): the bind is dropped (tombstone kept)
+    //  - the name has ended and only its holder can still renew it (bridge.rs, `Verdict::Unsettled`): the bind is suspended at once, and kept
     //  - the network could not be read, or the reply was malformed, or the endpoints disagree: the bind is kept but counted as a failure;
     //    after --bind-fail-limit (6) failures in a row it is suspended (not resolved, sends refused, record kept) until a read succeeds again
     //  - a bind read from the disk does not resolve until a check has read its owner; without a bridge that is never
@@ -3287,6 +3290,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 let (name_, owner) = (x["bag"]["isim"].as_str().unwrap_or("").to_string(), x["sahip"].as_str().unwrap_or("").to_string());
                 let _ = match check_owner(&rpc, &name_, &owner) {
                     Ok(Verdict::Owner) => main6.send(Event::BindChecked { name_, owner, ok: true }),
+                    Ok(Verdict::Unsettled) => main6.send(Event::BindUnsettled { name_, owner }),
                     Ok(_) => main6.send(Event::Unbind { name_, owner }),
                     Err(_) => main6.send(Event::BindChecked { name_, owner, ok: false }),
                 };
@@ -3379,6 +3383,14 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     None => None,
                 };
                 if let Some(n) = note { d.write_(&format!("name bind {} {}", name_, n)); }
+            }
+            Ok(Event::BindUnsettled { name_, owner }) => {
+                let limit = d.bind_fail_limit.max(1);
+                if let Some(b) = d.binds.get_mut(&name_).filter(|b| b.owner == owner) {
+                    let was = b.failures >= limit;
+                    b.failures = b.failures.max(limit);
+                    if !was { d.write_(&format!("name bind {} suspended (the name has ended and is not renewed yet)", name_)); }
+                }
             }
             Ok(Event::MiningJob { reward, response }) => { let _ = response.send(if !reward.is_empty() { d.mining_job(&reward) } else if d.mining && !miners::waiting() { let own = d.reward.clone(); d.mining_job(&own) } else { Err("Mining is off".into()) }); }
             Ok(Event::TipNamed(peer, tip, at)) => d.tip_named(peer, tip, at),

@@ -29,13 +29,14 @@ const until = async (cond, timeout) => { const t = Date.now(); while (Date.now()
 const ready = (port) => started(procs.get(port), port, async () => !!(await get(u(port) + '/tip')));
 
 // ---- mock read endpoints (ENS layout): the registry answers "who owns this name" (owner) and "who is its resolver" (resolver), the resolver answers
-// "what is its address", the base registrar answers "when does the registration expire" (nameExpires(labelhash)).
+// "what is its address", the base registrar answers "when does the registration expire" (nameExpires(labelhash)) and
+// "who holds the token" (ownerOf(labelhash)).
 // Table: "network|name hash" -> address (address record and, unless overridden in `registrant`, registry owner). If the registry or registrar address
 // is wrong the answer is empty (expiry 0 = expired): if the node does not ask the right contract, the test fails.
 const REGISTRY = { base: '0xb94704422c2a1e396835a571837aa5ae53285a95' }, RESOLVER = '0x' + 'c0'.repeat(20);
 const REGISTRAR = { base: '0x03c4738ee98ae44591e1a4a4f3cab6641d95dd9a' }, SEL_OWNER = '02571be3', FUTURE = Math.floor(Date.now() / 1000) + 365 * 86400;
 const pad = (address) => '0x' + address.replace(/^0x/, '').toLowerCase().padStart(64, '0');
-const table = new Map(), registrant = new Map(), expired = new Set(), online = { base: true, kaia: true }, reads = { base: 0, kaia: 0 };
+const table = new Map(), registrant = new Map(), expired = new Set(), tokens = new Map(), online = { base: true, kaia: true }, reads = { base: 0, kaia: 0 };
 const server = (net, port) => http.createServer((req, res) => {
   let g = ''; req.on('data', (d) => { g += d; }); req.on('end', () => {
     if (!online[net]) { req.socket.destroy(); return; }
@@ -43,14 +44,15 @@ const server = (net, port) => http.createServer((req, res) => {
     const [{ to, data }] = JSON.parse(g).params, target = to.toLowerCase(), sel = data.slice(2, 10), id = data.slice(10), k = net + '|' + id;
     const result = target === REGISTRY[net] ? (sel === SEL_OWNER ? (registrant.get(k) || table.get(k) || '0x0') : (table.has(k) ? RESOLVER : '0x0'))
       : target === RESOLVER ? (table.get(k) || '0x0')
-      : target === REGISTRAR[net] ? (expired.has(k) ? '0x1' : '0x' + FUTURE.toString(16))
+      : target === REGISTRAR[net] ? (sel === '6352211e' ? (tokens.get(k) || '0x0') : !tokens.has(k) ? '0x0' : expired.has(k) ? '0x1' : '0x' + FUTURE.toString(16))
       : '0x0';
     res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: pad(result) }));
   });
 }).listen(port, '127.0.0.1');
 const mocks = [server('base', BASE), server('kaia', KAIA)];
-const setAddress = (net, chainName, address) => { const k = net + '|' + tool('node', chainName); address ? table.set(k, address) : table.delete(k); registrant.delete(k); };
-const setRegistrant = (net, chainName, address) => registrant.set(net + '|' + tool('node', chainName), address);
+const setAddress = (net, chainName, address) => { const k = net + '|' + tool('node', chainName); address ? table.set(k, address) : table.delete(k); registrant.delete(k); setToken(net, chainName, address); };
+const setToken = (net, chainName, address) => { const k = net + '|' + tool('label', chainName.split('.')[0]); address ? tokens.set(k, address) : tokens.delete(k); };
+const setRegistrant = (net, chainName, address) => { registrant.set(net + '|' + tool('node', chainName), address); setToken(net, chainName, address); };
 const expire = (net, label) => expired.add(net + '|' + tool('label', label));      // the registered label (the one right before the root)
 const BRPC = 'http://127.0.0.1:' + BASE, KRPC = 'http://127.0.0.1:' + KAIA;
 

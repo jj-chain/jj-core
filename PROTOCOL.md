@@ -24,8 +24,8 @@ agree on to talk to each other, without effect on which blocks are valid).
 - **Blocks.** The block hash is computed over a separate object with one-letter keys (specification, 3.3), so block field names do not enter
   the hash. They are still the storage and exchange format.
 - **Names of other networks.** Binding a name from another network signs a text with that network's wallet, so the text is
-  fixed too. In use are the names that end in `.eth`
-  (`.base.eth` too). A record for any other name of another network is refused with `bridge-off`.
+  fixed too. Which names
+  are in use: "Names of other networks".
 - **Keys.** Mailbox keys and envelope keys are derived with fixed labels.
 
 ## Record kinds
@@ -167,6 +167,23 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | `jj-giden\|{}\|{}\|{}` | tag input of a copy of a sent message (that secret as hex, UNIX day, number) |
 | `JJ noise static\n{}\n{}` | node-to-node transport: the node identity signs (network root, Noise static public key hex) |
 | `jj-noise/1\|{}` | node-to-node transport: Noise prologue (network root); also the HTTP Upgrade token `jj-noise/1` |
+
+## Names of other networks
+
+Node behaviour, no consensus effect (`src/bridge.rs`). The holder of a name of another network signs the text `JJ baglama ...` with the wallet of that network; the node reads there whether the signer holds the name now, when the binding comes in and
+again every `--bind-renew` seconds (600).
+
+| Name | Who holds it |
+|---|---|
+| `ayse.eth`, `ayse.base.eth` | the owner of its token at the registrar (`ownerOf`); if that is the NameWrapper, the owner that the NameWrapper names. The registry and the address record are not asked: a sale moves the token alone |
+| `pay.ayse.eth`, `pay.ayse.base.eth` | nobody: only the registered name itself is in use (`sub-name`) |
+| any other name of another network | nobody: these names are not in use (`bridge-off`) |
+
+- **Somebody else holds it, or it has ended for good**: a binding is removed at the next look, and older records for it are not taken again.
+- **Not settled** (`unsettled`): the name has ended and only its holder can still renew it (90 days). No binding is taken; one that is there is suspended from that look on, and kept.
+- **Not readable** (`unreadable`): a binding stays, and is suspended after `--bind-fail-limit` looks in a row (6).
+
+A suspended binding does not resolve, and nothing is sent to it. When a look finds the signer as the holder again, it resolves again.
 
 ## Work-stamp inputs
 

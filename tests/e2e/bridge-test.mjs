@@ -1,8 +1,8 @@
 // NAME BRIDGE test: binding a .eth name to a JJ address with a wallet signature (Rust nodes, ports 7971-7973, temporary folder; does not touch the live network).
 // Instead of Ethereum, a MOCK read endpoint running inside this test is used (port 7990): the test decides who owns which name,
 // so "the name changed hands" and "Ethereum cannot be read" are tested too. Reading from real Ethereum is tested separately at the end (read only).
-// The mock answers the ENS registry (owner, resolver), the NameWrapper (ownerOf), the .eth base registrar (nameExpires) and the resolver (addr):
-// a binding needs the registry owner AND the address record to be the signer and the name not expired.
+// The mock answers the ENS registry (owner, resolver), the NameWrapper (ownerOf), the .eth base registrar (nameExpires, ownerOf) and the resolver (addr):
+// a binding needs the signer to hold the name's token at the registrar (through the NameWrapper if wrapped) and the name not to have ended.
 // Usage: node tests/e2e/bridge-test.mjs [--live]     (--live: at the end, reads vitalik.eth from real Ethereum; needs internet)
 import { spawn, spawnSync } from 'node:child_process';
 import { sign as edSign } from 'node:crypto';
@@ -35,7 +35,7 @@ const viaGateway = (port, host, path) => new Promise((resolve) => { const r = ht
 
 // ---- mock Ethereum read endpoint: table = ENS node hash -> { addr (address record), owner (registry owner), wrapped (registry owner is the NameWrapper) }
 // expired = label hashes whose registration has expired (the registry keeps their records, as on the real network). mode 'short': a malformed reply.
-const table = new Map(), expired = new Set(); let online = true, reads = 0, mode = 'ok';
+const table = new Map(), expired = new Set(), grace = new Set(), tokens = new Map(); let online = true, reads = 0, mode = 'ok';
 const REGISTRY = '0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e', REGISTRAR = '0x57f1887a8bf19b14fc0df6fd9b2acc9af147ea85', WRAPPER = '0xd4416b13d2b3a9abae7acd5d6c2bbdbe25686401';
 const RESOLVER = '0x00000000000000000000000000000000000000c0', SEL_OWNER = '02571be3', FUTURE = Math.floor(Date.now() / 1000) + 365 * 86400;
 const pad = (address) => '0x' + address.replace(/^0x/, '').toLowerCase().padStart(64, '0');
@@ -48,13 +48,17 @@ const mock = http.createServer((req, res) => {
     if (mode === 'short') result = '0x1234';
     else if (target === REGISTRY) result = pad(sel === SEL_OWNER ? (r ? (r.wrapped ? WRAPPER : r.owner) : '0x0') : (r ? RESOLVER : '0x0'));      // owner(node) · resolver(node)
     else if (target === WRAPPER) result = pad(r?.wrapped ? r.owner : '0x0');                                                                     // ownerOf(uint256(node))
-    else if (target === REGISTRAR) result = pad((expired.has(arg) ? 1 : FUTURE).toString(16));                                                     // nameExpires(labelhash)
+    else if (target === REGISTRAR && sel === '6352211e') result = pad(tokens.get(arg) || '0x0');                                                 // ownerOf(labelhash)
+    else if (target === REGISTRAR) result = pad((!tokens.has(arg) ? 0 : expired.has(arg) ? 1 : grace.has(arg) ? FUTURE - 366 * 86400 : FUTURE).toString(16));                                                     // nameExpires(labelhash)
     else result = pad(target === RESOLVER ? (r?.addr || '0x0') : '0x0');                                                                          // addr(node)
     res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result }));
   });
 }).listen(7990, '127.0.0.1');
 // address: the name's address record and (unless extra.registrant) its registry owner. extra.wrapped: the name is wrapped (registry owner = NameWrapper).
-const setOwner = (name, address, extra = {}) => { const d = tool('node', name); address ? table.set(d, { addr: address, owner: extra.registrant || address, wrapped: !!extra.wrapped }) : table.delete(d); };
+const setOwner = (name, address, extra = {}) => { const d = tool('node', name); address ? table.set(d, { addr: address, owner: extra.registrant || address, wrapped: !!extra.wrapped }) : table.delete(d); if (name.split('.').length === 2) setToken(name, address && (extra.wrapped ? WRAPPER : extra.registrant || address)); };
+// who holds the token of a registered name; a sale changes this and nothing else
+const labelOf = (name) => tool('label', name.split('.').slice(-2)[0]);
+const setToken = (name, address) => address ? tokens.set(labelOf(name), address) : tokens.delete(labelOf(name));
 const expire = (name) => expired.add(tool('label', name.split('.').slice(-2)[0]));
 const raw = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(5000) }); return { code: r.status, body: await r.json().catch(() => null) }; } catch { return { code: 0, body: null }; } };
 const [A, B, C, D] = [7971, 7972, 7973, 7974], RPC = 'http://127.0.0.1:7990';       // D: a node joining later (signed tombstones)
@@ -139,7 +143,23 @@ try {
   setOwner('lapsed.eth', a1); expire('lapsed.eth');
   check('an expired name (its records still on chain) is not bound (expired)', (await post(u(A) + '/bind', { bag: signed(s1, 'lapsed.eth', j1, Date.now()) }))?.hata === 'expired');
   setOwner('sub.lapsed.eth', a1);
-  check('a subname whose registered parent expired is not bound either (sub.lapsed.eth)', (await post(u(A) + '/bind', { bag: signed(s1, 'sub.lapsed.eth', j1, Date.now()) }))?.hata === 'expired');
+  check('a name below another one is not bound (sub.lapsed.eth)', (await post(u(A) + '/bind', { bag: signed(s1, 'sub.lapsed.eth', j1, Date.now()) }))?.hata === 'sub-name');
+  // a plain sale: the token moves, and the registry and the address record still name the seller
+  setOwner('sold.eth', a1);
+  const sb = await post(u(A) + '/bind', { bag: signed(s1, 'sold.eth', j1, Date.now()) });
+  setToken('sold.eth', a2);
+  const sd = await until(async () => (await get(u(A) + '/bind/sold.eth')) === null, 15000);
+  check(`after a sale the seller's binding is dropped at the next look (${(sd / 1000).toFixed(1)} s)`, sb?.tamam === true && sd >= 0 && sd < 9000, JSON.stringify(sb));
+  check('the seller cannot bind it again (not-owner); the buyer can, without another transaction', (await post(u(A) + '/bind', { bag: signed(s1, 'sold.eth', j1, Date.now()) }))?.hata === 'not-owner' && (await post(u(A) + '/bind', { bag: signed(s2, 'sold.eth', j2, Date.now()) }))?.tamam === true);
+  // the time in which only the holder can renew
+  setOwner('late.eth', a1);
+  const gb = await post(u(A) + '/bind', { bag: signed(s1, 'late.eth', j1, Date.now()) });
+  grace.add(labelOf('late.eth'));
+  check('nobody can bind it in that time (unsettled)', (await post(u(A) + '/bind', { bag: signed(s1, 'late.eth', j1, Date.now()) }))?.hata === 'unsettled');
+  const gs = await until(async () => (await raw(u(A) + '/bind/late.eth')).body?.durum === 'askida', 15000);
+  grace.delete(labelOf('late.eth'));
+  const gr = await until(async () => (await get(u(A) + '/bind/late.eth'))?.adres === w1.address, 15000);
+  check(`a name that has ended and can still be renewed is suspended at once, and resolves again once it is renewed (${(gs / 1000).toFixed(1)} s, ${(gr / 1000).toFixed(1)} s)`, gb?.tamam === true && gs >= 0 && gs < 9000 && gr >= 0);
   setOwner('later.eth', a1);
   const lb = await post(u(A) + '/bind', { bag: signed(s1, 'later.eth', j1, Date.now()) });
   expire('later.eth');
@@ -242,7 +262,7 @@ try {
   start(A, ['--eth-rpc', RPC, '--bind-renew', '2']); await ready(A);
   await until(async () => (await get(u(A) + '/bind/second.eth'))?.durum === 'dogrulandi', 20000);       // a name from the disk resolves once its owner was read again
   const d = await get(u(A) + '/status');
-  check('after the node restarted, bindings came back from disk (the dropped ones did not)', d?.bagSayisi === 7 && d?.kopru === true && (await get(u(A) + '/bind/test.eth'))?.sahip === a2 && (await get(u(A) + '/bind/second.eth'))?.adres === w1.address && (await get(u(A) + '/bind/xfer.eth')) === null, `binding count ${d?.bagSayisi}`);
+  check('after the node restarted, bindings came back from disk (the dropped ones did not)', d?.bagSayisi === 9 && d?.kopru === true && (await get(u(A) + '/bind/test.eth'))?.sahip === a2 && (await get(u(A) + '/bind/second.eth'))?.adres === w1.address && (await get(u(A) + '/bind/xfer.eth')) === null, `binding count ${d?.bagSayisi}`);
   setOwner('xfer.eth', a1);                                                            // xfer.eth comes back to a1; its old record (dropped before the restart) must not bind
   check('after the restart the signed tombstone came back from disk: the deleted binding replayed is refused', (await post(u(A) + '/bind', { bag: og }))?.hata === 'tombstone');
   check('after the restart a record older than the removal (read back from disk) is refused (tombstone)', (await post(u(A) + '/bind', { bag: signed(s1, 'xfer.eth', j1, t0 + 30) }))?.hata === 'tombstone');

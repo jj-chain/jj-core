@@ -2,10 +2,10 @@
 //! Names of any other network (.sol, .kaia, those of Unstoppable Domains and so on) are recognized, but not read and not used, see `is_closed_name`.
 //! Scheme (same pattern as the mailbox signature):
 //!   1) the name owner signs this text with their own wallet: "JJ baglama / isim / adres / zaman" (the wallet's "sign message" dialog, EIP-191);
-//!   2) the node recovers the signer address from the signature and reads the name's CURRENT address from Ethereum; if they match, the binding is valid;
+//!   2) the node recovers the signer address from the signature and reads on the other network who holds the name NOW; if they match, the binding is valid;
 //!   3) if the name changes hands the binding drops (the owner is re-read periodically).
-//! For ENS-style names "owns" means: the registry owner (for a wrapped .eth name the NameWrapper's owner) AND the address
-//! record both point to the signer, and the name has not expired at its registrar.
+//! To hold a name means: to own its token at the registrar (for a wrapped .eth name: at the NameWrapper), as long as the name has not ended.
+//! Only the registered name itself is taken, not a name below it (`pay.ayse.eth`): whoever holds the registered one can take that back at any time.
 //! Every read goes to all configured endpoints of that network; an answer counts only when a majority of them agree (`majority`).
 //! A failed, malformed or unexpected reply is "unreadable" (unknown), never "no such name": the node keeps the binding and counts the failure.
 //! Nothing is written to the chain, no Ethereum gas is paid, no money moves. The same signature method works for every name system
@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-/// ENS registry (Ethereum mainnet). Source: docs.ens.domains/learn/deployments
+/// ENS registry (Ethereum mainnet; for the test tool, see `ens_style_check`). Source: docs.ens.domains/learn/deployments
 pub const ENS_REGISTRY: &str = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e";
 /// Basenames registry (Base mainnet; same layout as ENS). Source: github.com/base/basenames README, "Base Mainnet"
 pub const BASE_REGISTRY: &str = "0xb94704422c2a1e396835a571837aa5ae53285a95";
@@ -76,16 +76,17 @@ pub fn eth_sign(secret_hex: &str, message: &str) -> Option<String> {
 fn parts_ok(parts: &[&str]) -> bool {
     parts.iter().all(|p| (1..=63).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
 }
-/// Accepted .eth name: lowercase letters, digits, hyphen; at least two labels; at most 100 characters. (No special-character names; .base.eth is read separately.)
-pub fn is_eth_name(name_: &str) -> bool {
-    let parts: Vec<&str> = name_.split('.').collect();
-    name_.len() <= 100 && parts.len() >= 2 && parts.last() == Some(&"eth") && !name_.ends_with(".base.eth") && parts_ok(&parts)
+/// The labels before `.root`, if there are any and all are of the accepted form: lowercase letters, digits, hyphen; the whole name at most 100 characters
+fn labels_before<'a>(name_: &'a str, root: &str) -> Option<Vec<&'a str>> {
+    let l: Vec<&str> = name_.strip_suffix(root)?.strip_suffix('.')?.split('.').collect();
+    (name_.len() <= 100 && parts_ok(&l)).then_some(l)
 }
-/// .base.eth name (Basenames): read from the registry on Base
-pub fn is_base_name(name_: &str) -> bool {
-    let parts: Vec<&str> = name_.split('.').collect();
-    name_.len() <= 100 && parts.len() >= 3 && name_.ends_with(".base.eth") && parts_ok(&parts)
-}
+/// A name registered in ENS: one label and `.eth`. (.base.eth is read separately.)
+pub fn is_eth_name(name_: &str) -> bool { registrar_label(name_, "eth").is_some() }
+/// A name registered in Basenames: one label and `.base.eth`; read on Base
+pub fn is_base_name(name_: &str) -> bool { registrar_label(name_, "base.eth").is_some() }
+/// The label that is registered: `ayse` of `ayse.eth`. None for a name below a registered one
+pub fn registrar_label<'a>(name_: &'a str, root: &str) -> Option<&'a str> { labels_before(name_, root).filter(|l| l.len() == 1).map(|l| l[0]) }
 /// The name's node hash in ENS (EIP-137 "namehash")
 pub fn ens_namehash(name_: &str) -> [u8; 32] {
     let mut d = [0u8; 32];
@@ -204,44 +205,44 @@ fn read_address_call(rpcs: &[String], to: &str, data: &str, revert_is_none: bool
 /// Outcome of checking whether a name belongs to a signer today
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// the name belongs to the signer (ENS-style: registry owner AND address record are the signer, and the name has not expired)
+    /// the signer holds the name
     Owner,
-    /// the name exists but someone else holds it (or its address record points elsewhere)
+    /// the name exists but someone else holds it
     NotOwner,
-    /// no such name, or no address record
+    /// no such name
     NoName,
-    /// the name's registration has expired (ENS-style names only)
+    /// the name's registration has ended (ENS-style names only)
     Expired,
+    /// the name has ended, and for a time (`GRACE_SECS`) only its holder can renew it. Nobody can bind it, and a binding is not used until it is renewed;
+    /// nothing is removed
+    Unsettled,
 }
-/// An ENS-style name system: registry (owner, resolver), base registrar (expiry) and, for ENS, the NameWrapper
-pub struct EnsStyle { pub registry: &'static str, pub registrar: &'static str, pub wrapper: Option<&'static str>, pub root: &'static str }
-pub const ENS: EnsStyle = EnsStyle { registry: ENS_REGISTRY, registrar: ENS_BASE_REGISTRAR, wrapper: Some(ENS_NAME_WRAPPER), root: "eth" };
-pub const BASENAMES: EnsStyle = EnsStyle { registry: BASE_REGISTRY, registrar: BASE_REGISTRAR, wrapper: None, root: "base.eth" };
-/// The label registered at the base registrar: the one right before the root ("a.b.eth" -> "b", "x.base.eth" -> "x"). A subname's expiry is its
-/// registered parent's: when that expires, the parent can be registered again by someone else, who controls all names under it.
-pub fn registrar_label<'a>(chain_name: &'a str, root: &str) -> Option<&'a str> {
-    chain_name.strip_suffix(root)?.strip_suffix('.')?.rsplit('.').next().filter(|l| !l.is_empty())
-}
-/// Whether an expiry time (seconds) has passed. 0 (never registered at the registrar) counts as expired.
+/// An ENS-style name system: base registrar (tokens and their end) and, for ENS, the NameWrapper.
+pub struct EnsStyle { pub registrar: &'static str, pub wrapper: Option<&'static str>, pub root: &'static str }
+pub const ENS: EnsStyle = EnsStyle { registrar: ENS_BASE_REGISTRAR, wrapper: Some(ENS_NAME_WRAPPER), root: "eth" };
+pub const BASENAMES: EnsStyle = EnsStyle { registrar: BASE_REGISTRAR, wrapper: None, root: "base.eth" };
+/// Whether an expiry time (seconds) has passed
 pub fn is_expired(expires: u64, now_secs: u64) -> bool { expires <= now_secs }
 fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
-/// Checks an ENS-style name (`chain_name` in its on-chain spelling) for a signer: registry owner (through the NameWrapper if wrapped), expiry, address record.
+/// So long after its end a name can still be renewed by its holder and by nobody else: 90 days in the registrars of .eth and .base.eth
+pub const GRACE_SECS: u64 = 90 * 86_400;
+/// Whether the signer holds a registered name: the owner of its token at the registrar (`ownerOf`), through the NameWrapper if that holds the token.
+/// A sale moves the token and nothing else. The registry's owner follows only when the new holder takes the entry over, which only they can do, and the address
+/// record says where the name points, not whose it is: neither is asked.
 /// A definite "no" is returned as soon as it is known; any unreadable step makes the whole answer unreadable.
-pub fn ens_style_check(rpcs: &[String], system: &EnsStyle, chain_name: &str, signer: &str, now: u64) -> Result<Verdict, &'static str> {
-    let node_ = hex::encode(ens_namehash(chain_name));
-    let label = registrar_label(chain_name, system.root).ok_or("name")?;
-    // 1) who holds the name: the registry owner; a wrapped name is held by the NameWrapper, whose ERC-1155 owner is the real holder (0 when the wrapped name expired)
-    let mut owner = match read_address_call(rpcs, system.registry, &format!("{}{}", selector("owner(bytes32)"), node_), false)? { Some(o) => o, None => return Ok(Verdict::NoName) };
-    if let Some(wrapper) = system.wrapper.filter(|w| w.eq_ignore_ascii_case(&owner)) {
-        owner = match read_address_call(rpcs, wrapper, &format!("{}{}", selector("ownerOf(uint256)"), node_), false)? { Some(o) => o, None => return Ok(Verdict::NoName) };
+pub fn ens_style_check(rpcs: &[String], system: &EnsStyle, name_: &str, signer: &str, now: u64) -> Result<Verdict, &'static str> {
+    let id = hex::encode(keccak(registrar_label(name_, system.root).ok_or("name")?.as_bytes()));
+    // the end first: after it the registrar names no owner
+    let expires = match eth_read(rpcs, system.registrar, &format!("{}{}", selector("nameExpires(uint256)"), id))? { Some(w) => word_u64(&w)?, None => return Err(UNREADABLE) };
+    if expires == 0 { return Ok(Verdict::NoName); }
+    if is_expired(expires, now) { return Ok(if is_expired(expires.saturating_add(GRACE_SECS), now) { Verdict::Expired } else { Verdict::Unsettled }); }
+    // a name that has not ended has a token: a revert is unexpected
+    let mut owner = read_address_call(rpcs, system.registrar, &format!("{}{}", selector("ownerOf(uint256)"), id), false)?;
+    // the NameWrapper holds a wrapped name for its owner (0 when the wrapped name has ended)
+    if let Some(w) = system.wrapper.filter(|w| owner.as_ref().is_some_and(|o| w.eq_ignore_ascii_case(o))) {
+        owner = read_address_call(rpcs, w, &format!("{}{}", selector("ownerOf(uint256)"), hex::encode(ens_namehash(name_))), false)?;
     }
-    if owner != signer { return Ok(Verdict::NotOwner); }
-    // 2) expiry at the base registrar (the registry keeps an expired name's records until it is registered again, so only this tells)
-    let expires = match eth_read(rpcs, system.registrar, &format!("{}{}", selector("nameExpires(uint256)"), hex::encode(keccak(label.as_bytes()))))? { Some(w) => word_u64(&w)?, None => return Err(UNREADABLE) };
-    if is_expired(expires, now) { return Ok(Verdict::Expired); }
-    // 3) the address record: registry -> resolver -> addr(bytes32)
-    let resolver = match read_address_call(rpcs, system.registry, &format!("{}{}", selector("resolver(bytes32)"), node_), false)? { Some(r) => r, None => return Ok(Verdict::NoName) };
-    Ok(match read_address_call(rpcs, &resolver, &format!("{}{}", selector("addr(bytes32)"), node_), true)? { None => Verdict::NoName, Some(a) if a == signer => Verdict::Owner, Some(_) => Verdict::NotOwner })
+    Ok(match owner { None => Verdict::NoName, Some(o) if o == signer => Verdict::Owner, Some(_) => Verdict::NotOwner })
 }
 /// Ethereum address a .eth name points to (0x + 40 lowercase hex): its address record only (for the test tool; binding uses `check_owner`).
 /// Ok(None): no such name or no address set · Err: unreadable (network error or malformed reply; the binding is NOT dropped in this case)
@@ -266,12 +267,16 @@ pub fn ens_like_address(rpcs: &[String], registry: &str, name_: &str) -> Result<
 const NOT_BRIDGED: [&str; 8] = ["jj", "nim", "near", "btc", "ton", "lens", "base", "klay"];
 /// Names of other networks: .eth and .base.eth, which are read, and the ones that are not (`is_closed_name`)
 pub fn is_bridge_name(name_: &str) -> bool { is_eth_name(name_) || is_base_name(name_) || is_closed_name(name_) }
-/// A name of another network that is not in use: .sol, .kaia, the many endings of Unstoppable Domains. No binding of one is taken, sent on or read from the disk,
-/// and nothing is sent to one. It is still recognized, so that it is never looked up as a name of this network.
-pub fn is_closed_name(name_: &str) -> bool {
+/// A name of another network that is not in use: .sol, .kaia, the many endings of Unstoppable Domains, and names below a registered one (`closed_why`).
+/// No binding of one is taken, sent on or read from the disk, and nothing is sent to one. It is still recognized, so that it is never looked up as a name of this network.
+pub fn is_closed_name(name_: &str) -> bool { closed_why(name_).is_some() }
+/// "sub-name": below a name that is registered itself (`pay.ayse.eth`) · "bridge-off": of a network that is not read · None: in use, or no name of another network
+pub fn closed_why(name_: &str) -> Option<&'static str> {
+    if is_eth_name(name_) || is_base_name(name_) { return None; }
+    if labels_before(name_, "eth").is_some() { return Some("sub-name"); }
     let parts: Vec<&str> = name_.split('.').collect();
     let end = parts.last().unwrap_or(&"");
-    name_.len() <= 100 && parts.len() >= 2 && *end != "eth" && !NOT_BRIDGED.contains(end) && parts_ok(&parts)
+    (name_.len() <= 100 && parts.len() >= 2 && *end != "eth" && !NOT_BRIDGED.contains(end) && parts_ok(&parts)).then_some("bridge-off")
 }
 /// The bridge's read endpoints, several per network allowed (`--eth-rpc a,b,c`). A network with none counts as off; the node never queries it.
 /// `eth_rpc`: Ethereum (.eth names) · `base_rpc`: Base (.base.eth names)
@@ -296,11 +301,11 @@ pub fn endpoints(value: &str) -> Vec<String> {
     o
 }
 /// Whether the name belongs to this signer today (see `Verdict`).
-/// Err("bridge-off") no read endpoint given for that network, or a name that is not in use (`is_closed_name`) · Err("unreadable") network error, malformed reply
+/// Err("bridge-off") no read endpoint given for that network, or a name of a network that is not read · Err("sub-name") a name below a registered one · Err("unreadable") network error, malformed reply
 /// or endpoints disagree (the binding is NOT dropped in this case) · Err("name") not a bridge name.
 pub fn check_owner(config: &BridgeConfig, name_: &str, signer: &str) -> Result<Verdict, &'static str> {
     let (rpcs, system) = if is_base_name(name_) { (&config.base_rpc, &BASENAMES) } else if is_eth_name(name_) { (&config.eth_rpc, &ENS) }
-        else { return Err(if is_closed_name(name_) { "bridge-off" } else { "name" }) };
+        else { return Err(closed_why(name_).unwrap_or("name")) };
     if rpcs.is_empty() { return Err("bridge-off"); }
     ens_style_check(rpcs, system, name_, signer, now_secs())
 }
@@ -353,7 +358,7 @@ impl BindState {
 // WHO MAY CREATE ONE (forging one must not drop someone else's binding):
 //  1) the name's CURRENT external owner: signs unbind_text(name, T) with the same wallet scheme as the bind (EIP-191).
 //     Every node that receives it verifies on the external network, at acceptance, that the signer holds the name now (check_owner == Owner:
-//     registry owner + address record + not expired). Covers every binding of the name up to T, whatever JJ address it points to. Key: the name.
+//     see `Verdict`). Covers every binding of the name up to T, whatever JJ address it points to. Key: the name.
 //     That owner could rebind or re-point the name anyway, so this gives them nothing new over other people's bindings; an old owner's tombstone
 //     presented after a transfer fails the owner check. T may be at most BIND_FUTURE_MS ahead (it can delay a later owner by at most that long).
 //     Unverifiable (network down, malformed reply, endpoints disagree) = unknown: the node keeps it PENDING, does not apply or spread it, and retries.
@@ -398,7 +403,7 @@ pub fn tomb_key_jj(name_: &str, address: &str) -> String { format!("{}|{}", name
 /// record's signer) holds the name now is checked SEPARATELY (`check_owner`).
 pub fn tomb_decode(log: &Value) -> Result<Tomb, &'static str> {
     let name_ = log["isim"].as_str().filter(|i| is_bridge_name(i)).ok_or("name")?;
-    if is_closed_name(name_) { return Err("bridge-off"); }
+    if let Some(why) = closed_why(name_) { return Err(why); }
     let time_ = log["zaman"].as_f64().filter(|z| z.fract() == 0.0 && *z > 0.0 && *z < 9e15).ok_or("time")? as i64;
     let sig = log["imza"].as_str().unwrap_or("");
     let by = if let Some(jj1) = log.get("adres").filter(|a| !a.is_null()) {
@@ -430,11 +435,11 @@ pub fn bind_text(name_: &str, jj1: &str, time_: i64) -> String {
 }
 pub struct Bind { pub name_: String, pub address: String, pub time_: i64, pub signer: String }
 /// Decodes a binding record ({ isim, adres: "jj1...", zaman, imza }) and finds the signer's Ethereum address.
-/// Err("bridge-off"): a name that is not in use (`is_closed_name`).
+/// Err("bridge-off") or Err("sub-name"): a name that is not in use (`closed_why`).
 /// Whether the signer owns the name is checked SEPARATELY (`check_owner`).
 pub fn bind_decode(log: &Value) -> Result<Bind, &'static str> {
     let name_ = log["isim"].as_str().filter(|i| is_bridge_name(i)).ok_or("name")?;
-    if is_closed_name(name_) { return Err("bridge-off"); }
+    if let Some(why) = closed_why(name_) { return Err(why); }
     let jj1 = log["adres"].as_str().ok_or("address")?;
     let address = read_address(jj1).ok_or("address")?;
     let time_ = log["zaman"].as_f64().filter(|z| z.fract() == 0.0 && *z > 0.0 && *z < 9e15).ok_or("time")? as i64;

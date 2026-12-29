@@ -54,8 +54,8 @@ const readUntil = async (keystore, node, command, re, ms = 25000) => { const t =
 
 // ---------------------------------------------------------------- mock chains (shared state) and mock RPC servers (one set per node)
 const ENS_REG = '0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e', BASE_REG = '0xb94704422c2a1e396835a571837aa5ae53285a95';
-const RESOLVER = '0x' + 'c0'.repeat(20), SEL_OWNER = '02571be3';          // owner(bytes32) on an ENS-style registry; every other registry call is answered as resolver(bytes32)
-// base registrars (nameExpires(uint256 labelhash), any selector is answered as that) and the ENS NameWrapper (ownerOf(uint256 node)); same addresses as bridge.rs
+const RESOLVER = '0x' + 'c0'.repeat(20), SEL_OWNER = '02571be3', SEL_TOKEN = '6352211e';          // owner(bytes32) on an ENS-style registry; every other registry call is answered as resolver(bytes32)
+// base registrars (nameExpires(uint256 labelhash), ownerOf(uint256 labelhash)) and the ENS NameWrapper (ownerOf(uint256 node)); same addresses as bridge.rs
 const REGISTRAR_OF = { eth: '0x57f1887a8bf19b14fc0df6fd9b2acc9af147ea85', base: '0x03c4738ee98ae44591e1a4a4f3cab6641d95dd9a' };
 const WRAPPER = '0xd4416b13d2b3a9abae7acd5d6c2bbdbe25686401', FUTURE = Math.floor(Date.now() / 1000) + 365 * 86400;
 const ROOT_LABELS = { eth: 1, base: 2 };          // labels in the root: .eth, .base.eth
@@ -68,7 +68,7 @@ const labelCache = new Map(), lh = (label) => { if (!labelCache.has(label)) labe
 // expiry: label hash (the registered label, right before the root) -> expired? A label not in it was never registered (nameExpires 0 = expired).
 // The real registry keeps the records of an expired name until it is registered again, so an expired name still answers resolver -> addr here;
 // only the registrar's expiry tells.
-const ens = { eth: new Map(), base: new Map() }, expiry = { eth: new Map(), base: new Map() };
+const ens = { eth: new Map(), base: new Map() }, expiry = { eth: new Map(), base: new Map() }, tokens = { eth: new Map(), base: new Map() };       // tokens: label hash -> who holds the name at the registrar
 
 function evmAnswer(m, rq) {
   const call = (rq.params || [])[0] || {}, target = String(call.to || '').toLowerCase(), data = String(call.data || ''), sel = data.slice(2, 10), arg = data.slice(10);
@@ -78,6 +78,7 @@ function evmAnswer(m, rq) {
   if (m.mode === 'lie') return { result: pad(reg && target === reg && sel !== SEL_OWNER ? RESOLVER : m.liar) };
   if (reg && target === reg) { const r = ens[m.chain].get(arg); return { result: pad(sel === SEL_OWNER ? (r ? (r.wrapped ? WRAPPER : r.owner) : '0x0') : (r ? RESOLVER : '0x0')) }; }
   if (reg && target === RESOLVER) { const r = ens[m.chain].get(arg); return { result: pad(r?.addr || '0x0') }; }
+  if (reg && target === REGISTRAR_OF[m.chain] && sel === SEL_TOKEN) return { result: pad(tokens[m.chain].get(arg) || '0x0') };
   if (reg && target === REGISTRAR_OF[m.chain]) { const e = expiry[m.chain].get(arg); return { result: pad((e === undefined ? 0 : e ? 1 : FUTURE).toString(16)) }; }
   if (m.chain === 'eth' && target === WRAPPER) { const r = ens.eth.get(arg); return { result: pad(r?.wrapped ? r.owner : '0x0') }; }
   return { result: pad('0x0') };          // anything else (an expiry query, an unknown contract): zero, i.e. "expired in 1970" / "nothing"
@@ -117,8 +118,8 @@ const NET = Object.fromEntries(NETS.map((n) => [n.key, n]));
 const nameOf = (net, label) => label + '.' + net.suffix;
 const own = (net, name, addr, extra = {}) => {
   const h = nh(name), parts = name.split('.'), label = parts[parts.length - 1 - ROOT_LABELS[net.chain]];
-  if (addr) { ens[net.chain].set(h, { addr, owner: extra.registrant || addr, wrapped: !!extra.wrapped }); expiry[net.chain].set(lh(label), !!extra.expired); }      // (re)registered: not expired unless said
-  else ens[net.chain].delete(h);
+  if (addr) { ens[net.chain].set(h, { addr, owner: extra.registrant || addr, wrapped: !!extra.wrapped }); expiry[net.chain].set(lh(label), !!extra.expired); tokens[net.chain].set(lh(label), extra.wrapped ? WRAPPER : extra.token || extra.registrant || addr); }      // (re)registered: not expired unless said
+  else { ens[net.chain].delete(h); expiry[net.chain].delete(lh(label)); tokens[net.chain].delete(lh(label)); }
 };
 const genKey = () => tool('gen').split(' ');                       // [secret, address]
 const sign = (net, secret, name, jj, time) => JSON.parse(tool('sign', secret, name, jj, String(time)));
@@ -216,7 +217,7 @@ try {
     own(net, name, o1);
     const b = await post(u(A) + '/bind', { bag: sign(net, s1, name, r.jj, Date.now()) });
     const bs = await until(async () => (await bindOn(B, name))?.adres === r.hex, 20000);
-    check(`${name}: bound by the holder of its address record`, b?.tamam === true && bs >= 0, JSON.stringify(b));
+    check(`${name}: bound by its holder`, b?.tamam === true && bs >= 0, JSON.stringify(b));
     own(net, name, o1, { registrant: o2 });                 // the name (registry owner) moved to o2; its address record still says o1
     const xd = await until(async () => (await bindOn(A, name)) === null && (await bindOn(B, name)) === null, 20000);
     const xs = await cli(bob.ks, u(B), 'msg-send', name, 'must not arrive (registrant changed)');
@@ -244,7 +245,7 @@ try {
     check(`${wother}: a wrapped name held by someone else is not bound by the address record holder (not-owner)`, wo?.hata === 'not-owner', JSON.stringify(wo));
   }
   note('calls node A made to the mock Ethereum: ' + [...MA.eth.calls].sort().join(', '));
-  check('node A asked the registry owner, the registrar expiry and the NameWrapper on Ethereum', ['ENS registry:' + SEL_OWNER, 'ENS registrar:d6e4fa86', 'NameWrapper:6352211e'].every((c) => MA.eth.calls.has(c)), [...MA.eth.calls].join(', '));
+  check('node A asked the registrar for the end and the owner of a name and the NameWrapper on Ethereum, and the registry nothing about names that are registered', !MA.eth.calls.has('ENS registry:' + SEL_OWNER) && ['ENS registrar:' + SEL_TOKEN, 'ENS registrar:d6e4fa86', 'NameWrapper:6352211e'].every((c) => MA.eth.calls.has(c)), [...MA.eth.calls].join(', '));
 
   // ---------------------------------------------------------------- replay after an unbind (no tombstone)
   console.log('replay of an older record after the binding was dropped');

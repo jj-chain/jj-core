@@ -126,7 +126,7 @@ fn the_owner_of_a_stored_name_is_who_signed_it() {
 #[test]
 fn a_stored_name_that_is_not_in_use_does_not_resolve() {
     let (to, asked) = (Identity::new_().address, Arc::new(Mutex::new(Some(owner(&key(7))))));
-    let names = ["somebody.sol", "somebody.kaia", "somebody.polygon", "somebody.x"];
+    let names = ["somebody.sol", "somebody.kaia", "somebody.polygon", "somebody.x", "pay.somebody.org", "pay.nobody.eth"];
     let stored: String = names.iter().map(|n| line_of(n, &key(7), &to, &owner(&key(7)))).collect();
     let rpc = endpoint(asked);
     let n = Node::start("closed", &stored, &["--eth-rpc", &rpc, "--sol-rpc", &rpc, "--kaia-rpc", &rpc, "--polygon-rpc", &rpc]);
@@ -135,7 +135,7 @@ fn a_stored_name_that_is_not_in_use_does_not_resolve() {
         assert_eq!(n.get(&format!("/bind/{name}")), (404, n.get("/bind/nobody.eth").1), "{name}");
         let record: Value = serde_json::from_str(&line_of(name, &key(7), &to, "")).unwrap();
         let again = request("POST", &format!("{}/bind", n.url), Some(&json!({ "bag": record["kayit"] }).to_string()), 5000).map(|(_, b)| serde_json::from_slice::<Value>(&b).unwrap()).unwrap();
-        assert_eq!(again["hata"], "bridge-off", "{name}: {again}");
+        assert_eq!(again["hata"], if name.ends_with(".eth") { "sub-name" } else { "bridge-off" }, "{name}: {again}");
         for a in [vec!["send", name, "1"], vec!["msg-send", name, "hello"], vec!["mail-send", name, "a", "b"], vec!["resolve", name]] {
             let (ok, t) = n.wallet(&a, "throwaway password\nyes\n");
             assert!(!ok && t.contains(&format!("{name} cannot be used here")) && t.contains("Nothing was sent"), "{a:?}: {t}");

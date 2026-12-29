@@ -27,8 +27,8 @@ fn main() {
             check("known signature recovers the signer address (web3.js docs example)", eth_signer("Some data", sig).as_deref() == Some(address));
             check("our own signature equals the known signature", eth_sign(secret, "Some data").as_deref() == Some(sig));
             check("changed message recovers a different address", eth_signer("Some datb", sig).as_deref() != Some(address));
-            check("name rule: .base.eth goes only to the Base reader", is_base_name("example.base.eth") && !is_eth_name("example.base.eth") && !is_base_name("base.eth") && !is_base_name("a..base.eth") && is_eth_name("example.eth"));
-            check("name rule: names of other networks that are not in use", ["example.sol", "example.kaia", "example.polygon", "a.b.crypto"].iter().all(|n| is_bridge_name(n) && is_closed_name(n)) && !is_closed_name("example.eth") && !is_closed_name("example.base.eth") && !is_bridge_name("example.klay") && !is_bridge_name("alice.jj"));
+            check("name rule: .base.eth goes only to the Base reader", is_base_name("example.base.eth") && !is_eth_name("example.base.eth") && !is_base_name("base.eth") && !is_base_name("a..base.eth") && !is_eth_name("a.example.eth") && is_eth_name("example.eth"));
+            check("name rule: names of other networks that are not in use", ["example.sol", "example.kaia", "example.polygon", "a.b.crypto", "a.example.eth"].iter().all(|n| is_bridge_name(n) && is_closed_name(n)) && !is_closed_name("example.eth") && !is_closed_name("example.base.eth") && !is_bridge_name("example.klay") && !is_bridge_name("alice.jj"));
             println!("\n{} ok, {} failed", ok_, remaining);
             std::process::exit(if remaining > 0 { 1 } else { 0 });
         }

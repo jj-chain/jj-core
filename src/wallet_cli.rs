@@ -129,7 +129,7 @@ fn is_name(s: &str) -> bool {
 }
 /// is it another network's name: same rule as on the node
 fn is_bridge_name(s: &str) -> bool { crate::bridge::is_bridge_name(s) }
-use crate::bridge::is_closed_name;
+use crate::bridge::{closed_why, is_closed_name};
 
 // ---------------------------------------------------------------- input: the password is asked without echo in the terminal; piped input is read line by line
 /// `quiet`: whoever reads the answers wants data only, no questions. `room`: what comes in after the record (`swap-room`)
@@ -264,12 +264,13 @@ fn find_address(text: &str, node_: &str) -> Outcome<String> {
     let m = text.trim().to_lowercase();
     if m.starts_with("jj1") { return read_address(&m).ok_or_else(|| "invalid recipient address (a character is wrong or missing). Nothing was sent.".to_string()); }
     // not left to the node, which can be of an earlier version (bridge.rs, `is_closed_name`)
+    if closed_why(&m) == Some("sub-name") { return Err(format!("{} cannot be used here: only the registered name itself can, not a name below it. Ask for the jj1 address. Nothing was sent.", m)); }
     if is_closed_name(&m) { return Err(format!("{} cannot be used here: of the names of other networks only those that end in .eth can. Ask for the jj1 address. Nothing was sent.", m)); }
     if is_bridge_name(&m) {
         let (code_, body) = request("GET", &format!("{}/bind/{}", node_, m), None, 5000).ok_or_else(|| format!("cannot reach node: {}", node_))?;
         let b: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        // suspended: the node kept the binding but could not verify the name's owner on its network for several checks in a row; nothing is sent
-        if b["durum"] == "askida" { return Err(format!("{} is bound to JJ but the binding is suspended: this node could not verify the name's owner on its own network {} times in a row. Nothing was sent; try again later.", m, b["basarisiz"].as_u64().unwrap_or(0))); }
+        // suspended: the node kept the binding but could not read who holds the name for several checks in a row, or that is not settled there; nothing is sent
+        if b["durum"] == "askida" { return Err(format!("{} is bound to JJ but the binding is suspended: this node cannot tell at present who holds the name on its own network. Nothing was sent; try again later.", m)); }
         // unchecked: the node has it from its disk and has not read the owner since it started. An earlier version of the node answers "dogrulanamiyor" without a time
         if b["durum"] == "denetlenmedi" || b["durum"] == "dogrulanamiyor" && b["dogrulama"].as_i64().is_none() { return Err(format!("this name's binding could not be checked now: the node has not read the owner of {} on its own network since it started (a node just started does so within a minute, one without an endpoint for that network never does). Nothing was sent.", m)); }
         if code_ == 200 && b["durum"] == "dogrulanamiyor" {
@@ -1989,7 +1990,7 @@ mod tests {
             let _ = c.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{}", v.len(), v).as_bytes());
         });
         assert_eq!(find_address("ayse.eth", &node_), Ok(to.clone()));
-        for name in ["ayse.sol", " Ayse.SOL ", "ayse.kaia", "ayse.polygon", "ayse.x"] { let e = find_address(name, &node_).unwrap_err(); assert!(e.contains(&name.trim().to_lowercase()) && e.contains("Nothing was sent"), "{e}"); }
+        for name in ["ayse.sol", " Ayse.SOL ", "ayse.kaia", "ayse.polygon", "ayse.x", "pay.ayse.eth", "pay.ayse.base.eth"] { let e = find_address(name, &node_).unwrap_err(); assert!(e.contains(&name.trim().to_lowercase()) && e.contains("Nothing was sent") && e.contains("not a name below it") == name.starts_with("pay."), "{e}"); }
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         assert_eq!(known_name(&node_, &other, until).as_deref(), Some("ayse.eth"));
         assert_eq!(known_name(&node_, &to, until), None);
