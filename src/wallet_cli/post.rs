@@ -34,8 +34,9 @@ impl Relay for Web<'_> {
     }
     fn within(&self, time: Duration) { self.until.set(Some(Instant::now() + time)); }
     fn put(&self, tag: &str, envelope: &Value) -> Put {
-        // what is left has to do for the node's answer too
-        let work = self.until.get().map_or(self.work, |t| self.work.min(t.saturating_duration_since(Instant::now()).saturating_sub(ANSWER)));
+        // what is left has to do for the node's answer too. That no time is left is not the fault of the work
+        let work = self.until.get().map_or(self.work, |t| self.work.min(to_work(t.saturating_duration_since(Instant::now()))));
+        if work.is_zero() { return Put::NotSent; }
         let hand = |stamp: u64| {
             let Some(time) = self.left(60) else { return (Err(Lost::NotSent), None) };
             let r = hand_over_within(&format!("{}/envelope", self.node_), &json!({ "etiket": tag, "zarf": envelope, "damga": stamp }), time, 100_000);
@@ -54,8 +55,18 @@ impl Relay for Web<'_> {
         }
     }
 }
-/// So much of the time for a message is kept for the node, and not worked away
+/// So much of the time for a message is kept for the node, and not worked away. Of a short time it is half
 const ANSWER: Duration = Duration::from_secs(5);
+fn to_work(left: Duration) -> Duration { left - ANSWER.min(left / 2) }
+#[test]
+fn a_short_time_is_shared_with_the_node() {
+    let s = Duration::from_secs;
+    assert_eq!([s(25), s(10), s(4), s(0)].map(to_work), [s(20), s(5), s(2), s(0)]);
+    // no time is left: nothing is worked, and the node is not said to ask for more
+    let web = Web::new("http://127.0.0.1:9");
+    web.within(s(0));
+    assert!(matches!(web.put("ab", &json!({ "icerik": "00" })), Put::NotSent) && web.refused.borrow().is_empty());
+}
 /// An answer begins within this time
 const QUIET: Duration = Duration::from_secs(10);
 /// So many earlier epochs a manifest names at most

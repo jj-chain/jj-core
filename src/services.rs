@@ -96,7 +96,7 @@ fn envelope_digest(z: &Value) -> String {
 /// that differ only in `iv` or `gecici`, and each of them is a record of its own for the nodes. `2`: the first form (`mail|<tag>|sha256(icerik)`) did that.
 pub fn mail_stamp_text(tag: &str, envelope: &Value) -> String { format!("mail2|{}|{}", tag, envelope_digest(envelope)) }
 pub fn message_stamp_text(tag: &str, envelope: &Value) -> String { format!("zarf2|{}|{}", tag, envelope_digest(envelope)) }
-/// Up to so many characters of `icerik` a mail or message needs the usual bits, and one more for each doubling above
+/// Up to so many bytes of `icerik` a mail or message needs the usual bits, and one more for each doubling that is begun above it
 pub const STAMP_SIZE: usize = 4096;
 /// the bits that the size of this envelope adds
 pub fn size_bits(envelope: &Value) -> i64 {
@@ -106,6 +106,8 @@ pub fn size_bits(envelope: &Value) -> i64 {
 #[test]
 fn each_doubling_above_4096_characters_is_one_bit() {
     for (n, bits) in [(0, 0), (1, 0), (4096, 0), (4097, 1), (8192, 1), (8193, 2), (16_384, 2), (16_385, 3), (400_000, 7)] { assert_eq!(size_bits(&serde_json::json!({ "icerik": "a".repeat(n), "iv": "a".repeat(9000) })), bits, "{n}"); }
+    // bytes, not letters
+    for (n, bits) in [(2048, 0), (2049, 1)] { assert_eq!(size_bits(&serde_json::json!({ "icerik": "ş".repeat(n) })), bits, "{n}"); }
 }
 /// does the hash of `what|stamp` start with `bit` zero bits (stamp: non-negative integer)
 pub fn stamp_ok(what: &str, stamp: Option<&Value>, bit: i64) -> bool {

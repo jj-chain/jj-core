@@ -338,17 +338,23 @@ fn a_node_that_asks_for_more_work() {
         let o = ran(words, &[], &[20]);
         assert!(o.0 && n.fake().stamps.len() == all + 1 && n.fake().stamps[1] >= 21, "{:?} {}", n.fake().stamps, o.2);
         // more than a minute can do: nothing more is posted
+        let begin = std::time::Instant::now();
         let o = ran(words, &[], &[40]);
+        assert!(begin.elapsed().as_secs() < 40, "long work was begun");
         assert!(!o.0 && o.2.contains("ERROR: THE NETWORK IS BUSY: ") && o.2.contains("Nothing was sent.") && n.fake().posted == 1, "{}", o.2);
         let o = ran(words, &[("work-minutes", "3")], &[40]);
         assert!(!o.0 && o.2.contains("it was to work for 3 minutes at most") && n.fake().posted == 1, "{}", o.2);
         // each time more: the third refusal ends it
-        let o = ran(words, &[], &[20, 22, 24, 26]);
-        assert!(!o.0 && o.2.contains("ERROR: THE NETWORK IS BUSY: ") && n.fake().posted == 3, "{} {}", n.fake().posted, o.2);
+        let o = ran(words, &[("work-minutes", "30")], &[20, 22, 24, 26]);
+        assert!(!o.0 && o.2.contains("ERROR: THE NETWORK IS BUSY: ") && o.2.contains("It asked for more again") && n.fake().posted == 3, "{} {}", n.fake().posted, o.2);
         let o = ran(words, &[("work-minutes", "0")], &[]);
         assert!(!o.0 && o.2.contains("--work-minutes is a number of minutes") && n.fake().posted == 0, "{}", o.2);
     }
     assert_eq!(n.one({ n.fake().asks = vec![40]; n.with(&a, &message, &[("as", "json")], PASSWORD) }), json!({ "tamam": false, "hata": "yogun" }));
+    // only a refusal, status 400, asks for more
+    { let mut f = n.fake(); (f.status, f.answer) = (200, Some(json!({ "hata": "stamp", "bits": 30 }))); }
+    { let o = ran(&mail, &[], &[]); assert!(!o.0 && !o.2.contains("BUSY") && n.fake().posted == 1, "{}", o.2); }
+    { let mut f = n.fake(); (f.status, f.answer) = (200, Some(json!({ "tamam": true }))); }
     // the size counts: 4,096 characters of envelope are the usual work, and each doubling is one bit more
     let long = "y".repeat(9_000);
     let o = ran(&["msg-send", &to, &long], &[("pad", "0")], &[]);
@@ -460,6 +466,8 @@ fn a_session() {
         { let mut f = n.fake(); (f.status, f.answer, f.keeps) = (status, answer, keeps); }
         assert_eq!(code(gonder(&b.address, "x")), word);
     }
+    n.fake().asks = vec![40];
+    assert_eq!(code(gonder(&b.address, "x")), "yogun");
     { let mut f = n.fake(); (f.status, f.answer, f.keeps, f.posted) = (200, Some(json!({ "tamam": true })), true, posted); }
     n.fake().silent = vec!["/rules".into()];
     assert_eq!(code(json!({ "nr": 9, "is": "oku" })), "dugum", "a failure is not an empty list");
