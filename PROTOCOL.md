@@ -149,7 +149,7 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | Name | Meaning |
 |---|---|
 | `jj-checkpoint 1\nnetwork {}\nrules {}\nheight {}\nblock {}\ndate {}\n` | signed checkpoint (see "Known networks and the entry checkpoint") |
-| `JJ site imzasi\nsite: {}\n{}` | site manifest signature text |
+| `JJ site imzasi\nsite: {}\n{}` | text of a signature that a site asks the wallet for: the name of the site, then the text |
 | `JJ baglama\nisim: {}\nadres: {}\nzaman: {}` | name-bridge binding text, signed by an external wallet (Ethereum, Solana) |
 | `JJ ag {}` | root hash input of a named network |
 | `kilit\|{}` | finality vote text, signed by a finality member |
@@ -1218,7 +1218,7 @@ Transport only; no consensus effect (`src/p2p.rs`).
 - **Modes.** `--p2p-encryption off|require`; otherwise the rules key `p2pEncryption`; otherwise `require`.
   - `require`: a peer that speaks plain only is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request; only the network check goes to it in plain).
     A pinned peer that answers like one is refused (`downgrade`) but stays in the list. A plain request is served as a client (reads, wallet
-    POSTs), but its `kimden` never makes it a peer.
+    POSTs), but its `kimden` never makes it a peer, and no parents of a block and no files of a site are fetched on its word.
   - `off`: plain only, for tests; `/p2p` is answered with 404 or 403. Under rules that say `require`, or do not say it, this is allowed, but logged as `P2P ENCRYPTION WEAKENED`.
   - Any other value of the option stops the start, before the node writes anything.
   - There is no mode in between: a node never falls back to plain by itself, neither after an answer nor after a handshake that broke.

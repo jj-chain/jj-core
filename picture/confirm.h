@@ -399,7 +399,7 @@ static bool ucretSor(HWND sahip, int renk, const std::wstring& ucret, const std:
   }
   if (kapat && IsWindow(sahip) && !ucretPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
-    if (!denemeKay) SetForegroundWindow(sahip);
+    odayaDon(sahip);
   }
   SetCursor(imlec);
   return cevap;
@@ -819,7 +819,7 @@ static bool onaySor(HWND sahip, int renk, const Onay& o, std::optional<ParaYolda
   }
   if (kapat && IsWindow(sahip) && !onayPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
-    if (!denemeKay) SetForegroundWindow(sahip);
+    odayaDon(sahip);
   }
   if (cevap) onayEvetli = false; // a question that was answered with no can come back while the yes to a later one still waits
   kayit("onay: %s, %s", o.komut.c_str(), cevap ? D("evet") : D("hayir"));
