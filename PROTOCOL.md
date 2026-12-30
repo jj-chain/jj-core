@@ -1502,6 +1502,9 @@ a miner that has not heard of the new one can still put it into a block, and the
 
 The wallet command is `raise [sequence number] [--fee <JJ>]`.
 
+The fee is part of the id of a lock (specification, 5.6), so a lock with a raised fee is another one, and an answer that was given for the first ("Agreeing on a swap") does not name it. The wallet says that
+before it raises the fee of a `takas-kilit`, and asks at the terminal. Without one it refuses, and the first words are `THE LOCK OF A SWAP:`; `--raise-lock` is the yes.
+
 What Bitcoin's replacement rules taught (Bitcoin Core, `doc/policy/mempool-replacements.md`), and what follows here:
 
 | Known trouble | Here |
