@@ -71,8 +71,10 @@ static bool beklerkenCiz() {
 }
 // The end of the program, from wherever the window thread learns of it. Nothing is waited for: a job in another thread may need this thread for its own end.
 // A wallet program that has its record goes on by itself; what must not be cut off is asked about before (takasDurdurur, isDurdurur).
+static bool panoBirak();
 static void cik() {
   calisiyor = false;
+  for (int i = 0; !panoBirak() && i < 5; i++) Sleep(20); // the messages close with the program
   kayit("kapandi");
   ExitProcess(0);
 }

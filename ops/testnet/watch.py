@@ -4,7 +4,7 @@ no packages, no outside service, changes nothing.
   python3 ops/testnet/watch.py http://203.0.113.5:7821 http://198.51.100.7:7821      from any machine, over the public ports
   python3 watch.py --data /var/lib/jj-testnet/node http://127.0.0.1:7801            on the server: also disk and memory
 Exit code 0: nothing to do. 1: at least one ALARM. 2: no node answered (a node that is still loading its chain counts as an answer)."""
-import argparse, json, os, shutil, sys, time, urllib.error, urllib.request
+import argparse, json, os, shutil, sys, time, urllib.error, urllib.parse, urllib.request
 
 # ---- limits of the alarms. Blocks come every 60 s on average; with a steady hash rate a gap of 15 minutes happens about once in six years
 TIP_AGE_WARN, TIP_AGE_ALARM = 15 * 60, 30 * 60          # seconds since the newest block; the node itself warns after 30 minutes
@@ -95,13 +95,27 @@ def local(data, say):
     except (OSError, StopIteration): pass
     print(line)
 
+def node_address(address):
+    """A node address has a scheme, host and port, with no path but an optional slash."""
+    try:
+        parts = urllib.parse.urlsplit(address)
+        if (address.startswith(("http://", "https://")) and parts.hostname and parts.port is not None
+                and parts.path in ("", "/") and "?" not in address and "#" not in address
+                and parts.username is None and parts.password is None and not any(c.isspace() for c in address)):
+            host = parts.netloc.rsplit(":", 1)[0]
+            if "[" not in host or (host.startswith("[") and host.endswith("]")):
+                return address.rstrip("/")
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"'{address}' is not the address of a node; write it as http://203.0.113.5:7821")
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("nodes", nargs="+", metavar="http://host:port")
+    a.add_argument("nodes", nargs="+", metavar="http://host:port", type=node_address)
     a.add_argument("--data", help="data directory of a node on this machine: checks disk and memory too")
     a.add_argument("--tries", type=int, default=1, help="how often to ask when no node answers, 20 s apart")
     o = a.parse_args()
-    nodes = [n.rstrip("/") for n in o.nodes]
+    nodes = o.nodes
     for left in reversed(range(max(1, o.tries))):
         found = []
         rows = {n: look(n, lambda level, text, n=n: found.append((level, n, text))) for n in nodes}

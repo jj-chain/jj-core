@@ -426,6 +426,7 @@ static bool baskaEkran() { // the room was made for a screen that is not there a
 }
 static bool odaGec(int renk, bool anaHesap = false) { // anaHesap: to the boxes of the first account; the text that waits keeps its own
   if (renk < 0 || renk > 3 || renk == ozRenk || !gecOlur(false)) return false;
+  odaBuyut();
   const bool yeni = baskaEkran();
   if (!yeni) odaGorulmeyen(); // as in ozellikAc
   taslakAl();
@@ -544,6 +545,7 @@ static void odaYeniEkran() { // the screen has another size: the open room is la
   gunluk("oda yeni ekrana kuruldu: %dx%d, %.0f ms", penW, penH, simdiMs() - t0);
 }
 static void odaEkranSaat() { // with each frame of the open room, also while work is waited for
+  if (odaKucuk()) return; // it has no place on a screen: looked at when it is back
   if (baskaEkran()) { // the first change is followed at once. If Windows says something else each time, the room does not lay itself out without end: it waits longer and longer, and still comes to the last answer
     if (simdiMs() - odaYeniSon >= odaYeniAra) odaYeniEkran();
     return;

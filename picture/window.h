@@ -48,12 +48,11 @@ static Gorus gorusHesapla(float o, int mx, int my) {
   if (b <= t) b = t + 1;
   return {l, t, r - l, b - t, (float)(mx - l), (float)(my - t)};
 }
-static void ekranOku() {
-  gorusEkran.left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-  gorusEkran.top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-  gorusEkran.right = gorusEkran.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
-  gorusEkran.bottom = gorusEkran.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+static RECT butunEkran() { // all monitors together
+  const int x = GetSystemMetrics(SM_XVIRTUALSCREEN), y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+  return {x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN), y + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
 }
+static void ekranOku() { gorusEkran = butunEkran(); }
 static void boyutHesapla() {
   Gorus g = gorusHesapla(ol, merkezX, merkezY);
   penSol = g.sol;
@@ -76,7 +75,21 @@ static std::wstring ayarYolu() {
 #endif
 }
 static bool ilkAcilis = false; // there was no settings file: where the icon is, is said once
+static std::wstring yerEkran; // the screen, as it was when the user put the picture where it is: only there does a place past its edge mean anything
+static std::wstring ekranYazi() {
+  const RECT e = butunEkran();
+  return std::to_wstring(e.left) + L"," + std::to_wstring(e.top) + L"," + std::to_wstring(e.right) + L"," + std::to_wstring(e.bottom);
+}
+static bool resimGorunur(float o, int mx, int my) { // a line of the picture would lie on a monitor. Its box is no answer: the corners of that are empty
+  auto var = [&](float x, float y) { return MonitorFromPoint(POINT{mx + (int)lroundf((x - (float)GX) * o), my + (int)lroundf((y - (float)GY) * o)}, MONITOR_DEFAULTTONULL) != nullptr; };
+  return std::any_of(dallar.begin(), dallar.end(), [&](const Dal& d) {
+    for (size_t i = 0; i + 1 < d.p.size(); i += 2)
+      if (var(d.p[i], d.p[i + 1])) return true;
+    return false;
+  });
+}
 static void varsayilanYer() {
+  yerEkran = ekranYazi();
   merkezX = GetSystemMetrics(SM_CXSCREEN) / 2;
   merkezY = GetSystemMetrics(SM_CYSCREEN) / 2;
   ol = hedefOl = GetSystemMetrics(SM_CYSCREEN) / (float)GH;
@@ -91,14 +104,15 @@ static void ayarOku() {
   }
   int x = GetPrivateProfileIntW(L"pencere", L"x", merkezX, y.c_str()), yy = GetPrivateProfileIntW(L"pencere", L"y", merkezY, y.c_str()),
       o = GetPrivateProfileIntW(L"pencere", L"olcek", 0, y.c_str());
-  RECT s{GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), 0, 0};
-  s.right = s.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
-  s.bottom = s.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
-  if (x > s.left && x < s.right && yy > s.top && yy < s.bottom) {
+  if (o >= 180 && o <= (int)(OL_EN_COK * 1000)) ol = hedefOl = o / 1000.f;
+  wchar_t e[60];
+  GetPrivateProfileStringW(L"pencere", L"ekran", L"", e, 60, y.c_str());
+  const RECT s = butunEkran();
+  if ((x > s.left && x < s.right && yy > s.top && yy < s.bottom) || (yerEkran == e && resimGorunur(ol, x, yy))) { // its middle can lie past the edge: the user has dragged it there. On another screen that can be a monitor that is gone
     merkezX = x;
     merkezY = yy;
+    yerEkran = e;
   }
-  if (o >= 180 && o <= (int)(OL_EN_COK * 1000)) ol = hedefOl = o / 1000.f;
   ustte = GetPrivateProfileIntW(L"pencere", L"ustte", 0, y.c_str()) != 0;
   dalga = GetPrivateProfileIntW(L"pencere", L"dalga", 1, y.c_str()) != 0;
   haberAcik = GetPrivateProfileIntW(L"pencere", L"haber", 1, y.c_str()) != 0;
@@ -110,6 +124,7 @@ static void ayarYaz() {
   auto yaz = [&](const wchar_t* ad, int v) { WritePrivateProfileStringW(L"pencere", ad, std::to_wstring(v).c_str(), y.c_str()); };
   yaz(L"x", merkezX);
   yaz(L"y", merkezY);
+  WritePrivateProfileStringW(L"pencere", L"ekran", yerEkran.c_str(), y.c_str());
   yaz(L"olcek", (int)lroundf(ol * 1000));
   yaz(L"ustte", ustte);
   yaz(L"dalga", dalga);
@@ -610,6 +625,7 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
     tekerYer = p;
     tekerU = (p.x - merkezX) / ol;
     tekerV = (p.y - merkezY) / ol;
+    yerEkran = ekranYazi();
     hedefOl = std::clamp(hedefOl * (c == 4 ? 1.3f : 1 / 1.3f), OL_EN_AZ, OL_EN_COK);
   } // towards the point where the menu was opened; gorusGuncelle moves smoothly
   if (c == 6) kasaPenceresiAc();
@@ -737,6 +753,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
       POINT p = ekranda();
       merkezX = surukMX + p.x - surukBas.x;
       merkezY = surukMY + p.y - surukBas.y;
+      yerEkran = ekranYazi();
       gorusTasi();
     } else {
       TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
@@ -782,6 +799,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_MOUSEWHEEL: {
     POINT c{(short)LOWORD(l), (short)HIWORD(l)};
     tekerYer = c;
+    yerEkran = ekranYazi();
     tekerU = (c.x - merkezX) / ol;
     tekerV =
         (c.y - merkezY) / ol; // wheel: the point under the mouse stays where it is and the picture grows towards it (gorusGuncelle moves smoothly)
