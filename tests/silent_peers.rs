@@ -54,16 +54,16 @@ fn talker(rules: String, on: Arc<AtomicBool>) -> String {
 fn rules_of(node: &str) -> String { get_json(&format!("{node}/rules")).expect("the node's rules").to_string() }
 fn has(node: &str, peer: &str) -> bool { get_json(&format!("{node}/peers")).and_then(|l| l.as_array().cloned()).unwrap_or_default().iter().any(|p| p == peer) }
 fn announce(node: &str, url: &str) { jj_core::client::request("POST", &format!("{node}/peer"), Some(&json!({ "kimden": url }).to_string()), 10_000).expect("the node answers"); }
-/// Below the range from which the system gives out ports by itself, and another part of it for each process; the gateway takes the port ten above
+/// Below the range from which the system gives out ports by itself, and another part of it for each process, with room for all nodes of this file at once; the gateway takes the port ten above
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let base = 12_000 + (std::process::id() % 200) as u16 * 40;
-    for _ in 0..20 {
-        let i = NEXT.fetch_add(1, Ordering::SeqCst) % 20;
+    let base = 12_000 + (std::process::id() % 160) as u16 * 60;
+    for _ in 0..30 {
+        let i = NEXT.fetch_add(1, Ordering::SeqCst) % 30;
         let p = base + i % 10 + i / 10 * 20;
         if [p, p + 10].iter().all(|p| TcpListener::bind(("127.0.0.1", *p)).is_ok()) { return p; }
     }
-    panic!("no free port from {base} to {}", base + 39)
+    panic!("no free port from {base} to {}", base + 59)
 }
 struct Net { dir: PathBuf, nodes: Vec<Child> }
 impl Drop for Net {
