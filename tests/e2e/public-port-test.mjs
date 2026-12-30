@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { wallet, transferTx, UNIT } from './lib/protocol.mjs';
+import { wallet, transferTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { joinArgs } from './lib/rules.mjs';
 import { freePorts, started } from './lib/ports.mjs';
 
@@ -34,7 +34,7 @@ const postOpts = (body) => ({ method: 'POST', headers: { 'content-type': 'applic
 try {
   const w = wallet(), x = wallet();
   // A mines and has the public port open; B knows only A's PUBLIC port and does not mine. A cannot reach B (B's address is private: never a candidate).
-  start(A, ['--block-time', '1', '--reward', w.address, '--public-port', String(PUB), '--public-ip', '127.0.0.1']); await ready(A);
+  start(A, ['--network', 'public-1', '--block-time', '1', '--reward', w.address, '--public-port', String(PUB), '--public-ip', '127.0.0.1']); await ready(A);
   check('public port open: /tip answers', !!(await get(u(PUB) + '/tip')));
   check('a node without the option has no public port', (await status(u(CLOSED) + '/tip')) === 0);
 
@@ -61,7 +61,7 @@ try {
   const es = await until(async () => { const [a, b] = [await get(u(A) + '/tip'), await get(u(B) + '/tip')]; return a && b && a.yukseklik > 5 && Math.abs(a.yukseklik - b.yukseklik) <= 1; }, 60000);
   check(`B, knowing only the public port, caught up with the chain (${(es / 1000).toFixed(1)} s)`, es >= 0, JSON.stringify([await get(u(A) + '/tip'), await get(u(B) + '/tip')]));
   const seq = (await get(u(A) + '/seq/' + w.address))?.sira ?? 0;
-  const t = transferTx(w, x.address, 2 * UNIT, 0, seq), r = await post(u(B) + '/tx', { tx: t });
+  const t = transferTx(w, x.address, 2 * UNIT, MIN_FEE, seq, 'public-1'), r = await post(u(B) + '/tx', { tx: t });
   const ts = await until(async () => (await get(u(A) + '/status'))?.bakiye?.[x.address] >= 2 * UNIT, 40000);
   check(`a tx given to B reached A through the public port and went into a block (${(ts / 1000).toFixed(1)} s)`, r && r.sonuc === null && ts >= 0, JSON.stringify([r, (await get(u(A) + '/status'))?.bakiye?.[x.address]]));
   await sleep(6000);

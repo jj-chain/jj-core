@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash } from 'node:crypto';
 import net from 'node:net';
 import http from 'node:http';
-import { wallet, transferTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
+import { wallet, transferTx, blockHash, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { siteManifest } from './lib/mailbox.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -47,7 +47,7 @@ const height = async () => (await request(MAIN, '/tip')).j?.yukseklik ?? -1;
 try {
   mkdirSync(dataDir, { recursive: true });
   const w = wallet();
-  proc = spawn(NODE, ['--port', String(MAIN), '--name', 'target', '--data', dataDir, '--difficulty', '8', '--rate', '4000', '--block-time', '1', '--fee-height', '1', '--reward', w.address,
+  proc = spawn(NODE, ['--port', String(MAIN), '--name', 'target', '--data', dataDir, '--difficulty', '8', '--rate', '4000', '--network', 'attack-1', '--block-time', '1', '--fee-height', '1', '--reward', w.address,
     '--public-port', String(PUBLIC), '--public-ip', '127.0.0.1', '--discovery-interval', '2'], { stdio: 'ignore' });
   await until(async () => (await height()) >= 0, 30000);
   // source address check: can we connect from 127.0.0.2 (loopback addresses)
@@ -84,7 +84,7 @@ try {
   const attackers = Array.from({ length: 9 }, () => wallet());
   await until(async () => (await request(MAIN, '/status')).j?.bakiye?.[w.address] >= 45 * UNIT, 120000);
   let seq = (await request(MAIN, '/seq/' + w.address)).j?.sira ?? 0;
-  for (const a of attackers) await request(MAIN, '/tx', { method: 'POST', body: { tx: transferTx(w, a.address, 4 * UNIT, MIN_FEE, seq++) } });
+  for (const a of attackers) await request(MAIN, '/tx', { method: 'POST', body: { tx: transferTx(w, a.address, 4 * UNIT, MIN_FEE, seq++, 'attack-1') } });
   const spread = await until(async () => { const b = (await request(MAIN, '/status')).j?.bakiye || {}; return attackers.every((a) => b[a.address] >= 4 * UNIT); }, 90000);
   check(`4 JJ stake each went to 9 attacker addresses (${(spread / 1000).toFixed(1)} s)`, spread >= 0);
   let signedAccepted = 0, signedFull = 0, signedMb = 0;
@@ -142,11 +142,13 @@ try {
 
   console.log('5) fake blocks');
   const tt = (await request(MAIN, '/tip')).j;
-  const t5 = Date.now(); let passed5 = 0;
-  const fake = (i) => ({ blok: { onceki: i % 2 ? tt.tepe : randomBytes(32).toString('hex'), yukseklik: (tt.yukseklik || 0) + 1, zaman: Date.now(), is: i, kazan: w.address, islemler: [], zorluk: 8, ozet: randomBytes(32).toString('hex') } });
-  for (let round = 0; round < 10; round++) { const r = await Promise.all(Array.from({ length: 40 }, (_, i) => request(PUBLIC, '/block', { method: 'POST', body: fake(round * 40 + i), source: '127.0.0.' + (70 + (i % 8)) }))); passed5 += r.filter((x) => x.code === 200).length; }
+  const t5 = Date.now(), answers5 = {}; let passed5 = 0;
+  // of the right form, so that they come further than that: every second one stands on our tip, the others on nothing
+  const fake = (i) => { const b = { yukseklik: (tt.yukseklik || 0) + 1, onceki: i % 2 ? tt.tepe : randomBytes(32).toString('hex'), kazan: w.address, zorluk: 0, txler: [], odeme: { [w.address]: 1 }, nonce: 0, zaman: Date.now(), is: i }; b.hash = blockHash(b); return { blok: b }; };
+  for (let round = 0; round < 10; round++) { const r = await Promise.all(Array.from({ length: 40 }, (_, i) => request(PUBLIC, '/block', { method: 'POST', body: fake(round * 40 + i), source: '127.0.0.' + (70 + (i % 8)) }))); passed5 += r.filter((x) => x.code === 200).length; for (const x of r) { const n = x.j ? String(x.j.sonuc) : 'no-answer'; answers5[n] = (answers5[n] || 0) + 1; } }
   const time5 = Date.now() - t5, main5 = await request(MAIN, '/tip');
   check(`400 fake blocks were rejected in ${(time5 / 1000).toFixed(1)} s, the main port answered in ${main5.ms} ms`, time5 < 30000 && main5.code === 200 && main5.ms < 2000, `answered ${passed5}`);
+  check('they were refused for what they are, not for their form', answers5['bad-pow'] > 0 && answers5['unknown-parent'] > 0 && !answers5.format, JSON.stringify(answers5));
   check('fake blocks did not enter the chain', ((await request(MAIN, '/tip')).j?.yukseklik ?? 0) >= tt.yukseklik);
 
   console.log('6) malformed requests');

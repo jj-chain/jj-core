@@ -71,10 +71,10 @@ const MAIL_PAGE = `<!doctype html>
 
 try {
   // ---- setup: two keystores (Alice: owner and user of the site; Bob: receives mail), one node, a published mail site
-  rc('alice.json', 'create'); rc('bob.json', 'create');
+  for (const k of ['alice.json', 'bob.json']) rc(k, 'create', '--network', 'gateway-1');
   const jjA = rc('alice.json', 'address').output.trim(), inA = rc('alice.json', 'address', '--internal', '1').output.trim(), jjB = rc('bob.json', 'address').output.trim();
   mkdirSync(data, { recursive: true });
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));
   processes.push(spawn(JJNET, ['node', '--port', String(PORT), '--data', data, '--difficulty', '8', '--rate', '4000', '--reward', inA, '--gateway-wait', KEEP_OPEN ? '120' : '15'], { stdio: 'ignore' }));
   await started(processes.at(-1), PORT, async () => (await get(D + '/status'))?.bakiye?.[inA] >= 12e8, 60000);
   const siteDir = join(temp, 'mail-site'); mkdirSync(siteDir, { recursive: true }); writeFileSync(join(siteDir, 'index.html'), MAIL_PAGE);
@@ -142,7 +142,7 @@ try {
   check('the site had a text signed; the node confirmed the signature belongs to this account and this site', ssig?.durum === 'tamam' && i1.adres === inA && i1.jj === jjA && i1.site === jjA && /^[0-9a-f]{128}$/.test(i1.imza || '') && d1?.gecerli === true, JSON.stringify(ssig) + JSON.stringify(d1));
   const d2 = await verify({ adres: i1.adres, metin: i1.metin + '.', imza: i1.imza }), d3 = await verify({ adres: inB, metin: i1.metin, imza: i1.imza }), d4 = await verify({ adres: i1.adres, metin: i1.metin, imza: i1.imza }, OTHER2), d5 = await verify({ adres: i1.adres, metin: i1.metin, imza: i1.imza, site: i1.site }, OTHER2), d6 = await verify({});
   check('the signature is invalid for a changed text, another account or another site; with the site name given it verifies from another site too', d2?.gecerli === false && d3?.gecerli === false && d4?.gecerli === false && d5?.gecerli === true && d6?.gecerli === false, JSON.stringify([d2, d3, d4, d5, d6]));
-  const seq = (await get(`${D}/seq/${inA}`))?.sira, tx = { tur: 'para', gon: inA, al: inB, miktar: 5e8, ucret: 0, sira: seq }, b2 = await balance(inB);
+  const seq = (await get(`${D}/seq/${inA}`))?.sira, tx = { tur: 'para', gon: inA, al: inB, miktar: 5e8, ucret: 100000, sira: seq, ag: 'gateway-1' }, b2 = await balance(inB);
   const st = await ask({ is: 'imzala', metin: JSON.stringify(tx) }); await agent('alice.json');
   const sst = await finished(st.body.no), fakeTx = await post(D + '/tx', { tx: { ...tx, imza: sst?.sonuc?.imza } }); await sleep(2500);
   check('a site cannot get a transfer signed through the sign job (the node does not take that signature as a tx; no money moves)', sst?.durum === 'tamam' && fakeTx.body && fakeTx.body.sonuc != null && (await balance(inB)) === b2, JSON.stringify(fakeTx.body));

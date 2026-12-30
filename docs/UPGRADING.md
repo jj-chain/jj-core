@@ -28,14 +28,27 @@ is not one, so it probably runs a release from before this field). **It is a cla
 **Builds from source made before the first release** (up to 2026-12-15, before the work stamps of mail and messages covered the whole envelope) do not fit together with later ones. They share one chain, but refuse each
 other's mail and messages, and their probers mark each other's nodes down. If you run such a build, upgrade all nodes, wallets and probers at once. The first release will be made after that change.
 
-**Private networks made with `--network` by 0.2.0 or earlier:** their `rules.json` has no `strictBlockHeight`, and `feeHeight` only if you asked for it. Later programs do not start with it
-(`RULES INVALID: a network with a name needs ...`). The three keys must be 1 from the first block, so they cannot be added to a running chain: make a new network, or stay on the old program.
-
 **Wallets of one account on several computers:** update all of them together. A newer wallet announces that the account knows messages with a permission (`izin1`, PROTOCOL.md, "A permitted key"). From then on an older one shows messages
 that somebody wrote in a session as "signature invalid", and does not show what you sent from a session yourself. The same holds if you go back to an older wallet, until the next 30-day period begins; after the update the messages are right again, as long as the nodes hold them (a week).
 
 Upgrade one node at a time. If you run several finality members, wait until one votes again (`/status`
 `finalityV2`: `voteQuarantine` is null, and `voteWarning` is null or only names the height where finality v2 starts) before you stop the next.
+
+## From 0.2 to 0.3
+
+**0.3 is a program for new networks. Do not start it in a data directory of 0.2.** It is to follow one form of blocks and transactions, the one that a network has from its first block; the older forms are being taken out of it, step by step. A chain
+cannot be converted, because its blocks are signed and hashed in the old form. So for a network of 0.2 stay on 0.2, which still gets fixes, and use 0.3 for a new network, in a data directory of its own.
+
+If 0.3 finds a `rules.json` that it does not follow, it says `RULES INVALID` with the reason and ends with exit code 3. It writes nothing into the directory: put the old program back and the node goes on. The reasons so far:
+
+- The rules name no network (`these rules name no network ...`). `jjnet node --network <name> --block-time <seconds>` in an empty directory starts a network; one without a name cannot be started any more.
+- `timedHeight`, `strictBlockHeight` or `feeHeight` is not 1 (`a network needs ...`). They hold from the first block, so they cannot be added to a running chain.
+- A key that this program does not know (`rules: unknown key ...`): a typing mistake, or a file for another program. 0.2 followed such a file and said nothing.
+- `p2pEncryption` is `prefer`. The node-to-node transport is either required or off.
+
+**A network of 0.2 that has a name, and those three heights at 1, is not refused yet:** this version opens its directory, writes into it and goes on with its chain. A later step to 0.3 refuses it.
+
+A data directory with a `kural.json` and no `rules.json` is not converted any more; 0.2 does that once at its start. `--p2p-encryption prefer` is refused before anything is written, so take it out of a start script; and `/status` `p2p` has no `plain`. The list of known networks in 0.3 is empty.
 
 ## The desktop program
 
@@ -113,8 +126,9 @@ at once, and the peers are dropped.
 
 - *New program, old rules file:* it warns until H. From H on it drops, and is dropped by, the peers with the new rules. It follows the old rules
   alone or with others like it: a chain of its own. It does not stop by itself. Payments seen there mean nothing on the other chain.
-- *Old program, new rules file:* do not do this. An old program ignores rules keys it does not know, shows the right `rulesHash`, and
-  still breaks the rule. **The hash proves the file, not the program.** That is why the version is checked first.
+- *Old program, new rules file:* do not do this. From 0.3 on a program refuses a file with a key that it does not know (`rules: unknown key ...`,
+  exit code 3), so the node stays off until the program is updated too. 0.2 ignores such a key, shows the right `rulesHash`, and still breaks
+  the rule. **The hash proves the file, not the program.** That is why the program is installed, and its version checked, first.
 - *Old program, old rules file:* as the first case.
 
 To come back after H: stop the node, install the program and the rules file, and start it with `--rules-hash` and a peer. Blocks above H that break
@@ -142,8 +156,7 @@ The order matters. Do not start a step before the one above it is confirmed.
 3. **Enough members.** At least 5 scored finality members. (The program needs 3; with 3 or 4, one or two silent nodes stop finality.) The goal is at least 3 operators; as long as one runs them all, a final says only that this operator's nodes voted for it.
 4. **The rules file with the pinned start block.** Choose S: an existing, recent block, final under the old rule, whose state has those members.
    `finalityV2Start` holds its height and hash. The node warns when the set at S has fewer members than `finalityMinMembers`.
-5. **The height in the future.** The same file sets `finalityV2Height` H, with time for every operator to install it, and `strictBlockHeight`
-   at or below H (if the network does not have it yet, the same future height: a past one would make old blocks invalid). The program refuses a pin
+5. **The height in the future.** The same file sets `finalityV2Height` H, with time for every operator to install it. The program refuses a pin
    without the height, so steps 4 and 5 are one file. Rehearse it on a copy of the chain with `verify-chain`. Publish the file and its rules
    hash in two places. Operators install it as in "Every upgrade", with `--rules-hash`.
    **Every member restarts with the new file while the chain is still more than 2E blocks below H** (1440 with the default values, about a day), and

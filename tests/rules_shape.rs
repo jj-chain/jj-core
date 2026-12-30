@@ -14,7 +14,6 @@ fn whole() -> Value {
 #[test]
 fn a_malformed_value_names_its_key_and_what_it_needs() {
     assert_eq!(refused(&whole()), None);
-    assert_eq!(refused(&json!({})), None);
     let with = |k: &str, v: Value| { let mut r = whole(); r[k] = v; r };
     let heights: Vec<String> = whole().as_object().unwrap().keys().filter(|k| k.ends_with("Height")).cloned().chain(["finalityV2Height".into(), "bondHeight".into()]).collect();
     assert_eq!(heights.len(), 14);
@@ -36,22 +35,27 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
     let v2 = |s: Value| { let mut r = whole(); r["finalityV2Height"] = json!(10); r["finalityV2Start"] = s; refused(&r) };
     assert_eq!(v2(json!({ "height": 5, "hash": "a".repeat(64) })), None);
     for s in [json!("x"), json!({ "height": "5", "hash": "a".repeat(64) }), json!({ "height": 5.0, "hash": "a".repeat(64) }), json!({ "height": 5, "hash": "A".repeat(64) }), json!({ "height": 5 }), json!({ "height": 5, "hash": "a".repeat(64), "x": 1 })] { assert!(v2(s.clone()).map_or(false, |e| e.contains("finalityV2Start must be")), "{}", s); }
-    // null is absent, and a key that this program does not know is allowed
-    for k in whole().as_object().unwrap().keys().filter(|k| !["scoreHeight", "proberSetHeight", "timedHeight", "strictBlockHeight", "feeHeight"].contains(&k.as_str())) { assert_eq!(refused(&with(k, Value::Null)), None, "{}", k); }
-    assert_eq!(refused(&with("somethingNew", json!({ "x": "y" }))), None);
+    // null is absent, but not for a key that this program does not know: that is a typing mistake, or a rule that it would not follow
+    for k in whole().as_object().unwrap().keys().filter(|k| !["network", "scoreHeight", "proberSetHeight", "timedHeight", "strictBlockHeight", "feeHeight"].contains(&k.as_str())) { assert_eq!(refused(&with(k, Value::Null)), None, "{}", k); }
+    for (k, v) in [("somethingNew", json!({ "x": "y" })), ("somethingNew", Value::Null), ("TimedHeight", json!(1)), ("zamanliBoy", json!(1)), ("", json!(1))] {
+        assert_eq!(refused(&with(k, v)), Some(format!("rules: unknown key '{k}': a typing mistake, or the file is for a newer program")));
+    }
+    assert!(refused(&with(&"x".repeat(5000), json!(1))).unwrap().len() < 200, "a long key is cut");
+    for v in [json!("prefer"), json!("Require"), json!(""), json!(1), json!(true)] { assert_eq!(refused(&with("p2pEncryption", v.clone())), Some(format!("rules: p2pEncryption must be \"require\" or \"off\", not {v}"))); }
     let long = refused(&with("network", json!(["x".repeat(5000)]))).unwrap();
     assert!(long.len() < 200, "a long value is cut");
 }
-/// the old forms belong to the unnamed first chain: a network with a name has times, the strict block form and the fee rule from block 1 on
+/// a network has a name, and times, the strict block form and the fee rule from block 1 on
 #[test]
-fn a_network_with_a_name_needs_the_three_rules_from_its_first_block() {
+fn a_network_needs_a_name_and_the_three_rules_from_its_first_block() {
     let with = |k: &str, v: Value| { let mut r = json!({ "network": "n", "timedHeight": 1, "strictBlockHeight": 1, "feeHeight": 1 }); r[k] = v; r };
-    assert_eq!(refused(&with("x", Value::Null)), None);
+    assert_eq!(refused(&with("network", json!("m"))), None);
+    let no_name = Some("these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network".to_string());
+    // the first network of all had rules like these, and an even older one had none
+    for r in [json!({}), json!({ "timedHeight": 3000, "blockTime": 60000, "feeHeight": 5000 }), with("network", Value::Null), with("network", json!(""))] { assert_eq!(refused(&r), no_name, "{r}"); }
     for k in ["timedHeight", "strictBlockHeight", "feeHeight"] {
         for (v, is) in [(Value::Null, "not set"), (json!(0), "not set"), (json!(2), "2"), (json!(1_000_000), "1000000")] {
-            assert_eq!(refused(&with(k, v)), Some(format!("a network with a name needs {k} 1 (it is {is})")));
-            let mut unnamed = with(k, json!(2));
-            for none in [Value::Null, json!("")] { unnamed["network"] = none; assert_eq!(refused(&unnamed), None, "{k}: the unnamed chain is as it was"); }
+            assert_eq!(refused(&with(k, v)), Some(format!("a network needs {k} 1 (it is {is})")));
         }
     }
 }
@@ -74,4 +78,24 @@ fn the_start_difficulty_comes_from_the_rules_if_they_have_it() {
     assert_eq!(first(json!({ "difficulty": 3, "timedHeight": 1, "initialWork": 100 })), 100.0);
     assert_eq!(first(json!({ "difficulty": 3, "timedHeight": 1, "initialWork": 100, "randomxHeight": 1 })), 1000.0);
     assert_eq!(first(json!({ "difficulty": 3, "timedHeight": 1, "randomxHeight": 1, "randomxInitialWork": 7 })), 7.0);
+}
+
+/// Rules files had other keys once. When a key goes, its name goes from the program, the desktop program and the tools as well: a node refuses a file
+/// with a key that it does not read
+#[test]
+fn no_old_key_is_used_anywhere() {
+    const OLD: [&str; 17] = ["zamanliBoy", "blokSuresi", "puanBoyu", "ucretBoyu", "enAzUcret", "devirBoyu", "zamanBoyu", "ileriSinir", "randomxBoyu", "randomxSurum", "randomxDonem", "randomxGecikme", "randomxIlkIs", "kilitUyeleri",
+        "durumDerinligi", "agImzaBoyu", "deneyiciler"];
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { files(&p, out) } else { out.push(p) } }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut l = Vec::new();
+    for d in ["src", "picture", "ops", "scripts", "assets", "tests/e2e"] { files(&root.join(d), &mut l); }
+    assert!(l.len() > 100, "the folders are there");
+    for p in l {
+        let text = String::from_utf8_lossy(&std::fs::read(&p).unwrap()).into_owned();
+        for k in OLD { assert!(!text.contains(k), "{} has the old key {k}", p.display()); }
+    }
+    for k in OLD { assert!(refused(&json!({ "network": "n", "timedHeight": 1, "strictBlockHeight": 1, "feeHeight": 1, k: 1 })).unwrap().starts_with("rules: unknown key"), "{k}"); }
 }

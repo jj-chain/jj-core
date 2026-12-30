@@ -72,6 +72,66 @@ fn the_program_knows_no_network_and_accepts_no_checkpoint() {
     assert!(code == 3 && out.contains("CHECKPOINT REFUSED") && out.contains("no checkpoint key built in"), "{out}");
 }
 
+/// A folder of a network that this program does not open: the node says so and ends, and the folder stays as it is, byte for byte, for the program that can
+#[test]
+fn a_folder_with_rules_that_are_refused_is_not_touched() {
+    fn all(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut l = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { l.push((p.clone(), None)); l.extend(all(&p)); } else { let b = std::fs::read(&p).unwrap(); l.push((p, Some(b))); } }
+        l.sort();
+        l
+    }
+    let d = Dir::new("old");
+    let with = |k: &str, v: Value| { let mut r = rules(); r[k] = v; r };
+    let unnamed = "RULES INVALID: these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
+    for (i, (rules, says, whole)) in [
+        // the network that was there first
+        (json!({ "timedHeight": 3000, "blockTime": 60000, "window": 20, "initialWork": 65536, "scoreHeight": 3100, "feeHeight": 5000 }), unnamed, true),
+        (json!({ "timedHeight": 3000, "blockTime": 60000 }), unnamed, false),
+        (with("p2pEncryption", json!("prefer")), "RULES INVALID: rules: p2pEncryption must be \"require\" or \"off\", not \"prefer\"", true),
+        (with("aRuleOfALaterProgram", json!(1)), "RULES INVALID: rules: unknown key 'aRuleOfALaterProgram'", true),
+    ].into_iter().enumerate() {
+        let dir = d.0.join(format!("n{i}"));
+        std::fs::create_dir_all(dir.join("dosya")).unwrap();
+        std::fs::write(dir.join("rules.json"), serde_json::to_string_pretty(&rules).unwrap()).unwrap();
+        std::fs::write(dir.join("kural.json"), json!({ "zamanliBoy": 3000 }).to_string()).unwrap();
+        std::fs::write(dir.join("zincir.jsonl"), "{\"yukseklik\":1,\"onceki\":\"0\",\"hash\":\"00\"}\n{\"yukseklik\":2").unwrap();
+        // a folder without a key of its own gets none either
+        if whole { jj_core::services::Identity::from_file(&dir.join("kimlik.json")).unwrap(); std::fs::write(dir.join("dosya/x"), "x").unwrap(); }
+        let before = all(&dir);
+        let port = free_port().to_string();
+        for more in [&[][..], &["--network", "join-1"], &["--block-time", "1"], &["--difficulty", "8", "--peers", "http://127.0.0.1:9"]] {
+            let (code, out) = jjnet(&[&["node", "--port", &port, "--data", &dir.to_string_lossy()], more].concat(), &d.0);
+            assert!(code == 3 && out.contains(says) && out.contains(". Nothing was changed"), "{more:?}: {code} {out}");
+            assert!(all(&dir) == before, "{more:?}: something changed in the folder");
+        }
+    }
+    // a new network has a name, and a node that knows none does not start one
+    let dir = d.0.join("new").to_string_lossy().to_string();
+    let (code, out) = jjnet(&["node", "--port", &free_port().to_string(), "--data", &dir, "--block-time", "1"], &d.0);
+    assert!(code == 3 && out.contains("NETWORK NAME MISSING"), "{out}");
+    let (code, out) = jjnet(&["node", "--port", &free_port().to_string(), "--data", &dir], &d.0);
+    assert!(code == 3 && out.contains("RULES MISSING") && !Path::new(&dir).join("rules.json").exists() && !Path::new(&dir).join("zincir.jsonl").exists(), "{out}");
+    // rules without a name from a peer, by their hash: refused too, and not kept. The folder is not as before then (the node has made its key), so the node does not say that it is
+    let r = json!({ "timedHeight": 3000, "blockTime": 60000 });
+    let (hash, peer) = (jj_core::rules::hash(&r), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let from = format!("http://{}", peer.local_addr().unwrap());
+    std::thread::spawn(move || for mut s in peer.incoming().flatten() {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
+        let v = if line.contains(" /rules ") { r.to_string() } else { "{}".into() };
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
+    });
+    let (code, out) = jjnet(&["node", "--port", &free_port().to_string(), "--data", &dir, "--rules-hash", &hash, "--peers", &from], &d.0);
+    assert!(code == 3 && out.contains(unnamed) && !out.contains("Nothing was changed") && !Path::new(&dir).join("rules.json").exists() && !Path::new(&dir).join("zincir.jsonl").exists(), "{out}");
+    // a mode of jjnet 0.2, given as an option: before the folder is made, and before a peer is asked
+    let dir = d.0.join("prefer").to_string_lossy().to_string();
+    for more in [&["--network", "join-1", "--block-time", "1"][..], &["--rules-hash", &hash, "--peers", "http://127.0.0.1:9"]] {
+        let (code, out) = jjnet(&[&["node", "--port", &free_port().to_string(), "--data", &dir, "--p2p-encryption", "prefer"], more].concat(), &d.0);
+        assert!(code == 3 && out.contains("P2P ENCRYPTION SETTING INVALID: --p2p-encryption must be off or require, not 'prefer'. Nothing was changed") && !Path::new(&dir).exists(), "{out}");
+    }
+}
+
 /// A node with a catalogue and a key of its own: this test program starts itself again as that node, because the real program has no way to
 /// be given either.
 #[test]

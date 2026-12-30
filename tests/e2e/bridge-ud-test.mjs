@@ -62,7 +62,7 @@ try {
   setOwner('ethereum', UD_ETHEREUM, 'moved.nft', BRIDGE_CONTRACT); setOwner('polygon', UD_POLYGON, 'moved.nft', a1);     // a name moved to Polygon
   table.set('ens|' + tool('node', 'test.eth'), a1);
 
-  start(A, ['--polygon-rpc', PRPC, '--eth-rpc', ERPC, '--bind-renew', '2']); await ready(A);
+  start(A, ['--network', 'bridge-1', '--block-time', '1', '--polygon-rpc', PRPC, '--eth-rpc', ERPC, '--bind-renew', '2']); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--polygon-rpc', PRPC, '--eth-rpc', ERPC, '--bind-renew', '2']); start(C, ['--peers', u(A), ...await joinArgs(u(A)), '--eth-rpc', ERPC]); await ready(B); await ready(C);
   // A pushes a new binding only to peers it already knows; A learns about B only when B announces itself. Wait for that,
   // so the spread check below measures the push, not the poll interval.
@@ -93,7 +93,7 @@ try {
   {
     const P = 'test-password\n';
     const cli = (keystore, node, ...a) => { const r = spawnSync(WALLET, [...a, '--keystore', join(tmp, keystore), '--node', node], { input: P + P, encoding: 'utf8', timeout: 90000 }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
-    cli('alice.json', u(A), 'create'); cli('bob.json', u(A), 'create');
+    for (const k of ['alice.json', 'bob.json']) cli(k, u(A), 'create', '--network', 'bridge-1');
     const jjAlice = cli('alice.json', u(A), 'address').out.trim().split(/\s+/).find((x) => x.startsWith('jj1'));
     setOwner('polygon', UD_POLYGON, 'mail.wallet', a1);
     const bg = await post(u(A) + '/bind', { bag: signed(s1, 'mail.wallet', jjAlice, Date.now()) });

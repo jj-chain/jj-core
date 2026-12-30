@@ -343,9 +343,9 @@ fn apply_tx_never_applies_a_mutated_tx_and_keeps_supply() {
     for x in &a { base.balance.insert(x.address.clone(), 1000 * UNIT); }
     base.supply = 4000 * UNIT;
     base.names.insert("beta", Name { owner: a[1].address.clone(), expiry: 1_000_000, reg: -1, prev_end: -1 });
-    let plain = Config { difficulty: 1, probers: vec![prober.address.clone()], transfer_height: Some(1), ..Default::default() };
+    let plain = Config { difficulty: 1, probers: vec![prober.address.clone()], transfer_height: Some(1), network: "fuzznet".into(), ..Default::default() };
     let strict = Config { fee_height: Some(1), ..plain.clone() };
-    let named = Config { network: Some("fuzznet".into()), network_sig_height: Some(1), ..plain.clone() };
+    let named = Config { network_sig_height: Some(1), ..plain.clone() };
     let probe = |net: Option<&str>| { let mut f = vec![("tur", json!("deneme")), ("gon", json!(prober.address)), ("dugum", json!(a[1].address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(0))]; if let Some(n) = net { f.push(("ag", json!(n))); } prober.signed(f) };
     let txs = |net: Option<&str>| vec![
         transfer_tx_(&a[0], &a[1].address, 5 * UNIT, MIN_FEE, 0, net),
@@ -394,11 +394,11 @@ fn a_changed_prober_record_applies_only_in_the_exact_form() {
     let mut r = Rng::new(0x5eed_0018);
     let (prober, mut n) = (acct(4), (1..=4u8).map(|i| acct(i).address).collect::<Vec<_>>());
     n.sort();
-    let cfg = Config { difficulty: 1, probers: vec![prober.address.clone()], fee_height: Some(1), score_height: Some(1), prober_set_height: Some(1), prober_record_height: Some(1), ..Default::default() };
+    let cfg = Config { difficulty: 1, probers: vec![prober.address.clone()], fee_height: Some(1), score_height: Some(1), prober_set_height: Some(1), prober_record_height: Some(1), network: "fuzznet".into(), ..Default::default() };
     let mut base = State::empty();
     base.height = 10;
     base.probe_lists.insert(prober.address.clone(), probes::ProbeList { first: 9, last: 9, records: 1, only: false, nodes: std::sync::Arc::new(n[..2].iter().map(|x| probes::Seen { node: x.as_str().into(), height: 9, record: 1 }).collect()) });
-    let fields = |sonuc: &str, yeni: &str| vec![("tur", json!(probes::KIND)), ("gon", json!(prober.address)), ("liste", json!(base.probe_lists[&prober.address].digest())), ("sonuc", json!(sonuc)), ("yeni", json!(yeni)), ("sira", json!(0))];
+    let fields = |sonuc: &str, yeni: &str| vec![("tur", json!(probes::KIND)), ("gon", json!(prober.address)), ("liste", json!(base.probe_lists[&prober.address].digest())), ("sonuc", json!(sonuc)), ("yeni", json!(yeni)), ("sira", json!(0)), ("ag", json!("fuzznet"))];
     let t = prober.signed(fields("8061", &format!("{}80{}12", n[2], n[3])));
     assert_eq!(apply_tx(&mut base.clone(), &t, &cfg), None, "template must be valid");
     let (mut applied, mut refused) = (0, 0);
@@ -416,7 +416,7 @@ fn a_changed_prober_record_applies_only_in_the_exact_form() {
         if guard("apply_tx", &m.to_string(), || apply_tx(&mut d, &m, &cfg)).is_some() { assert!(d.prober_score.is_empty() && d.seq.is_empty()); refused += 1; continue; }
         if !probes::is_record(&m) { continue; }          // an edit turned it into another kind
         applied += 1;
-        let x = probes::parse(m.as_object().unwrap(), false, probes::size_limit(5000)).unwrap();
+        let x = probes::parse(m.as_object().unwrap(), probes::size_limit(5000)).unwrap();
         assert_eq!(m["sonuc"], json!(hex::encode(&x.numbered)));
         assert_eq!(m["yeni"], json!(x.new.iter().map(|(n, b)| format!("{}{:02x}", n, b)).collect::<String>()));
         let names: std::collections::BTreeSet<_> = d.probe_lists[&prober.address].nodes.iter().map(|x| x.node.clone()).collect();

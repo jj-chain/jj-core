@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { wallet } from './lib/protocol.mjs';
+import { wallet, UNIT } from './lib/protocol.mjs';
 import { writeAddress } from './lib/address.mjs';
 import { siteManifest } from './lib/mailbox.mjs';
 import { joinArgs } from './lib/rules.mjs';
@@ -65,7 +65,8 @@ try {
   const [s1, a1] = tool('gen').split(' '), [s2, a2] = tool('gen').split(' ');      // two test Ethereum wallets
   const w1 = wallet(), w2 = wallet(), j1 = writeAddress(w1.address), j2 = writeAddress(w2.address);
   setOwner('test.eth', a1); setOwner('second.eth', a1);
-  start(A, ['--eth-rpc', RPC, '--bind-renew', '2']); await ready(A);
+  // w1 publishes a site below and needs its stake, so this node mines
+  start(A, ['--network', 'bridge-1', '--block-time', '1', '--mine', '1', '--reward', w1.address, '--eth-rpc', RPC, '--bind-renew', '2']); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--eth-rpc', RPC, '--bind-renew', '2']); start(C, ['--peers', u(A), ...await joinArgs(u(A))]); await ready(B); await ready(C);
   // A pushes a new binding only to peers it already knows. B lists A at start, but A learns about B only when B announces
   // itself, so wait for that before binding; otherwise the push misses B and the spread check measures the poll interval.
@@ -90,6 +91,7 @@ try {
 
   console.log('site by name');
   const page = Buffer.from('<!doctype html><title>eth</title><h1>test.eth on JJ</h1>');
+  for (const p of [A, B]) await until(async () => (await get(u(p) + '/status'))?.bakiye?.[w1.address] >= UNIT, 60000);
   const sp = await post(u(A) + '/site', { beyan: siteManifest(w1, page, 1), icerik: page.toString('base64') });
   const ks = await until(async () => (await viaGateway(B + 10, 'test.eth.localhost', '/')).text === page.toString(), 15000);
   check("a site opens by .eth name: test.eth.localhost on the second node's gateway", sp?.tamam === true && ks >= 0, JSON.stringify(sp));
@@ -212,7 +214,7 @@ try {
   {
     const P = 'test-password\n';
     const cli = (keystore, node, ...a) => { const r = spawnSync(WALLET, [...a, '--keystore', join(tmp, keystore), '--node', node], { input: P + P, encoding: 'utf8', timeout: 90000 }); return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
-    cli('alice.json', u(A), 'create'); cli('bob.json', u(A), 'create');
+    for (const k of ['alice.json', 'bob.json']) cli(k, u(A), 'create', '--network', 'bridge-1');
     const jjAlice = cli('alice.json', u(A), 'address').out.trim().split(/\s+/).find((x) => x.startsWith('jj1')), jjBob = cli('bob.json', u(A), 'address').out.trim().split(/\s+/).find((x) => x.startsWith('jj1'));
     setOwner('mail.eth', a1);
     const bg = await post(u(A) + '/bind', { bag: signed(s1, 'mail.eth', jjAlice, Date.now()) });

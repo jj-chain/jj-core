@@ -5,7 +5,7 @@
 //! `honest_vote`, `Chain::vote_choice`).
 //!
 //! - A vote is the text `kilit2|<root>|<h_t>|<t>|<h_s>|<s>` signed (ed25519) by a member: source s at height h_s, target t at height
-//!   h_t, on the network whose chain root is `root` (`Chain::root`: the hash of the network's name, "0" on the unnamed network).
+//!   h_t, on the network whose chain root is `root` (`Chain::root`: the hash of the network's name).
 //!   A vote for another root neither counts nor is evidence here, so one identity that votes honestly on two networks is slashable on
 //!   neither. A block with such a record is invalid (`oy-root`, `kanit-root`). No live network ran finality v2 with the earlier text
 //!   without the root, so that form is simply not a vote text: there is no compatibility path.
@@ -70,12 +70,8 @@ impl Checkpoint {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Link { pub root: Arc<str>, pub source: Checkpoint, pub target: Checkpoint }
 
-/// a block hash in a vote text: 64 lowercase hex characters
+/// a block hash or the chain root in a vote text: 64 lowercase hex characters
 fn hash_ok(s: &str) -> bool { s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) }
-/// the checkpoint at height 0 is the chain root, which is "0" on the unnamed network
-fn source_ok(height: &str, s: &str) -> bool { hash_ok(s) || (height == "0" && s == "0") }
-/// a chain root in a vote text: "0" (the unnamed network) or a hash
-fn root_ok(s: &str) -> bool { s == "0" || hash_ok(s) }
 /// a height in a vote text: canonical decimal (digits only, no sign, no leading zero), at most 15 digits
 fn height_of(s: &str) -> Option<i64> {
     if s.is_empty() || s.len() > 15 || !s.bytes().all(|c| c.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0')) { return None; }
@@ -92,7 +88,7 @@ impl Link {
     /// heights, 64-hex hashes, and h_t > h_s (a vote whose target is not above its source can never count and is refused).
     pub fn parse(text: &str) -> Option<Link> {
         let f: Vec<&str> = text.split('|').collect();
-        if f.len() != 6 || f[0] != VOTE_TAG || !root_ok(f[1]) || !hash_ok(f[3]) || !source_ok(f[4], f[5]) { return None; }
+        if f.len() != 6 || f[0] != VOTE_TAG || !hash_ok(f[1]) || !hash_ok(f[3]) || !hash_ok(f[5]) { return None; }
         let (ht, hs) = (height_of(f[2])?, height_of(f[4])?);
         if ht <= hs { return None; }
         Some(Link::new(f[1], Checkpoint::new(hs, f[5]), Checkpoint::new(ht, f[3])))

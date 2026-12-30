@@ -147,7 +147,7 @@ fn time_height_tightens_future_limit() {
 fn randomx_height_switches_rule_and_initial_work() {
     let mut z = chain(json!({ "timedHeight": 1, "randomxHeight": 2, "initialWork": 4, "randomxInitialWork": 777 }));
     assert!(!z.rx_on(1) && z.rx_on(2));
-    assert_eq!(z.next_work("0"), 4.0, "block 1 (H-1): SHA-256 work schedule");
+    assert_eq!(z.next_work(&z.root), 4.0, "block 1 (H-1): SHA-256 work schedule");
     assert_eq!(add(&mut z, true, T0, T0), Ok(()), "block 1 mined with SHA-256");
     let tip = z.tip.clone();
     assert_eq!(z.next_work(&tip), 777.0, "block 2 (H): RandomX starts at randomxInitialWork");
@@ -161,7 +161,7 @@ fn randomx_height_switches_rule_and_initial_work() {
 fn randomx_search_returns_the_first_good_nonce_and_its_try_count() {
     const WORK: i64 = 8;
     let z = chain(json!({ "timedHeight": 1, "randomxHeight": 1, "randomxInitialWork": WORK }));
-    let b = block_on(&z, "0", &acct(1).address, true, T0);
+    let b = block_on(&z, &z.root, &acct(1).address, true, T0);
     let key = z.rx_key("0", 1).expect("the fixed first key");
     let good = |n: u32, work: i64| rx_enough(&z.rx_value(&key, &rx_blob(&b, z.config.randomx_version == 2, n), z.config.randomx_version == 2), work);
     // a start nonce whose own hash is not enough, and the distance to the first one that is

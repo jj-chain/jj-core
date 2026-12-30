@@ -1,10 +1,10 @@
 //! The only way out of the node to another node. The plain socket code (`exchange_plain`) is private to this module, so a peer
 //! call in node.rs cannot bypass the encrypted channel: it has `peer_http` / `peer_json` / `peer_binary`, which go through
-//! p2p.rs (Noise; plain HTTP only to an old peer and only where the mode allows it) and send NOTHING while the transport is not
+//! p2p.rs (Noise; plain HTTP only with the transport off, to every peer) and send NOTHING while the transport is not
 //! installed yet, and `read_rules_plain`, which can read one thing only: a peer's public /rules.
 use super::{parse_parts, private_address, trusted, INCOMING, OUTGOING, PUBLIC_MODE};
 use crate::names::{Missing, Names};
-use crate::p2p::{self, Context, Outcome, Plan, Span};
+use crate::p2p::{self, Context, Outcome, Span};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -32,7 +32,7 @@ pub(super) fn peer_address(names: &Names, url: &str, duration: Duration) -> Resu
 fn request_text(method: &str, server: &str, path_: &str, body: &str) -> String {
     format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path_, server, body.len(), body)
 }
-/// One plain HTTP exchange. Callers: `send` (an old peer, when the mode allows it) and `read_rules_plain`; nothing else.
+/// One plain HTTP exchange. Callers: `send_at` with the transport off, and `read_rules_plain`; nothing else.
 fn exchange_plain(address: &SocketAddr, request: &str, duration: Duration, span: Span) -> Option<(u16, Vec<u8>)> {
     exchange_within(address, request, duration, p2p::time_to_send(request.len(), duration * 2), span)
 }
@@ -71,7 +71,7 @@ fn json_of(reply: Option<(u16, Vec<u8>)>) -> Option<Value> {
     let (code_, body) = reply?;
     if (200..300).contains(&code_) { serde_json::from_slice(&body).ok() } else { None }
 }
-/// the /p2p upgrade first; plain HTTP only when the downgrade rules (p2p.rs) say so. No context: nothing is sent.
+/// over Noise (p2p.rs); in plain HTTP only with the transport off. No context: nothing is sent.
 fn send(ctx: Option<&Context>, method: &str, url: &str, body: Option<&str>, duration_ms: u64) -> Option<(u16, Vec<u8>)> {
     let ctx = ctx?;         // before the name is looked up: that is a packet too
     let duration = Duration::from_millis(duration_ms);
@@ -82,17 +82,11 @@ fn send_at(ctx: &Context, address: SocketAddr, method: &str, url: &str, body: Op
     let (server, path_) = parts(url)?;
     let request = request_text(method, server, path_, body.unwrap_or(""));
     let base = format!("http://{}", server);
-    let plan = ctx.pins.lock().unwrap().plan(&base, ctx.mode, super::local_time());
-    if plan == Plan::Noise {
-        match p2p::request_until(ctx, &address, server, &base, request.as_bytes(), duration, span) {
-            Outcome::Response(r) => {
-                OUTGOING.fetch_add(request.len() as u64, Ordering::Relaxed);
-                INCOMING.fetch_add(r.len() as u64, Ordering::Relaxed);
-                return parse_response(&r);
-            }
-            Outcome::Refused => return None,
-            Outcome::Plain => {}
-        }
+    if ctx.mode == p2p::Mode::Require {
+        let Outcome::Response(r) = p2p::request_until(ctx, &address, server, &base, request.as_bytes(), duration, span) else { return None };
+        OUTGOING.fetch_add(request.len() as u64, Ordering::Relaxed);
+        INCOMING.fetch_add(r.len() as u64, Ordering::Relaxed);
+        return parse_response(&r);
     }
     exchange_plain(&address, &request, duration, span)
 }
@@ -121,7 +115,7 @@ fn json_within(ctx: &Context, url: &str, end: Instant) -> Option<Value> {
     let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
     json_of(send_at(ctx, target(&ctx.names, url, step.min(left))?.2, "GET", url, None, step, Span::Whole(end)))
 }
-/// GET over Noise only, with the identity that answered (None: no Noise answer, whatever the mode allows otherwise)
+/// GET over Noise only, with the identity that answered (None: no Noise answer, or the transport is off)
 pub(super) fn peer_json_noise(url: &str, duration_ms: u64) -> Option<(Value, String)> { json_noise(p2p::context()?, url, duration_ms) }
 fn json_noise(ctx: &Context, url: &str, duration_ms: u64) -> Option<(Value, String)> {
     if ctx.mode == p2p::Mode::Off { return None; }
@@ -149,7 +143,7 @@ fn bytes_of(ctx: &Context, url: &str, duration: Duration, span: Span) -> Option<
 /// The one plain read of a peer: its public /rules, as any client reads them. Needed because the network root is in the Noise
 /// prologue: a node joining for the first time does not know the root before it has the rules, and a node of another network
 /// can never complete our handshake, so the network check could not recognise it. What is read is checked against --rules-hash or
-/// only compared (rules.rs; the legacy network is the exception).
+/// only compared (rules.rs).
 pub(super) fn read_rules_plain(peer: &str, duration_ms: u64) -> Option<Value> {
     let url = format!("{}/rules", peer);
     let duration = Duration::from_millis(duration_ms);
@@ -162,7 +156,7 @@ pub fn read_rules(peer: &str) -> Option<Value> { read_rules_plain(peer, 3000) }
 /// A peer's /rules for the running check (rules.rs compare), over Noise. A plain answer counts only for a peer that never
 /// completed a handshake (and is not pinned by the operator): otherwise someone on the path could block Noise, fake a plain
 /// answer and get a good peer dropped. None: nothing to compare now. The flag: it counts for everything (`PeerSet::only_warned`), because
-/// it came encrypted, or the mode is not "require": then a peer may speak plain, and its word counts like all it says
+/// it came encrypted, or the transport is off: then every peer speaks plain, and its word counts like all it says
 pub(super) fn rules_to_compare(peer: &str, duration_ms: u64) -> Option<(Value, bool)> { compare_rules(p2p::context()?, peer, duration_ms) }
 fn compare_rules(ctx: &Context, peer: &str, duration_ms: u64) -> Option<(Value, bool)> {
     let url = format!("{}/rules", peer);
@@ -187,7 +181,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     fn ctx(mode: Mode) -> Context {
-        Context { mode, local: Local::new(&Identity::new_(), [1; 32], "0"), pins: Mutex::new(PinStore::new(None)), names: Default::default(), name: "test".into(), encrypted: AtomicU64::new(0), plain: AtomicU64::new(0), refused: AtomicU64::new(0) }
+        Context { mode, local: Local::new(&Identity::new_(), [1; 32], "0"), pins: Mutex::new(PinStore::new(None)), names: Default::default(), name: "test".into(), encrypted: AtomicU64::new(0), refused: AtomicU64::new(0) }
     }
     /// an old node: 404 to /p2p, {} to anything else; records the request lines it sees
     fn old_node() -> (String, Arc<Mutex<Vec<String>>>) {
@@ -220,11 +214,10 @@ mod tests {
     #[test]
     fn a_noise_only_read_never_falls_back_and_names_the_identity() {
         let (url, seen) = old_node();
-        for mode in [Mode::Prefer, Mode::Require] { assert!(json_noise(&ctx(mode), &format!("{url}/tip"), 3000).is_none()); }
-        assert!(seen.lock().unwrap().iter().all(|x| x == "GET /p2p HTTP/1.1"), "nothing in plain, also where the mode allows it");
-        assert!(json_noise(&ctx(Mode::Off), &format!("{url}/tip"), 3000).is_none() && seen.lock().unwrap().len() == 2);
+        for mode in [Mode::Require, Mode::Off] { assert!(json_noise(&ctx(mode), &format!("{url}/tip"), 3000).is_none()); }
+        assert_eq!(*seen.lock().unwrap(), ["GET /p2p HTTP/1.1"], "nothing in plain, also where the transport is off");
         let (url, _, plain) = peer_on_a_hostile_path(r#"{"tepe":"x"}"#, r#"{"tepe":"fake"}"#);
-        let c = ctx(Mode::Prefer);
+        let c = ctx(Mode::Require);
         let (v, id) = json_noise(&c, &format!("{url}/tip"), 3000).unwrap();
         assert!(v["tepe"] == "x" && Some(id.as_str()) == c.pins.lock().unwrap().pinned_id(&url) && plain.lock().unwrap().is_empty());
     }
@@ -244,11 +237,11 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
     }
     #[test]
-    fn under_prefer_an_old_peer_is_asked_for_the_upgrade_first() {
+    fn with_the_transport_off_a_peer_is_asked_in_plain_only() {
         let (url, seen) = old_node();
-        let c = ctx(Mode::Prefer);
+        let c = ctx(Mode::Off);
         for p in ["/tip", "/time"] { assert_eq!(send(Some(&c), "GET", &format!("{url}{p}"), None, 3000).unwrap().0, 200); }
-        assert_eq!(*seen.lock().unwrap(), ["GET /p2p HTTP/1.1", "GET /tip HTTP/1.0", "GET /time HTTP/1.0"]);
+        assert_eq!(*seen.lock().unwrap(), ["GET /tip HTTP/1.0", "GET /time HTTP/1.0"]);
     }
     #[test]
     fn the_plain_read_can_only_read_rules() {
@@ -281,21 +274,19 @@ mod tests {
     #[test]
     fn a_plain_rules_answer_counts_only_for_a_peer_that_never_completed_a_handshake() {
         let (real, fake) = (serde_json::json!({ "network": "n" }), serde_json::json!({ "network": "evil" }));
-        for mode in [Mode::Prefer, Mode::Require] {
-            let (url, noise, plain) = peer_on_a_hostile_path(r#"{"network":"n"}"#, r#"{"network":"evil"}"#);
-            // Noise blocked, no handshake so far: the plain answer counts (this is how a node of another network is recognised)
-            noise.store(false, Ordering::SeqCst);
-            let c = ctx(mode);
-            assert_eq!(compare_rules(&c, &url, 3000), Some((fake.clone(), mode == Mode::Prefer)));
-            assert_eq!(plain.lock().unwrap().len(), 1);
-            // a handshake completes: the Noise answer counts and the peer is pinned
-            noise.store(true, Ordering::SeqCst);
-            assert_eq!(compare_rules(&c, &url, 3000), Some((real.clone(), true)));
-            // Noise blocked again: the faked plain answer is not even asked for, so the peer cannot be dropped with it
-            noise.store(false, Ordering::SeqCst);
-            assert_eq!(compare_rules(&c, &url, 3000), None);
-            assert_eq!(plain.lock().unwrap().len(), 1, "no plain read of a pinned peer");
-        }
+        let (url, noise, plain) = peer_on_a_hostile_path(r#"{"network":"n"}"#, r#"{"network":"evil"}"#);
+        // Noise blocked, no handshake so far: the plain answer counts (this is how a node of another network is recognised)
+        noise.store(false, Ordering::SeqCst);
+        let c = ctx(Mode::Require);
+        assert_eq!(compare_rules(&c, &url, 3000), Some((fake.clone(), false)));
+        assert_eq!(plain.lock().unwrap().len(), 1);
+        // a handshake completes: the Noise answer counts and the peer is pinned
+        noise.store(true, Ordering::SeqCst);
+        assert_eq!(compare_rules(&c, &url, 3000), Some((real.clone(), true)));
+        // Noise blocked again: the faked plain answer is not even asked for, so the peer cannot be dropped with it
+        noise.store(false, Ordering::SeqCst);
+        assert_eq!(compare_rules(&c, &url, 3000), None);
+        assert_eq!(plain.lock().unwrap().len(), 1, "no plain read of a pinned peer");
         // "off" never has a Noise answer: a peer pinned in an earlier run is not compared, any other one is, in plain
         let (url, _, plain) = peer_on_a_hostile_path("{}", r#"{"network":"evil"}"#);
         let c = ctx(Mode::Off);
@@ -380,10 +371,10 @@ mod tests {
             fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
         }
         #[derive(Clone, Copy, PartialEq)]
-        enum Kind { Plain, Old, Noise }
+        enum Kind { Plain, Noise }
         // In twelve pieces or a few more, with `pause` ms before each. The answer to the upgrade comes after 4 of them, that to the handshake after 5. The channel tells of each connection whether its
         // handshake was brought to its end
-        let node = |kind: Kind, pause: u64| {
+        let node = |pause: u64| {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", l.local_addr().unwrap());
             let (tell, told) = std::sync::mpsc::channel();
@@ -394,7 +385,6 @@ mod tests {
                 while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { return; } head.push(one[0]); }
                 if !head.starts_with(b"GET /p2p ") { return drip(&mut c, ANSWER); }
                 std::thread::sleep(Duration::from_millis(4 * pause));
-                if kind == Kind::Old { let _ = c.write_all(b"HTTP/1.1 404 Status\r\ncontent-length: 2\r\n\r\n{}"); return; }
                 let _ = c.write_all(p2p::UPGRADE_RESPONSE.as_bytes());
                 let mut late = Late(c, 5 * pause);
                 let done = p2p::respond(&mut late, &local);
@@ -407,18 +397,18 @@ mod tests {
             }); });
             (url, told)
         };
-        let mode = |kind| match kind { Kind::Plain => Mode::Off, Kind::Old => Mode::Prefer, Kind::Noise => Mode::Require };
+        let mode = |kind| match kind { Kind::Plain => Mode::Off, Kind::Noise => Mode::Require };
         let ask = |kind: Kind, url: &str, most: Duration| tip_of(&ctx(mode(kind)), url, most).map(|x| x.1);
         let far = Duration::from_secs(60);
         // with a far end it counts, as slow (3 s for the pieces alone); a quick one is not slow
-        for kind in [Kind::Plain, Kind::Old, Kind::Noise] {
-            let (slow, quick) = (node(kind, 250), node(kind, 0));
+        for kind in [Kind::Plain, Kind::Noise] {
+            let (slow, quick) = (node(250), node(0));
             assert!((0..10).any(|_| { let x = ask(kind, &slow.0, far); assert_ne!(x, Some(false)); x.is_some() }), "a slow answer never came");
             assert!((0..10).any(|_| ask(kind, &quick.0, far) == Some(false)), "a quick answer was always slow");
         }
-        // the end falls into the answer, into the one after an old node's word (1 s), into the wait for the upgrade (1 s), for the handshake (1.25 s more), and into the encrypted answer
-        for (kind, most, shaken) in [(Kind::Plain, 2000, None), (Kind::Old, 2500, None), (Kind::Noise, 500, Some(false)), (Kind::Noise, 1600, Some(false)), (Kind::Noise, 4000, None)] {
-            let (url, told) = node(kind, 250);
+        // the end falls into the answer, into the wait for the upgrade (1 s), for the handshake (1.25 s more), and into the encrypted answer
+        for (kind, most, shaken) in [(Kind::Plain, 2000, None), (Kind::Noise, 500, Some(false)), (Kind::Noise, 1600, Some(false)), (Kind::Noise, 4000, None)] {
+            let (url, told) = node(250);
             assert_eq!(ask(kind, &url, Duration::from_millis(most)), None, "{most}");
             // whoever has stopped does not go on with the handshake
             if shaken.is_some() { assert_eq!(told.recv().ok(), shaken, "{most}"); }

@@ -2,6 +2,8 @@
 // jj_core::finality. Nothing here touches Chain: the module is not wired into add_block yet.
 //
 // Run: cargo test --release --test finality_v2_rules
+#[path = "common/net.rs"]
+mod net;
 use jj_core::chain::{root_hash, sha, Config, State, PARAMS};
 use jj_core::finality::*;
 use jj_core::wallet::{account_from_seed, Account};
@@ -12,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn h(name: &str) -> String { sha(name) }
 fn cp(height: i64, name: &str) -> Checkpoint { Checkpoint::new(height, &h(name)) }
-fn link(hs: i64, s: &str, ht: i64, t: &str) -> Link { Link::new("0", cp(hs, s), cp(ht, t)) }
+/// the root of the network of these tests
+fn root() -> String { root_hash("here") }
+fn link(hs: i64, s: &str, ht: i64, t: &str) -> Link { Link::new(&root(), cp(hs, s), cp(ht, t)) }
 fn vote(a: &Account, l: &Link) -> Vote { Vote { link: l.clone(), voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()) } }
 fn votes(who: &[&Account], l: &Link) -> Vec<Vote> { who.iter().map(|a| vote(a, l)).collect() }
 fn set(who: &[&Account]) -> MemberSet { MemberSet::of(who.iter().map(|a| a.address.clone())) }
@@ -30,7 +34,7 @@ fn rules() -> Rules { Rules { first: 0, epoch_blocks: 1_000_000, every: 1, inact
 
 /// Folds blocks b1..b<n> with the given records per height; returns the state after every block (index = height).
 fn run(tree: &MapTree, n: i64, recs: &BTreeMap<i64, Vec<Vote>>, sets: &Sets, r: &Rules) -> Vec<BranchState> {
-    let mut out = vec![BranchState::start("0", b(0))];
+    let mut out = vec![BranchState::start(&root(), b(0))];
     for i in 1..=n {
         let next = out.last().unwrap().extend(tree, &b(i), recs.get(&i).map(|v| v.as_slice()).unwrap_or(&[]), &[], sets, r).expect("valid block");
         out.push(next);
@@ -52,36 +56,40 @@ fn vote_text_round_trip() {
 
 #[test]
 fn vote_text_refused() {
-    let (t, s) = (h("t"), h("s"));
+    let (t, s, o) = (h("t"), h("s"), root());
     let bad = [
         String::new(),
         format!("kilit2|5|{}|4|{}", t, s),                  // the text without a root
-        format!("kilit2||5|{}|4|{}", t, s),                 // roots that are neither "0" nor a hash
-        format!("kilit2|00|5|{}|4|{}", t, s),
+        format!("kilit2||5|{}|4|{}", t, s),                 // roots that are no hash; "0" was the one of a network without a name
+        format!("kilit2|0|5|{}|4|{}", t, s),
+        format!("kilit2|{}|5|{}|4|{}", o.to_uppercase(), t, s),
         format!("kilit2|1|5|{}|4|{}", t, s),
         format!("kilit2|jj|5|{}|4|{}", t, s),
         format!("kilit2|{}|5|{}|4|{}", t.to_uppercase(), t, s),
         format!("kilit2|{}|5|{}|4|{}", &t[1..], t, s),
         format!("kilit|0|5|{}|4|{}", t, s),                    // V1 tag
         format!("KILIT2|0|5|{}|4|{}", t, s),
-        format!("kilit2|0|5|{}|4", t),                        // 5 fields
-        format!("kilit2|0|5|{}|4|{}|", t, s),                 // 7 fields
-        format!("kilit2|0|05|{}|4|{}", t, s),                 // leading zero
-        format!("kilit2|0|+5|{}|4|{}", t, s),
-        format!("kilit2|0|5|{}|-4|{}", t, s),
-        format!("kilit2|0| 5|{}|4|{}", t, s),
-        format!("kilit2|0|5.0|{}|4|{}", t, s),
-        format!("kilit2|0|1234567890123456|{}|4|{}", t, s),   // 16 digits
-        format!("kilit2|0|5|{}|4|{}", t.to_uppercase(), s),   // upper-case hex
-        format!("kilit2|0|5|{}|4|{}", &t[1..], s),            // 63 chars
-        format!("kilit2|0|5|{}0|4|{}", t, s),                 // 65 chars
-        format!("kilit2|0|5|{}|4|{}", t.replace(&t[0..1], "g"), s),
-        format!("kilit2|0|4|{}|4|{}", t, s),                  // h_t == h_s
-        format!("kilit2|0|3|{}|4|{}", t, s),                  // h_t < h_s
+        format!("kilit2|{o}|5|{}|4", t),                        // 5 fields
+        format!("kilit2|{o}|5|{}|4|{}|", t, s),                 // 7 fields
+        format!("kilit2|{o}|05|{}|4|{}", t, s),                 // leading zero
+        format!("kilit2|{o}|+5|{}|4|{}", t, s),
+        format!("kilit2|{o}|5|{}|-4|{}", t, s),
+        format!("kilit2|{o}| 5|{}|4|{}", t, s),
+        format!("kilit2|{o}|5.0|{}|4|{}", t, s),
+        format!("kilit2|{o}|1234567890123456|{}|4|{}", t, s),   // 16 digits
+        format!("kilit2|{o}|5|{}|4|{}", t.to_uppercase(), s),   // upper-case hex
+        format!("kilit2|{o}|5|{}|4|{}", &t[1..], s),            // 63 chars
+        format!("kilit2|{o}|5|{}0|4|{}", t, s),                 // 65 chars
+        format!("kilit2|{o}|5|{}|4|{}", t.replace(&t[0..1], "g"), s),
+        format!("kilit2|{o}|4|{}|4|{}", t, s),                  // h_t == h_s
+        format!("kilit2|{o}|3|{}|4|{}", t, s),                  // h_t < h_s
+        format!("kilit2|{o}|5|{}|0|0", t),                      // the source at height 0 is the root, a hash too; "0" was the one of a network without a name
     ];
     for x in bad { assert_eq!(Link::parse(&x), None, "must be refused: {:?}", x); }
     // the smallest valid heights
-    assert!(Link::parse(&format!("kilit2|0|1|{}|0|{}", t, s)).is_some());
+    assert!(Link::parse(&format!("kilit2|{o}|1|{}|0|{}", t, s)).is_some());
+    // the root of the chain is the source at height 0: a hash there too
+    assert_eq!(Link::parse(&format!("kilit2|{o}|1|{}|0|0", t)), None);
 }
 
 #[test]
@@ -185,7 +193,7 @@ fn finality_parameters() {
     let p = |n: &str| PARAMS.iter().find(|x| x.0 == n).copied().unwrap();
     assert_eq!(p("finalityEpochBlocks"), ("finalityEpochBlocks", 720, 2, 1_000_000));
     assert_eq!(p("finalityCheckpointEvery"), ("finalityCheckpointEvery", 1, 1, 1));
-    let every = |c: i64| Config::from_rules(&json!({ "params": [{ "height": 0, "values": { "finalityCheckpointEvery": c } }] }), 1).check_params();
+    let every = |c: i64| net::unchecked(json!({ "params": [{ "height": 0, "values": { "finalityCheckpointEvery": c } }] })).check_params();
     assert!(every(1).is_ok());
     for c in [0, 2, 10] { assert!(every(c).unwrap_err().contains("not validated"), "{c}"); }
     assert_eq!(p("finalitySpanEpochs"), ("finalitySpanEpochs", 3, 1, 1000));
@@ -196,15 +204,14 @@ fn finality_parameters() {
     assert_eq!(p("finalityMinMembers"), ("finalityMinMembers", 3, 1, 1000));
     let cfg = Config::from_rules(&json!({}), 1);
     assert_eq!(Rules::at(&cfg, 5), Rules { first: 0, epoch_blocks: 720, every: 1, inactivity_blocks: 1440, min_members: 3, change_bps: 2500, change_min: 1, span_epochs: 3, activity_per_block: 16, checks: Checks::ALL });
-    let cfg = Config::from_rules(&json!({ "params": [{ "height": 100, "values": { "finalityInactivityBlocks": 60, "finalityMinMembers": 1, "finalityEpochBlocks": 2000 } }] }), 1);
-    assert!(cfg.check_params().is_ok());
+    let cfg = net::config(json!({ "params": [{ "height": 100, "values": { "finalityInactivityBlocks": 60, "finalityMinMembers": 1, "finalityEpochBlocks": 2000 } }] }));
     assert_eq!(Rules::at(&cfg, 99).inactivity_blocks, 1440);
     assert_eq!((Rules::at(&cfg, 100).inactivity_blocks, Rules::at(&cfg, 100).min_members, Rules::at(&cfg, 100).epoch_blocks), (60, 1, 2000));
     for bad in [json!({ "finalityInactivityBlocks": 1 }), json!({ "finalitySpanEpochs": 0 }), json!({ "finalityInactivityBlocks": 1_000_001 }), json!({ "finalityMinMembers": 0 }),
                 json!({ "finalityMinMembers": 1001 }), json!({ "finalityInactivityBlocks": 100.5 }), json!({ "finalityEpochBlocks": 1 }),
                 json!({ "finalityChangeBps": 10_001 }), json!({ "finalityChangeMin": -1 })] {
-        let c = Config::from_rules(&json!({ "params": [{ "height": 1, "values": bad }] }), 1);
-        assert!(c.check_params().is_err(), "{} must be refused", bad);
+        let e = net::unchecked(json!({ "params": [{ "height": 1, "values": bad }] })).check_params().unwrap_err();
+        assert!(e.starts_with("params: "), "{bad}: {e}");
     }
 }
 
@@ -212,8 +219,7 @@ fn finality_parameters() {
 fn epoch_length_must_exceed_the_state_depth_once_finality_v2_is_set() {
     let ok = |mut k: serde_json::Value| {
         if k["finalityV2Height"].as_i64().map_or(false, |h| h > 1) && k.get("finalityV2Start").is_none() { k["finalityV2Start"] = json!({ "height": 60, "hash": "ab".repeat(32) }); }
-        if k.get("finalityV2Height").is_some() { k["strictBlockHeight"] = json!(1); }
-        Config::from_rules(&k, 1).check_params()
+        net::unchecked(k).check_params()
     };
     // without finalityV2Height nothing new is checked (existing rules files keep working byte for byte)
     assert!(ok(json!({ "stateDepth": 5000 })).is_ok());
@@ -239,7 +245,7 @@ fn epoch_length_must_exceed_the_state_depth_once_finality_v2_is_set() {
 #[test]
 fn the_start_checkpoint_is_the_root_or_a_named_block_below_h() {
     let h = "ab".repeat(32);
-    let ok = |mut k: serde_json::Value| { k["strictBlockHeight"] = json!(1); Config::from_rules(&k, 1).check_params().is_ok() };
+    let ok = |k: serde_json::Value| net::unchecked(k).check_params().is_ok();
     assert!(ok(json!({ "finalityV2Height": 1 })), "a new network starts at its root");
     assert!(ok(json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 99, "hash": h } })) && ok(json!({ "finalityV2Height": 100_000, "finalityV2Start": { "height": 1, "hash": h } })), "any distance");
     for bad in [json!({ "finalityV2Height": 100 }), json!({ "finalityV2Height": 2 }), json!({ "finalityV2Height": -1 }), json!({ "finalityV2Start": { "height": 5, "hash": h } }),
@@ -250,16 +256,13 @@ fn the_start_checkpoint_is_the_root_or_a_named_block_below_h() {
     }
 }
 
+/// The hash decides who may join a member set, so a block has one spelling. A network has the strict form from block 1, with finality v2 or without
 #[test]
-fn finality_needs_the_strict_block_form_at_or_below_h() {
-    let check = |strict: serde_json::Value| Config::from_rules(&json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 60, "hash": "ab".repeat(32) }, "strictBlockHeight": strict }), 1).check_params();
-    for s in [1, 60, 99, 100] { assert_eq!(check(json!(s)), Ok(()), "strictBlockHeight {s}"); }
-    for (s, shown) in [(json!(null), "not set"), (json!(0), "not set"), (json!(101), "101")] {
-        let e = check(s).unwrap_err();
-        assert!(e.contains("finalityV2Height 100 needs strictBlockHeight at or below it") && e.contains(shown), "{e}");
-    }
-    assert!(Config::from_rules(&json!({ "finalityV2Height": 1 }), 1).check_params().is_err() && Config::from_rules(&json!({ "finalityV2Height": 1, "strictBlockHeight": 1 }), 1).check_params().is_ok());
-    assert!(Config::from_rules(&json!({}), 1).check_params().is_ok(), "without finality v2 nothing changes");
+fn a_network_has_the_strict_block_form_before_any_vote_counts() {
+    let start = json!({ "height": 60, "hash": "ab".repeat(32) });
+    let check = |strict: serde_json::Value| net::unchecked(json!({ "finalityV2Height": 100, "finalityV2Start": start, "strictBlockHeight": strict })).check_params();
+    assert_eq!(check(json!(1)), Ok(()));
+    for (s, shown) in [(json!(null), "not set"), (json!(0), "not set"), (json!(60), "60"), (json!(100), "100"), (json!(101), "101")] { assert_eq!(check(s), Err(format!("a network needs strictBlockHeight 1 (it is {shown})"))); }
 }
 
 #[test]
@@ -517,7 +520,7 @@ fn recovery_marks_and_the_lock_mark() {
 
 #[test]
 fn start_block_is_justified_and_final() {
-    let s = BranchState::start("0", b(0));
+    let s = BranchState::start(&root(), b(0));
     assert!(s.is_justified(&b(0)) && s.is_final(&b(0)));
     assert_eq!((s.f1(0), s.f2(0), s.f1(50), s.f2(50)), (b(0), b(0), b(0), b(0)));
     assert_eq!(s.highest_final(), b(0));
@@ -613,8 +616,8 @@ fn source_below_the_start_block_is_refused() {
     let mut tree = line(6);
     tree.add(&h("pre"), None, -1);
     tree.nodes.get_mut(&h("b0")).unwrap().0 = Some(h("pre"));
-    let s = BranchState::start("0", b(0)).extend(&tree, &b(1), &[], &[], &sets, &rules()).unwrap().extend(&tree, &b(2), &[], &[], &sets, &rules()).unwrap();
-    assert_eq!(s.check_vote(&tree, &b(3), &vote(r[0], &Link::new("0", Checkpoint::new(-1, &h("pre")), b(1))), &sets, &rules()), Err("oy-source"));
+    let s = BranchState::start(&root(), b(0)).extend(&tree, &b(1), &[], &[], &sets, &rules()).unwrap().extend(&tree, &b(2), &[], &[], &sets, &rules()).unwrap();
+    assert_eq!(s.check_vote(&tree, &b(3), &vote(r[0], &Link::new(&root(), Checkpoint::new(-1, &h("pre")), b(1))), &sets, &rules()), Err("oy-source"));
 }
 
 #[test]
@@ -755,21 +758,21 @@ fn votes_and_evidence_of_another_root_are_refused() {
     let sets = move |_: &Checkpoint| all.clone();
     let tree = line(5);
     let here = run(&tree, 2, &BTreeMap::new(), &sets, &rules())[2].clone();
-    let other = root_hash(Some("other"));
+    let (own, other) = (root(), root_hash("other"));
     let on = |root: &str, t: &str| vote(r[0], &Link::new(root, b(0), cp(1, t)));
-    assert_eq!(here.extend(&tree, &b(3), &[on("0", "b1")], &[], &sets, &rules()).err(), None);
+    assert_eq!(here.extend(&tree, &b(3), &[on(&own, "b1")], &[], &sets, &rules()).err(), None);
     assert_eq!(here.extend(&tree, &b(3), &[on(&other, "b1")], &[], &sets, &rules()).err(), Some("oy-root"));
     let ev = |x: &str, y: &str| Evidence { first: on(x, "p"), second: on(y, "q") };
     let try_ = |e: Evidence| here.check_evidence_next_with(&tree, &b(2), &e, &sets, &rules(), &|_| true).err();
-    assert_eq!(try_(ev("0", "0")), None);
-    for (x, y) in [("0", other.as_str()), (&other, "0"), (&other, &other)] {
+    assert_eq!(try_(ev(&own, &own)), None);
+    for (x, y) in [(own.as_str(), other.as_str()), (&other, &own), (&other, &other)] {
         assert_eq!(try_(ev(x, y)), Some("kanit-root"), "also against someone with a bond");
         assert_eq!(here.extend(&tree, &b(3), &[], &[ev(x, y)], &sets, &rules()).err(), Some("kanit-root"));
     }
-    assert!(!is_slashable(&on("0", "p").link, &on(&other, "q").link) && find_evidence(&[on("0", "p"), on(&other, "q")]).is_empty());
-    assert_eq!(check_evidence(&ev("0", &other)), Err("kanit-not-slashable"));
+    assert!(!is_slashable(&on(&own, "p").link, &on(&other, "q").link) && find_evidence(&[on(&own, "p"), on(&other, "q")]).is_empty());
+    assert_eq!(check_evidence(&ev(&own, &other)), Err("kanit-not-slashable"));
     // the root is signed: moving a vote to another network breaks its signature
-    let moved = Vote { link: Link::new("0", b(0), cp(1, "b1")), ..on(&other, "b1") };
+    let moved = Vote { link: Link::new(&own, b(0), cp(1, "b1")), ..on(&other, "b1") };
     assert!(!moved.sig_ok());
 }
 
@@ -789,26 +792,26 @@ fn vote_log_replay_refuses_a_conflicting_vote_after_a_restart() {
     // before the restart the node voted (0 -> 5) and (5 -> 8); the log holds both lines
     let (l1, l2) = (link(0, "b0", 5, "b5"), link(5, "b5", 8, "b8"));
     let text = format!("{}\n{}\n\n", vote_log_line(&l1), vote_log_line(&l2));
-    let own = parse_vote_log(&text, "0").expect("a good log");
+    let own = parse_vote_log(&text, &root()).expect("a good log");
     assert_eq!(own, vec![l1.clone(), l2.clone()]);
     // after the restart, the honest-vote rule against the replayed log:
-    assert_eq!(honest_vote("0", &own, &cp(8, "x8"), &cp(5, "b5")), None, "another block at a height already voted: a double vote");
-    assert_eq!(honest_vote("0", &own, &cp(7, "b7"), &cp(0, "b0")), None, "at or below the highest target voted");
-    assert_eq!(honest_vote("0", &own, &cp(12, "b12"), &cp(4, "b4")), None, "(4 -> 12) would surround (5 -> 8)");
-    assert_eq!(honest_vote("0", &own, &cp(9, "b9"), &cp(8, "b8")), Some(link(8, "b8", 9, "b9")), "the next honest vote");
+    assert_eq!(honest_vote(&root(), &own, &cp(8, "x8"), &cp(5, "b5")), None, "another block at a height already voted: a double vote");
+    assert_eq!(honest_vote(&root(), &own, &cp(7, "b7"), &cp(0, "b0")), None, "at or below the highest target voted");
+    assert_eq!(honest_vote(&root(), &own, &cp(12, "b12"), &cp(4, "b4")), None, "(4 -> 12) would surround (5 -> 8)");
+    assert_eq!(honest_vote(&root(), &own, &cp(9, "b9"), &cp(8, "b8")), Some(link(8, "b8", 9, "b9")), "the next honest vote");
     // without the log the same node would sign the double vote: the log is what prevents it
-    assert!(honest_vote("0", &[], &cp(8, "x8"), &cp(5, "b5")).is_some());
+    assert!(honest_vote(&root(), &[], &cp(8, "x8"), &cp(5, "b5")).is_some());
     // a broken log is reported with its line; the node then does not vote
-    assert_eq!(parse_vote_log(&format!("{}\n{{\"oy\":\"kilit2|x\"}}\n", vote_log_line(&l1)), "0"), Err(VoteLogError::Broken(2)));
-    assert_eq!(parse_vote_log("not json\n", "0"), Err(VoteLogError::Broken(1)));
-    assert_eq!(parse_vote_log("", "0"), Ok(vec![]));
+    assert_eq!(parse_vote_log(&format!("{}\n{{\"oy\":\"kilit2|x\"}}\n", vote_log_line(&l1)), &root()), Err(VoteLogError::Broken(2)));
+    assert_eq!(parse_vote_log("not json\n", &root()), Err(VoteLogError::Broken(1)));
+    assert_eq!(parse_vote_log("", &root()), Ok(vec![]));
     // a log with a vote of another network is refused as a whole, whichever side the node is on
-    let (a, b) = (root_hash(Some("a")), root_hash(Some("b")));
+    let (a, b) = (root_hash("a"), root_hash("b"));
     let (la, lb) = (Link::new(&a, cp(0, "b0"), cp(5, "b5")), Link::new(&b, cp(5, "b5"), cp(8, "b8")));
     let mixed = format!("{}\n{}\n", vote_log_line(&la), vote_log_line(&lb));
     assert_eq!(parse_vote_log(&mixed, &a), Err(VoteLogError::OtherNetwork(2)));
     assert_eq!(parse_vote_log(&mixed, &b), Err(VoteLogError::OtherNetwork(1)));
-    assert_eq!(parse_vote_log(&text, &a), Err(VoteLogError::OtherNetwork(1)), "the unnamed network's log on a named one");
+    assert_eq!(parse_vote_log(&text, &a), Err(VoteLogError::OtherNetwork(1)), "the log of another network");
     assert_eq!(parse_vote_log(&vote_log_line(&la), &a), Ok(vec![la]));
 }
 
@@ -883,7 +886,7 @@ fn version_3_reports_whether_the_inactivity_rule_removed_someone() {
 
 #[test]
 fn debug_output_of_a_branch_names_its_history_without_listing_it() {
-    let s = BranchState::start("0", b(0));
+    let s = BranchState::start(&root(), b(0));
     assert!(format!("{:?}", s).contains("history: Some(History)"));
 }
 

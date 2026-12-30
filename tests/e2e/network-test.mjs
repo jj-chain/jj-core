@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { wallet, transferTx, UNIT } from './lib/protocol.mjs';
+import { wallet, transferTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { joinArgs } from './lib/rules.mjs';
 import { freePorts, started } from './lib/ports.mjs';
 
@@ -30,7 +30,7 @@ const [A, B, C, F, G] = await freePorts(5);
 try {
   const w = wallet(), x = wallet();
   // A mines (reward to w); B and C know only A and do not mine
-  start(A, ['--block-time', '1', '--reward', w.address]); await ready(A);
+  start(A, ['--network', 'net-1', '--block-time', '1', '--reward', w.address]); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--mine', '0']); start(C, ['--peers', u(A), ...await joinArgs(u(A)), '--mine', '0']); await ready(B); await ready(C);
   const bs = await until(async () => { const [b, c] = [await get(u(B) + '/peers'), await get(u(C) + '/peers')]; return b?.includes(u(C)) && c?.includes(u(B)) && (await get(u(A) + '/peers'))?.length === 2; }, 30000);
   check(`B and C, knowing only A, found each other; A learned both too (${(bs / 1000).toFixed(1)} s)`, bs >= 0, JSON.stringify([await get(u(A) + '/peers'), await get(u(B) + '/peers'), await get(u(C) + '/peers')]));
@@ -42,7 +42,7 @@ try {
 
   // the node everyone knows (A, the only miner) stops. A tx is given to B; there is no miner, the tx waits.
   await stop(A);
-  const t = transferTx(w, x.address, UNIT, 0, 0), r = await post(u(B) + '/tx', { tx: t });
+  const t = transferTx(w, x.address, UNIT, MIN_FEE, 0, 'net-1'), r = await post(u(B) + '/tx', { tx: t });
   const waiting = async (port) => ((await get(u(port) + '/pending')) || []).some((y) => y.imza === t.imza);
   const cs = await until(() => waiting(C), 15000);
   check('while A is down, a tx given to B also reached C (B and C know each other)', r?.sonuc === null && cs >= 0, JSON.stringify(r) + ' C queue: ' + JSON.stringify(((await get(u(C) + '/pending')) || []).map((y) => y.tur + ':' + y.gon?.slice(24, 30))));

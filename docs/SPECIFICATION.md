@@ -133,7 +133,7 @@ No fused multiply-add and no wider intermediate results. Decimal constants such 
 
 ### 3.1 Root
 
-The root is the `onceki` of the first block. On a network without a name it is the text `0`, on a named one `sha256("JJ ag " || name)`. The state of the root is empty
+The root is the `onceki` of the first block: `sha256("JJ ag " || name)`, where the name is `network` of the rules (9.2). Every network has one. The state of the root is empty
 (supply 0). A block of one network can so never belong to the chain of another. **Vectors:** `block-hash.json`.
 
 ### 3.2 Fields
@@ -306,10 +306,9 @@ A transaction is a JSON object. `tur` is its kind, `gon` the sender (2.6), `sira
 In this order, with h the height of the block. `denemeler` has checks of its own (7.4).
 
 1. It is an object (`sig`). From `proberRecordHeight` on `deneme` is invalid (`kind`).
-2. From `feeHeight` on: the kind is one of 5.1 that exists at h (`kind`). It has no other fields than `tur`, `gon`, `sira`, `imza`, those of 5.1 and, on a named network, `ag` (`format`). Its
+2. From `feeHeight` on: the kind is one of 5.1 that exists at h (`kind`). It has no other fields than `tur`, `gon`, `sira`, `imza`, those of 5.1 and `ag` (`format`). Its
    compact form with `imza` has at most 700 UTF-16 code units (`format`).
-3. Network (`network`). On a named network `ag`, if there, is exactly the name, and from `networkSigHeight` on it must be there. On a network without a name there must be no `ag`.
-   (With rule 2 in force that case is reported as `format`.)
+3. Network (`network`). `ag`, if there, is exactly the name, and from `networkSigHeight` on it must be there.
 4. The signature (2.3, 2.5) with the key of `gon` (`sig`).
 5. `sira` is a number equal to the sender's sequence number in the state (`seq`). It begins at 0, counts all kinds together, and grows by 1 with every valid transaction.
 6. The checks of the kind (below).
@@ -491,7 +490,7 @@ At the end of every block from `proberSetHeight` on, the scores and the list (7.
 | `sonuc` | one byte per numbered node as two lower-case hexadecimal characters, from number 0 on. The last byte is not `00`; nodes behind it have no result. Empty if no numbered node has one |
 | `yeni` | nodes that are not in the list: address and byte, 90 characters each, by ascending address, each address once. The byte is not `00`. Empty if there are none |
 | `sira` | the prober's next sequence number |
-| `ag` | the network's name; on a named network always there (also below `networkSigHeight`), otherwise never |
+| `ag` | the network's name; always there, also below `networkSigHeight` |
 
 The byte of a node has two bits per work kind, from the highest: `mesaj`, `site`, `mail`, `isim`. `00` not tested, `01` failed, `10` good, `11` is invalid. Example: `mesaj` good, `site` failed, `mail`
 not tested, `isim` good is binary `10 01 00 10`, hexadecimal `92`.
@@ -543,7 +542,7 @@ unless it was paid already. **Vectors:** `payouts.json`.
 ### 9.1 Reading it
 
 `rules.json` is a JSON object. A key ending in `Height` switches a rule on from that height on; absent, `null` and 0 mean never. `null` counts as absent for every key. **A file with a known key whose value is not what 9.2 says (another type, `5.0` or `"5"` for an
-integer, a value out of its range) is refused.** An unknown key is ignored; it still changes the rules hash, and nodes with different rules part (PROTOCOL.md, "Rules file"). Integers are plain integers (2.1), from 0 on if the table says nothing else.
+integer, a value out of its range) is refused.** **So is a file with a key that is not in 9.2**, also if its value is `null`: it is a typing mistake, or a rule that this program would not follow. Integers are plain integers (2.1), from 0 on if the table says nothing else.
 
 `params` is a list of entries `{ "height": <integer of at least 0>, "values": { "<name>": <integer>, ... } }`: exactly these two keys, at least one value, no two entries with the same height, only names and ranges of section 12. The value of a
 parameter at height h is that of the entry with the largest height <= h that names it, otherwise the default.
@@ -554,8 +553,8 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 | Key | Type, unit | If absent | Effect |
 |---|---|---|---|
-| `network` | string | no name; so does the empty string | root (3.1), `ag` (5.2). The program makes and asks for names of 1 to 32 characters `a-z 0-9 -` only; another text in a file is not refused |
-| `networkSigHeight` | height | never | on a named network every transaction needs `ag` |
+| `network` | string | refused; so is the empty string | root (3.1), `ag` (5.2). The program makes and asks for names of 1 to 32 characters `a-z 0-9 -` only; another text in a file is not refused |
+| `networkSigHeight` | height | never | every transaction needs `ag` |
 | `difficulty` | integer, 0 to 52 | an option of the program | D (4.1), and the first required work if `initialWork` is absent (4.4). It has no height, so all nodes of a network need it at once |
 | `timedHeight` | height | never | `zaman`, `is`, required work instead of `zorluk` |
 | `timeHeight` | height | never | the limit for times ahead of the clock is `futureLimit` instead of 2 hours. (Not `timedHeight`.) |
@@ -588,14 +587,14 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 An address in `probers` and `proberSchedule` has the full form of 2.6, prefix included.
 
-Not consensus, but known keys: `finalityMin`, an integer from 0 on (section 15); `p2pEncryption`, `off`, `prefer` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused. `finalityMembers` has no effect, whatever it is.
+Not consensus, but known keys: `finalityMin`, an integer from 0 on (section 15); `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused. `finalityMembers` has no effect, whatever it is.
 
 ### 9.3 Rules that do not fit together
 
 A rules file is refused, at any height and not only at the present one, unless:
 
 - every parameter value is in its range, and `finalityCheckpointEvery` is 1;
-- with a `network` name: `timedHeight`, `strictBlockHeight` and `feeHeight` are 1. The forms without them exist only on the unnamed first chain;
+- it has a `network` name, and `timedHeight`, `strictBlockHeight` and `feeHeight` are 1;
 - at height 0 and at the height of every entry of `params`, `nameCommitMinAge` < `nameCommitMaxAge`; and **the largest `nameCommitMaxAge` is below the smallest `nameGraceBlocks`**, where the defaults and every entry count, also those that never
   apply together. Lowering the grace below 1441 is therefore impossible;
 - with H: H >= 1; `finalityV2Start` is absent if H = 1, and otherwise there with exactly its two keys, 1 <= S < H and 64 lower-case hexadecimal characters; `strictBlockHeight` <= H; every `finalityEpochBlocks` (default
@@ -621,9 +620,9 @@ From H on blocks can carry signed votes of members. Votes make blocks justified 
 - `{"tur":"oy","adres":<voter>,"oy":<vote text>,"imza":<signature of the vote text>}`
 - `{"tur":"kanit","adres":<voter>,"oy1":<vote text>,"imza1":<signature>,"oy2":<vote text>,"imza2":<signature>}`: evidence, two votes of one voter
 
-**Vote text:** `kilit2|<root>|<target height>|<target hash>|<source height>|<source hash>`. Exactly six fields. The root is `0` or 64 lower-case hexadecimal characters. Heights are plain decimal numbers without leading
-zero, at most 15 digits, and the target height is above the source height. Hashes are 64 lower-case hexadecimal characters, with one exception: the source hash is `0` if the source height is 0 and the root is `0`.
-(The form alone also accepts source hash `0` at height 0 with another root; such a source is on no chain.) A text of another form makes the block invalid (`oylar-format`).
+**Vote text:** `kilit2|<root>|<target height>|<target hash>|<source height>|<source hash>`. Exactly six fields. The root (3.1) and the hashes are 64 lower-case hexadecimal characters. Heights are plain decimal numbers without leading
+zero, at most 15 digits, and the target height is above the source height.
+A text of another form makes the block invalid (`oylar-format`).
 
 The records are applied in this order: every `oy` in array order, then every `kanit` in array order.
 

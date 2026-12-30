@@ -23,7 +23,7 @@ const startsOf = (output, name) => Number((output.match(new RegExp(name + ': .* 
 // placeholders "@jjag" (this program) and "@veri" (the data dir) are an on-disk format and stay as they are.
 writeFileSync(join(data, 'bekci.json'), JSON.stringify({ kapi: 7879, yedek: true, isler: [
   { ad: 'sleeper', komut: process.execPath, arg: ['-e', 'console.log("sleeper up"); setInterval(() => {}, 1000)'], kayit: 'sleeper.txt', bekle: 1, nabiz: 'http://127.0.0.1:7870/tip' },      // nothing listens at the heartbeat address: a job that does not answer
-  { ad: 'node', komut: '@jjag', arg: ['node', '--port', '7876', '--name', 'supervisor-test', '--data', '@veri' + sep + 'node', '--mine', '0', '--difficulty', '8'], kayit: 'miner.txt', bekle: 1, nabiz: 'http://127.0.0.1:7876/tip' },
+  { ad: 'node', komut: '@jjag', arg: ['node', '--port', '7876', '--name', 'supervisor-test', '--data', '@veri' + sep + 'node', '--network', 'supervisor-1', '--block-time', '1', '--mine', '0', '--difficulty', '8'], kayit: 'miner.txt', bekle: 1, nabiz: 'http://127.0.0.1:7876/tip' },
 ] }));
 // a fake chain folder to back up: a half-written last line, one site file; 8 old backup folders
 mkdirSync(join(data, 'zincir', 'dosya', 'ab'), { recursive: true });

@@ -66,7 +66,7 @@ try {
   setAddress('kaia', 'example.klay', a1);
   setAddress('kaia', 'only-under-kaia-root.kaia', a1);                               // a record under the .kaia root on chain: the node must NOT ask there
 
-  start(A, ['--base-rpc', BRPC, '--kaia-rpc', KRPC, '--bind-renew', '2']); await ready(A);
+  start(A, ['--network', 'bridge-1', '--block-time', '1', '--base-rpc', BRPC, '--kaia-rpc', KRPC, '--bind-renew', '2']); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--base-rpc', BRPC, '--kaia-rpc', KRPC, '--bind-renew', '2']); start(C, ['--peers', u(A), ...await joinArgs(u(A)), '--base-rpc', BRPC]); await ready(B); await ready(C);
   // A pushes a new binding only to peers it already knows; A learns about B only when B announces itself. Wait for that,
   // so the spread check below measures the push, not the poll interval.

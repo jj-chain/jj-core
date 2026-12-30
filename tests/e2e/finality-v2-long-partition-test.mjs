@@ -74,7 +74,7 @@ const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address
 const rewards = new Map(ALL.map((p) => [p, wallet().address]));
 const start = (port, mine) => {
   const p = spawn(NODE, ['--port', String(port), '--name', NAMES.get(port), '--peers', PEERS[port].map(U).join(','), '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
-    '--data', join(temp, 'd' + port), '--reward', rewards.get(port), '--block-time', '1', '--finality-epoch-blocks', String(E),
+    '--data', join(temp, 'd' + port), '--reward', rewards.get(port), '--network', 'finality-4', '--block-time', '1', '--finality-epoch-blocks', String(E),
     '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2', '--state-depth', '30', '--discovery', '0', ...(mine ? [] : ['--mine', '0'])], { stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
   processes.set(port, p);

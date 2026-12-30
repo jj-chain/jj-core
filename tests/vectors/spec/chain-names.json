@@ -1,6 +1,6 @@
 {
-"about": "Names with commitments on a named network with the strict block form, block limits and a parameter change.",
-"rules": {"timedHeight":1,"blockTime":60000,"window":20,"initialWork":2,"scoreHeight":1,"feeHeight":1,"transferHeight":1,"timeHeight":1,"network":"vectors","networkSigHeight":1,"nameCommitHeight":6,"blockLimitHeight":1,"strictBlockHeight":1,"params":[{"height":0,"values":{"nameCommitMinAge":1,"nameCommitMaxAge":3}},{"height":13,"values":{"blockMaxTxs":1}}]},
+"about": "Names with commitments, on a network whose transactions name it, with the strict block form, block limits and a parameter change.",
+"rules": {"network":"vectors","timedHeight":1,"blockTime":60000,"window":20,"initialWork":2,"scoreHeight":1,"feeHeight":1,"transferHeight":1,"timeHeight":1,"networkSigHeight":1,"nameCommitHeight":6,"blockLimitHeight":1,"strictBlockHeight":1,"params":[{"height":0,"values":{"nameCommitMinAge":1,"nameCommitMaxAge":3}},{"height":13,"values":{"blockMaxTxs":1}}]},
 "difficulty": 1,
 "root": "e98efd7d00214d4c328ac1badd8d5f4df73b3e7b1361dede87c01d6fb3ccd4c3",
 "steps": [

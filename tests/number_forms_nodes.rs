@@ -1,53 +1,107 @@
-// Numbers in other spellings between running nodes: a chain with a block whose height is written `4.0` (valid below strictBlockHeight) syncs like
-// any other. Two real nodes on free ports of 127.0.0.1, for some seconds. The rules themselves: tests/number_forms.rs.
+// A block whose height is written `4.0`, between running nodes: whoever is offered it, in a heavier chain or alone, refuses it, stays up and goes on
+// with the chain it has. The peer that offers it is a stand-in, because no node takes such a block. Two real nodes on free ports of 127.0.0.1, for some
+// seconds. The rules themselves: tests/number_forms.rs.
 // Run: cargo test --release --test number_forms_nodes
-use jj_core::chain::{find_work, Chain, Config};
+#[path = "common/net.rs"]
+mod net;
+use jj_core::chain::{find_work, Chain};
+use jj_core::client::{get_json, request};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-/// the next block of `z`, empty; `change` edits it before the proof of work
-fn block(z: &Chain, change: impl FnOnce(&mut Value)) -> Value {
-    let (mut b, work) = z.candidate("m", 0, 0);
-    b["zaman"] = json!(1_700_000_000_000i64 + (z.height_at(&z.tip) + 1) * 60_000);
-    change(&mut b);
-    find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
-    b
+fn numbers() -> Value { json!({ "blockTime": 60_000, "initialWork": 2 }) }
+/// `n` blocks, a minute apart; the height of the fourth is written `4.0` if `spelled`. They are made without the strict form, which would refuse that one
+fn blocks(n: i64, spelled: bool) -> Vec<Value> {
+    let mut rules = numbers();
+    (rules["timedHeight"], rules["feeHeight"]) = (json!(1), json!(1));
+    let mut z = Chain::new_(net::old(rules));
+    (1..=n).map(|h| {
+        let (mut b, work) = z.candidate("m", 0, 0);
+        b["zaman"] = json!(1_700_000_000_000i64 + h * 60_000);
+        if spelled && h == 4 { b["yukseklik"] = json!(4.0); }
+        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        z.add_block(&b, i64::MAX).unwrap();
+        b
+    }).collect()
 }
-struct Node(std::process::Child);
+fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
+
+/// A peer that names the last of `chain` as its tip and gives its blocks one by one; how often it gave the one with the hash `counted`
+fn stand_in(chain: &[Value], counted: &str) -> (String, Arc<AtomicUsize>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (url, given) = (format!("http://{}", l.local_addr().unwrap()), Arc::new(AtomicUsize::new(0)));
+    let mut answers: HashMap<String, String> = chain.iter().map(|b| (format!("/block/{}", id(b)), b.to_string())).collect();
+    answers.insert("/tip".into(), json!({ "tepe": id(chain.last().unwrap()), "yukseklik": chain.len() }).to_string());
+    answers.insert("/rules".into(), net::rules(numbers()).to_string());
+    let (answers, counted, count) = (Arc::new(answers), format!("/block/{counted}"), given.clone());
+    std::thread::spawn(move || for mut s in l.incoming().flatten() {
+        let (answers, counted, count) = (answers.clone(), counted.clone(), count.clone());
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = BufReader::new(s.try_clone().unwrap()).read_line(&mut line);
+            let path = line.split(' ').nth(1).unwrap_or("");
+            let _ = match answers.get(path) {
+                Some(a) => write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{a}", a.len()),
+                None => write!(s, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
+            };
+            if path == counted { count.fetch_add(1, Ordering::SeqCst); }
+        });
+    });
+    (url, given)
+}
+struct Node(Child);
 impl Drop for Node { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
-/// A chain with a block whose height is written `4.0` (valid below the strict form). A node that starts later loads it from its peer like any other
+fn until(what: &str, f: impl Fn() -> bool) { let t = Instant::now(); while !f() { assert!(t.elapsed().as_secs() < 90, "waited 90 s for: {what}"); std::thread::sleep(Duration::from_millis(100)); } }
+
 #[test]
-fn a_chain_with_a_number_in_another_spelling_syncs() {
+fn a_block_in_another_spelling_is_refused_and_the_node_goes_on() {
+    let (good, bad) = (blocks(8, false), blocks(12, true));
+    assert_eq!(good[..3], bad[..3], "the two chains part at block 4");
+    assert!(bad[3].to_string().contains("\"yukseklik\":4.0,"));
+    // the spelling is all that is wrong with it: the same blocks with a plain 4 are good
+    let mut z = net::chain(numbers());
+    for b in &good { assert_eq!(z.add_block(b, i64::MAX), Ok(())); }
+    assert_eq!((z.add_block(&bad[3], i64::MAX), z.add_block(&bad[4], i64::MAX)), (Err("format"), Err("unknown-parent")));
+
     let dir = std::env::temp_dir().join(format!("jj-number-forms-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let rules = json!({ "timedHeight": 1, "blockTime": 60_000, "initialWork": 2 });
-    let mut z = Chain::new_(Config::from_rules(&rules, 1));
-    let mut lines = String::new();
-    for h in 1..=7 {
-        let b = block(&z, |b| if h == 4 { b["yukseklik"] = json!(4.0); });
-        z.add_block(&b, i64::MAX).unwrap();
-        lines += &(b.to_string() + "\n");
-    }
-    assert!(lines.contains("\"yukseklik\":4.0,"));
-    let free = || (0..).map(|i| 22_000 + (std::process::id() % 400) as u16 * 2 + i * 23 % 900).find(|p| [*p, p + 10].iter().all(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())).unwrap();
-    let start = |name: &str, port: u16, peers: &str| {
-        let d = dir.join(name);
+    let free = || (0..).map(|i| 22_000 + (std::process::id() % 400) as u16 * 2 + i * 23 % 900).find(|p| [*p, p + 10].iter().all(|p| TcpListener::bind(("127.0.0.1", *p)).is_ok())).unwrap();
+    // both begin with seven blocks of the good chain
+    let start = |name: &str, peers: &str| {
+        let (d, port) = (dir.join(name), free());
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("rules.json"), rules.to_string()).unwrap();
-        if peers.is_empty() { std::fs::write(d.join("zincir.jsonl"), &lines).unwrap(); }
-        let log = std::fs::File::create(dir.join(format!("{}.log", name))).unwrap();
-        Node(std::process::Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--mine", "0", "--discovery", "0", "--difficulty", "1", "--peer-interval", "1", "--peers", peers, "--port", &port.to_string(), "--data"]).arg(&d).stdin(std::process::Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap())
+        std::fs::write(d.join("rules.json"), net::rules(numbers()).to_string()).unwrap();
+        std::fs::write(d.join("zincir.jsonl"), good[..7].iter().map(|b| format!("{b}\n")).collect::<String>()).unwrap();
+        let log = std::fs::File::create(dir.join(format!("{name}.log"))).unwrap();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
+        c.args(["node", "--mine", "0", "--discovery", "0", "--difficulty", "1", "--p2p-encryption", "off", "--peer-interval", "1", "--peers", peers, "--port", &port.to_string(), "--data"]).arg(&d);
+        let node = Node(c.env("LOCALAPPDATA", &dir).env("XDG_STATE_HOME", &dir).stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap());
+        let url = format!("http://127.0.0.1:{port}");
+        until("the node opens", || get_json(&format!("{url}/tip")).is_some());
+        (node, url)
     };
-    let height = |port: u16| jj_core::client::get_json(&format!("http://127.0.0.1:{}/tip", port)).and_then(|t| t["yukseklik"].as_i64()).unwrap_or(-1);
-    let until = |port: u16| (0..150).any(|_| { std::thread::sleep(std::time::Duration::from_millis(200)); height(port) == 7 });
-    let first = free();
-    let _one = start("one", first, "");
-    let loaded = until(first);
-    let second = free();
-    let _two = start("two", second, &format!("http://127.0.0.1:{}", first));
-    let synced = loaded && until(second);
-    let log = std::fs::read_to_string(dir.join("two.log")).unwrap_or_default();
-    drop((_one, _two));
+    let tip = |url: &str| get_json(&format!("{url}/tip")).and_then(|t| Some((t["yukseklik"].as_i64()?, t["tepe"].as_str()?.to_string())));
+    let push = |url: &str, b: &Value| -> Value { serde_json::from_slice(&request("POST", &format!("{url}/block"), Some(&json!({ "blok": b }).to_string()), 10_000).expect("the node answers").1).unwrap() };
+    let (liar, given) = stand_in(&bad, id(&bad[3]));
+    let (_honest, honest) = start("honest", "");
+    let (mut offered, node) = start("offered", &format!("{liar},{honest}"));
+    assert_eq!(tip(&node), Some((7, id(&good[6]).to_string())));
+    // in a longer, heavier chain that a peer names
+    until("the peer has given the block", || given.load(Ordering::SeqCst) > 0);
+    // and by itself, on a block that the node has
+    assert_eq!(push(&node, &bad[3]), json!({ "sonuc": "format" }));
+    assert_eq!(tip(&node), Some((7, id(&good[6]).to_string())), "it keeps the chain it has");
+    // the honest chain grows, and the node follows
+    assert_eq!(push(&honest, &good[7]), json!({ "sonuc": null }));
+    until("the node has the next block", || tip(&node) == Some((8, id(&good[7]).to_string())));
+    for b in &bad[3..] { assert!(get_json(&format!("{node}/block/{}", id(b))).map_or(true, |x| x.get("yukseklik").is_none()), "nothing of that chain is kept"); }
+    assert!(offered.0.try_wait().unwrap().is_none(), "it never ended:\n{}", std::fs::read_to_string(dir.join("offered.log")).unwrap_or_default());
+    drop((_honest, offered));
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(loaded, "the first node reads its own file");
-    assert!(synced, "the second node did not get there:\n{}", log);
 }

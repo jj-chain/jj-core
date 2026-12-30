@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { wallet, transferTx, UNIT } from './lib/protocol.mjs';
+import { wallet, transferTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { writeAddress } from './lib/address.mjs';
 import { joinArgs } from './lib/rules.mjs';
 import { freePorts, started } from './lib/ports.mjs';
@@ -35,7 +35,7 @@ const [A, B, C, MINERS] = await freePorts(4);
 try {
   console.log('RandomX v' + VERSION);
   const k1 = wallet(), k2 = wallet(), k3 = wallet(), x = wallet();
-  start(A, ['--block-time', '3', '--randomx-height', '1', '--randomx-version', VERSION, '--randomx-initial-work', '16', '--randomx-epoch', '4', '--randomx-lag', '1', '--mine', '0', '--stratum', String(MINERS)]); await ready(A);
+  start(A, ['--network', 'mining-1', '--block-time', '3', '--randomx-height', '1', '--randomx-version', VERSION, '--randomx-initial-work', '16', '--randomx-epoch', '4', '--randomx-lag', '1', '--mine', '0', '--stratum', String(MINERS)]); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--mine', '0']); await ready(B);
   const rulesB = await get(u(B) + '/rules');
   check('the second node learned the RandomX rule from its peer', rulesB?.randomxHeight === 1 && String(rulesB?.randomxVersion) === VERSION, JSON.stringify(rulesB));
@@ -51,7 +51,7 @@ try {
   check('the block rewards went to the address the miner gave at login', z1.length >= 8 && z1.every((b) => b.kazan === k1.address) && (await get(u(B) + '/status'))?.bakiye?.[k1.address] > 0);
 
   // a transaction + two miners at once (one with a jj1 address, the other with the 88-character address)
-  const t = transferTx(k1, x.address, UNIT, 0, 0), rt = await post(u(B) + '/tx', { tx: t });
+  const t = transferTx(k1, x.address, UNIT, MIN_FEE, 0, 'mining-1'), rt = await post(u(B) + '/tx', { tx: t });
   const [r2, r3] = await Promise.all([mine(5, writeAddress(k2.address)), mine(5, k3.address)]);
   check('two miners mined at the same time and both found their blocks', r2.code === 0 && r3.code === 0, failures(r2.output + r3.output));
   await until(async () => (await get(u(A) + '/tip'))?.tepe === (await get(u(B) + '/tip'))?.tepe, 15000);

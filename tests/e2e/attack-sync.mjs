@@ -33,9 +33,10 @@ const post = async (url, body) => { try { const r = await fetch(url, { method: '
 const height = async (port) => (await get(u(port) + '/tip')).j?.yukseklik ?? -1;
 const until = async (cond, timeout) => { const t = Date.now(); while (Date.now() - t < timeout) { if (await cond()) return Date.now() - t; await sleep(400); } return -1; };
 // Nodes run with --p2p-encryption off: the attacker servers speak plain HTTP like an old node (see p2p-encryption-test.mjs for Noise).
-const start = (port, extra) => { const d = join(tmp, 'v' + port); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--difficulty', '8', '--block-time', '1', '--randomx-height', '3', '--randomx-initial-work', '40', '--discovery-interval', '2', '--p2p-encryption', 'off', ...extra], { stdio: 'ignore' }); procs.push(s); return s; };
+const start = (port, extra) => { const d = join(tmp, 'v' + port); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--difficulty', '8', '--network', 'attack-2', '--block-time', '1', '--randomx-height', '3', '--randomx-initial-work', '40', '--discovery-interval', '2', '--p2p-encryption', 'off', ...extra], { stdio: 'ignore' }); procs.push(s); return s; };
 const w = wallet();
-const fakeBlock = (prev, h, extra = {}) => { const b = { yukseklik: h, onceki: prev, kazan: w.address, nonce: randomBytes(3).readUIntBE(0, 3), txler: [], odeme: { [w.address]: 1 }, zaman: Date.now(), is: 40, ...extra }; b.hash = blockHash(b); return b; };
+// A fake block has the form of a block. One with another form is refused at once, and none of these attacks would come to what it is about: each says below that it did.
+const fakeBlock = (prev, h, extra = {}) => { const b = { yukseklik: h, onceki: prev, kazan: w.address, zorluk: 0, txler: [], odeme: { [w.address]: 1 }, nonce: randomBytes(3).readUIntBE(0, 3), zaman: Date.now(), is: 40, ...extra }; b.hash = blockHash(b); return b; };
 // is S keeping up with M: over a period, while M advances, does S advance too
 // "S kept syncing": both chains grew, and S then reaches M's measured tip within 5 s. A single snapshot of the gap is not
 // used: M mines about one block per second on CI and S polls every 2.5 s, so the gap at one instant is noise, not a fault.
@@ -60,8 +61,8 @@ try {
   drip.listen(7990, '127.0.0.1'); servers.push(drip);
   const t1 = (await get(u(S) + '/tip')).j;
   const r1 = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), (t1?.yukseklik || 0) + 3), kimden: 'http://127.0.0.1:7990' });
-  console.log('  node response: ' + JSON.stringify(r1));
   await sleep(1000);
+  check(`S asked the dripping server for what is below its block (${dripRequests} requests)`, r1?.sonuc === 'unknown-parent' && dripRequests > 0, JSON.stringify(r1));
   const y1 = await keepsUp(25000);
   check(`with the dripping server present, S kept syncing (M ${y1.m0}->${y1.m1}, S ${y1.s0}->${y1.s1}; ${dripRequests} requests to the server)`, y1.ok, JSON.stringify(y1));
   drip.close(); for (const s of dripSockets) s.destroy();
@@ -79,7 +80,7 @@ try {
   const r2 = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), base2 + 1), kimden: 'http://127.0.0.1:7991' });
   const y2 = await keepsUp(15000);
   console.log(`  node response: ${JSON.stringify(r2)}; ${endlessRequests} requests reached the fake server`);
-  check(`on the endless fake chain the node gave up at once (${endlessRequests} requests) and kept syncing`, endlessRequests <= 3 && y2.ok, JSON.stringify(y2));
+  check(`on the endless fake chain the node gave up at once (${endlessRequests} requests) and kept syncing`, r2?.sonuc === 'unknown-parent' && endlessRequests > 0 && endlessRequests <= 3 && y2.ok, JSON.stringify([r2, y2]));
   endless.close();
 
   console.log('3) consistent fake chain that does not connect to ours (600 blocks ahead, 2600 blocks deep)');
@@ -92,7 +93,7 @@ try {
   const r3 = await post(u(S) + '/block', { blok: top, kimden: 'http://127.0.0.1:7992' });
   const y3 = await keepsUp(15000);
   console.log(`  node response: ${JSON.stringify(r3)}; ${consistentRequests} requests reached the fake server`);
-  check(`the fake chain was given up once the floor was passed (${consistentRequests} requests; from tip+600 down to tip-300, at most ~900) and sync continued`, consistentRequests <= AHEAD + 320 && y3.ok, JSON.stringify(y3));
+  check(`the fake chain was given up once the floor was passed (${consistentRequests} requests; from tip+600 down to tip-300, at most ~900) and sync continued`, r3?.sonuc === 'unknown-parent' && consistentRequests > AHEAD && consistentRequests <= AHEAD + 320 && y3.ok, JSON.stringify([r3, y3]));
   consistent.close();
 
   console.log('4) forcing RandomX checks with fake proof-of-work blocks');
@@ -124,6 +125,7 @@ try {
   console.log(`  under attack: H mined ${reach.count} blocks, ${reach.missing} did not reach M, longest ${reach.longest} ms`);
   check("during the attack the honest miner's blocks reached M within 5 s", reach.count > 0 && reach.missing === 0 && reach.longest < 5000, JSON.stringify(reach));
   console.log(`  ${sent} fake blocks sent in 40 s; answers ${JSON.stringify(answers4)}; longest main-port response ${latency} ms; M height ${before4}->${after4}`);
+  check('the fake blocks came as far as the proof of work', answers4['bad-pow'] > 0, JSON.stringify(answers4));
   check('fake proof-of-work blocks did not wear the node out (main port answered within 1 s)', latency < 1000, String(latency));
   // Block counts in a 40 s window are Poisson-distributed, so a raw "at least 70 %" comparison fails by chance now and then.
   // The claim stays the same (the attack must not push the mining rate below 70 % of normal); it fails only when the data

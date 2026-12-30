@@ -2,21 +2,18 @@
 //! protocol, the files and the functions of `Chain`; here they are 32 bytes (`Id`).
 use std::collections::HashMap;
 
-/// A block hash. Every hash of a stored block was computed by this program, so it has one spelling: 64 lower-case hex digits. The root of the
-/// unnamed network is the text "0"; inside it is 32 zero bytes, and the text of 64 zeros is no hash at all: the two must not be taken for each other.
+/// A block hash or the root of the chain. Both were computed by this program, so they have one spelling: 64 lower-case hex digits.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Id([u8; 32]);
-const ZERO: Id = Id([0; 32]);
 impl Id {
     /// None: not a hash in that spelling, so no known block has it
     pub fn of(text: &str) -> Option<Id> {
-        if text == "0" { return Some(ZERO); }
         if text.len() != 64 || text.bytes().any(|c| c.is_ascii_uppercase()) { return None; }
         let mut k = [0; 32];
         hex::decode_to_slice(text, &mut k).ok()?;
-        Some(Id(k)).filter(|k| *k != ZERO)
+        Some(Id(k))
     }
-    pub fn text(&self) -> String { if *self == ZERO { "0".into() } else { hex::encode(self.0) } }
+    pub fn text(&self) -> String { hex::encode(self.0) }
     pub fn bytes(&self) -> [u8; 32] { self.0 }
 }
 
@@ -67,20 +64,20 @@ impl<Q: AsRef<str> + ?Sized> std::ops::Index<&Q> for Headers { type Output = Blo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chain::{block_hash, find_work, Chain, Config};
+    use crate::chain::{block_hash, find_work, root_hash, Chain, Config};
     use serde_json::json;
     #[test]
     fn only_the_one_spelling_of_a_hash_is_a_hash() {
         let h = format!("{}a", "0".repeat(63));
         assert_eq!(Id::of(&h).unwrap().text(), h);
-        assert_eq!(Id::of("0").unwrap().text(), "0");
-        for x in ["", "00", &h.to_uppercase(), &h[1..], &format!("0{h}"), &"0".repeat(64), &"g".repeat(64), &format!("+{}", &h[1..]), &"\u{e9}".repeat(32)] { assert!(Id::of(x).is_none(), "{x:?}"); }
+        for x in ["", "0", "00", &h.to_uppercase(), &h[1..], &format!("0{h}"), &"g".repeat(64), &format!("+{}", &h[1..]), &"\u{e9}".repeat(32)] { assert!(Id::of(x).is_none(), "{x:?}"); }
     }
-    /// The root of the unnamed network is "0". A first block that names its parent with 64 zeros is another block, without a known parent.
+    /// The first block names the root of its network. "0", the root of a network without a name in jjnet 0.2, and 64 zeros are no known parent.
     #[test]
-    fn sixty_four_zeros_are_not_the_root() {
-        for (parent, want) in [("0".repeat(64), Err("unknown-parent")), ("0".to_string(), Ok(()))] {
-            let mut z = Chain::new_(Config::from_rules(&json!({}), 1));
+    fn only_the_root_of_the_network_is_the_first_parent() {
+        let root = root_hash("here");
+        for (parent, want) in [("0".to_string(), Err("unknown-parent")), ("0".repeat(64), Err("unknown-parent")), (root_hash("there"), Err("unknown-parent")), (root, Ok(()))] {
+            let mut z = Chain::new_(Config::from_rules(&json!({ "network": "here" }), 1));
             let (mut b, _) = z.candidate("m", 10, 0);
             b["onceki"] = json!(parent);
             find_work(&mut b, None, 1, 0, u64::MAX).unwrap();

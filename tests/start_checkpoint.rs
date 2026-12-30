@@ -2,7 +2,9 @@
 // ordinary fork below or at H is settled by the ordinary fork choice and only votes decide after that.
 //
 // E = 8, L = 16, K = 3, stateDepth 7. Run: cargo test --release --test start_checkpoint
-use jj_core::chain::{block_hash, find_work, payouts_sorted, rx_blob, tx_fee, work_ok, Chain, Config};
+#[path = "common/net.rs"]
+mod net;
+use jj_core::chain::{block_hash, find_work, payouts_sorted, rx_blob, tx_fee, work_ok, Chain};
 use jj_core::finality::{self as fin, Checkpoint, ConflictCase, Link, Vote};
 use jj_core::rules::{compare, Verdict};
 use jj_core::wallet::{account_from_seed, Account};
@@ -18,9 +20,7 @@ fn rules(h: Option<i64>, s: Option<(i64, &str)>) -> Value {
     r
 }
 fn chain(h: Option<i64>, s: Option<(i64, &str)>) -> Chain {
-    let c = Config::from_rules(&rules(h, s), 1);
-    c.check_params().unwrap();
-    Chain::new_(c)
+    Chain::new_(net::old(rules(h, s)))
 }
 fn probes(m: &[Account], first: i64) -> Vec<Value> {
     let p = acct(9);
@@ -181,7 +181,7 @@ fn votes_target_blocks_from_h_on_only() {
     let c = common(&m, 5);
     let z = load(5, 2, &c);
     let mut z2 = load(5, 2, &c[..4]);
-    let v = |s: &Value, t: &Value| { let l = Link::new("0", Checkpoint::new(s["yukseklik"].as_i64().unwrap(), id(s)), Checkpoint::new(t["yukseklik"].as_i64().unwrap(), id(t))); Vote { voter: m[0].address.clone(), sig: m[0].sign_(l.text().as_bytes()), link: l } };
+    let v = |s: &Value, t: &Value| { let l = Link::new(&net::root(), Checkpoint::new(s["yukseklik"].as_i64().unwrap(), id(s)), Checkpoint::new(t["yukseklik"].as_i64().unwrap(), id(t))); Vote { voter: m[0].address.clone(), sig: m[0].sign_(l.text().as_bytes()), link: l } };
     assert_eq!(z2.add_vote(v(&c[1], &c[3])), Err("oy-target"), "block 4 is below H = 5");
     let mut z = z;
     assert_eq!(z.add_vote(v(&c[1], &c[4])), Ok(false), "S -> H");

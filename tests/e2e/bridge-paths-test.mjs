@@ -156,11 +156,11 @@ const seqOf = async (hex) => (await get(u(B) + '/seq/' + hex))?.sira;
 try {
   // ---------------------------------------------------------------- set-up: wallets, nodes, money
   const W = {};
-  const makeWallet = async (name) => { await cli(name, u(A), 'create'); const jj = (await cli(name, u(A), 'address')).out.trim().split(/\s+/).find((x) => x.startsWith('jj1')); let hex = ''; try { hex = readAddress(jj); } catch {} W[name] = { ks: name, jj, hex }; };
+  const makeWallet = async (name) => { await cli(name, u(A), 'create', '--network', 'bridge-1'); const jj = (await cli(name, u(A), 'address')).out.trim().split(/\s+/).find((x) => x.startsWith('jj1')); let hex = ''; try { hex = readAddress(jj); } catch {} W[name] = { ks: name, jj, hex }; };
   await Promise.all(['bob', 'carol', 'mallory', ...NETS.map((n) => 'rcp-' + n.key)].map(makeWallet));
   const bob = W.bob, carol = W.carol, mallory = W.mallory, rcp = (net) => W['rcp-' + net.key];
   check('wallets created (sender bob, one recipient per network, carol, mallory)', Object.values(W).every((w) => /^[0-9a-f]{88}$/.test(w.hex)), JSON.stringify(Object.values(W).map((w) => w.jj)));
-  start(A, [...rpcOpts(7720), '--bind-renew', '2', '--block-time', '1', '--reward', bob.hex]); await ready(A);
+  start(A, [...rpcOpts(7720), '--bind-renew', '2', '--network', 'bridge-1', '--block-time', '1', '--reward', bob.hex]); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), ...rpcOpts(7725), '--bind-renew', '2', '--mine', '0']); await ready(B);
   for (const w of [carol, mallory, ...NETS.map(rcp)]) await cli(w.ks, u(A), 'msg-read');       // every recipient announces its mailbox on the network
   const boxes = await until(async () => (await Promise.all([carol, mallory, ...NETS.map(rcp)].map((w) => get(u(B) + '/mailbox-of/' + w.hex)))).every(Boolean), 30000);
@@ -416,7 +416,7 @@ try {
   console.log('re-check period (--bind-renew)');
   {
     const net = NET.eth, { s1, o1, o2 } = keys.eth, name = nameOf(net, 'cache-eth'), PERIOD = 10;
-    start(R, [...rpcOpts(7735), '--bind-renew', String(PERIOD), '--mine', '0']); await ready(R);
+    start(R, ['--network', 'bridge-2', '--block-time', '1', ...rpcOpts(7735), '--bind-renew', String(PERIOD), '--mine', '0']); await ready(R);
     own(net, name, o1);
     const b = await post(u(R) + '/bind', { bag: sign(net, s1, name, carol.jj, Date.now()) });
     const r0 = MR.eth.reads;
@@ -468,7 +468,7 @@ try {
   if (LIVE) {
     console.log('real networks (--live, read only)');
     const P = 7705;
-    start(P, ['--eth-rpc', 'https://ethereum-rpc.publicnode.com', '--sol-rpc', 'https://solana-rpc.publicnode.com', '--polygon-rpc', 'https://polygon-bor-rpc.publicnode.com', '--mine', '0']); await ready(P);
+    start(P, ['--network', 'bridge-3', '--block-time', '1', '--eth-rpc', 'https://ethereum-rpc.publicnode.com', '--sol-rpc', 'https://solana-rpc.publicnode.com', '--polygon-rpc', 'https://polygon-bor-rpc.publicnode.com', '--mine', '0']); await ready(P);
     const [fe] = tool('gen').split(' '), [fs] = tool('gen-sol').split(' ');
     const v = await post(u(P) + '/bind', { bag: sign(NET.eth, fe, 'vitalik.eth', mallory.jj, Date.now()) }, 40000);
     check('real Ethereum: a forged binding for vitalik.eth (random key) is refused as not-owner', v?.hata === 'not-owner', JSON.stringify(v));

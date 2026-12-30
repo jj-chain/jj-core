@@ -1,6 +1,6 @@
 // Peer-to-peer robustness test (TEST-PLAN.md 3b, FEATURES.md "PR 4"; ideas from bitcoin/bitcoin test/functional/p2p_*.py, no code copied).
 // Rust nodes on this machine, ONLY ports 7740-7779 (nodes 7740-7749, their site gateways 7750-7759, public port 7761, probe counters 7762-7763
-// and 7773-7776, miner endpoint 7770, fake peers 7771-7772, standalone stratum 7778; 7779 is kept closed as the "dead" address). Temporary folder; no outside network.
+// and 7773-7776, miner endpoint 7770, fake peers 7771, 7772 and 7777, standalone stratum 7778; 7779 is kept closed as the "dead" address). Temporary folder; no outside network.
 //   1) internal port: every body limit at the limit and one byte over (F085/F132), header limit, broken JSON -> "broken" (F133),
 //      truncated / idle / garbage requests; remaining public-port GET/POST allow list (F136); mail and envelope limits and dedup (F223, F227)
 //   2) 503 {"hata":"opening"} while the node is still opening, /time answers meanwhile (F131)
@@ -22,11 +22,12 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, createHash } from 'node:crypto';
 import net from 'node:net';
 import http from 'node:http';
-import { wallet, transferTx, findStamp, hash, ReferenceChain, UNIT, MIN_FEE, MAILBOX_BITS } from './lib/protocol.mjs';
+import { wallet, transferTx, findStamp, hash, ReferenceChain, UNIT, MIN_FEE, MAILBOX_BITS, MAIL_BITS, MESSAGE_BITS } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
-import { siteManifest, deriveMailbox, mailboxManifest } from './lib/mailbox.mjs';
+import { siteManifest, deriveMailbox, mailboxManifest, envelopeDigest } from './lib/mailbox.mjs';
 import { writeAddress } from './lib/address.mjs';
 import { joinArgs } from './lib/rules.mjs';
+import { findStamps } from './lib/stamps.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -109,13 +110,13 @@ const sendBadChunked = (s, n) => s.end('HTTP/1.1 200 OK\r\ncontent-type: applica
 function sentinel(port) { const x = { hits: 0 }; x.srv = http.createServer((q, r) => { if (q.url.startsWith('/tip')) x.hits++; r.writeHead(404); r.end(); }).listen(port, '127.0.0.1'); servers.push(x.srv); return x; }
 const closeServer = (srv) => new Promise((r) => { try { srv.close(() => r()); } catch { r(); } setTimeout(r, 500); });
 
-// a valid chain made in this process (same rules as a node started with --block-time 1 --difficulty 8), blocks spaced exactly 1 s
-const RULES = { timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 };
+// a valid chain made in this process, blocks spaced exactly 1 s
+const RULES = { network: 'robust-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 };
 function makeChain(n, miner, payee, startTime) {
   let clock = startTime;
   const rc = new ReferenceChain({ difficulty: 8, ...RULES, now: () => clock }), blocks = [];
   for (let i = 0; i < n; i++) {
-    if (payee && i >= 5 && i % 10 === 0) { const r = rc.addTx(transferTx(miner, payee.address, UNIT, 0, rc.state().seq[miner.address] || 0)); if (r) throw new Error('reference chain refused its own tx: ' + r); }
+    if (payee && i >= 5 && i % 10 === 0) { const r = rc.addTx(transferTx(miner, payee.address, UNIT, MIN_FEE, rc.state().seq[miner.address] || 0, RULES.network)); if (r) throw new Error('reference chain refused its own tx: ' + r); }
     const b = rc.mine(miner.address), r = rc.accept(b);
     if (r) throw new Error('reference chain refused its own block: ' + r);
     blocks.push(b); clock += 1000;
@@ -144,7 +145,7 @@ function stratumClient(port) {
 const portOpen = (port) => new Promise((r) => { const s = net.connect(port, '127.0.0.1', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
 
 const [N1, LOADING, P, H, S, V, E, A, LJ, R] = [7740, 7741, 7742, 7743, 7744, 7745, 7746, 7747, 7748, 7749];
-const [PUB, LIST1, LIST26, MINER_PORT, LIAR, MAL, SA, SB, SC, SD, STRATUM_PORT, DEAD] = [7761, 7762, 7763, 7770, 7771, 7772, 7773, 7774, 7775, 7776, 7778, 7779];
+const [PUB, LIST1, LIST26, MINER_PORT, LIAR, MAL, SA, SB, SC, SD, SLOW, STRATUM_PORT, DEAD] = [7761, 7762, 7763, 7770, 7771, 7772, 7773, 7774, 7775, 7776, 7777, 7778, 7779];
 
 try {
   // ---------------------------------------------------------------- shared honest chain: H loads 500 blocks made here, then keeps mining
@@ -155,7 +156,7 @@ try {
   writeFileSync(join(dirOf(H), 'zincir.jsonl'), hChain.map((b) => JSON.stringify(b)).join('\n') + '\n');
   console.log(`made a ${H_BLOCKS}-block chain with ${Math.floor((H_BLOCKS - 5) / 10)} transfers in ${Date.now() - t0} ms`);
   start(H, ['--rate', '400', '--discovery-interval', '2', '--reward', hw.address]);
-  start(N1, ['--block-time', '1', '--rate', '4000', '--public-port', String(PUB), '--public-ip', '127.0.0.1']);
+  start(N1, ['--network', 'robust-2', '--block-time', '1', '--rate', '4000', '--public-port', String(PUB), '--public-ip', '127.0.0.1']);
   await ready(H); await ready(N1);
   const hLoaded = await tip(H);
   check(`H loaded the ${H_BLOCKS}-block chain from disk and mines on top (height ${hLoaded?.yukseklik})`, hLoaded?.yukseklik >= H_BLOCKS && !!(await get(u(H) + '/block/' + hChain[H_BLOCKS - 1].hash)), JSON.stringify(hLoaded));
@@ -163,6 +164,15 @@ try {
 
   // ---------------------------------------------------------------- 1) internal port
   console.log('1) malformed, oversized and truncated requests on the internal port');
+  // the mails and messages of the limits below; the search for their stamps comes first, because nothing else runs here meanwhile and the next two are measured
+  const tagE = hex(12), envs = Array.from({ length: 205 }, () => ({ etiket: tagE, zarf: { iv: hex(12), icerik: hex(30) } }));
+  const tagM = hex(12), mails = Array.from({ length: 501 }, () => ({ etiket: tagM, zarf: { iv: hex(12), icerik: hex(40) } }));
+  const tagD = hex(12), iv = hex(12), prefix32 = hex(16), m1 = { etiket: tagD, zarf: { iv, icerik: prefix32 + hex(20) } }, m2 = { etiket: tagD, zarf: { iv, icerik: prefix32 + hex(20) } };
+  const tagF = hex(12), prefix48 = hex(24), z1 = { etiket: tagF, zarf: { icerik: prefix48 + hex(10) } }, z2 = { etiket: tagF, zarf: { icerik: prefix48 + hex(10) } };
+  for (const [l, kind, bits] of [[[...envs, z1, z2], 'zarf2', MESSAGE_BITS], [[...mails, m1, m2], 'mail2', MAIL_BITS]]) {
+    const stamps = findStamps(l.map((x) => `${kind}|${x.etiket}|${envelopeDigest(x.zarf)}`), bits);
+    l.forEach((x, i) => { x.damga = stamps[i]; });
+  }
   const idle = raw(N1, [], { timeout: 20000 });                                              // sends nothing
   const stalled = raw(N1, 'POST /peer HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n{"kimden":', { timeout: 20000 });     // body never completed
   const LIMITS = [['/mail', 600 * 1024], ['/file', 9 * 1024 * 1024], ['/site', 9 * 1024 * 1024], ['/peer', 256 * 1024], ['/envelope', 256 * 1024], ['/block', 256 * 1024], ['/mailbox-of', 256 * 1024]];
@@ -205,21 +215,17 @@ try {
   check('control: /s/<site>/, /wallet-requests, /chain, /bridge stay closed on the public port (403)', shut.every((c) => c === 403), JSON.stringify(shut));
 
   console.log('  mail and message limits on one tag');
-  const tagE = hex(12), envs = Array.from({ length: 205 }, () => ({ etiket: tagE, zarf: { iv: hex(12), icerik: hex(30) } }));
   const re = []; for (let i = 0; i < envs.length; i += 25) re.push(...await Promise.all(envs.slice(i, i + 25).map((z) => post(u(N1) + '/envelope', z))));
   const storedE = (await get(u(N1) + '/envelope/' + tagE)) || [];
   check(`205 different messages to one tag: all answered ok, exactly 200 stored (${storedE.length})`, re.every((r) => r.tamam === true) && storedE.length === 200, JSON.stringify(re.filter((r) => !r.tamam).slice(0, 2)));
-  const tagM = hex(12), mails = Array.from({ length: 501 }, () => ({ etiket: tagM, zarf: { iv: hex(12), icerik: hex(40) } }));
   const rm = []; for (let i = 0; i < mails.length; i += 50) rm.push(...await Promise.all(mails.slice(i, i + 50).map((m) => post(u(N1) + '/mail', m))));
   const storedM = (await get(u(N1) + '/mail/' + tagM)) || [];
   check(`F227 501 different mails to one tag: 500 stored, one "mailbox-full" (${rm.filter((r) => r.tamam).length} ok, ${rm.filter((r) => r.hata === 'mailbox-full').length} full)`, rm.filter((r) => r.tamam).length === 500 && rm.filter((r) => r.hata === 'mailbox-full').length === 1 && storedM.length === 500);
-  const tagD = hex(12), iv = hex(12), prefix32 = hex(16), m1 = { etiket: tagD, zarf: { iv, icerik: prefix32 + hex(20) } }, m2 = { etiket: tagD, zarf: { iv, icerik: prefix32 + hex(20) } };
   const d1 = [await post(u(N1) + '/mail', m1), await post(u(N1) + '/mail', m1)];
   const count = async (t, z) => ((await get(u(N1) + '/mail/' + t)) || []).filter((x) => x.zarf?.icerik === z.icerik).length;
   check('F223 the same mail twice: both answered ok, stored once', d1.every((r) => r.tamam) && (await count(tagD, m1.zarf)) === 1, JSON.stringify(d1));
   const d2 = await post(u(N1) + '/mail', m2);
   check('#35 a DIFFERENT mail that only shares tag, iv and the first 32 content characters is stored too', d2.tamam === true && (await count(tagD, m2.zarf)) === 1 && (await count(tagD, m1.zarf)) === 1, `reply ${JSON.stringify(d2)}`);
-  const tagF = hex(12), prefix48 = hex(24), z1 = { etiket: tagF, zarf: { icerik: prefix48 + hex(10) } }, z2 = { etiket: tagF, zarf: { icerik: prefix48 + hex(10) } };
   await post(u(N1) + '/envelope', z1); await post(u(N1) + '/envelope', z2);
   const storedF = (await get(u(N1) + '/envelope/' + tagF)) || [];
   check('#35 a DIFFERENT message that only shares the tag and the first 48 content characters is stored too', storedF.some((x) => x.icerik === z2.zarf.icerik) && storedF.some((x) => x.icerik === z1.zarf.icerik), `stored ${storedF.length}`);
@@ -233,7 +239,10 @@ try {
 
   // ---------------------------------------------------------------- 2) 503 while opening
   console.log('2) 503 while the node is still opening');
-  start(LOADING, ['--peers', u(DEAD), '--mine', '0']);      // no rules on disk, no --block-time: the legacy join asks the (dead) peer for ~5 s, then opens; with --rules-hash it would not start
+  // its only peer gives out the rules after three seconds; until then the node has none and cannot open
+  const slowFrom = Date.now() + 3000;
+  fakePeer(SLOW, (q, s) => q.path === '/rules' && Date.now() > slowFrom ? send(s, 200, hRules) : send(s, 404, { hata: 'none' }));
+  start(LOADING, ['--peers', u(SLOW), ...await joinArgs(u(H)), '--mine', '0']);
   let saw503 = null, timeWhileOpening = null, readyAt = -1; const tl0 = Date.now();
   while (Date.now() - tl0 < 30000) {
     const [s, t] = await Promise.all([raw(LOADING, `GET /status HTTP/1.1\r\nHost: 127.0.0.1:${LOADING}\r\n\r\n`, { timeout: 3000 }), raw(LOADING, 'GET /time HTTP/1.1\r\nHost: x\r\n\r\n', { timeout: 3000 })]);
@@ -248,7 +257,7 @@ try {
 
   // ---------------------------------------------------------------- 3) peer flooding
   console.log('3) peer flooding: hundreds of /peer announcements');
-  start(P, ['--block-time', '1', '--mine', '0', '--discovery-interval', '6']);
+  start(P, ['--network', 'robust-3', '--block-time', '1', '--mine', '0', '--discovery-interval', '6']);
   await ready(P);
   const [sa, sb, sc, sd] = [sentinel(SA), sentinel(SB), sentinel(SC), sentinel(SD)];
   await post(u(P) + '/peer', { kimden: u(SA) });
@@ -352,7 +361,7 @@ try {
   // ---------------------------------------------------------------- 7) late joining node (polling only)
   console.log('7) a late joining node gets sites and mailboxes by polling');
   const ow = wallet();
-  start(A, ['--block-time', '1', '--fee-height', '1', '--rate', '4000', '--reward', ow.address]);
+  start(A, ['--network', 'robust-4', '--block-time', '1', '--fee-height', '1', '--rate', '4000', '--reward', ow.address]);
   await ready(A);
   await until(async () => (await get(u(A) + '/status'))?.bakiye?.[ow.address] >= 2 * UNIT, 60000);
   const files = { 'index.html': Buffer.from('<h1>late join ' + hex(8) + '</h1>'), 'style.css': Buffer.from('h1{color:#0D9488}/*' + hex(8) + '*/') };
@@ -375,15 +384,15 @@ try {
   await stop(A);                                                            // no miner left: the queue cannot drain
   const seq0 = (await get(u(LJ) + '/seq/' + ow.address))?.sira ?? 0, to = wallet();
   let acc = 0, firstBad = null;
-  for (let i = 0; i < 100; i++) { const r = await post(u(LJ) + '/tx', { tx: transferTx(ow, to.address, 1, MIN_FEE, seq0 + i) }); if (r.sonuc === null) acc++; else firstBad ??= r; }
-  const r101 = await post(u(LJ) + '/tx', { tx: transferTx(ow, to.address, 1, MIN_FEE, seq0 + 100) });
+  for (let i = 0; i < 100; i++) { const r = await post(u(LJ) + '/tx', { tx: transferTx(ow, to.address, 1, MIN_FEE, seq0 + i, 'robust-4') }); if (r.sonuc === null) acc++; else firstBad ??= r; }
+  const r101 = await post(u(LJ) + '/tx', { tx: transferTx(ow, to.address, 1, MIN_FEE, seq0 + 100, 'robust-4') });
   check(`F081 100 pending txs from one sender are accepted (${acc}); the 101st -> "queue-per-sender"`, acc === 100 && r101.sonuc === 'queue-per-sender', JSON.stringify([firstBad, r101]));
   await stop(LJ);
 
   // ---------------------------------------------------------------- 8) miner endpoint
   console.log('8) miner endpoint (node --stratum) and the standalone stratum program');
   const sw = wallet();
-  start(R, ['--block-time', '3', '--randomx-height', '1', '--randomx-initial-work', '16', '--mine', '0', '--stratum', String(MINER_PORT)]);
+  start(R, ['--network', 'robust-5', '--block-time', '3', '--randomx-height', '1', '--randomx-initial-work', '16', '--mine', '0', '--stratum', String(MINER_PORT)]);
   await ready(R); await until(() => portOpen(MINER_PORT), 15000);
   const runStratumChecks = async (port, label, login) => {
     const c = stratumClient(port);

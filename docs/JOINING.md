@@ -1,7 +1,6 @@
 # Joining a network
 
-**There is no public JJ network yet, and no checkpoint key.** The list inside the program names one network, `jj-fable-test-1`, a test
-network whose coins have no value. It is planned: you cannot join it from the list yet. Today you can join a network that
+**There is no public JJ network yet, and no checkpoint key.** The list inside the program is empty. Today you can join a network that
 somebody you know runs, or start a private one of your own to try things out. When a public network exists, a release will list it.
 
 ## The short way

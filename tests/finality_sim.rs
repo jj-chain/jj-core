@@ -27,6 +27,9 @@ use jj_core::wallet::{account_from_seed, Account};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// the chain root in the votes of these worlds
+const ROOT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
 // ---------------------------------------------------------------- a hand-built world
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
@@ -70,7 +73,7 @@ impl World {
         for n in names { self.block(n, &p, members); p = n.to_string(); }
     }
     fn cp(&self, name: &str) -> Checkpoint { self.tree.checkpoint(&sha(name)).expect(name) }
-    fn link(&self, s: &str, t: &str) -> Link { Link::new("0", self.cp(s), self.cp(t)) }
+    fn link(&self, s: &str, t: &str) -> Link { Link::new(ROOT, self.cp(s), self.cp(t)) }
     /// `who` sign (s -> t); the votes go to the pool and, as `oy` records, into block `carrier`
     fn vote(&mut self, carrier: &str, who: &[&Account], s: &str, t: &str) {
         let l = self.link(s, t);
@@ -108,7 +111,7 @@ impl World {
     fn state_at(&self, hash: &str, r: &Rules) -> BranchState {
         if let Some(s) = self.memo_state.borrow().get(&(Self::key(r), hash.to_string())) { return s.clone(); }
         let st = match self.tree.parent(hash) {
-            None => BranchState::start("0", self.tree.checkpoint(hash).unwrap()),
+            None => BranchState::start(ROOT, self.tree.checkpoint(hash).unwrap()),
             Some(p) => {
                 let before = self.state_at(&p, r);
                 let c = self.tree.checkpoint(hash).unwrap();
@@ -702,7 +705,7 @@ fn final_snapshot_rule_lets_a_lagging_branch_keep_an_old_set() {
         let mut path = vec![sha(tip)];
         while let Some(x) = w.tree.parent(path.last().unwrap()) { path.push(x.to_string()); }
         path.reverse();
-        let mut out = vec![BranchState::start("0", w.cp("0"))];
+        let mut out = vec![BranchState::start(ROOT, w.cp("0"))];
         for x in &path[1..] {
             let c = w.tree.checkpoint(x).unwrap();
             let next = out.last().unwrap().extend(&w.tree, &c, w.recs.get(x).map(|v| v.as_slice()).unwrap_or(&[]), &[], sets, r).unwrap();
@@ -1025,7 +1028,7 @@ mod sim {
             sim.by_hash.insert(h0.clone(), 0);
             sim.esets.push(EpochSets::start(0, wanted.clone()));
             sim.blocks.push(Blk { hash: h0.clone(), parent: None, height: 0, wanted });
-            sim.states.push(BranchState::start("0", Checkpoint::new(0, &h0)));
+            sim.states.push(BranchState::start(ROOT, Checkpoint::new(0, &h0)));
             for i in 0..total_nodes { sim.learn_block(i, 0); }
             sim
         }
@@ -1249,7 +1252,7 @@ mod sim {
             if self.blocks[b].height < self.r.first { return; }
             let mut own = self.nodes[i].own.clone();
             own.extend(self.logs.get(&(i, side)).cloned().unwrap_or_default());
-            if let Some(l) = honest_vote("0", &own, &self.cp(self.target(b)), &self.states[b].highest_justified()) {
+            if let Some(l) = honest_vote(ROOT, &own, &self.cp(self.target(b)), &self.states[b].highest_justified()) {
                 self.logs.entry((i, side)).or_default().push(l.clone());
                 self.cast(i, l, None);
             }
@@ -1350,7 +1353,7 @@ mod sim {
             // members vote; so do candidates that are not members yet (their records count as activity only)
             if !self.epoch_set_at(tip, th).contains(&self.addrs[i]) && !self.is_candidate(tip, &self.addrs[i]) { return; }
             if j.height <= self.nodes[i].floor { return; }
-            if let Some(link) = honest_vote("0", &self.nodes[i].own, &self.cp(tip), &j) {
+            if let Some(link) = honest_vote(ROOT, &self.nodes[i].own, &self.cp(tip), &j) {
                 if self.s.restore.as_ref().map_or(false, |r| r.node == i && self.now >= r.up) {
                     self.restored.votes += 1;
                     self.restored.first_source.get_or_insert(link.source.height);
@@ -1376,7 +1379,7 @@ mod sim {
                     let near: Vec<usize> = leaves.iter().copied().filter(|l| self.blocks[*l].height + 2 >= top).take(3).collect();
                     for l in near {
                         let j = self.states[l].highest_justified();
-                        if j.height < self.blocks[l].height { let c = self.cp(l); self.cast(i, Link::new("0", j, c), None); }
+                        if j.height < self.blocks[l].height { let c = self.cp(l); self.cast(i, Link::new(ROOT, j, c), None); }
                     }
                 }
                 1 => {
@@ -1388,7 +1391,7 @@ mod sim {
                         let sh = self.rng.range(0, th - 1);
                         let s = self.by_hash[&self.tree.ancestor_at(&self.blocks[t].hash, sh).unwrap()];
                         let (sc, tc) = (self.cp(s), self.cp(t));
-                        self.cast(i, Link::new("0", sc, tc), None);
+                        self.cast(i, Link::new(ROOT, sc, tc), None);
                     }
                 }
                 2 => {
@@ -1396,7 +1399,7 @@ mod sim {
                     if let Some((tip, _)) = self.choose(i) {
                         let js = self.states[tip].justified();
                         let s = js[self.rng.below(js.len().min(3))].clone();
-                        if s.height < self.blocks[tip].height { let c = self.cp(tip); self.cast(i, Link::new("0", s, c), None); }
+                        if s.height < self.blocks[tip].height { let c = self.cp(tip); self.cast(i, Link::new(ROOT, s, c), None); }
                     }
                 }
                 3 => {
@@ -1405,13 +1408,13 @@ mod sim {
                         if j.height < self.blocks[tip].height {
                             let later = if self.rng.chance(0.5) { -1 } else { self.now + self.rng.range(5, 5 * self.r.epoch_blocks) };
                             let c = self.cp(tip);
-                            self.cast(i, Link::new("0", j, c), Some(later));
+                            self.cast(i, Link::new(ROOT, j, c), Some(later));
                         }
                     }
                 }
                 _ => {
                     if let Some((tip, j)) = self.choose(i) {
-                        if j.height < self.blocks[tip].height { let c = self.cp(tip); self.cast(i, Link::new("0", j, c), None); }
+                        if j.height < self.blocks[tip].height { let c = self.cp(tip); self.cast(i, Link::new(ROOT, j, c), None); }
                     }
                 }
             }
@@ -1964,7 +1967,7 @@ impl BondChain {
         let br = Self::bond_rules();
         let tip = self.f.branch.tip.clone();
         let block = Checkpoint::new(tip.height + 1, &sha(name));
-        let votes: Vec<Vote> = tree.parent(&tip.hash).map(|p| Link::new("0", Checkpoint::new(tip.height - 1, &p), tip.clone())).into_iter()
+        let votes: Vec<Vote> = tree.parent(&tip.hash).map(|p| Link::new(ROOT, Checkpoint::new(tip.height - 1, &p), tip.clone())).into_iter()
             .flat_map(|l| voters.iter().map(move |a| Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l.clone() })).collect();
         if tree.height(&block.hash).is_none() { tree.add(&block.hash, Some(&tip.hash), block.height); }
         let mut after = self.bonds.clone();
@@ -1993,7 +1996,7 @@ fn mass_exit_conflicting_finals_always_cost_bonds() {
     let run = |rule: bool, fork: i64| {
         let mut tree = MapTree::new();
         tree.add(&sha("0"), None, 0);
-        let mut c = BondChain { f: ChainFinality::start("0", Checkpoint::new(0, &sha("0")), all.clone()), bonds: Bonds::default(), rule, score: all.clone() };
+        let mut c = BondChain { f: ChainFinality::start(ROOT, Checkpoint::new(0, &sha("0")), all.clone()), bonds: Bonds::default(), rule, score: all.clone() };
         let leave: Vec<&Account> = m.iter().collect();
         for h in 1..=fork { c = c.step(&mut tree, &h.to_string(), &m, if h == 25 { &leave } else { &[] }, &[], &r).unwrap(); }
         let (mut a, mut b) = (c.clone(), c);
@@ -2010,7 +2013,7 @@ fn mass_exit_conflicting_finals_always_cost_bonds() {
     let (conflict, a, b, mut tree) = run(true, 33);
     assert!(conflict);
     let on = |c: &BondChain, h: i64, t: &MapTree| Checkpoint::new(h, &t.ancestor_at(&c.f.branch.tip.hash, h).unwrap());
-    let links = [&a, &b].map(|c| Link::new("0", on(c, 34, &tree), on(c, 35, &tree)));
+    let links = [&a, &b].map(|c| Link::new(ROOT, on(c, 34, &tree), on(c, 35, &tree)));
     let sign = |x: &Account, l: &Link| Vote { voter: x.address.clone(), sig: x.sign_(l.text().as_bytes()), link: l.clone() };
     let ev: Vec<Evidence> = m.iter().map(|x| Evidence { first: sign(x, &links[0]), second: sign(x, &links[1]) }).collect();
     for (c, name) in [(&a, "a"), (&b, "b")] {
@@ -2202,8 +2205,8 @@ fn restored_world(forgotten_to: i64, same_chain: bool, e: i64, tip_rule: bool) -
         let (_, j) = honest_fork_choice(&w.tree, &[(w.cp(tip), &st)], &|c| c.height as f64, Some(&jj_core::finality::Ours { branch: &st, settled: None })).unwrap().unwrap();
         (w.cp(tip), j)
     };
-    let sign = |w: &World, own: &[Link], tip: &str| { let (t, j) = choose(w, tip); honest_vote("0", own, &t, &j) };
-    for h in 3..n { let (t, j) = choose(&w, &format!("b{}", h)); w.vote_fresh(&format!("b{}", h + 1), &a[1..], &Link::new("0", j, t)); }
+    let sign = |w: &World, own: &[Link], tip: &str| { let (t, j) = choose(w, tip); honest_vote(ROOT, own, &t, &j) };
+    for h in 3..n { let (t, j) = choose(&w, &format!("b{}", h)); w.vote_fresh(&format!("b{}", h + 1), &a[1..], &Link::new(ROOT, j, t)); }
     let mut own = vec![w.link("s", "c1")];
     own.push(sign(&w, &own, "c2").unwrap());
     let backup = own.clone();
@@ -2215,7 +2218,7 @@ fn restored_world(forgotten_to: i64, same_chain: bool, e: i64, tip_rule: bool) -
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(LOG_FILE), backup.iter().map(|l| vote_log_line(l) + "\n").collect::<String>()).unwrap();
-    let mut log = VoteLog::open(Some(&dir), &a[0].address, "0", tip_rule).0;
+    let mut log = VoteLog::open(Some(&dir), &a[0].address, ROOT, tip_rule).0;
     log.synced(synced, 0, e, false, 1);
     let floor = match log.guard() { Guard::Floor(_, f) => *f, _ => synced };
     let (mut first, mut pairs) = (0, 0);
@@ -2264,7 +2267,7 @@ fn quarantine_liveness(n: u8, quiet: usize, e: i64, at: i64, end: i64) -> (Optio
         if src.height >= i - 1 { continue; }
         let free = i - 1 <= at || src.height > at + 2 * e;
         if i - 1 > at && free && back.is_none() { back = Some(i - 1); }
-        let l = Link::new("0", src, w.cp(&p));
+        let l = Link::new(ROOT, src, w.cp(&p));
         w.vote_fresh(&t, if free { &a[..] } else { &a[quiet..] }, &l);
     }
     let st = w.state(&end.to_string(), &r);

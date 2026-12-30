@@ -122,7 +122,7 @@ fn wrong_height_rejected() {
 fn untimed_bad_pow_rejected() {
     let m = acct(9);
     let mut z = chain(json!({}));
-    let good = block_on(&z, "0", &m.address, vec![], None);
+    let good = block_on(&z, &z.root, &m.address, vec![], None);
     // a hash that starts with a 1 bit (no zero bits at all) under zorluk 1
     let mut weak = good.clone();
     for n in 0u64.. { weak["nonce"] = json!(n); let h = block_hash(&weak); if !work_ok(&h, 1) { weak["hash"] = json!(h); break; } }
@@ -144,7 +144,7 @@ fn untimed_bad_pow_rejected() {
 
     // a chain of difficulty 3: zorluk 2 is below the chain's difficulty even with a hash good for 2 bits
     let mut z3 = Chain::new_(Config::from_rules(&json!({}), 3));
-    let g3 = block_on(&z3, "0", &m.address, vec![], None);
+    let g3 = block_on(&z3, &z3.root, &m.address, vec![], None);
     assert_eq!(g3["zorluk"], json!(3));
     let low = edited(&g3, 2, |o| { o.insert("zorluk".into(), json!(2)); });
     assert_eq!(z3.add_block(&low, i64::MAX), Err("bad-pow"));
@@ -189,7 +189,7 @@ fn timed_wrong_work_rejected() {
 fn same_block_twice_is_exists() {
     let (a, m) = (acct(1), acct(9));
     let mut z = chain(json!({}));
-    let b1 = block_on(&z, "0", &a.address, vec![], None);
+    let b1 = block_on(&z, &z.root, &a.address, vec![], None);
     assert_eq!(add(&mut z, &b1), Ok(()));
     let snapshot = (z.tip.clone(), z.blocks.len(), z.state().supply);
     assert_eq!(add(&mut z, &b1), Err("exists"));
@@ -246,14 +246,14 @@ fn custom_future_limit() {
     for limit in [60_000i64, 0] {
         let mut z = chain(json!({ "timedHeight": 1, "timeHeight": 1, "futureLimit": limit, "initialWork": 4 }));
         assert_eq!(z.config.future_limit, Some(limit));
-        let over = block_on(&z, "0", &m.address, vec![], Some(T0 + limit + 1));
+        let over = block_on(&z, &z.root, &m.address, vec![], Some(T0 + limit + 1));
         assert_eq!(z.add_block(&over, T0), Err("time-ahead"), "futureLimit {limit}: one ms over");
-        let edge = block_on(&z, "0", &m.address, vec![], Some(T0 + limit));
+        let edge = block_on(&z, &z.root, &m.address, vec![], Some(T0 + limit));
         assert_eq!(z.add_block(&edge, T0), Ok(()), "futureLimit {limit}: exactly at the limit");
     }
     // before timeHeight the custom value does not apply: the old 2 h limit does
     let mut z = chain(json!({ "timedHeight": 1, "timeHeight": 5, "futureLimit": 60_000, "initialWork": 4 }));
-    let far = block_on(&z, "0", &m.address, vec![], Some(T0 + FUTURE_LIMIT));
+    let far = block_on(&z, &z.root, &m.address, vec![], Some(T0 + FUTURE_LIMIT));
     assert_eq!(z.add_block(&far, T0), Ok(()));
     // without futureLimit the tight limit is FUTURE_TIGHT (3 min); the boundary itself is in rule_heights.rs
     assert_eq!(chain(json!({ "timeHeight": 1 })).config.future_limit, None);
@@ -300,7 +300,7 @@ fn next_work_rounding_exact_values() {
 fn next_work_default_initial_value_is_two_to_the_difficulty() {
     assert_eq!(work_after(json!({ "timedHeight": 1 }), &[]), 2.0, "difficulty 1");
     let z = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1 }), 5));
-    assert_eq!(z.next_work("0"), 32.0, "difficulty 5");
+    assert_eq!(z.next_work(&z.root), 32.0, "difficulty 5");
 }
 
 // ---------------------------------------------------------------- F056: window size and block time
@@ -513,7 +513,7 @@ fn reorg_deeper_than_state_depth_is_impossible() {
     // a fork from height 6: rejected, so it can never grow heavier
     let deep = block_on(&z, &h[6], &x.address, vec![], None);
     assert_eq!(add(&mut z, &deep), Err("unknown-parent"));
-    let from_root = block_on(&z, "0", &x.address, vec![], None);
+    let from_root = block_on(&z, &z.root, &x.address, vec![], None);
     assert_eq!(add(&mut z, &from_root), Err("unknown-parent"));
     // a fork from height 7 (exactly state_depth below the tip) can be built and wins once heavier: a reorg of depth 5
     let mut p = h[7].clone();
@@ -614,7 +614,7 @@ fn malformed_blocks_rejected() {
 fn odd_but_accepted_block_forms() {
     let m = acct(9);
     let mut z = chain(json!({}));
-    let good = block_on(&z, "0", &m.address, vec![], None);
+    let good = block_on(&z, &z.root, &m.address, vec![], None);
     let junk = edited(&good, DIFF, |b| { b.insert("txler".into(), json!({ "not": "an array" })); });
     assert_eq!(block_hash(&junk), block_hash(&good), "a non-array txler hashes like an empty list");
     assert_eq!(add(&mut z, &junk), Ok(()));

@@ -21,7 +21,7 @@ fn make(dir: &Path, blocks: i64, votes: bool) {
     let who: Vec<Account> = (1..=5).map(|i| key(&format!("member-{}", i))).collect();
     let mut nodes: Vec<String> = who.iter().map(|a| a.address.clone()).collect();
     nodes.sort();          // the order a record wants
-    let mut k = json!({ "timedHeight": 1, "blockTime": 60_000, "window": 20, "initialWork": 16, "scoreHeight": 1, "feeHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "strictBlockHeight": 1,
+    let mut k = json!({ "network": "memory", "networkSigHeight": 1, "timedHeight": 1, "blockTime": 60_000, "window": 20, "initialWork": 16, "scoreHeight": 1, "feeHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "strictBlockHeight": 1,
         "probers": [p.address], "randomxHeight": blocks - 9, "randomxInitialWork": 1, "difficulty": 1 });
     if votes { k["finalityV2Height"] = json!(41); k["finalityV2Start"] = json!({ "height": 40, "hash": "0".repeat(64) }); }
     let mut z = Chain::new_(Config::from_rules(&k, 1));
@@ -36,7 +36,7 @@ fn make(dir: &Path, blocks: i64, votes: bool) {
             let known: &[String] = if first { &[] } else { &nodes };
             let good = 0x80u8;          // message test good, nothing else tested
             let (old, new): (String, String) = if first { (String::new(), nodes.iter().map(|n| format!("{}{:02x}", n, good)).collect()) } else { (nodes.iter().map(|_| format!("{:02x}", good)).collect(), String::new()) };
-            txs.push(p.signed(vec![("tur", json!("denemeler")), ("gon", json!(p.address)), ("liste", json!(probes::list_digest(known.iter()))), ("sonuc", json!(old)), ("yeni", json!(new)), ("sira", json!(seq))]));
+            txs.push(p.signed(vec![("tur", json!("denemeler")), ("gon", json!(p.address)), ("liste", json!(probes::list_digest(known.iter()))), ("sonuc", json!(old)), ("yeni", json!(new)), ("sira", json!(seq)), ("ag", json!("memory"))]));
             seq += 1;
         }
         let parent = z.tip.clone();

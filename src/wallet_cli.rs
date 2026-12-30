@@ -1780,8 +1780,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             println!("Mining starts. Reward address (account {}): {}\nChain data: {}\nPress Ctrl+C to stop.\n", no, write_address(&reward).unwrap_or_default(), data_dir);
             let mut o: HashMap<String, String> = pick.iter().filter(|(name, _)| !["keystore", "account", "node", "expect-network"].contains(&name.as_str())).map(|(a, d)| (a.clone(), d.clone())).collect();
             for (name, value) in [("port", "7801"), ("name", "miner")] { o.entry(name.into()).or_insert_with(|| value.into()); }
-            // without peers it makes its own chain; with peers it joins theirs, and --block-time would make another one (rules.rs)
-            if !o.contains_key("peers") && !o.contains_key("rules-hash") { for (name, value) in [("block-time", "60"), ("fee-height", "1")] { o.entry(name.into()).or_insert_with(|| value.into()); } }
+            // with a name and without peers it makes a network of its own; with peers it joins theirs, and --block-time would make another one (rules.rs)
+            if o.contains_key("network") && !o.contains_key("peers") && !o.contains_key("rules-hash") { o.entry("block-time".into()).or_insert_with(|| "60".into()); }
             o.entry("mine".into()).or_insert_with(|| "1".into());          // also in a directory whose join.json says that the node does not mine
             o.insert("reward".into(), reward);
             o.insert("data".into(), data_dir);

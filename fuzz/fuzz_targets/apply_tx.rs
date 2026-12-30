@@ -26,13 +26,13 @@ fn setup() -> &'static Setup {
         // a lock that the secret 07 07 ... opens
         base.swaps.lock("ab".repeat(32), jj_core::swap::Lock { from: a[0].address.clone(), to: a[2].address.clone(), amount: UNIT, hash: "4bb06f8e4e3a7715d201d573d0aa423762e55dabd61a2c02278fa56cc6d294e0".into(), height: 1000, time: 0, returns: None });
         base.names.insert("beta", Name { owner: a[1].address.clone(), expiry: 1_000_000, reg: -1, prev_end: -1 });
-        let plain = Config { difficulty: 1, probers: vec![a[3].address.clone()], transfer_height: Some(1), ..Default::default() };
+        let plain = Config { difficulty: 1, probers: vec![a[3].address.clone()], transfer_height: Some(1), network: "fuzz".into(), ..Default::default() };
         let strict = Config { fee_height: Some(1), swap_height: Some(1), ..plain.clone() };
         let compact = Config { score_height: Some(1), prober_set_height: Some(1), prober_record_height: Some(1), ..strict.clone() };
         // the prober has two nodes in its list
         let list = a[..2].iter().map(|x| probes::Seen { node: x.address.as_str().into(), height: 9, record: 1 }).collect();
         base.probe_lists.insert(a[3].address.clone(), probes::ProbeList { first: 9, last: 9, records: 1, only: false, nodes: std::sync::Arc::new(list) });
-        let record = a[3].signed(vec![("tur", json!(probes::KIND)), ("gon", json!(a[3].address)), ("liste", json!(base.probe_lists[&a[3].address].digest())), ("sonuc", json!("8061")), ("yeni", json!(format!("{}80", a[2].address))), ("sira", json!(0))]);
+        let record = a[3].signed(vec![("tur", json!(probes::KIND)), ("gon", json!(a[3].address)), ("liste", json!(base.probe_lists[&a[3].address].digest())), ("sonuc", json!("8061")), ("yeni", json!(format!("{}80", a[2].address))), ("sira", json!(0)), ("ag", json!("fuzz"))]);
         let txs = vec![
             transfer_tx_(&a[0], &a[1].address, 5 * UNIT, MIN_FEE, 0, None),
             name_tx(&a[0], "alpha", 0, None),
@@ -59,7 +59,7 @@ fuzz_target!(|data: &[u8]| {
         body.shift_remove("imza");
         let m = s.prober.signed(body.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
         if apply_tx(&mut d, &m, cfg).is_none() && probes::is_record(&m) {
-            let r = probes::parse(m.as_object().unwrap(), false, probes::size_limit(5000)).expect("applied, so it has the form");
+            let r = probes::parse(m.as_object().unwrap(), probes::size_limit(5000)).expect("applied, so it has the form");
             let again = format!("{}|{}", hex::encode(&r.numbered), r.new.iter().map(|(n, b)| format!("{}{:02x}", n, b)).collect::<String>());
             assert_eq!(again, format!("{}|{}", m["sonuc"].as_str().unwrap(), m["yeni"].as_str().unwrap()), "two spellings of one record");
             let names: std::collections::HashSet<_> = d.probe_lists[&s.prober.address].nodes.iter().map(|x| x.node.clone()).collect();

@@ -88,7 +88,8 @@ fn untimed_rule_has_no_time_to_play_with() {
     }
     assert_eq!(z.next_work(&tip), 64.0, "untimed blocks give no time span to the difficulty");
     let m = account_from_seed([9; 32]);
-    let mut b = block(&Chain::new_(Config::from_rules(&json!({ "timedHeight": 1_000 }), 1)), "0", &m.address, Some(T0));
+    let untimed = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1_000 }), 1));
+    let mut b = block(&untimed, &untimed.root, &m.address, Some(T0));
     b["zorluk"] = json!(1);
     seal(&mut b);
     assert_eq!(Chain::new_(Config::from_rules(&json!({ "timedHeight": 1_000 }), 1)).add_block(&b, T0), Err("rules"));
@@ -164,7 +165,7 @@ fn timestamps_at_the_limits_are_accepted() {
     let m = account_from_seed([9; 32]);
     for (rules, ahead) in [(json!({ "timedHeight": 1, "timeHeight": 1, "initialWork": 4 }), FUTURE_TIGHT), (json!({ "timedHeight": 1, "initialWork": 4 }), FUTURE_LIMIT)] {
         let mut z = Chain::new_(Config::from_rules(&rules, 1));
-        let first = block(&z, "0", &m.address, Some(T0));
+        let first = block(&z, &z.root, &m.address, Some(T0));
         z.add_block(&first, T0).unwrap();
         let p = z.tip.clone();
         // lag: parent + 1 ms is accepted, the parent's own time is not

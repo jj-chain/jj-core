@@ -108,7 +108,6 @@
   "c_no_answer": ["None of the addresses answers now. The node keeps trying.", "Şu anda hiçbir adres cevap vermiyor. Düğüm denemeye devam edecek."],
   "c_rules_read": ["Read from {0} and checked: their hash is the expected one, {1}.", "{0} adresinden alındı ve kontrol edildi. Özeti beklenen özetle aynı: {1}"],
   "c_network": ["{0}", "{0}"],
-  "c_network_unnamed": ["The rules give it no name.", "Kurallarda ağın adı yazmıyor."],
   "c_checkpoint": ["Block {0}, signed with the checkpoint key. A chain without this block is never followed. Its hash: {1}", "{0}. blok, kontrol noktası anahtarıyla imzalı. Bu bloğu içermeyen zincir asla izlenmez. Bloğun özeti: {1}"],
   "c_checkpoint_old": ["It was signed {0} days ago. It counts, but your peers alone show you the blocks after it. Get a newer release of the program, or a newer checkpoint from the people who run the network.", "{0} gün önce imzalanmış. Yine de geçerli, ama sonrasındaki bloklar için yalnızca bağlandığın düğümlere güveniyorsun. Programın yeni sürümünü indir ya da ağı çalıştıranlardan yeni bir kontrol noktası iste."],
   "c_test": ["Test network, coins have no value.", "Deneme ağı, paraların değeri yok."],

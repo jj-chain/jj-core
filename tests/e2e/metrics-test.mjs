@@ -2,7 +2,7 @@
 // Checks: do the /metrics.json numbers agree with the node's own status and with each other; does the page open; does it
 // also pass the public port.
 // Usage: node tests/e2e/metrics-test.mjs [--screenshot page.png]
-//   JJ_TEST_CHAIN=<dir>  a directory holding a copy of a real chain (zincir.jsonl and rules.json or the older kural.json,
+//   JJ_TEST_CHAIN=<dir>  a directory holding a copy of a real chain (zincir.jsonl and rules.json,
 //                        optionally kilit.json). Without it the node starts on an empty chain and the checks on chain
 //                        contents are skipped.
 import { spawn, spawnSync } from 'node:child_process';
@@ -27,9 +27,9 @@ try {
   const live = process.env.JJ_TEST_CHAIN, data = join(temp, 'v');
   const haveChain = !!live && existsSync(join(live, 'zincir.jsonl'));
   mkdirSync(data, { recursive: true });
-  if (haveChain) { for (const f of ['zincir.jsonl', 'rules.json', 'kural.json', 'kilit.json']) if (existsSync(join(live, f))) copyFileSync(join(live, f), join(data, f)); }
+  if (haveChain) { for (const f of ['zincir.jsonl', 'rules.json', 'kilit.json']) if (existsSync(join(live, f))) copyFileSync(join(live, f), join(data, f)); }
   else console.log('JJ_TEST_CHAIN not set (or it has no zincir.jsonl): empty chain, checks on chain contents skipped');
-  proc = spawn(NODE, ['--port', String(PORT), '--name', 'metrics', '--data', data, '--mine', '0', '--public-port', String(PUB), '--public-ip', '127.0.0.1'], { stdio: 'ignore' });
+  proc = spawn(NODE, ['--port', String(PORT), '--name', 'metrics', '--data', data, ...(haveChain ? [] : ['--network', 'metrics-1', '--block-time', '1']), '--mine', '0', '--public-port', String(PUB), '--public-ip', '127.0.0.1'], { stdio: 'ignore' });
   const t0 = Date.now(); while (Date.now() - t0 < 240000 && !(await get(u(PORT) + '/tip'))) await sleep(500);
   const [o, st] = [await get(u(PORT) + '/metrics.json'), await get(u(PORT) + '/status')];
   check('metrics endpoint answers', !!o && !!st, JSON.stringify(o).slice(0, 200));

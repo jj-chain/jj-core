@@ -12,7 +12,9 @@ struct Rw(Cursor<Vec<u8>>, Vec<u8>);
 impl Read for Rw { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { self.0.read(b) } }
 impl Write for Rw { fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.1.extend_from_slice(b); Ok(b.len()) } fn flush(&mut self) -> std::io::Result<()> { Ok(()) } }
 
-fn local() -> &'static Local { static L: OnceLock<Local> = OnceLock::new(); L.get_or_init(|| Local::new(&Identity::new_(), [7; 32], "0")) }
+/// a chain root as every network has one
+const ROOT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+fn local() -> &'static Local { static L: OnceLock<Local> = OnceLock::new(); L.get_or_init(|| Local::new(&Identity::new_(), [7; 32], ROOT)) }
 
 fuzz_target!(|data: &[u8]| {
     for max in [p2p::MAX_FRAME, p2p::HANDSHAKE_MAX_MSG, 16] {
@@ -23,6 +25,6 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     assert!(p2p::respond(&mut Rw(Cursor::new(data.to_vec()), Vec::new()), local()).is_err());
-    let _ = p2p::check_binding(data, "0", &[9; 32]);
+    let _ = p2p::check_binding(data, ROOT, &[9; 32]);
     let _ = p2p::classify_upgrade_answer(&String::from_utf8_lossy(data));
 });

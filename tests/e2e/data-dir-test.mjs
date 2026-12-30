@@ -1,7 +1,7 @@
 // What a node does at start with a damaged or incomplete data directory (src/chain_file.rs, src/rules.rs), and the warning of a chain that starts
 // finality at block 1. One node at a time on port 8170 (gateway 8180), no peers. Usage: node tests/e2e/data-dir-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, renameSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ const height = async () => (await get('/tip'))?.yukseklik ?? -1;
 const refused = async (dir, extra) => { const n = start(dir, extra); await until(async () => n.code !== null, 20); const r = { code: n.code, out: n.out }; if (n.code === null) await stop(n); return r; };
 
 try {
-  let n = start(data, ['--block-time', '1']);
+  let n = start(data, ['--network', 'folder-1', '--block-time', '1']);
   check('a new chain grows', await until(async () => await height() >= 8, 60));
   await stop(n);
   const whole = readFileSync(chain, 'utf8').trim().split('\n');
@@ -66,18 +66,16 @@ try {
   check(`no rules.json beside a chain: the node does not start (exit code ${r.code})`, r.code === 3 && r.out.includes('RULES MISSING') && r.out.includes('has a chain'), r.out.slice(-600));
   check('no rules.json: none was made up', !existsSync(rules));
   renameSync(rules + '.away', rules);
-  // a node that starts with no rules at all (the legacy default) writes them with its first block, so it can start again
+  // a node that is told nothing starts no network of its own, and leaves nothing behind that the next start would take for one
   const bare = join(temp, 'bare');
-  n = start(bare);
-  check('a bare chain grows', await until(async () => await height() >= 2, 60), n.out.slice(-600));
-  await stop(n);
-  check('a bare chain has its rules beside it', readFileSync(join(bare, 'rules.json'), 'utf8') === '{}', readdirSync(bare).join(' '));
-  n = start(bare);
-  check('a bare chain starts again', await until(async () => await height() >= 2, 30), n.out.slice(-600));
-  await stop(n);
+  r = await refused(bare, []);
+  check('a folder without rules and without options: the node does not start, and says how', r.code === 3 && r.out.includes('RULES MISSING') && r.out.includes('--network <name> --block-time <seconds>'), r.out.slice(-600));
+  r = await refused(bare, ['--block-time', '1']);
+  check('a new network without a name: the node does not start', r.code === 3 && r.out.includes('NETWORK NAME MISSING'), r.out.slice(-600));
+  check('neither made up rules or a chain', !existsSync(join(bare, 'rules.json')) && !existsSync(join(bare, 'zincir.jsonl')));
 
   // 4. finality from block 1
-  n = start(join(temp, 'one'), ['--block-time', '1', '--finality-v2-height', '1']);
+  n = start(join(temp, 'one'), ['--network', 'folder-2', '--block-time', '1', '--finality-v2-height', '1']);
   let st = null;
   await until(async () => { st = await get('/status'); return st?.finalityV2; }, 30);
   check('finalityV2Height 1: runs, with a warning in the log and in /status', /WARNING: finalityV2Height is 1/.test(n.out) && /start without finality v2/.test(st?.finalityV2?.startWarning ?? ''), JSON.stringify(st?.finalityV2));
@@ -85,7 +83,7 @@ try {
 
   // 5. RandomX: what this node verified before is not computed again at the next start; a file it did not write is (src/verified.rs)
   const rx = join(temp, 'rx'), rxChain = join(rx, 'zincir.jsonl'), said = (n) => (/chain file: (\d+) lines read, the proof of work of (\d+) blocks computed/.exec(n.out) ?? []).slice(1).map(Number);
-  n = start(rx, ['--block-time', '1', '--randomx-height', '1', '--randomx-initial-work', '16']);
+  n = start(rx, ['--network', 'folder-3', '--block-time', '1', '--randomx-height', '1', '--randomx-initial-work', '16']);
   check('a RandomX chain grows', await until(async () => await height() >= 6, 90), n.out.slice(-600));
   await stop(n);
   const restarted = async (extra = []) => { const before = readFileSync(rxChain, 'utf8').trim().split('\n').length; const n = start(rx, ['--mine', '0', ...extra]); await until(async () => await height() >= 1, 60); await stop(n); return { before, lines: said(n)[0], computed: said(n)[1], out: n.out }; };

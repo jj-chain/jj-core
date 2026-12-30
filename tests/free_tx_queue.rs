@@ -27,7 +27,7 @@ fn mine(z: &mut Chain, miner: &str) {
     z.add_block(&b, i64::MAX).expect("block must be accepted");
 }
 fn bag(a: &Account, seq: i64) -> Value { bind(a, &acct(200).address, seq) }
-/// The same on the unnamed chain before the fee rule, without a stamp. The two tests that fill the queue with 500 of them use it: with stamps
+/// The same before the fee rule, without a stamp. The two tests that fill the queue with 500 of them use it: with stamps
 /// they would search about 500 million hashes.
 fn bag_old(a: &Account, seq: i64) -> Value {
     a.signed(vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", json!(acct(200).address)), ("sira", json!(seq))])

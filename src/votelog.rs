@@ -192,7 +192,7 @@ fn append_synced(path: &Path, text: &str) -> Result<(), bool> {
 fn cut_torn_line(path: &Path, bytes: &mut Vec<u8>) -> std::io::Result<Option<String>> {
     let start = bytes.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1);
     if start == bytes.len() { return Ok(None); }
-    let whole = std::str::from_utf8(&bytes[start..]).map_or(false, |l| !l.trim().is_empty() && !matches!(parse_vote_log(l, "0"), Err(VoteLogError::Broken(_))));
+    let whole = std::str::from_utf8(&bytes[start..]).map_or(false, |l| !l.trim().is_empty() && !matches!(parse_vote_log(l, ""), Err(VoteLogError::Broken(_))));
     if whole {
         append_synced(path, "\n").map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "cannot add the line end"))?;
         bytes.push(b'\n');

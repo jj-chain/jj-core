@@ -17,7 +17,7 @@ fn every_fixed_name_is_in_protocol_md() {
     let names = quoted(&read("PROTOCOL.md"));
     let mut missing = Vec::new();
     for (table, l) in [("TX_KINDS", wire::TX_KINDS), ("FINALITY_RECORD_KINDS", wire::FINALITY_RECORD_KINDS), ("PROBE_WORK_KINDS", wire::PROBE_WORK_KINDS), ("SIGNED_TEXTS", wire::SIGNED_TEXTS), ("STAMP_TEXTS", wire::STAMP_TEXTS), ("GATEWAY_JOBS", wire::GATEWAY_JOBS),
-        ("GATEWAY_PATHS", wire::GATEWAY_PATHS), ("GATEWAY_API", wire::GATEWAY_API), ("GATEWAY_VALUES", wire::GATEWAY_VALUES), ("DATA_FIELDS", wire::DATA_FIELDS), ("DATA_FILES", wire::DATA_FILES), ("SUPERVISOR_CONFIG", wire::SUPERVISOR_CONFIG), ("LEGACY_RULE_KEYS", wire::LEGACY_RULE_KEYS)] {
+        ("GATEWAY_PATHS", wire::GATEWAY_PATHS), ("GATEWAY_API", wire::GATEWAY_API), ("GATEWAY_VALUES", wire::GATEWAY_VALUES), ("DATA_FIELDS", wire::DATA_FIELDS), ("DATA_FILES", wire::DATA_FILES), ("SUPERVISOR_CONFIG", wire::SUPERVISOR_CONFIG)] {
         for (name, _) in l { if !names.contains(&name.replace('\n', "\\n")) { missing.push(format!("{} {:?}", table, name)); } }
     }
     assert!(missing.is_empty(), "not in PROTOCOL.md: {:#?}", missing);

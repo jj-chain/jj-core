@@ -714,7 +714,7 @@ fn without_name_commit_height_nothing_changes() {
     let (a, b) = (acct(1), acct(2));
     for c in [old(json!({})), config(json!({}))] {
         assert_eq!(c.name_commit_height, None);
-        let (net, strict) = (c.network.as_deref(), c.fee_height.is_some());
+        let (net, strict) = (Some(c.network.as_str()), c.fee_height.is_some());
         let mut d = state_with(10, &[(&a, 10 * UNIT), (&b, 10 * UNIT)]);
         assert_eq!(apply_tx(&mut d, &name_commit_tx(&a, "alice", S1, P, MIN_FEE, 0, net), &c), Some("kind"), "{net:?}");
         // a name with a salt: the old rules ignore unknown fields when not strict, reject them when strict

@@ -179,13 +179,11 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
     }
     if strict {
         let permission = match kind.and_then(|k| allowed_fields(k, commit_on, bonds.is_some())) { Some(i) => i, None => return Some("kind") };
-        if t.keys().any(|k| !permission.contains(&k.as_str()) && !(k == "ag" && config.network.is_some())) || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
+        if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
     }
-    match (config.network.as_deref(), t.get("ag")) {
-        (Some(a), Some(v)) => if v.as_str() != Some(a) { return Some("network"); },
-        (Some(_), None) => if config.network_sig_height.map(|b| d.height >= b).unwrap_or(false) { return Some("network"); },
-        (None, Some(_)) => return Some("network"),
-        (None, None) => {}
+    match t.get("ag") {
+        Some(v) => if v.as_str() != Some(&config.network) { return Some("network"); },
+        None => if config.network_sig_height.map(|b| d.height >= b).unwrap_or(false) { return Some("network"); },
     }
     let from_ = text(t.get("gon"));
     if !sig_ok(t, from_) { return Some("sig"); }
@@ -280,8 +278,8 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
 fn count_result(p: &mut f64, good: bool) { *p = *p * 0.9 + if good { 0.1 } else { 0.0 }; }
 fn apply_record(d: &mut Plain, t: &Map<String, Value>, config: &Config) -> Option<&'static str> {
     let nodes_max = config.param("proberNodesMax", d.height);
-    let r = match probes::parse(t, config.network.is_some(), probes::size_limit(nodes_max)) { Some(r) => r, None => return Some("format") };
-    if r.network != config.network.as_deref() { return Some("network"); }
+    let r = match probes::parse(t, probes::size_limit(nodes_max)) { Some(r) => r, None => return Some("format") };
+    if r.network != config.network { return Some("network"); }
     if !probers_at(config, d.height).iter().any(|p| p == r.from) { return Some("unauthorized"); }
     if !sig_ok(t, Some(r.from)) { return Some("sig"); }
     if r.seq != *d.seq.get(r.from).unwrap_or(&0) { return Some("seq"); }

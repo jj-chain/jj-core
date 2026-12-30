@@ -37,7 +37,7 @@ const TEXT_MAX: usize = 2000;
 /// One message. Those with an even number come from the taker, those with an odd one from the maker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word {
-    /// the JJ network's name; "" on the network without one
+    /// the JJ network's name
     pub network: String,
     /// `Offer::id`: the hash of all that the offer says, its maker, its place and its price
     pub offer: String,
@@ -71,7 +71,7 @@ impl Word {
     fn read(v: &Value) -> Option<Word> {
         let (s, n) = (|k: &str| v[k].as_str().map(String::from), |k: &str| full(v.get(k)));
         let w = Word { network: s("network")?, offer: s("offer")?, maker: s("maker")?, taker: s("taker")?, jj: n("jj")?, step: n("step")?, before: s("before")?, text: s("text")?, proof: s("proof")?, made: n("made")?, until: n("until")? };
-        let good = (w.network.is_empty() || name_ok(&w.network)) && is_address(&w.maker) && is_address(&w.taker) && w.maker != w.taker && w.text.len() <= TEXT_MAX && w.proof.len() <= 200 && w.made > 0 && w.until > w.made && w.until - w.made <= TAKE_MS;
+        let good = name_ok(&w.network) && is_address(&w.maker) && is_address(&w.taker) && w.maker != w.taker && w.text.len() <= TEXT_MAX && w.proof.len() <= 200 && w.made > 0 && w.until > w.made && w.until - w.made <= TAKE_MS;
         (good && w.json() == *v).then_some(w)
     }
     pub fn id(&self) -> String { sha(&self.json().to_string()) }
@@ -376,7 +376,7 @@ mod tests {
         moved.offer = other.clone();
         assert_eq!(no(&moved.json(), NOW), "signature", "only the taker can address it");
         assert_eq!(no(&to(&|w| w.taker = who(3).address, 3).json(), NOW), "text", "the request is somebody else's");
-        for (what, t) in [("a part below the least", to(&|w| w.jj = UNIT, 2)), ("more than the offer", to(&|w| w.jj = 6 * UNIT, 2)), ("a day", to(&|w| w.until = NOW + 86_400_000, 2)), ("one's own offer", to(&|w| w.taker = w.maker.clone(), 1)), ("another step", to(&|w| w.step = 1, 2)), ("long", to(&|w| w.text = "x".repeat(2001), 2))] { assert_eq!(no(&t.json(), NOW), "invalid", "{}", what); }
+        for (what, t) in [("a part below the least", to(&|w| w.jj = UNIT, 2)), ("more than the offer", to(&|w| w.jj = 6 * UNIT, 2)), ("a day", to(&|w| w.until = NOW + 86_400_000, 2)), ("one's own offer", to(&|w| w.taker = w.maker.clone(), 1)), ("another step", to(&|w| w.step = 1, 2)), ("long", to(&|w| w.text = "x".repeat(2001), 2)), ("no name of a network", to(&|w| w.network = String::new(), 2))] { assert_eq!(no(&t.json(), NOW), "invalid", "{}", what); }
         // a request with anything else than what follows from the offer
         let a = ask(&p, 2, 3 * UNIT, NOW + TAKE_MS);
         let bad: [(&str, Ask); 6] = [("price", Ask { other: a.other - 1, ..a.clone() }), ("amount", Ask { jj: a.jj + 1, ..a.clone() }), ("coin", Ask { coin: "XRP-test".into(), ..a.clone() }), ("end", Ask { until: a.until + 1, ..a.clone() }), ("network", Ask { network: "x".into(), ..a.clone() }), ("buyer", Ask { buyer: who(3).address, ..a.clone() })];

@@ -28,7 +28,7 @@ const PORTS = [7740, 7741, 7742];
 const start = (port, reward) => {
   const peers = PORTS.filter((p) => p !== port).map(D).join(',');
   const p = spawn(NODE, ['--port', String(port), '--name', 'v' + port, '--peers', peers, '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
-    '--reward', reward, '--data', join(temp, 'd' + port), '--block-time', '1'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '--reward', reward, '--data', join(temp, 'd' + port), '--network', 'finality-1', '--block-time', '1'], { stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d)); p.stderr.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
   processes.set(port, p); return p;
 };

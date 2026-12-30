@@ -21,7 +21,7 @@ node tests/e2e/<name>.mjs
 |---|---|---|
 | `node-test.mjs` | Several nodes keep one chain, on a fresh test chain and, if one is given, on a copy of an existing chain. | |
 | `network-test.mjs` | Nodes find each other, the network goes on when the node that everyone knows stops, and a node that was down catches up on transactions. | |
-| `network-id-test.mjs` | Networks with different names, or with and without a name, do not mix, and a node does not start with the rules of the wrong network. | |
+| `network-id-test.mjs` | Networks with different names do not mix, and a node does not start with the rules of the wrong network. | |
 | `format-test.mjs` | Transactions and finality votes with a malformed signature or address are rejected by the reference chain in `lib/protocol.mjs`. | |
 | `public-port-test.mjs` | Only the allowed endpoints pass the public port, its limits hold, and a node that knows only this port still follows the chain. | |
 | `metrics-test.mjs` | The numbers in `/metrics.json` agree with the status of the node and with each other, and the metrics page opens. | `--screenshot <file>`: saves two pictures of the page, a wide and a narrow one; only on Windows with Microsoft Edge |
@@ -36,7 +36,7 @@ node tests/e2e/<name>.mjs
 
 | Suite | What it checks | Options |
 |---|---|---|
-| `p2p-encryption-test.mjs` | Traffic between new nodes is encrypted, and each encryption mode treats an old node without encryption as intended. | |
+| `p2p-encryption-test.mjs` | Traffic between nodes is encrypted, and a node without encryption is served as a client but is nobody's peer. | |
 | `p2p-robustness-test.mjs` | A node stands up to oversized and broken requests, floods of peers and lying peers, and a new or late node still gets the honest chain. | |
 | `catch-up-test.mjs` | A node that was off for a long time catches up by itself over a slow line that sometimes breaks. | |
 | `seed-gone-test.mjs` | Nodes stay together and find each other again after the seed is gone for good. | |

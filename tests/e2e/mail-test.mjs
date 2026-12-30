@@ -12,6 +12,7 @@ import { findStamp, MESSAGE_BITS, MAIL_BITS } from './lib/protocol.mjs';
 import { envelopeDigest } from './lib/mailbox.mjs';
 import { joinArgs } from './lib/rules.mjs';
 import { freePorts, started } from './lib/ports.mjs';
+import { findStamps } from './lib/stamps.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const JJNET = join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
@@ -45,7 +46,7 @@ try {
   const oldMail = newMail(false, 300000);
   mkdirSync(dirOf(A), { recursive: true });
   writeFileSync(join(dirOf(A), 'hizmet.jsonl'), JSON.stringify({ t: 'mail', e: oldMail.etiket, zarf: oldMail.zarf, zaman: Date.now() - 3600000 }) + '\n');
-  start(A, ['--block-time', '1', '--fee-height', '1']); await ready(A);
+  start(A, ['--network', 'mail-1', '--block-time', '1', '--fee-height', '1']); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--mine', '0']); await ready(B);
   check('A loaded the old unstamped mail from its disk', await hasMail(A, oldMail));
   check('unstamped mail and messages are not accepted on this network (it requires a stamp)', (await post(u(A) + '/mail', newMail(false))).hata === 'stamp' && (await post(u(A) + '/envelope', newEnvelope(false))).hata === 'stamp');
@@ -101,14 +102,18 @@ try {
   check('given the same message again, the restarted B did not store it a second time', (await get(u(B) + '/status')).zarf === before && ((await get(u(B) + '/envelope/' + missedZ[1].etiket)) || []).filter((x) => x.icerik === missedZ[1].zarf.icerik).length === 1, `before ${before} after ${(await get(u(B) + '/status'))?.zarf}`);
   for (const p of [A, B, C]) await stop(p);
 
-  // ---------- part 2: a network without fees, many records. 800 messages (~50 per bucket: requested piece by piece) and 4 large mails (reply size limit).
-  console.log('many records (D mines, E does not; no stamps required)');
-  start(D, ['--block-time', '1']); await ready(D);
+  // ---------- part 2: many records. 800 messages (~50 per bucket: requested piece by piece) and 4 large mails (reply size limit).
+  console.log('many records (D mines, E does not)');
+  start(D, ['--network', 'mail-2', '--block-time', '1']); await ready(D);
   start(E, ['--peers', u(D), ...await joinArgs(u(D)), '--mine', '0']); await ready(E);
   await sleep(1500); await stop(E);
   const manyZ = [], manyM = [], mailboxes = Array.from({ length: 8 }, () => hex(12));
   for (let i = 0; i < 800; i++) manyZ.push(newEnvelope(false, mailboxes[i % 8]));
   for (let i = 0; i < 4; i++) manyM.push(newMail(false, 350000));
+  for (const [l, kind, bits] of [[manyZ, 'zarf2', MESSAGE_BITS], [manyM, 'mail2', MAIL_BITS]]) {
+    const stamps = findStamps(l.map((x) => `${kind}|${x.etiket}|${envelopeDigest(x.zarf)}`), bits);
+    l.forEach((x, i) => { x.damga = stamps[i]; });
+  }
   let accepted2 = 0;
   for (let i = 0; i < manyZ.length; i += 40) accepted2 += (await Promise.all(manyZ.slice(i, i + 40).map((z) => post(u(D) + '/envelope', z)))).filter((r) => r.tamam).length;
   for (const m of manyM) accepted2 += (await post(u(D) + '/mail', m)).tamam ? 1 : 0;

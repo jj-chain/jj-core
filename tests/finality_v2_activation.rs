@@ -1,12 +1,13 @@
-// Finality v2 switched on at a height of a running chain, and the handover from the votes of version 1. This exists only on the first, unnamed
-// chain: its blocks have no times and carry difficulty 1. The rules of finality v2 themselves: finality_v2_chain.rs, on a named network.
+// Finality v2 switched on at a height of a running chain, and the handover from the votes of version 1. A network cannot start like this any more
+// (`Config::check_params`): these blocks have no times and carry difficulty 1. The rules of finality v2 themselves: finality_v2_chain.rs, on a network.
 // Run: cargo test --release --test finality_v2_activation
-use jj_core::chain::{block_hash, block_hash_legacy, find_work, payouts_sorted, tx_fee, Chain, Config};
+#[path = "common/net.rs"]
+mod net;
+use jj_core::chain::{block_hash, block_hash_legacy, find_work, payouts_sorted, tx_fee, Chain};
 use jj_core::finality::{self as fin, vote_record, Checkpoint, Link, Vote, RECORDS_FIELD};
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Map, Value};
 
-const DIFF: i64 = 1;
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn prober() -> Account { acct(9) }
 fn members() -> Vec<Account> { (100..104).map(acct).collect() }
@@ -27,9 +28,7 @@ fn put(z: &mut Chain, b: &Value) -> Result<(), &'static str> {
     z.add_block(b, i64::MAX)
 }
 fn chain(r: &Value) -> Chain {
-    let c = Config::from_rules(r, DIFF);
-    assert!(c.check_params().is_ok(), "{:?}", c.check_params());
-    Chain::new_(c)
+    Chain::new_(net::old(r.clone()))
 }
 fn probe(seq: i64, node: &str) -> Value {
     let p = prober();
@@ -63,7 +62,7 @@ fn add_by(z: &mut Chain, parent: &str, records: Option<Vec<Value>>, who: &str) -
 }
 fn cp(z: &Chain, h: &str) -> Checkpoint { Checkpoint::new(z.height_at(h), h) }
 fn vote(a: &Account, s: &Checkpoint, t: &Checkpoint) -> Vote {
-    let l = Link::new("0", s.clone(), t.clone());
+    let l = Link::new(&net::root(), s.clone(), t.clone());
     Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l }
 }
 fn votes(who: &[&Account], s: &Checkpoint, t: &Checkpoint) -> Vec<Value> { who.iter().map(|a| vote_record(&vote(a, s, t))).collect() }

@@ -75,7 +75,7 @@ fn no<T>(name: &'static str, text: impl Into<String>) -> Result<T, No> { Err(No(
 /// What the buyer of the JJ wants. Signed with the JJ address that will take them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
-    /// the JJ network's name; "" on the network without one
+    /// the JJ network's name
     pub network: String,
     /// the buyer's JJ address: the recipient of the lock
     pub buyer: String,
@@ -109,7 +109,7 @@ impl Ask {
     fn read(v: &Value) -> Option<Ask> {
         let (s, n) = (|k: &str| v[k].as_str().map(String::from), |k: &str| full(v.get(k)));
         let a = Ask { network: s("network")?, buyer: s("buyer")?, jj: n("jj")?, coin: s("coin")?, other: n("other")?, pays_from: s("paysFrom")?, until: n("until")?, nonce: s("nonce")? };
-        let good = (a.network.is_empty() || name_ok(&a.network)) && is_address(&a.buyer) && a.jj > 0 && a.other > 0 && counterpart(&a.coin).is_some() && plain(&a.pays_from) && a.until > 0 && hex64(&a.nonce);
+        let good = name_ok(&a.network) && is_address(&a.buyer) && a.jj > 0 && a.other > 0 && counterpart(&a.coin).is_some() && plain(&a.pays_from) && a.until > 0 && hex64(&a.nonce);
         (good && a.json() == *v).then_some(a)
     }
     pub fn id(&self) -> String { sha(&self.json().to_string()) }

@@ -55,7 +55,7 @@ try {
   setOwner('other-program.sol', a1, { program: OTHER });      // an account of another program at the name's address: unexpected (cannot happen on the real network)
   setOwner('other-root.sol', a1, { parent: OTHER });          // a record whose parent is not the .sol root: unexpected (the root is part of the address)
 
-  start(A, ['--sol-rpc', SRPC, '--bind-renew', '2']); await ready(A);
+  start(A, ['--network', 'bridge-1', '--block-time', '1', '--sol-rpc', SRPC, '--bind-renew', '2']); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--sol-rpc', SRPC, '--bind-renew', '2']); start(C, ['--peers', u(A), ...await joinArgs(u(A))]); await ready(B); await ready(C);
   // A pushes a new binding only to peers it already knows; A learns about B only when B announces itself. Wait for that,
   // so the spread check below measures the push, not the poll interval.

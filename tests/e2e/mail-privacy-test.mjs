@@ -10,7 +10,7 @@
 //   - mail and message size limits (limit accepted, limit + 1 rejected), malformed tags rejected;
 //   - the same envelope replayed (to the same node, to the peer, as a peer) is stored once;
 //   - a mailbox announcement cannot be replaced by someone else's signature or by an older version;
-//   - a mailbox tag holds at most 500 mails (separate node without fees).
+//   - a mailbox tag holds at most 500 mails (separate node).
 // Lines marked KNOWN DEFECT are real findings that are not counted as failures (see tests/envelope_security.rs and core-notlar/TEST-PLAN.md).
 // Usage: node tests/e2e/mail-privacy-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,6 +24,7 @@ import { newMnemonic, seed, account, writeKeystore } from './lib/keystore.mjs';
 import { seal, envelopeDigest, deriveMailbox, deriveEpochMailbox, mailboxManifest, verifyMailboxManifest, mailTag, mailTagDay, messageTag, today, writeMail, openMail } from './lib/mailbox.mjs';
 import { writeAddress } from './lib/address.mjs';
 import { joinArgs } from './lib/rules.mjs';
+import { findStamps } from './lib/stamps.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const JJNET = join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
@@ -56,19 +57,19 @@ const filesUnder = (dir) => { const out = []; const walk = (d) => { for (const n
 // the forms a plaintext could take in a file or a body: UTF-8, hex, and base64 at the three byte alignments
 const forms = (s) => { const b = Buffer.from(s, 'utf8'); return [s, b.toString('hex'), ...[0, 1, 2].map((k) => b.subarray(k).toString('base64').replace(/=+$/, '').slice(0, -4))]; };
 const leaks = (haystack, needles) => needles.filter((n) => forms(n).some((f) => f.length >= 8 && haystack.includes(f)));
-const [P, Q, R] = [7600, 7601, 7602];          // P: strict-fee chain (--fee-height 1), mines; Q: its peer; R: a separate chain without fees
+const [P, Q, R] = [7600, 7601, 7602];          // P: mines; Q: its peer; R: a separate chain
 
 try {
   // ---------------------------------------------------------------- setup: two nodes, two Rust wallets
   console.log('setup: strict-fee node P, peer Q, two test wallets');
-  start(P, ['--block-time', '1', '--fee-height', '1']);
+  start(P, ['--network', 'mail-1', '--block-time', '1', '--fee-height', '1']);
   check('node P started', (await ready(P)) >= 0);
   start(Q, ['--peers', u(P), ...await joinArgs(u(P)), '--mine', '0']);
   check('node Q started', (await ready(Q)) >= 0);
   const PW = 'test-password-' + hex(4);
   const words = { a: newMnemonic(), b: newMnemonic() };
   const keystore = (k) => join(temp, k + '.json');
-  writeKeystore(keystore('a'), words.a, PW, 2); writeKeystore(keystore('b'), words.b, PW, 2);
+  for (const k of ['a', 'b']) writeKeystore(keystore(k), words[k], PW, 2, 'mail-1');
   const rc = (k, ...args) => { const r = spawnSync(JJNET, [...args, '--keystore', keystore(k), '--node', u(P)], { input: PW + '\n' + PW + '\n', encoding: 'utf8', timeout: 120000 }); return { code: r.status, output: (r.stdout || '') + (r.stderr || '') }; };
   // the Rust wallet announces its current epoch mailbox (caps epoch1, pad1); mail to it goes under today's daily tag
   const A = { acc: account(seed(words.a), 0), mb: deriveEpochMailbox(seed(words.a), 0) }, B = { acc: account(seed(words.b), 0), mb: deriveEpochMailbox(seed(words.b), 0) };
@@ -271,18 +272,20 @@ try {
   const addrHits = [...mailBodies.map((b) => b.text), ...storedRecords].filter((t) => addressForms.some((a) => t.includes(a) || t.includes(Buffer.from(a).toString('hex'))));
   check(`no sender or recipient address in the stored or served mail and message records (${mailBodies.length} bodies, ${storedRecords.length} records)`, addrHits.length === 0 && storedRecords.length >= 4, addrHits[0]?.slice(0, 200));
 
-  // ---------------------------------------------------------------- 8. per-mailbox limit (F222) on a separate chain without fees (no stamps: 501 mails stay cheap)
+  // ---------------------------------------------------------------- 8. per-mailbox limit (F222) on a separate chain
   console.log('8) 500 mails per mailbox tag');
   for (const p of [P, Q]) { processes.get(p)?.kill(); processes.delete(p); }
-  start(R, ['--block-time', '1']);
-  check('node R (no fees) started', (await ready(R)) >= 0);
+  start(R, ['--network', 'mail-2', '--block-time', '1']);
+  check('node R started', (await ready(R)) >= 0);
   const fullTag = hex(12), fullMails = Array.from({ length: 501 }, (_, i) => ({ etiket: fullTag, zarf: { iv: hex(12), icerik: hex(20) + i.toString(16).padStart(4, '0') } }));
+  findStamps(fullMails.map((m) => 'mail2|' + m.etiket + '|' + envelopeDigest(m.zarf)), MAIL_BITS).forEach((d, i) => { fullMails[i].damga = d; });
   const fullReplies = [];
   for (let i = 0; i < 500; i += 50) fullReplies.push(...(await Promise.all(fullMails.slice(i, i + 50).map((m) => post(u(R) + '/mail', m)))));
   const r501 = await post(u(R) + '/mail', fullMails[500]);
   check('a mailbox tag takes 500 mails; the 501st is rejected ("mailbox-full")', fullReplies.filter((r) => r.tamam === true).length === 500 && r501.hata === 'mailbox-full' && ((await get(u(R) + '/mail/' + fullTag)) || []).length === 500,
     `accepted ${fullReplies.filter((r) => r.tamam === true).length}, 501st ${JSON.stringify(r501)}`);
-  check('another mailbox tag is not affected by a full one', (await post(u(R) + '/mail', { etiket: hex(12), zarf: { iv: hex(12), icerik: hex(20) } })).tamam === true);
+  const elsewhere = { etiket: hex(12), zarf: { iv: hex(12), icerik: hex(20) } };
+  check('another mailbox tag is not affected by a full one', (await post(u(R) + '/mail', { ...elsewhere, damga: findStamp('mail2|' + elsewhere.etiket + '|' + envelopeDigest(elsewhere.zarf), MAIL_BITS) })).tamam === true);
 } catch (e) {
   failed++; console.log('  FAIL   the suite stopped: ' + (e?.stack || e));
 } finally {

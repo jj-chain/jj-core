@@ -1,7 +1,7 @@
 //! Joining a known network: the catalogue compiled into the program, signed checkpoints, and what a node requires before its first start.
 //!
 //! - **Catalogue** (`assets/networks.json`): name, label, state, rules hash, seeds, checkpoint. It is part of the program, so it is as
-//!   trustworthy as the release; no option and no file adds an entry. No network in it is open yet: jj-fable-test-1 is planned.
+//!   trustworthy as the release; no option and no file adds an entry. It is empty: there is no public network.
 //! - **Test networks**: an entry with `test` is a network whose coins have no value, and everything that shows it says so. Only such an entry
 //!   may also say `startWithoutCheckpoint`; the program refuses its own list otherwise. It counts only while the entry has no checkpoint.
 //! - **Signed checkpoint**: a small text naming one final block of one network, followed by its signature (`ssh-keygen -Y sign`,
@@ -326,7 +326,7 @@ pub fn entry(trust: &Trust, g: &Given) -> Result<Entry, String> {
     if e.test { e.notes.push(TEST_NETWORK.to_uppercase()); }
     let check = |text: &str| -> Result<Checkpoint, String> {
         let c = Checkpoint::verify(text, trust)?;
-        let name = known.map(|n| n.name.as_str()).unwrap_or(if named.is_empty() { &c.network } else { named });
+        let name = known.map(|n| n.name.as_str()).unwrap_or(named);
         if c.rules != hash || c.network != name { return Err(format!("CHECKPOINT REFUSED: it is for the network '{}' with rules hash {}; this node's rules have {}", c.network, c.rules, hash)); }
         Ok(c)
     };

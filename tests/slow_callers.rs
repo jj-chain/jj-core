@@ -27,7 +27,7 @@ fn node_with(more: &[&str]) -> Node {
     let (port, public) = (base + 20 + no % 10, base + no % 10);
     for p in [port, port + 10, public] { assert!(TcpListener::bind(("127.0.0.1", p)).is_ok(), "port {p} is taken"); }
     let out = std::fs::File::create(dir.join("node.txt")).unwrap();
-    let p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--p2p-encryption", "require", "--difficulty", "8", "--discovery", "0", "--block-time", "1", "--public-ip", "127.0.0.1"])
+    let p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--p2p-encryption", "require", "--difficulty", "8", "--discovery", "0", "--network", "slow-1", "--block-time", "1", "--public-ip", "127.0.0.1"])
         .args(["--public-port", &public.to_string(), "--port", &port.to_string(), "--data"]).arg(dir.join("d")).args(more)
         .env("LOCALAPPDATA", &dir).env("XDG_STATE_HOME", &dir).stdin(Stdio::null()).stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
     let mut n = Node { p, dir, port, public };
@@ -87,7 +87,7 @@ fn a_handshake_that_comes_slowly_does_not_keep_its_connection() {
 #[test]
 fn a_request_has_its_own_time_and_no_more() {
     let n = node();
-    let me = p2p::Local::new(&Identity::new_(), [9; 32], "0");      // the root of a network without a name
+    let me = p2p::Local::new(&Identity::new_(), [9; 32], &jj_core::chain::root_hash("slow-1"));
     let s = Duration::from_secs;
     // An honest caller on a slow line: the handshake at once, the request six seconds later. That is past the time of the handshake and within the time
     // of a request (20 s on the public port): it is answered
@@ -119,7 +119,7 @@ fn peer(wait: Duration, answer: impl Fn(&str) -> (String, u64) + Send + Sync + '
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let (tell, over) = std::sync::mpsc::channel();
-    let (local, answer) = (std::sync::Arc::new(p2p::Local::new(&Identity::new_(), [8; 32], "0")), std::sync::Arc::new(answer));
+    let (local, answer) = (std::sync::Arc::new(p2p::Local::new(&Identity::new_(), [8; 32], &jj_core::chain::root_hash("slow-1"))), std::sync::Arc::new(answer));
     std::thread::spawn(move || for mut c in l.incoming().flatten() { let (tell, local, answer) = (tell.clone(), local.clone(), answer.clone()); std::thread::spawn(move || {
         let begin = Instant::now();
         let (mut head, mut one) = (Vec::new(), [0u8; 1]);

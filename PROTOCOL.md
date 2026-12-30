@@ -97,7 +97,7 @@ From `bondHeight` on finality members put up a bond. Consensus: `uye-ol`, `uye-c
   member. A node that has seen a final block never follows a chain without it; a node that is new or was offline for longer than W
   needs a recent block from a source it trusts, as without bonds.
 - **One identity on two networks.** Votes name the chain root, so honest votes on two networks are evidence on neither. This needs
-  different network names: two networks with the same name, or two unnamed ones, have the same root.
+  different network names: two networks with the same name have the same root.
 
 ## Probe work kinds
 
@@ -471,7 +471,6 @@ Node.
 | `kazici.txt` | mining node log |
 | `zincir` | default data directory of the node |
 | `rules.json` | the chain's rules ("Rules file") |
-| `kural.json` | rules file from before the rename; converted once at startup and left in place |
 | `anchors.json` | the 2 outgoing peers that answered most recently ("Peer selection") |
 | `known-peers.json` | outgoing peers that answered under the same rules ("Peer selection") |
 | `supervisor-key.txt` | control key of the running supervisor, new at every start |
@@ -727,38 +726,15 @@ These names are used in transaction and block bodies, data files, the keystore, 
 
 ## Rules file
 
-`rules.json` uses English keys. Every key with its type, unit, default and effect, and the combinations that are refused: [specification](docs/SPECIFICATION.md), section 9. A data directory from before the rename has `kural.json`. The node converts it once
-at startup and leaves the old file in place:
-
-| Name | Meaning |
-|---|---|
-| `zamanliBoy` | timedHeight |
-| `blokSuresi` | blockTime |
-| `pencere` | window |
-| `ilkIs` | initialWork |
-| `puanBoyu` | scoreHeight |
-| `ucretBoyu` | feeHeight |
-| `enAzUcret` | minFee |
-| `devirBoyu` | transferHeight |
-| `zamanBoyu` | timeHeight |
-| `ileriSinir` | futureLimit |
-| `randomxBoyu` | randomxHeight |
-| `randomxSurum` | randomxVersion |
-| `randomxDonem` | randomxEpoch |
-| `randomxGecikme` | randomxLag |
-| `randomxIlkIs` | randomxInitialWork |
-| `kilitUyeleri` | finalityMembers |
-| `kilitEnAz` | finalityMin |
-| `durumDerinligi` | stateDepth |
-| `agImzaBoyu` | networkSigHeight |
-| `deneyiciler` | probers |
-| `ag` | network |
+`rules.json` uses English keys. Every key with its type, unit, default and effect, and the combinations that are refused: [specification](docs/SPECIFICATION.md), section 9. Every network has a name (`network`), and
+`timedHeight`, `strictBlockHeight` and `feeHeight` are 1. A file with a key that is not in that table is refused. Networks of jjnet 0.2 without a name, and data directories that still
+have only a `kural.json`, belong to jjnet 0.2 ([`docs/UPGRADING.md`](docs/UPGRADING.md)).
 
 Rules keys that are not consensus parameters:
 
 | Key | Meaning |
 |---|---|
-| `p2pEncryption` | default node-to-node transport mode (`off`, `prefer`, `require`); written as `require` by a new network |
+| `p2pEncryption` | node-to-node transport mode, `require` or `off`; `require` if the key is missing. A new network writes `require` |
 
 `minFee` (100000 units, 0.001 JJ, if the key is missing) is a minimum for the sender, and wallets read it from a node's `/rules`.
 That answer is not proven, so a wallet should not sign any fee it names. The wallet in this repository pays up to 10 times the standard
@@ -775,11 +751,11 @@ A node starts with, in this order:
 1. `rules.json` in its data directory. A broken file refuses the start. With `--rules-hash` the file must match it.
 2. `--rules-hash <hash>`: the node asks its peers for `/rules`, takes only rules with exactly this hash, and writes them to
    `rules.json`. The connection may be plain, because the hash checks the content.
-3. A new data directory with `--block-time`: the options make the rules of a new chain. No peer is asked.
+3. A new data directory with `--network` and `--block-time`: the options make the rules of a new chain. No peer is asked.
 
-Otherwise a node given `--network`, or whose peers serve the rules of a network made by this software, does not start
-(`RULES MISSING`). `--network` alone is not enough: it fixes the network root, not the rules. A `rules.json` with a malformed value does not start (`RULES INVALID`, with the key and what it needs), nor do the rules of a named network without `timedHeight`, `strictBlockHeight` and `feeHeight` 1. A data directory that has a chain but no
-`rules.json` does not start either, whatever a peer serves, unless `--rules-hash` is given.
+Otherwise the node does not start (`RULES MISSING`), whatever its peers serve. `--network` alone is not enough: it fixes the network root, not the rules. A `rules.json` that this program does not follow
+does not start either (`RULES INVALID`, exit code 3): one with a malformed value or an unknown key (it names the key), without a name for the network, or without `timedHeight`, `strictBlockHeight` and `feeHeight` at 1. A file that is there is looked at before the node writes
+anything, so a data directory of another program stays as it is. Rules that come by `--rules-hash` are refused in the same way and are not kept, but by then the node has made its key in the directory. A data directory that has a chain but no `rules.json` does not start, unless `--rules-hash` is given.
 
 **Canonical form and hash.** The canonical form is the rules object as compact JSON (specification, 2.2): no spaces, keys in the order the file carries them, non-ASCII characters as UTF-8, integers in plain decimal. It is
 what `serde_json::Value::to_string` produces. The hash is the SHA-256 of these bytes, in lower-case hex. White space in the file
@@ -789,9 +765,9 @@ does not change it; key order does. The node prints it at start (`rules hash: ..
 
 - **In force:** every key without a height, every key ending in `Height` whose value is at or below the tip, and every entry of
   `params` and `proberSchedule` (any key ending in `Schedule`) whose `height` is at or below the tip. A difference here drops the
-  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`). Exception, only under `require`: a `--peers` entry without a pin that showed it in plain
+  peer and is logged (`PEER REMOVED (other rules)` or `(other network)`). Exception, not with the transport `off`: a `--peers` entry without a pin that showed it in plain
   stays, and the log (at most once in ten minutes) and `peerWarnings` say it. There a plain answer is the one thing about such an entry that anybody on the way can make up, and that must not take the operator's
-  own peer away until the next start; an entry that really is of another network costs a request now and then. Under `prefer` and `off` it is dropped like any other.
+  own peer away until the next start; an entry that really is of another network costs a request now and then. With `off` it is dropped like any other.
 - **Announced:** heights and entries above the tip. A difference only here keeps the peer. It is logged once per peer and shown in
   `/status` `peerWarnings`: `peer announces rules from height H that this node does not have`, or the reverse, `this node has
   rules from height H that the peer does not announce`.
@@ -803,19 +779,14 @@ diverge by design: every operator must upgrade before H.** A node that has not i
 nodes drop it. A change that also adds or alters a key without a height (for example `minFee`, `futureLimit` or
 `randomxVersion`) is in force at once and drops peers at once, whatever height goes with it.
 
-**The legacy network is the weaker mode.** There is no public network. A private chain run by the author exists and has only ever
-run on private machines. Its coins and those of the test network are test coins without value. A main network, if there is one, starts
-from its own first block, announced beforehand, and nothing of the earlier chains is carried over to it. The private chain is from before named networks and has neither `network` nor `p2pEncryption` in its rules. It works as before: its nodes run in `prefer`, a new one may join with `--peers` alone and then
-takes rules of that shape from a peer over plain HTTP, unchecked. Between two legacy nodes only keys with a height of
-their own are compared, as above (a warning before the height, dropped from it on); a difference in any other key goes unnoticed, and a node without rules yet is not judged. Someone on the path can give such a joining node other legacy-shaped rules. `--rules-hash` or a rules file closes this
-there too. A node given `--network` never takes this path.
+There is no public network. A main network, if there is one, starts from its own first block, announced beforehand, and nothing of an earlier chain is carried over to it.
 
 ### Known networks and the entry checkpoint
 
 Node behaviour, not a block validity rule (`src/join.rs`, `src/pin.rs`). The rules hash of no network changes.
 
 **The list** (`assets/networks.json`) is part of the program: `name`, `label`, `state`, `rulesHash`, `seeds`, `checkpoint`, `test`, `startWithoutCheckpoint`, `startTime`. No option, environment variable
-or file adds to it. No network in it is open today; `jj-fable-test-1` stands in it as planned, without a seed. `--join <name>` uses the entry's rules hash as `--rules-hash` and asks its seeds for the rules after the `--peers`.
+or file adds to it. It is empty today. `--join <name>` uses the entry's rules hash as `--rules-hash` and asks its seeds for the rules after the `--peers`.
 A network is recognised by its rules hash, however the node got the rules; its seeds are then added to those of the rules.
 
 `test: true` marks a test network whose coins have no value. The setup says so, and the node says so in its log and in `/status` (`testNetwork`), always. Only such an
@@ -1090,7 +1061,7 @@ conditions in "Locked swaps" are met.
 
 | Field | Meaning |
 |---|---|
-| `network` | the JJ network's name, `""` without one |
+| `network` | the JJ network's name |
 | `maker` | JJ address of whoever makes the offer, 88 hex digits |
 | `slot` | 0 to 9: the place among the maker's offers. A later offer in the same place takes the place of the earlier one |
 | `sells` | true: gives JJ for the coin; false: wants JJ for it |
@@ -1122,7 +1093,7 @@ Node behaviour, no consensus effect. The texts of "Agreeing on a swap" travel th
 
 | Field | Meaning |
 |---|---|
-| `network` | the JJ network's name, `""` without one |
+| `network` | the JJ network's name |
 | `offer` | sha256 of the offer's JSON: its maker, place, time, amounts and price |
 | `maker`, `taker` | the two JJ addresses, 88 hex digits |
 | `jj` | how much of the offer |
@@ -1231,8 +1202,8 @@ Transport only; no consensus effect (`src/p2p.rs`).
 - **Upgrade on the same port.**
   - The initiator sends `GET /p2p HTTP/1.1` with `Connection: Upgrade` and `Upgrade: jj-noise/1`.
   - A node with encryption answers `101 Switching Protocols` (same Upgrade header), and the handshake follows on that socket.
-  - An older node, or one run with `--p2p-encryption off`, answers 404 on its main port and 403 on its public port. A node
-    still opening answers 503 and a busy one 429. Only 404 and 403 are taken as "old".
+  - A node run with `--p2p-encryption off`, and a program that knows no encryption, answers 404 on its main port and 403 on its
+    public port. A node still opening answers 503 and a busy one 429. Only 404 and 403 mean "speaks plain only".
   - `/p2p` works on the public port; the wallet gateway port never upgrades.
 - **Binding.** The identity (`kimlik.json`) signs `JJ noise static\n<root>\n<static public key hex>`. `{ "id", "sig" }` is the
   payload of handshake messages 2 and 3, at most 512 bytes. It is checked against the static key the handshake proved, so a
@@ -1245,19 +1216,13 @@ Transport only; no consensus effect (`src/p2p.rs`).
   - request at most 10 MB, response at most 32 MB;
   - both sides rekey (Noise REKEY) every 64 frames in each direction;
   - one request per connection, as with plain HTTP.
-- **Modes.** `--p2p-encryption off|prefer|require`; otherwise the rules key `p2pEncryption`; otherwise `prefer`.
-  - A network created by this binary writes `"p2pEncryption": "require"` into its rules. Test networks are created that way.
-  - `prefer` exists only for the legacy network, whose rules predate the key, during migration.
-  - A `--p2p-encryption` value weaker than the rules is allowed (tests, rollback) but logged as `P2P ENCRYPTION WEAKENED`.
-  - `off`: plain only, and `/p2p` is answered like an old node.
-  - `prefer`: an old peer (it answered 404 or 403 to `/p2p`) is used in plain and remembered as plain for 1 hour.
-    **Known weakness:** under `prefer`, an active attacker who answers 404 in place of a peer this node has never completed a
-    handshake with gets plain HTTP to it. Once a handshake has succeeded, the peer is pinned and a 404 from it is refused
-    (`downgrade`).
-  - `require`: an old peer is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request; only the network check goes to it in plain). A pinned peer that answers like an old one is refused
-    (`downgrade`) but stays in the list. A plain request is served as a client (reads, wallet
+- **Modes.** `--p2p-encryption off|require`; otherwise the rules key `p2pEncryption`; otherwise `require`.
+  - `require`: a peer that speaks plain only is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request; only the network check goes to it in plain).
+    A pinned peer that answers like one is refused (`downgrade`) but stays in the list. A plain request is served as a client (reads, wallet
     POSTs), but its `kimden` never makes it a peer.
-  - In every mode, a handshake that starts but fails never falls back to plain.
+  - `off`: plain only, for tests; `/p2p` is answered with 404 or 403. Under rules that say `require`, or do not say it, this is allowed, but logged as `P2P ENCRYPTION WEAKENED`.
+  - Any other value of the option stops the start, before the node writes anything.
+  - There is no mode in between: a node never falls back to plain by itself, neither after an answer nor after a handshake that broke.
 - **Pins.** After a handshake the node pins URL -> identity and identity -> static key in `peer-ids.json`, which survives
   restarts. `--peers <identity>@http://host:port` pins up front.
   - A known identity showing another static key is refused (`static-key-changed`). Another identity at a pinned URL is
@@ -1271,10 +1236,10 @@ Transport only; no consensus effect (`src/p2p.rs`).
     node of another network cannot complete our handshake. The answer is only compared, never adopted. For a pinned peer only
     the encrypted answer counts, so blocking Noise and faking a plain answer cannot get it dropped.
   - The `GET /rules` of a node joining with `--rules-hash`: the handshake needs the network root, which follows from the rules.
-    The answer is taken only if it has that hash. (Legacy network: see "Where a node's rules come from".)
+    The answer is taken only if it has that hash.
 
   Every other request to a peer goes through `src/node/peer_http.rs`, which sends nothing before the transport is set up.
-- **`/status` `p2p`.** `{ mode, encrypted, plain, refused }`: counts of encrypted requests, plain fallbacks and refusals.
+- **`/status` `p2p`.** `{ mode, encrypted, refused }`: counts of encrypted requests to peers and of refusals.
 
 ## Block size
 

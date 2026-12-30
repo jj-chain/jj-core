@@ -90,7 +90,7 @@ impl Net {
         let port = free_port();
         let out = std::fs::File::create(self.dir.join(format!("{name}.out"))).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-        c.args(["node", "--p2p-encryption", "off", "--difficulty", "8", "--port", &port.to_string(), "--data"]).arg(self.dir.join(name)).args(more);
+        c.args(["node", "--network", "silent-1", "--p2p-encryption", "off", "--difficulty", "8", "--port", &port.to_string(), "--data"]).arg(self.dir.join(name)).args(more);
         self.nodes.push(c.env("LOCALAPPDATA", &self.dir).env("XDG_STATE_HOME", &self.dir).stdin(Stdio::null()).stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap());
         format!("http://127.0.0.1:{port}")
     }
@@ -340,7 +340,7 @@ fn long_chain(net: &Net, rules_of: &str, name: &str, n: usize, txs: usize) {
     let (miner, now) = (jj_core::wallet::account_from_seed([7; 32]), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
     let (other, mut lines) = (jj_core::services::Identity::new_().address, String::new());
     for i in 0..n {
-        if i + 1 == n { for s in 0..txs { assert_eq!(z.add_tx(&jj_core::wallet::transfer_tx_(&miner, &other, 1, jj_core::chain::MIN_FEE, s as i64, z.config.network.as_deref())), None); } }
+        if i + 1 == n { for s in 0..txs { assert_eq!(z.add_tx(&jj_core::wallet::transfer_tx_(&miner, &other, 1, jj_core::chain::MIN_FEE, s as i64, Some(&z.config.network))), None); } }
         let b = z.decode_(&miner.address, txs, now - (n - i) as i64 * 1000);
         z.add_block(&b, now).unwrap();
         lines += &format!("{b}\n");
