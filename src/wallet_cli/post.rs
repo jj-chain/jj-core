@@ -1,6 +1,7 @@
 //! Messages on the command line and for a program (`msg-send`, `msg-read`): the node behind `messages::Relay`, and how a reading and a send are printed.
 use super::*;
 use crate::client::{get_within, hand_over_within, request_within, Cut};
+use super::stamp::{named, with_stamp};
 use crate::messages::{clock_is_off, longest_text, DAYS_BACK, Message, Missing, Put, Reading, Relay, Sent};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -8,10 +9,12 @@ use std::time::{Duration, Instant};
 /// What a node says when it does not take an envelope, and the status that it says it with (node.rs, `/envelope`). It says so before it keeps or passes on anything.
 /// Any other answer is none: something in between can have said it, after the node had the envelope
 const REFUSED: [(u16, &str); 7] = [(400, "invalid"), (400, "expired"), (400, "stamp"), (400, "full"), (400, "too-large"), (403, "closed"), (503, "opening")];
-/// The node, and the reason it gave when it refused an envelope. `until`: when the time for the questions ends (`Relay::within`)
-pub(super) struct Web<'a> { node_: &'a str, pub refused: RefCell<String>, until: Cell<Option<Instant>> }
+/// The node, and the reason it gave when it refused an envelope. `until`: when the time for the questions ends (`Relay::within`). `work`: so long a stamp may take
+pub(super) struct Web<'a> { node_: &'a str, pub refused: RefCell<String>, until: Cell<Option<Instant>>, work: Duration }
 impl Web<'_> {
-    pub fn new(node_: &str) -> Web<'_> { Web { node_, refused: Default::default(), until: Default::default() } }
+    pub fn new(node_: &str) -> Web<'_> { Web { node_, refused: Default::default(), until: Default::default(), work: super::stamp::ALONE } }
+    /// `work`: so long it may take for one message, with no key in the memory
+    pub fn working(node_: &str, work: Duration, _: super::stamp::KeysGone) -> Web<'_> { Web { work, ..Web::new(node_) } }
     fn left(&self, usual: u64) -> Option<Duration> { let usual = Duration::from_secs(usual); self.until.get().map_or(Some(usual), |t| t.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).map(|d| d.min(usual))) }
 }
 impl Relay for Web<'_> {
@@ -32,15 +35,40 @@ impl Relay for Web<'_> {
     }
     fn within(&self, time: Duration) { self.until.set(Some(Instant::now() + time)); }
     fn put(&self, tag: &str, envelope: &Value) -> Put {
-        let body = json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&message_stamp_text(tag, envelope), MESSAGE_BITS) });
-        let Some(time) = self.left(60) else { return Put::NotSent };
-        match hand_over_within(&format!("{}/envelope", self.node_), &body, time, 100_000) {
+        // what is left has to do for the node's answer too. That no time is left is not the fault of the work
+        let work = self.until.get().map_or(self.work, |t| self.work.min(to_work(t.saturating_duration_since(Instant::now()))));
+        if work.is_zero() { return Put::NotSent; }
+        let hand = |stamp: u64| {
+            let Some(time) = self.left(60) else { return (Err(Lost::NotSent), None) };
+            let r = hand_over_within(&format!("{}/envelope", self.node_), &json!({ "etiket": tag, "zarf": envelope, "damga": stamp }), time, 100_000);
+            let asks = match &r { Ok((400, v)) => named(v), _ => None };
+            (r, asks)
+        };
+        let answer = match with_stamp(&message_stamp_text(tag, envelope), MESSAGE_BITS + size_bits(envelope), work, hand) {
+            Ok(r) => r,
+            Err(busy) => { *self.refused.borrow_mut() = busy.to_string(); return Put::Busy }
+        };
+        match answer {
             Ok((200, v)) if v["tamam"] == true => Put::Taken,
             Ok((code, v)) if REFUSED.iter().any(|(c, w)| *c == code && v["hata"] == *w) => { *self.refused.borrow_mut() = v["hata"].to_string(); Put::Refused }
             Err(Lost::NotSent) => Put::NotSent,
             _ => Put::Unknown,
         }
     }
+}
+/// So much of the time for a message is kept for the node, and not worked away. Of a short time it is half
+const ANSWER: Duration = Duration::from_secs(5);
+fn to_work(left: Duration) -> Duration { left - ANSWER.min(left / 2) }
+#[test]
+fn a_short_time_is_shared_with_the_node() {
+    let s = Duration::from_secs;
+    assert_eq!([s(25), s(10), s(4), s(0)].map(to_work), [s(20), s(5), s(2), s(0)]);
+    // no time is left: nothing is worked, and the node is not said to ask for more
+    // for a record whose stamp is not found before the search looks at the time
+    let z = (0..).map(|n| json!({ "icerik": format!("{n:04x}") })).find(|z| crate::wallet::stamp_within(&message_stamp_text("ab", z), MESSAGE_BITS + size_bits(z), 65_535, None).is_none()).unwrap();
+    let web = Web::new("http://127.0.0.1:9");
+    web.within(s(0));
+    assert!(matches!(web.put("ab", &z), Put::NotSent) && web.refused.borrow().is_empty());
 }
 /// An answer begins within this time
 const QUIET: Duration = Duration::from_secs(10);
@@ -130,9 +158,8 @@ pub(super) const NOT_SAID: &str = "the node did not say whether it has your mail
 pub(super) fn note(text: &str) { use std::io::Write; let _ = writeln!(std::io::stderr(), "{}", text); }
 pub(super) const CLOCK: &str = "the clock of this computer is not the one of the node or of its peers";
 /// For people: who can write to this account
-pub(super) fn mailbox_note(own: &Own) {
-    let state = own.state;
-    if own.clock_off { return note(&format!("WARNING: {}. By such a clock no mailbox is announced, and what came in may not be found", CLOCK)); }
+pub(super) fn mailbox_note(state: &str, clock_off: bool) {
+    if clock_off { return note(&format!("WARNING: {}. By such a clock no mailbox is announced, and what came in may not be found", CLOCK)); }
     match state { "yeni" => {} "bilinmiyor" => note(&format!("WARNING: {}", NOT_SAID)), _ => note(&format!("WARNING: {}. {}", NOT_OPEN, if state == "eski" { "An earlier one is there, so messages still reach you" } else { "Nobody can write to you until it does" })) }
 }
 
@@ -168,6 +195,7 @@ pub(super) fn send_error(code: &str, node_: &str, refused: &str) -> String {
         "saat" => "the clock of this computer has jumped, or is not the one of the node or of its peers. Nothing was sent.".into(),
         "dugum" => format!("cannot reach node: {}", node_),
         "ret" => format!("node rejected the message: {}", refused),
+        "yogun" => refused.into(),
         "dolu" => "NOT KNOWN: the node took the message and does not hold it: the recipient's box is full there for today. Other nodes may have it.".into(),
         _ => "NOT KNOWN: the node did not say whether it holds the message. It may have gone out; if you send it again it may arrive twice.".into(),
     }

@@ -9,7 +9,7 @@
 //! SECRET RULE: the 24 words and the password are never written to the command line, to a file (unencrypted) or to a log.
 use zeroize::Zeroize;
 use crate::services::{is_address, file_hash, content_type, random32};
-use crate::chain::{sig_valid, work_ok, sha, name_commit_hash};
+use crate::chain::{sig_valid, work_ok_bytes, sha, name_commit_hash};
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use ed25519_dalek::{Signer, SigningKey};
@@ -504,8 +504,21 @@ pub fn open_mail(envelope: &Value, secret: &StaticSecret) -> Option<MailItem> {
 
 // ---------------------------------------------------------------- work stamp and transactions
 /// the first n for which the hash of `what|n` starts with `bit` zero bits (a short computation against spam)
-pub fn prepare_stamp(what: &str, bit: i64) -> u64 {
-    (0u64..).find(|n| work_ok(&sha(&format!("{}|{}", what, n)), bit)).unwrap()
+pub fn prepare_stamp(what: &str, bit: i64) -> u64 { stamp_within(what, bit, u64::MAX, None).unwrap() }
+/// The same, with an end: after so many tries, or at this time. `what` is hashed once and not with every try
+pub fn stamp_within(what: &str, bit: i64, tries: u64, until: Option<std::time::Instant>) -> Option<u64> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let begun = Sha256::new().chain_update(what).chain_update("|");
+    let mut digits = [0u8; 20];
+    for n in 0..tries {
+        if n % 65_536 == 65_535 && until.is_some_and(|t| std::time::Instant::now() >= t) { return None; }
+        let mut rest = &mut digits[..];
+        write!(rest, "{}", n).unwrap();
+        let free = rest.len();
+        if work_ok_bytes(&begun.clone().chain_update(&digits[..20 - free]).finalize().into(), bit) { return Some(n); }
+    }
+    None
 }
 /// On a named network appends the network name to the tx (before signing). On an unnamed network adds nothing.
 pub fn add_network<'a>(mut fields: Vec<(&'a str, Value)>, network: Option<&str>) -> Vec<(&'a str, Value)> {
