@@ -1,5 +1,7 @@
 # JJ
 
+In other languages: [Türkçe](docs/README.tr.md)
+
 JJ is an experimental peer-to-peer network with its own coin, also called JJ. The nodes keep the chain. They also host
 small websites, mailboxes, mail and messages, and they resolve `.jj` names. This repository holds the core: the
 consensus rules, the node, the wallet and the end-to-end tests.
@@ -45,6 +47,22 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/join.rs`, `src/pin.rs`, `src/sshsig.rs` | The list of known networks (`assets/networks.json`, none open today), signed checkpoints, and the rule that a chain without the checkpoint block is never followed. |
 | `src/supervisor.rs` | Keeps a node and its helper jobs running. |
 | `src/wire.rs` | Every fixed protocol name, with its English meaning. |
+| `src/finality.rs`, `src/votelog.rs`, `src/bond.rs` | Finality v2: its rules, the log of the votes that this node signed, the bonds of the members. |
+| `src/rules.rs` | Where the rules of a node come from, and how the rules of a peer are compared with them. |
+| `src/chain_file.rs`, `src/appends.rs`, `src/verified.rs` | Files that must be whole after a crash; the files that only grow; which part of the chain file this node has verified before. |
+| `src/resync.rs`, `src/final_claims.rs`, `src/early_sigs.rs` | Loading a fork that is deeper than `stateDepth`; finals that peers claim; finality signatures that arrive before their block. |
+| `src/p2p.rs`, `src/peers.rs`, `src/names.rs` | The encrypted transport between nodes; which peers a node chooses; looking up the name of a peer. |
+| `src/randomx.rs` | The bindings to the RandomX library. |
+| `src/probes.rs` | The compact records of the probers. |
+| `src/swap.rs`, `src/deal.rs`, `src/swap_run.rs` | Swaps: the locks on the chain, the texts that two people give each other, the program that does the next step. |
+| `src/other.rs`, `src/nimiq.rs`, `src/xrp.rs` | What a swap needs of another chain, and the two chains that have it: Nimiq and the XRP Ledger. |
+| `src/offers.rs`, `src/takes.rs` | The offer board, and taking an offer. |
+| `src/history.rs` | `jjnet history`: what came into and went out of the wallet's own accounts. |
+| `src/client.rs` | A small HTTP client for talking to a node. |
+| `src/strict.rs` | Reads JSON that says one thing only: a text in which a key stands twice is refused. |
+| `src/stop.rs`, `src/version.rs`, `src/picture.rs` | `jjnet stop`; the version and commit that `jjnet --version` prints; the start of the desktop program. |
+| `src/node/`, `src/wallet_cli/`, `src/prober/` | Parts of `src/node.rs`, `src/wallet_cli.rs` and `src/prober.rs`. |
+| `src/lib.rs` | The list of all these modules. |
 | `src/bin/` | `jjnet` (node and wallet in one program) and small tools, such as `verify-chain`, which checks a chain file from its first block without a node. |
 | `metrics-page.html`, `bridge-page.html`, `gateway.js` | What a node serves to a browser: the numbers of the network, the page that binds a name of another network, and the script by which a published page asks the wallet. |
 | `picture/` | The desktop program for 64-bit Windows (x86-64), in C++, built into `jjnet.exe` and opened with `jjnet picture` or a double-click: [`picture/README.md`](picture/README.md). |
@@ -289,7 +307,8 @@ To find somebody to swap with: `offers` lists what others offer, `offer-post sel
 
 Both programs then lead through the steps 1 to 4 and ask before each one that locks something. To accept, type `yes` and the number shown, for example `yes 1`. Each answer has twenty minutes; if none comes, nothing has happened. Both directions work the same way: the JJ are always locked first.
 
-The files in the folder `takas` next to the keystore belong to open swaps. Do not delete one while its swap is open. The seller's secret is in none of them: the program makes it from the wallet's 24 words when it is needed, so after
+The folder `takas` next to the keystore has a file for each swap, and the file `my-offers`, which says which of your offers still count and how much of each is agreed. Do not delete the file of a swap that is open,
+nor `my-offers` while an offer of yours stands. When a swap has ended, the buyer's file stays as a record; the seller's is removed. The seller's secret is in none of them: the program makes it from the wallet's 24 words when it is needed, so after
 a restart `swaps` asks for the password. Before that it says which swaps wait for it, and until when.
 
 **Balances.** `balance` asks the node about the keystore's own addresses only (`GET /balance/<address>`). A node of an older version does not

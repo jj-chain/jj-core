@@ -2,7 +2,7 @@
 //   node tests/e2e/two-versions-test.mjs --old <jjnet of the earlier version> [--new <jjnet>]      (default: target/release/jjnet)
 // The prober of one version must be able to test the nodes of the other (mail, messages, sites): where it cannot, they lose their scores and their membership, and the test says
 // that the start block could not be set. Then all nodes and probers have to be upgraded together.
-// Run by .github/workflows/by-hand.yml. Three nodes (ports 8240 to 8242), all finality members, every rule of a new network active. A temporary folder; never touches a live network.
+// Run by .github/workflows/by-hand.yml. Three nodes on free ports, all finality members, every rule of a new network active. A temporary folder; never touches a live network.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,11 +10,12 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pinFinalityStart } from './lib/finality-start.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..'), option = (name) => { const i = process.argv.indexOf(name); return i > 0 ? resolve(process.argv[i + 1]) : null; };
 const OLD = option('--old'), NEW = option('--new') ?? join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
 if (!OLD) { console.log('usage: two-versions-test.mjs --old <jjnet of the earlier version> [--new <jjnet>]'); process.exit(2); }
-const A = 8240, B = 8241, C = 8242, ALL = [A, B, C], temp = mkdtempSync(join(tmpdir(), 'jj-two-versions-')), P = 'two versions test\n';
+const [A, B, C] = await freePorts(3), ALL = [A, B, C], temp = mkdtempSync(join(tmpdir(), 'jj-two-versions-')), P = 'two versions test\n';
 const nodes = new Map(), program = new Map([[A, OLD], [B, NEW], [C, OLD]]), rewards = new Map(), address = new Map(), others = [];
 let ok = 0, failed = 0, log = '';
 const check = (name, condition, detail = '') => { if (condition) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (detail ? '  -> ' + String(detail).slice(0, 700) : '')); } };

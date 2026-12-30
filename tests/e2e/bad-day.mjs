@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { waitUntil } from './lib/wait.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 // `homes`: name -> share of the mining. `line`: ms each way, and how many of 1000 connections break, for all; `lines`: for single homes. `within`: seconds the nodes have to meet. `block`: ms
 const DAY = { homes: { miner: 1, follower: 0 }, line: [20, 0], block: 400, within: 120, lines: {} };
@@ -40,7 +41,9 @@ const SCENARIOS = [
 const args = process.argv.slice(2), option = (n) => { const i = args.indexOf('--' + n); return i < 0 ? undefined : args[i + 1]; };
 const NAME = 'jjnet' + (process.platform === 'win32' ? '.exe' : ''), OLD = option('old');
 const EXE = resolve(OLD || process.env.JJNET || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'target', 'release', NAME));
-const SEED = Number(option('seed') ?? Math.floor(Math.random() * 1e9)), FIRST = 8300;
+const SEED = Number(option('seed') ?? Math.floor(Math.random() * 1e9));
+// Free ports: first the nodes, then the lines, enough for the scenario with the most homes. They do not come from SEED, and nothing in a run depends on them.
+const HOMES = Math.max(...SCENARIOS.map((s) => Object.keys(s.homes ?? DAY.homes).length)), PORTS = await freePorts(1 + 2 * HOMES);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** a chance that can be repeated (mulberry32) */
 const chance = (a) => () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -51,7 +54,7 @@ class World {
     this.random = chance(SEED + number);
     this.temp = mkdtempSync(join(tmpdir(), 'jj-bad-day-'));
     this.names = ['seed', ...Object.keys(this.homes)];
-    this.port = new Map(this.names.map((n, i) => [n, FIRST + i]));
+    this.port = new Map(this.names.map((n, i) => [n, PORTS[i]]));
     this.down = new Set();             // lines that are cut
     this.running = new Map();
     this.logs = new Map(this.names.map((n) => [n, '']));
@@ -59,7 +62,7 @@ class World {
     const RATE = 4000, shares = Object.values(this.homes).reduce((a, b) => a + b, 0);
     this.rate = (n) => RATE * this.homes[n] / shares;
     this.rules = JSON.stringify({ network: 'bad-day', networkSigHeight: 1, difficulty: 8, timedHeight: 1, blockTime: this.block, window: 20, initialWork: Math.round(RATE * this.block / 1000), feeHeight: 1, strictBlockHeight: 1 });
-    this.ways = Object.keys(this.homes).map((n, i) => this.lineOf(n, FIRST + 50 + i));
+    this.ways = Object.keys(this.homes).map((n, i) => this.lineOf(n, PORTS[1 + HOMES + i]));
   }
   /** the way of one home to the seed */
   lineOf(name, port) {

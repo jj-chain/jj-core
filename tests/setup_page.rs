@@ -4,7 +4,7 @@
 mod common;
 use common::{checkpoint, trust, Dir, Key};
 use jj_core::join::{Record, Trust};
-use jj_core::setup::{english, plan, serve, terminal, Answer, Choice, Kind, Page, Request, TEXTS, WRONG_KEYS};
+use jj_core::setup::{english, in_terminal, no_browser, plan, serve, show_address, terminal, Answer, Choice, Kind, Page, Request, TEXTS, WRONG_KEYS};
 use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -303,4 +303,29 @@ fn an_old_checkpoint_says_what_to_do() {
     let c = p.checks.iter().find(|c| c.key == "c_checkpoint_old").unwrap();
     assert!(c.warn && c.values[0].parse::<i64>().unwrap() > 2000);
     assert!(english(c.key, &c.values).contains("Get a newer release") && texts()["c_checkpoint_old"][1].contains("yeni sürüm"));
+}
+#[test]
+fn with_the_variable_no_browser_is_asked_for() {
+    use std::ffi::OsStr;
+    assert!(no_browser(Some(OsStr::new("1"))) && !no_browser(Some(OsStr::new(""))) && !no_browser(None));
+    // what would open the browser is this test's own: it only notes the address
+    let shown = |open: bool, no: bool, starts: bool| {
+        let (mut out, mut asked) = (Vec::new(), Vec::new());
+        show_address("http://127.0.0.1:1/#k", open, no, &mut out, &mut |a| { asked.push(a.to_string()); starts });
+        (String::from_utf8(out).unwrap(), asked)
+    };
+    // the picture always asks for one, `jjnet setup` unless it has --no-open
+    let (told, asked) = shown(true, true, true);
+    assert!(asked.is_empty() && told.contains("  http://127.0.0.1:1/#k\n") && told.contains("\nOpen this address in a browser. ") && !told.contains("Your browser opens"), "{told}");
+    assert_eq!((told, asked), shown(false, false, true), "the same as with --no-open");
+    let (told, asked) = shown(true, false, true);
+    assert!(asked == ["http://127.0.0.1:1/#k"] && told.contains("Your browser opens this address.") && !told.contains("No browser could be started."), "{told}");
+    assert!(shown(true, false, false).0.contains("No browser could be started."));
+    // page or terminal: the variable counts as --no-open there too
+    let a = |x: &[&str]| x.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    for has in [true, false] {
+        assert_eq!(in_terminal(&[], true, has), in_terminal(&a(&["--no-open"]), false, has));
+        assert_eq!(in_terminal(&[], false, has), !has);
+        assert!(in_terminal(&a(&["--terminal"]), true, has) && !in_terminal(&[], true, has));
+    }
 }

@@ -16,6 +16,7 @@
 #include <shellapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <shlwapi.h>
 #include <winhttp.h>
 #include <uxtheme.h>
@@ -62,6 +63,7 @@ using std::max;
 #include "node.h"
 #include "window.h"
 #include "wallet.h"
+#include "clipboard.h"
 #include "messages.h"
 #include "jobs.h"
 #include "purchase.h"
@@ -101,6 +103,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   int kapi = 0;
 #endif
 #endif
+  if (const int k = panoIsi(); k >= 0) return k;
   anaIs = GetCurrentThreadId();
   ornek = h;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -495,7 +498,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   s.hIcon = LoadIconW(h, MAKEINTRESOURCEW(1));
   RegisterClassW(&s);
   // layered window: a transparent pixel lets the click through to what is below, a pixel with a line belongs to the window
-  ana = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, s.lpszClassName, anaBaslik.c_str(), WS_POPUP, 0, 0, 16, 16,
+  ana = CreateWindowExW(anaBicim(), s.lpszClassName, anaBaslik.c_str(), WS_POPUP, 0, 0, 16, 16,
                         nullptr, nullptr, h, nullptr);
   boyutKur();
   sonKare = simdiMs();

@@ -1,6 +1,6 @@
 // Finality v2 after a partition LONGER than E, on real nodes. Runs only in .github/workflows/long-e2e.yml (about 8 minutes), not in ci.yml.
-// Five member nodes A B C D I (8110-8114, gateways 8120-8124). A B C are linked directly. D and I reach A, and A reaches them, only
-// through small TCP links in this process (8130-8133); cutting the links makes three sides without stopping any node:
+// Five member nodes A B C D I, on free ports. A B C are linked directly. D and I reach A, and A reaches them, only
+// through small TCP links in this process; cutting the links makes three sides without stopping any node:
 //   {A,B,C}: 3 of 5, they mine          {D}: mines alone          {I}: --mine 0, so its tip stays at the cut
 // Every node runs with --discovery 0. Test-chain values: E = 40, L = 40, K = 2, stateDepth 30, one block per second;
 // finality v2 starts from a block of the running chain at a future height H (lib/finality-start.mjs).
@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
 import { pinFinalityStart } from './lib/finality-start.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -42,7 +43,7 @@ const until = async (condition, s) => { const end = Date.now() + s * 1000; while
 
 const E = 40;
 let H = 0;                                        // finalityV2Height, set once the start block is known
-const [A, B, C, D, I] = [8110, 8111, 8112, 8113, 8114];
+const [A, B, C, D, I, A_TO_D, D_TO_A, A_TO_I, I_TO_A] = await freePorts(9);
 const ALL = [A, B, C, D, I], SIDE = [A, B, C];
 const NAMES = new Map([[A, 'A'], [B, 'B'], [C, 'C'], [D, 'D'], [I, 'I']]);
 
@@ -68,7 +69,6 @@ const link = (port, target) => new Promise((resolve, reject) => {
 const cut = () => { linked = false; for (const s of sockets) s.destroy(); };
 const heal = () => { linked = true; };
 
-const [A_TO_D, D_TO_A, A_TO_I, I_TO_A] = [8130, 8131, 8132, 8133];
 const PEERS = { [A]: [B, C, A_TO_D, A_TO_I], [B]: [A, C], [C]: [A, B], [D]: [D_TO_A], [I]: [I_TO_A] };
 const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address'], { encoding: 'utf8' }).stdout?.trim();
 const rewards = new Map(ALL.map((p) => [p, wallet().address]));

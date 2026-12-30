@@ -133,10 +133,6 @@ class Red(Exception):
     """the rest of this trial needs what just went wrong"""
 
 
-class Anew(Exception):
-    """a known defect left something that only a new picture takes away: not red, but the rest of this trial is not done"""
-
-
 def wait(good, seconds):
     """as clicks.py's until, for what is no matter of the program"""
     end = time.time() + seconds
@@ -311,13 +307,16 @@ def readable(sentence, seen):
 
 
 def clipboard():
+    """the text that stands there; '': none; None: it could not be looked at"""
     if not user.OpenClipboard(None):
-        return ''
+        return None
     try:
+        if not user.IsClipboardFormatAvailable(13):
+            return ''
         d = user.GetClipboardData(13)  # CF_UNICODETEXT
         at = d and c.kernel.GlobalLock(d)
         if not at:
-            return ''
+            return None
         t = ctypes.wstring_at(at)
         c.kernel.GlobalUnlock(d)
         return t
@@ -1195,7 +1194,7 @@ def texts_of(p, o, right):
         empty_clipboard()
         line_of_the_list(o, down, right)
         c.until(p, clipboard, 0.2)
-        return clipboard()
+        return clipboard() or ''
     seen, last, down = [''], 0, 78
     while (down := down + 10) < talk_end(o):
         t = copied(down)
@@ -1443,6 +1442,7 @@ def surely_disturb(wanted):
 def holds_nothing_back(p):
     """nothing of an earlier trial is in the way of a notice. The program itself waits until its room has gone (waits_until_it_is_seen); one of the trial does not"""
     first = windows_state()
+    step(p, 'no curtain of a room is there', lambda: not user.FindWindowW('JJSahne', None), 10)  # it goes 0.9 s after its room, and Windows ends every notice under it
     step(p, 'Windows holds no notice back', lambda: windows_state() in (5, 6), 20)
     print(f'    Windows said {first} at first, now {windows_state()} (2, 3: something fills the screen, 5: nothing is held back, 6: the first hour of a new user; Server 2022 shows notices then too)', flush=True)
     time.sleep(2)
@@ -1813,12 +1813,11 @@ def shown_and_taken_back(lines):
 
 
 def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)):
-    """the menu is opened while Windows is still putting the notice there, and a little later. None may stay beside the open menu.
-    There is one known defect, which is counted and not red: a notice that is taken back within about 0.06 s of being shown can stay (Server 2025, 2 of 4 runs, and there a new icon did not help). Which round
-    that is, the program's own log says, not the moment that was wanted. They can all be strict again when the program takes a notice back only once it is really on the screen"""
+    """the menu is opened while Windows is still putting the notice there, and a little later. None may stay beside the open menu. One that was taken back within about 0.06 s of being shown
+    could stay (Server 2025, 2 of 4 runs, and there a new icon did not help), before the program waited until it is really on the screen"""
     if NOT_TRIED:  # this Windows shows none
         return
-    known, strict = [], []  # for each menu that opened: whether the notice stood beside it
+    beside = []  # for each menu that opened: whether the notice stood beside it
 
     def once(after):
         """one message and one menu; False if it does not count"""
@@ -1850,27 +1849,20 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)
         lines = ' / '.join(written()[begun:].splitlines())
         shown, back = shown_and_taken_back(lines)
         print(f'    clicked {clock - t:.3f} s after the message, the menu was open {opened_} s later; a notice was there: {seen}; its log: {lines}', flush=True)
-        counts = is_known = False
+        counts = False
         if opened_ is not None:
             stood = stands()
             counts = shown is not None or stood  # the menu can be there before the program has asked for the notice: then none comes, and nothing was tried
-            is_known = shown is None or (back is not None and back - shown < 100)
             if not counts:
                 print('    Windows showed no notice in this round: it does not count', flush=True)
-            elif is_known:
-                known.append(stood)
-                print(f'    a round of the known defect: shown after {shown} ms, taken back after {back} ms', flush=True)
-                if stood:
-                    print(f'::warning title=known defect::a notice that was shown after {shown} ms and taken back after {back} ms stays beside the menu', flush=True)
             else:
-                strict.append(stood)
+                beside.append(stood)
                 if not c.said(not stood, f'no notice stays beside the menu that opened {after} s after the message', f'shown after {shown} ms, taken back after {back} ms; the program wrote: {lines}'):
                     shot()
             esc_held()
             gone(p, c.MENU)
         sends.join(30)
-        if not clear_the_screen() and is_known and counts:
-            raise Anew('a notice of the known defect could not be taken off the screen: the rest of "the menu as the notice comes" is left out, and the picture is started anew')
+        clear_the_screen()
         o = room(p, 1)  # read: only then the next message is said again
         read_box(p, o)
         leave(p, o)
@@ -1881,9 +1873,8 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)
                 c.said(False, f'the menu {after} s after the message was tried', 'three times the click missed the picture or was lost, or Windows showed no notice')
                 raise Red
     finally:
-        print(f'KNOWN {sum(known)} of {len(known)} menus that took the notice back within 0.1 s of its coming had it beside them', flush=True)
-        print(f'    {sum(strict)} of {len(strict)} later menus had it beside them', flush=True)
-    if not c.said(strict, 'at least one of the menus was no round of the known defect') or any(strict):
+        print(f'    {sum(beside)} of {len(beside)} menus had the notice beside them', flush=True)
+    if any(beside):
         raise Red
 
 
@@ -1925,7 +1916,7 @@ def colours():
 def covered(p):
     """what the program goes by: its curtain is there, and in front is nothing, the taskbar or the desktop, what else their program shows (a folder is not meant), one that stays above all others, or a window of the picture"""
     front, shell, pid, name = user.GetForegroundWindow(), w.DWORD(), w.DWORD(), ctypes.create_unicode_buffer(80)
-    if not user.FindWindowW('JJSahne', None):
+    if not user.IsWindowVisible(user.FindWindowW('JJSahne', None)):  # none, or its room is in the taskbar
         return False
     if not front:
         return True
@@ -1938,12 +1929,19 @@ def covered(p):
 
 
 def out_of_sight(p, o, way):
-    """an open room, and a user who wants to see the desktop. What comes of it is written down and is not red: there is no rule for it yet"""
+    """an open room, and a user who wants to see the desktop. What comes of it is written down; what has to be is said by who asks"""
     before, same = user.GetForegroundWindow(), lambda: sum(a == b for a, b in zip(colours(), out_of_sight.desktop))  # noqa: E731
     open_ = same()
     if way == 'the taskbar':
-        tray = parts(user.FindWindowW('Shell_TrayWnd', None))
-        ours = [x for x in tray if 'Button' in x[0] and x[2].lower().startswith(text(o)[:8].lower())]  # not the icon: its name begins otherwise
+        bar, r = user.FindWindowW('Shell_TrayWnd', None), w.RECT()
+        user.GetWindowRect(bar, ctypes.byref(r))
+        meets = user.GetAncestor(user.WindowFromPoint(w.POINT((r.left + r.right) // 2, (r.top + r.bottom) // 2)), 2)
+        if meets != bar:  # a click there would be one on the room
+            print(f'::notice title=an open room and the taskbar::no mouse reaches the taskbar: {whose(meets)} lies over it', flush=True)
+            return False
+        tray = parts(bar)
+        # not the icon: its name begins otherwise. Server 2025 names the program: "jjnet - 1 running window"
+        ours = [x for x in tray if 'Button' in x[0] and x[2].lower().startswith((text(o)[:8].lower(), 'jjnet - '))]
         print(f'    in the taskbar: {ours or [x[2] for x in tray]}', flush=True)
         if not ours:
             print('::warning title=not tried::an open room and the taskbar: no button of the room was found there', flush=True)
@@ -1955,6 +1953,7 @@ def out_of_sight(p, o, way):
     curtain, now = user.FindWindowW('JJSahne', None), same()
     # an open room hides the picture, which was there when the desktop was looked at: some points cannot be the same
     ends = 'the desktop can be seen' if now > open_ + 200 else 'the curtain covers the desktop' if now <= open_ + 60 else 'not clear'
+    out_of_sight.seen = now > open_ + 200
     middle_ = user.GetAncestor(user.WindowFromPoint(w.POINT(user.GetSystemMetrics(0) // 2, user.GetSystemMetrics(1) // 2)), 2)
     print(f'::notice title=an open room and {way}::{ends}: of 400 points {now} are as on the desktop without a room, with the room open {open_} were. The room is {"minimised" if user.IsIconic(o) else "not minimised"} and {"visible" if user.IsWindowVisible(o) else "hidden"}, '
           f'its curtain {"is there" if curtain and user.IsWindowVisible(curtain) else "is not there"}; in front {whose(before)} before, now {whose(user.GetForegroundWindow())}; in the middle of the screen the mouse would reach {whose(middle_)}', flush=True)
@@ -1962,14 +1961,38 @@ def out_of_sight(p, o, way):
     return True
 
 
+def put_away(p):
+    """every window of another program goes into the taskbar"""
+    def one(h, _):
+        pid, name, cloaked = w.DWORD(), ctypes.create_unicode_buffer(80), w.DWORD()
+        user.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        user.GetClassNameW(h, name, 80)
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(w.HWND(h), 14, ctypes.byref(cloaked), 4)  # DWMWA_CLOAKED: there, but not on the screen
+        if (user.IsWindowVisible(h) and not user.IsIconic(h) and not cloaked.value and pid.value != p.pid and text(h)
+                and name.value not in ('Progman', 'WorkerW', 'Shell_TrayWnd', 'Windows.UI.Core.CoreWindow')):
+            print(f'    out of the way: {whose(h)}', flush=True)
+            user.ShowWindowAsync(h, 6)  # SW_MINIMIZE
+        return True
+    user.EnumWindows(EACH(one), 0)
+    time.sleep(1)
+
+
 def back_in_sight(p, o):
-    for _ in range(3):
+    """what is in front of the room goes into the taskbar, one after the other: Alt+Tab can go to and fro between two others and never reach the room"""
+    for _ in range(4):
         if user.IsIconic(o):
             user.ShowWindowAsync(o, 9)
             time.sleep(1)
-        if user.GetForegroundWindow() == o:
+        f, pid, name = user.GetForegroundWindow(), w.DWORD(), ctypes.create_unicode_buffer(80)
+        if f == o:
             break
-        alt_tab()
+        user.GetWindowThreadProcessId(f, ctypes.byref(pid))
+        user.GetClassNameW(f, name, 80)
+        if f and pid.value != p.pid and name.value not in ('Progman', 'WorkerW', 'Shell_TrayWnd'):
+            print(f'    out of the way: {whose(f)}', flush=True)
+            user.ShowWindowAsync(f, 6)  # SW_MINIMIZE: Windows gives the next one the keyboard
+        else:
+            alt_tab()
         time.sleep(1)
     return c.until(p, lambda: user.GetForegroundWindow() == o and not user.IsIconic(o), 5)
 
@@ -2067,7 +2090,9 @@ def waits_until_it_is_seen(p, node, mine, sender):
             back_in_sight(p, o)
             leave(p, o)
         read()
-        # that room is behind a window of another program that stays above all others
+        # that room is behind a window of another program that stays above all others. The runner's own windows go into the taskbar: once that one is closed the room has to be next, and not a plain
+        # window of another program, beside which the program rightly gives its notice
+        put_away(p)
         h = window_of('pinned')
         o = room(p, 0)
         for _ in range(3):
@@ -2107,14 +2132,27 @@ def waits_until_it_is_seen(p, node, mine, sender):
         def closed(o):  # however it stands
             user.PostMessageW(o, 0x10, 0, 0)  # WM_CLOSE
             gone(p, ROOM)
-        # the desktop with an open room: remarks, none of them red
+        # the desktop with an open room: remarks, but for Windows and M, which puts the room into the taskbar
         for way in ('the taskbar', 'Windows and M', 'Windows and D'):
             o = room(p, 0)
+            out_of_sight.seen = False
             if out_of_sight(p, o, way):
                 begun, waits = message(f'after {way}'), covered(p)
                 front = whose(user.GetForegroundWindow())
                 came = c.until(p, lambda: shown(begun), 6)
                 print(f'::notice title=a notice after {way}::by its rule the program {"waits" if waits else "gives it"}, and it {"was given" if came else "was not given"} within 6 s, {unseen(begun)} times unseen; in front {front}', flush=True)
+            if way[-1] == 'M':
+                c.said(user.IsIconic(o) and not covered(p) and out_of_sight.seen, 'Windows and M: the room is in the taskbar, and the desktop can be seen')
+                it_stands(begun, 'the room is in the taskbar')
+                c.said(not unseen(begun), 'and that at the first time', str(unseen(begun)))
+                # as its button there does. ShowWindowAsync from here brings it onto the screen without the keyboard: Windows gives that only to a window that the user, or the program in front, has chosen
+                user.SwitchToThisWindow(o, True)
+                back = c.until(p, lambda: user.GetForegroundWindow() == o, 3) or back_in_sight(p, o)
+                if not back:
+                    print(f'    in front is {whose(user.GetForegroundWindow())}', flush=True)
+                step(p, 'the room is out of the taskbar again', lambda: not user.IsIconic(o), 5)
+                step(p, 'and has the keyboard', lambda: user.GetForegroundWindow() == o, 5)
+                step(p, 'and its curtain is there', lambda: covered(p), 5)
             if way[-1] == 'D':  # all windows back, the picture too
                 together(0x5B, 0x44)
                 time.sleep(1.5)
@@ -3076,8 +3114,6 @@ def trial(what, f, *args):
         return True
     except Red:
         pass
-    except Anew as e:
-        print(f'::warning title=known defect::{e}', flush=True)
     except (Exception, SystemExit):  # the trial itself broke, or the mouse found nothing (clicks.py): red too
         c.said(False, what, traceback.format_exc()[-1500:])
         shot()
@@ -3138,7 +3174,8 @@ def rooms(node, words, keystore, mine, other, sender, watched):
                                ('a notice of Windows', notice, node, mine, sender), ('the icon itself', the_icon),
                                ('the menu beside a notice', beside_a_notice, node, mine, sender, c.MENU), ('the menu beside a notice that stands there for 2 s', beside_a_notice, node, mine, sender, c.MENU, 2),
                                ('the window of the icon beside a notice', beside_a_notice, node, mine, sender, 'JJTepsi'), ('a message while the window of the icon is open', while_it_is_open, node, mine, sender),
-                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender), (FIRST, beside_a_notice, node, mine, sender, c.MENU),
+                               ('the menu as the notice comes', as_the_notice_comes, node, mine, sender),
+                               (FIRST, beside_a_notice, node, mine, sender, c.MENU),
                                ('the menu beside three notices', how_often, node, mine, sender),
                                ('the menu while a notice has the keyboard', keyboard_with_a_notice), ('a click beside that menu', keyboard_with_a_notice, True),
                                ('a notice waits until it is seen', waits_until_it_is_seen, node, mine, sender),

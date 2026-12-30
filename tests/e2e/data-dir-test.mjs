@@ -1,11 +1,12 @@
 // What a node does at start with a damaged or incomplete data directory (src/chain_file.rs, src/rules.rs), and the warning of a chain that starts
-// finality at block 1. One node at a time on port 8170 (gateway 8180), no peers. Usage: node tests/e2e/data-dir-test.mjs
+// finality at block 1. One node at a time on a free port, no peers. Usage: node tests/e2e/data-dir-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -13,12 +14,13 @@ const temp = mkdtempSync(join(tmpdir(), 'jj-data-dir-')), data = join(temp, 'd')
 let ok = 0, failed = 0;
 const check = (name, condition, detail = '') => { if (condition) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (detail ? '  -> ' + detail : '')); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const get = async (path) => { try { const r = await fetch('http://127.0.0.1:8170' + path, { signal: AbortSignal.timeout(3000) }); return r.ok ? await r.json() : null; } catch { return null; } };
+const [PORT] = await freePorts(1);
+const get = async (path) => { try { const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { signal: AbortSignal.timeout(3000) }); return r.ok ? await r.json() : null; } catch { return null; } };
 const until = async (f, s) => { for (let i = 0; i < s * 5; i++) { if (await f()) return true; await sleep(200); } return false; };
 const reward = wallet().address;
 const running = new Set();
 const start = (dir, extra = []) => {
-  const n = { out: '', code: null, p: spawn(bin('node'), ['--port', '8170', '--name', 'n', '--difficulty', '8', '--rate', '3000', '--reward', reward, '--data', dir, '--discovery', '0', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] }) };
+  const n = { out: '', code: null, p: spawn(bin('node'), ['--port', String(PORT), '--name', 'n', '--difficulty', '8', '--rate', '3000', '--reward', reward, '--data', dir, '--discovery', '0', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] }) };
   for (const s of [n.p.stdout, n.p.stderr]) s.on('data', (d) => { n.out += d; });
   n.p.on('exit', (c) => { n.code = c; running.delete(n); });
   running.add(n);

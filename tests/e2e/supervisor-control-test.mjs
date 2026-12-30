@@ -1,5 +1,5 @@
 // Supervisor control port security: a web page must not be able to stop the supervisor (and with it the node) or start
-// backups. The supervisor runs from a temporary data folder on its own port (7693) with one harmless job; it never
+// backups. The supervisor runs from a temporary data folder on a free port with one harmless job; it never
 // touches a running supervisor or live data.
 // Checked: GET /stop and GET /backup (what an <img> or a link can send) are refused; a cross-site POST (it carries
 // Origin and Referer) is refused; a POST without the control key (written by the supervisor into the data directory) is refused; the supervisor keeps running after all of them; `jjnet supervisor stop` still works.
@@ -9,10 +9,11 @@ import { mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const JJNET = join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
-const PORT = 7693, URL = 'http://127.0.0.1:' + PORT;
+const [PORT] = await freePorts(1), URL = 'http://127.0.0.1:' + PORT;
 const data = mkdtempSync(join(tmpdir(), 'jj-supervisor-control-')), env = { ...process.env, JJ_DATA: data };
 let ok = 0, failed = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };

@@ -69,7 +69,9 @@ try {
   const height0 = (await get(u(A) + '/tip')).yukseklik;
   const gs = await until(async () => { const [a, g, c] = [await get(u(A) + '/tip'), await get(u(G) + '/tip'), await get(u(C) + '/tip')]; return a.yukseklik > height0 + 5 && g?.tepe === a.tepe && c?.tepe === a.tepe; }, 60000);
   check(`B stopped too; the newcomer G caught up, A, C and G move on the same tip (${(gs / 1000).toFixed(1)} s)`, gs >= 0, JSON.stringify(await Promise.all([A, C, F, G].map(async (k) => (await get(u(k) + '/tip'))?.yukseklik))));
-  check('G also learned nodes other than F', ((await get(u(G) + '/peers')) || []).length >= 3, JSON.stringify(await get(u(G) + '/peers')));
+  // the blocks above can all come before G has asked F for its peers
+  const gl = await until(async () => ((await get(u(G) + '/peers')) || []).length >= 3, 30000);
+  check('G also learned nodes other than F', gl >= 0, JSON.stringify(await get(u(G) + '/peers')));
 } finally {
   for (const p of procs.values()) p.kill();
   await sleep(600);
