@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { waitUntil } from './lib/wait.mjs';
+import { freePorts } from './lib/ports.mjs';
 const EXE = process.env.JJNET || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
-const temp = mkdtempSync(join(tmpdir(), 'jj-seed-gone-')), SEED = 8260, A = 8261, B = 8262, LINE_A = 8263, LINE_B = 8264, OPEN = 8265, u = (p) => 'http://127.0.0.1:' + p, NOWHERE = u(9);
+const [SEED, A, B, LINE_A, LINE_B, OPEN] = await freePorts(6), temp = mkdtempSync(join(tmpdir(), 'jj-seed-gone-')), u = (p) => 'http://127.0.0.1:' + p, NOWHERE = u(9);
 let ok = 0, failed = 0, part = 'a';
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
 /** null also while the node is still opening: then it answers with 503 and a reason, not with what was asked for */

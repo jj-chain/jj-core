@@ -3,31 +3,19 @@
 // Payout amounts below were computed independently with the same f64 operations in the same order (pools are floor(reward * share / 10000),
 // a member gets floor(pool * score / sum of qualifying scores), the miner gets the rest plus the fees).
 // Run: cargo test --release --test payout_rules
-use jj_core::chain::{apply_tx, compute_payouts, fee_order, find_work, payouts_sorted, reward, tx_fee, Chain, Config, State, HALVING, SHARE, SYSTEM_DIR, THRESHOLD, UNIT};
+use jj_core::chain::{apply_tx, compute_payouts, fee_order, payouts_sorted, reward, Chain, Config, State, HALVING, SHARE, SYSTEM_DIR, THRESHOLD, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, chain, config, old, seal, signed, signed_for, NET};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
-const DIFF: i64 = 1;
 const T0: i64 = 1_800_000_000_000;
 const MIN: i64 = 60_000;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn config(rules: Value) -> Config { Config::from_rules(&rules, DIFF) }
-fn chain(rules: Value) -> Chain { Chain::new_(config(rules)) }
-fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let height = z.height_at(parent) + 1;
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0 });
-    seal(z, &mut b);
-    b
-}
-fn seal(z: &Chain, b: &mut Value) {
-    b.as_object_mut().unwrap().remove("hash");
-    find_work(b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
-}
 fn mine(z: &mut Chain, miner: &Account, txs: Vec<Value>) -> Value {
     let tip = z.tip.clone();
     let b = block_on(z, &tip, &miner.address, txs);
@@ -49,7 +37,7 @@ fn scored(entries: &[(&str, &Account, f64)]) -> State {
 fn probe_fields(p: &Account, node: Value, kind: Value, ok: Value, seq: i64) -> Vec<(&'static str, Value)> {
     vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", node), ("is", kind), ("basari", ok), ("sira", json!(seq))]
 }
-fn probe(p: &Account, node: &Account, kind: &str, ok: bool, seq: i64) -> Value { p.signed(probe_fields(p, json!(node.address), json!(kind), json!(ok), seq)) }
+fn probe(p: &Account, node: &Account, kind: &str, ok: bool, seq: i64) -> Value { signed(p, probe_fields(p, json!(node.address), json!(kind), json!(ok), seq)) }
 fn sig(t: &Value) -> String { t["imza"].as_str().unwrap().to_string() }
 fn map(entries: &[(&Account, i64)], miner: (&Account, i64)) -> BTreeMap<String, i64> {
     let mut m: BTreeMap<String, i64> = entries.iter().map(|(a, v)| (a.address.clone(), *v)).collect();
@@ -196,7 +184,7 @@ fn block_payouts_use_parent_scores() {
     assert_eq!(b2["odeme"], json!({ m.address.clone(): 500_000_000 }));
     let mut early = b2.clone();
     early["odeme"] = json!({ node.address.clone(): 100_000_000, m.address.clone(): 400_000_000 });
-    seal(&z, &mut early);
+    seal(&mut early);
     assert_eq!(z.add_block(&early, i64::MAX), Err("payouts"));
     z.add_block(&b2, i64::MAX).unwrap();
     assert!((z.state().score["mesaj"][&node.address] - 0.73).abs() < 1e-12);
@@ -206,7 +194,7 @@ fn block_payouts_use_parent_scores() {
     assert_eq!(b3["odeme"][&node.address], json!(100_000_000));
     let mut late = b3.clone();
     late["odeme"] = json!({ m.address.clone(): 500_000_000 });
-    seal(&z, &mut late);
+    seal(&mut late);
     assert_eq!(z.add_block(&late, i64::MAX), Err("payouts"));
     z.add_block(&b3, i64::MAX).unwrap();
     assert_eq!(z.state().balance[&node.address], 100_000_000);
@@ -225,13 +213,14 @@ fn block_payouts_use_parent_scores() {
 #[test]
 fn probe_from_non_prober_unauthorized() {
     let (p, q, node) = (acct(1), acct(2), acct(3));
-    for rules in [json!({ "probers": [p.address] }), json!({ "probers": [p.address], "feeHeight": 1 })] {
-        let cfg = config(rules.clone());
+    for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
+        let rules = cfg.network.as_deref().unwrap_or("the unnamed chain");
+        let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
         let mut d = state_with(1, &[(&q, 10 * UNIT)]);
         let before = (d.balance.clone(), d.seq.clone(), d.score.clone());
         assert_eq!(apply_tx(&mut d, &probe(&q, &node, "site", true, 0), &cfg), Some("unauthorized"), "{rules}");
         // the authority check comes before the work-kind check
-        assert_eq!(apply_tx(&mut d, &q.signed(probe_fields(&q, json!(node.address), json!("video"), json!(true), 0)), &cfg), Some("unauthorized"));
+        assert_eq!(apply_tx(&mut d, &signed_for(&cfg, &q, probe_fields(&q, json!(node.address), json!("video"), json!(true), 0)), &cfg), Some("unauthorized"));
         assert_eq!((d.balance.clone(), d.seq.clone(), d.score.clone()), before, "a rejected probe changes nothing");
         // a probe claiming to come from the prober but signed by someone else
         let mut forged = probe(&q, &node, "site", true, 0);
@@ -251,17 +240,18 @@ fn probe_from_non_prober_unauthorized() {
 #[test]
 fn probe_unknown_work_kind() {
     let (p, node) = (acct(1), acct(3));
-    for rules in [json!({ "probers": [p.address] }), json!({ "probers": [p.address], "feeHeight": 1 })] {
-        let cfg = config(rules.clone());
+    for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
+        let rules = cfg.network.as_deref().unwrap_or("the unnamed chain");
+        let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
         for kind in [json!("video"), json!("Mesaj"), json!("mesaj "), json!(""), json!(1), Value::Null] {
-            let t = p.signed(probe_fields(&p, json!(node.address), kind.clone(), json!(true), 0));
+            let t = signed_for(&cfg, &p, probe_fields(&p, json!(node.address), kind.clone(), json!(true), 0));
             assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"), "is {kind} under {rules}");
         }
         let mut f = probe_fields(&p, json!(node.address), json!("site"), json!(true), 0);
         f.retain(|x| x.0 != "is");
-        assert_eq!(apply_tx(&mut state_with(1, &[]), &p.signed(f), &cfg), Some("work"), "is missing");
+        assert_eq!(apply_tx(&mut state_with(1, &[]), &signed_for(&cfg, &p, f), &cfg), Some("work"), "is missing");
         // the work check comes before the strict format check
-        let t = p.signed(probe_fields(&p, json!("x"), json!("video"), json!(1), 0));
+        let t = signed_for(&cfg, &p, probe_fields(&p, json!("x"), json!("video"), json!(1), 0));
         assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"));
         for (kind, _) in SHARE { assert_eq!(apply_tx(&mut state_with(1, &[]), &probe(&p, &node, kind, true, 0), &cfg), None, "{kind}"); }
     }
@@ -271,11 +261,11 @@ fn probe_unknown_work_kind() {
 #[test]
 fn probe_format_strict_and_loose() {
     let (p, node) = (acct(1), acct(3));
-    let strict = config(json!({ "probers": [p.address], "feeHeight": 1 }));
-    let loose = config(json!({ "probers": [p.address] }));
+    let strict = config(json!({ "probers": [p.address] }));
+    let loose = old(json!({ "probers": [p.address] }));
     let run = |cfg: &Config, node_v: Value, ok_v: Value| -> (Option<&'static str>, State) {
         let mut d = state_with(1, &[]);
-        let r = apply_tx(&mut d, &p.signed(probe_fields(&p, node_v, json!("mail"), ok_v, 0)), cfg);
+        let r = apply_tx(&mut d, &signed_for(cfg, &p, probe_fields(&p, node_v, json!("mail"), ok_v, 0)), cfg);
         (r, d)
     };
     let upper = node.address.to_uppercase();
@@ -287,13 +277,13 @@ fn probe_format_strict_and_loose() {
     }
     let mut f = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
     f.retain(|x| x.0 != "dugum");
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &p.signed(f.clone()), &strict), Some("format"), "dugum missing");
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, f), &strict), Some("format"), "dugum missing");
     let mut g = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
     g.retain(|x| x.0 != "basari");
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &p.signed(g.clone()), &strict), Some("format"), "basari missing");
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, g.clone()), &strict), Some("format"), "basari missing");
     let mut h = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
     h.push(("not", json!("x")));
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &p.signed(h), &strict), Some("format"), "extra field");
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, h), &strict), Some("format"), "extra field");
     // strict and well formed: success and failure
     let (r, d) = run(&strict, json!(node.address), json!(true));
     assert_eq!(r, None);
@@ -322,7 +312,7 @@ fn fee_order_puts_first_twenty_system_txs_first() {
     let (a, b, c, d, e, p) = (acct(1), acct(2), acct(3), acct(4), acct(5), acct(7));
     assert_eq!(SYSTEM_DIR, 20);
     let pr = |s: i64| probe(&p, &a, "site", true, s);
-    let mut pending = vec![transfer_tx_(&a, &b.address, 1, 300, 0, None), pr(0), transfer_tx_(&b, &a.address, 1, 500, 0, None)];
+    let mut pending = vec![transfer_tx_(&a, &b.address, 1, 300, 0, NET), pr(0), transfer_tx_(&b, &a.address, 1, 500, 0, NET)];
     for s in 1..25 { pending.push(pr(s)); }
     let got: Vec<String> = fee_order(&pending).into_iter().map(sig).collect();
     let mut want: Vec<String> = (0..20).map(|s| sig(&pr(s))).collect();
@@ -332,8 +322,8 @@ fn fee_order_puts_first_twenty_system_txs_first() {
     assert_eq!(got, want, "20 probes, then fee 500, fee 300, then the remaining 5 probes (fee 0)");
 
     // a bind (bag) tx of an ordinary user is a system tx too and shares the 20 places; even a huge fee waits behind them
-    let bind = e.signed(vec![("tur", json!("bag")), ("gon", json!(e.address)), ("odul", json!(e.address)), ("sira", json!(0)), ("damga", json!(0))]);
-    let rich = transfer_tx_(&c, &d.address, 1, 1_000_000_000, 0, None);
+    let bind = signed(&e, vec![("tur", json!("bag")), ("gon", json!(e.address)), ("odul", json!(e.address)), ("sira", json!(0)), ("damga", json!(0))]);
+    let rich = transfer_tx_(&c, &d.address, 1, 1_000_000_000, 0, NET);
     let mut pending = vec![bind.clone(), rich.clone()];
     for s in 0..21 { pending.push(pr(s)); }
     let got: Vec<String> = fee_order(&pending).into_iter().map(sig).collect();
@@ -344,10 +334,10 @@ fn fee_order_puts_first_twenty_system_txs_first() {
     assert_eq!(got, want);
 
     // each sender keeps its own order (a high fee behind its own low fee waits; no child-pays-for-parent); equal fees: first come first
-    let c0 = transfer_tx_(&c, &d.address, 1, 1, 0, None);
-    let c1 = transfer_tx_(&c, &d.address, 1, 1000, 1, None);
-    let d0 = transfer_tx_(&d, &c.address, 1, 500, 0, None);
-    let e0 = transfer_tx_(&e, &c.address, 1, 500, 0, None);
+    let c0 = transfer_tx_(&c, &d.address, 1, 1, 0, NET);
+    let c1 = transfer_tx_(&c, &d.address, 1, 1000, 1, NET);
+    let d0 = transfer_tx_(&d, &c.address, 1, 500, 0, NET);
+    let e0 = transfer_tx_(&e, &c.address, 1, 500, 0, NET);
     let pending = vec![c0.clone(), c1.clone(), d0.clone(), e0.clone()];
     let got: Vec<String> = fee_order(&pending).into_iter().map(sig).collect();
     assert_eq!(got, vec![sig(&d0), sig(&e0), sig(&c0), sig(&c1)]);
@@ -359,9 +349,9 @@ fn fee_order_puts_first_twenty_system_txs_first() {
 fn remove_cheapest_never_evicts_probes() {
     let (a, c, d, p, f, g) = (acct(1), acct(3), acct(4), acct(7), acct(5), acct(6));
     let mut z = chain(json!({}));
-    let c0 = transfer_tx_(&c, &d.address, 1, 1, 0, None);
-    let c1 = transfer_tx_(&c, &d.address, 1, 1000, 1, None);
-    let d0 = transfer_tx_(&d, &c.address, 1, 500, 0, None);
+    let c0 = transfer_tx_(&c, &d.address, 1, 1, 0, NET);
+    let c1 = transfer_tx_(&c, &d.address, 1, 1000, 1, NET);
+    let d0 = transfer_tx_(&d, &c.address, 1, 500, 0, NET);
     let (p0, p1) = (probe(&p, &a, "site", true, 0), probe(&p, &a, "mail", false, 1));
     z.pending = vec![c0.clone(), p0.clone(), c1.clone(), d0.clone(), p1.clone()];
     assert_eq!(z.cheapest_fee(), Some(500), "c's fee-1 tx is not removable while c has a later tx");
@@ -373,7 +363,7 @@ fn remove_cheapest_never_evicts_probes() {
     assert!(z.remove_cheapest().is_none(), "only probes left: nothing can be evicted");
     assert_eq!(z.pending.iter().map(sig).collect::<Vec<_>>(), vec![sig(&p0), sig(&p1)]);
     // equal fees: the latest arrival leaves first
-    let (f0, g0) = (transfer_tx_(&f, &a.address, 1, 7, 0, None), transfer_tx_(&g, &a.address, 1, 7, 0, None));
+    let (f0, g0) = (transfer_tx_(&f, &a.address, 1, 7, 0, NET), transfer_tx_(&g, &a.address, 1, 7, 0, NET));
     z.pending = vec![f0.clone(), g0.clone()];
     assert_eq!(z.remove_cheapest().map(|t| sig(&t)), Some(sig(&g0)));
     assert_eq!(z.pending.len(), 1);
@@ -385,13 +375,14 @@ fn remove_cheapest_never_evicts_probes() {
 #[test]
 fn next_time_rule() {
     let m = acct(9);
-    let mut z = chain(json!({ "timedHeight": 1, "initialWork": 4 }));
-    assert_eq!(z.next_time("0", T0), T0, "no parent block: the clock");
-    assert_eq!(z.next_time("0", -5), 0, "no parent block: never below 0");
+    let mut z = chain(json!({ "initialWork": 4 }));
+    let root = z.root.clone();
+    assert_eq!(z.next_time(&root, T0), T0, "no parent block: the clock");
+    assert_eq!(z.next_time(&root, -5), 0, "no parent block: never below 0");
     assert_eq!(z.next_time("no-such-block", 5), 5);
     let (mut b, work) = z.candidate(&m.address, 200, T0);
     assert_eq!((b["zaman"].clone(), work), (json!(T0), Some(4)));
-    find_work(&mut b, work, DIFF, 0, u64::MAX).unwrap();
+    seal(&mut b);
     assert_eq!(z.add_block(&b, T0), Ok(()));
     let tip = z.tip.clone();
     assert_eq!(z.next_time(&tip, T0 - 1000), T0 + 1, "clock behind the parent");
@@ -399,12 +390,12 @@ fn next_time_rule() {
     assert_eq!(z.next_time(&tip, T0 + 1), T0 + 1);
     assert_eq!(z.next_time(&tip, T0 + MIN), T0 + MIN, "clock ahead: the clock");
     // a candidate built with a clock behind the parent still meets the time-behind rule
-    let (mut b, work) = z.candidate(&m.address, 200, T0 - 1000);
+    let (mut b, _) = z.candidate(&m.address, 200, T0 - 1000);
     assert_eq!(b["zaman"], json!(T0 + 1));
-    find_work(&mut b, work, DIFF, 0, u64::MAX).unwrap();
+    seal(&mut b);
     assert_eq!(z.add_block(&b, T0), Ok(()));
     // an untimed parent gives no lower bound
-    let mut u = chain(json!({ "timedHeight": 2, "initialWork": 4 }));
+    let mut u = Chain::new_(old(json!({ "timedHeight": 2, "initialWork": 4 })));
     mine(&mut u, &m, vec![]);
     let t = u.tip.clone();
     assert_eq!(u.next_time(&t, 7), 7);

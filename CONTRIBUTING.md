@@ -27,7 +27,7 @@ cargo test --release --test <name>
 cargo check --manifest-path fuzz/Cargo.toml --bins
 
 # End-to-end suite (after a release build; Node.js 21.7+, no npm packages)
-# Run one suite at a time because the local ports are fixed
+# Run one suite at a time: some of them measure times
 node tests/e2e/format-test.mjs
 
 # Recovery drill
@@ -63,7 +63,13 @@ Fuzzing, mutation testing, and the long finality checks run on a schedule rather
    - what was wrong or missing, and what is different now, in plain sentences; for an issue, its number;
    - which checks you ran, on which system, with the last lines of their output. If you did not run one, say so and why;
    - for a changed behaviour, which test fails without the change.
-6. In a document, copy every command, option, path and message from the tree and try the command. Do not describe what the program does not do yet.
-7. A security problem does not belong in a pull request: [SECURITY.md](SECURITY.md).
+6. A commit names its author and nobody else: no `Co-authored-by:` or similar line for a tool. GitHub shows everyone named in such a line as a contributor. If a tool helped you write the change, say so in the text of the pull request; that is welcome, and it is the right place for it. A pull request with such a line in a commit can go in only after you have taken the line out. For the last commit, delete it in the editor that the first command opens, then push to your own branch:
+
+   ```bash
+   git commit --amend
+   git push --force-with-lease origin <your-branch>
+   ```
+7. In a document, copy every command, option, path and message from the tree and try the command. Do not describe what the program does not do yet.
+8. A security problem does not belong in a pull request: [SECURITY.md](SECURITY.md).
 
 The checks `build-and-test`, `end-to-end`, `arm64` and `windows` have to be green before a pull request is merged. For contributors from outside they start only when the maintainer has allowed them.

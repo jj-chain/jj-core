@@ -1,4 +1,4 @@
-"""attacks.py <check build of jjnet.exe>: a node that means harm, tried against the program from outside.
+"""attacks.py <check build of jjnet.exe> [names of attacks]: a node that means harm, tried against the program from outside.
 
 The build needs JJ_PICTURE_CHECK=1 (see README.md); options.py is for the other one, that users get. Everything runs in a temporary folder, at idle priority and
 off the screen, against a node of its own. Exit code 0: every attack came to nothing.
@@ -16,6 +16,10 @@ import sys
 import tempfile
 import threading
 import time
+
+if '--help' in sys.argv[1:] or len(sys.argv) < 2:
+    print(__doc__.splitlines()[0])
+    sys.exit(0 if '--help' in sys.argv[1:] else 2)
 
 IDLE, NET = 0x40, 'attack-test-1'
 ctypes.windll.kernel32.SetErrorMode(3)  # a program that cannot start ends, instead of asking on the screen; its children inherit this
@@ -2817,7 +2821,12 @@ def planted_libraries():
 
 
 try:
-    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, a_name_in_four_steps, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, session, talk, a_name_cut_off, closing, the_icon, while_it_works):
+    attacks = (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, a_name_in_four_steps, the_place_changes, folders, strangers, side_by_side, bad_answers, news, income, session, talk, a_name_cut_off, closing, the_icon, while_it_works)
+    names = [attack.__name__ for attack in attacks]
+    unknown = [name for name in sys.argv[2:] if name not in names]
+    if unknown:
+        sys.exit(f'no such attack: {" ".join(unknown)}. The attacks are: {" ".join(names)}')
+    for attack in attacks:
         if len(sys.argv) < 3 or attack.__name__ in sys.argv[2:]:
             attack()
 finally:

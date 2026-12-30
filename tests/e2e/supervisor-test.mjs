@@ -1,10 +1,11 @@
-// Rust supervisor (jjnet supervisor): temporary data folder, its own port (7879), test jobs. Never touches a running supervisor (7899) or live data.
+// Rust supervisor (jjnet supervisor): temporary data folder, a free port, test jobs. Never touches a running supervisor (7899) or live data.
 // Usage: node tests/e2e/supervisor-test.mjs [--heartbeat]      (--heartbeat: also waits for a job that stops answering to be restarted, about 4.5 minutes)
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const JJNET = join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
@@ -21,9 +22,10 @@ const startsOf = (output, name) => Number((output.match(new RegExp(name + ': .* 
 
 // bekci.json is the supervisor's config file; its name and keys (kapi, yedek, isler, ad, komut, arg, kayit, bekle, nabiz) and the
 // placeholders "@jjag" (this program) and "@veri" (the data dir) are an on-disk format and stay as they are.
-writeFileSync(join(data, 'bekci.json'), JSON.stringify({ kapi: 7879, yedek: true, isler: [
-  { ad: 'sleeper', komut: process.execPath, arg: ['-e', 'console.log("sleeper up"); setInterval(() => {}, 1000)'], kayit: 'sleeper.txt', bekle: 1, nabiz: 'http://127.0.0.1:7870/tip' },      // nothing listens at the heartbeat address: a job that does not answer
-  { ad: 'node', komut: '@jjag', arg: ['node', '--port', '7876', '--name', 'supervisor-test', '--data', '@veri' + sep + 'node', '--mine', '0', '--difficulty', '8'], kayit: 'miner.txt', bekle: 1, nabiz: 'http://127.0.0.1:7876/tip' },
+const [CONTROL, NODE, DEAD] = await freePorts(3);          // nobody listens at DEAD
+writeFileSync(join(data, 'bekci.json'), JSON.stringify({ kapi: CONTROL, yedek: true, isler: [
+  { ad: 'sleeper', komut: process.execPath, arg: ['-e', 'console.log("sleeper up"); setInterval(() => {}, 1000)'], kayit: 'sleeper.txt', bekle: 1, nabiz: `http://127.0.0.1:${DEAD}/tip` },      // nothing listens at the heartbeat address: a job that does not answer
+  { ad: 'node', komut: '@jjag', arg: ['node', '--port', String(NODE), '--name', 'supervisor-test', '--data', '@veri' + sep + 'node', '--mine', '0', '--difficulty', '8'], kayit: 'miner.txt', bekle: 1, nabiz: `http://127.0.0.1:${NODE}/tip` },
 ] }));
 // a fake chain folder to back up: a half-written last line, one site file; 8 old backup folders
 mkdirSync(join(data, 'zincir', 'dosya', 'ab'), { recursive: true });
@@ -36,7 +38,7 @@ const supervisor = spawn(JJNET, ['supervisor'], { env, stdio: 'ignore' });
 let exited = null; supervisor.on('exit', (code) => { exited = code; });
 try {
   check('the supervisor started and launched both jobs', await until(() => { const s = command('status').output; return pidOf(s, 'sleeper') > 0 && pidOf(s, 'node') > 0; }, 20000), command('status').output);
-  check('the node it launched answers (the same program\'s "node" command; "@veri" was filled in)', await until(async () => !!(await get('http://127.0.0.1:7876/tip')), 20000) && existsSync(join(data, 'node')));
+  check('the node it launched answers (the same program\'s "node" command; "@veri" was filled in)', await until(async () => !!(await get(`http://127.0.0.1:${NODE}/tip`)), 20000) && existsSync(join(data, 'node')));
   const second = spawnSync(JJNET, ['supervisor'], { env, encoding: 'utf8', timeout: 15000 });
   check('a second supervisor exited without starting (one is already running on the same port)', second.status === 0 && startsOf(command('status').output, 'node') === 1, 'code ' + second.status);
   const st1 = command('status').output, pid1 = pidOf(st1, 'sleeper'), node1 = pidOf(st1, 'node');
@@ -56,7 +58,7 @@ try {
   }
   const last = command('status').output, pids = [pidOf(last, 'sleeper'), pidOf(last, 'node')];
   const sp = command('stop');
-  check('"stop": the supervisor exited, and so did the jobs it started', /supervisor stopping/.test(sp.output) && await until(async () => exited !== null && !pids.some(alive) && !(await get('http://127.0.0.1:7876/tip')), 15000), `${sp.output.trim()} · exited ${exited} · ${pids.map(alive)}`);
+  check('"stop": the supervisor exited, and so did the jobs it started', /supervisor stopping/.test(sp.output) && await until(async () => exited !== null && !pids.some(alive) && !(await get(`http://127.0.0.1:${NODE}/tip`)), 15000), `${sp.output.trim()} · exited ${exited} · ${pids.map(alive)}`);
   check('"status" while the supervisor is down: not running', command('status').code === 1 && /supervisor not running/.test(command('status').output));
   const log = readFileSync(join(data, 'bekci.txt'), 'utf8');
   check('supervisor log: started, jobs started, a job exited, backup, stopping', /supervisor started/.test(log) && /sleeper started, process/.test(log) && /sleeper exited/.test(log) && /backup taken/.test(log) && /stopping/.test(log), log.slice(-300));

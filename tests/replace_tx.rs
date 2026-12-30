@@ -1,29 +1,24 @@
 // Raising the fee of a waiting transaction (`Chain::admit_tx`, PROTOCOL.md "Raising the fee of a waiting transaction"). Node policy, not consensus.
 // The cases follow the known troubles of Bitcoin's replace-by-fee: redirected payments, tiny raises, followers thrown out, pinning, cost.
 // Run: cargo test --release --test replace_tx
-use jj_core::chain::{find_work, payouts_sorted, replacement_fee, tx_fee, Chain, Config, MIN_FEE, TX_SIZE, UNIT};
+use jj_core::chain::{replacement_fee, tx_fee, Chain, MIN_FEE, TX_SIZE, UNIT};
 use jj_core::wallet::{account_from_seed, name_tx, transfer_tx_, Account};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, signed, NET};
 
 const PER_SENDER: usize = 100;
 const BIG: usize = 5000;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn chain() -> Chain { Chain::new_(Config::from_rules(&json!({ "feeHeight": 1 }), 1)) }
-fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let height = z.height_at(parent) + 1;
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": payouts, "nonce": 0 });
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
-    b
-}
+fn chain() -> Chain { net::chain(json!({})) }
 fn mine(z: &mut Chain, miner: &str, txs: Vec<Value>) {
     let tip = z.tip.clone();
     let b = block_on(z, &tip, miner, txs);
     z.add_block(&b, i64::MAX).expect("block must be accepted");
 }
-fn pay_to(a: &Account, to: &Account, amount: i64, fee: i64, seq: i64) -> Value { transfer_tx_(a, &to.address, amount, fee, seq, None) }
+fn pay_to(a: &Account, to: &Account, amount: i64, fee: i64, seq: i64) -> Value { transfer_tx_(a, &to.address, amount, fee, seq, NET) }
 fn pay(a: &Account, fee: i64, seq: i64) -> Value { pay_to(a, &acct(202), 1000, fee, seq) }
 fn admit(z: &mut Chain, t: &Value) -> Option<&'static str> { z.admit_tx(t, BIG, PER_SENDER) }
 fn balance(z: &Chain, a: &Account) -> i64 { z.state().balance.get(&a.address).copied().unwrap_or(0) }
@@ -89,17 +84,17 @@ fn only_the_fee_can_change() {
     let old = pay_to(&a, &b, UNIT, MIN_FEE, 0);
     assert_eq!(admit(&mut z, &old), None);
     let high = 50 * MIN_FEE;
-    let bond = a.signed(vec![("tur", json!("uye-cik")), ("gon", json!(a.address)), ("ucret", json!(high)), ("sira", json!(0))]);
+    let bond = signed(&a, vec![("tur", json!("uye-cik")), ("gon", json!(a.address)), ("ucret", json!(high)), ("sira", json!(0))]);
     let named = transfer_tx_(&a, &b.address, UNIT, high, 0, Some("jj-other"));
     for t in [pay_to(&a, &a, UNIT, high, 0), pay_to(&a, &b, UNIT - 1, high, 0), pay_to(&a, &b, UNIT + 1, high, 0), bond, named] {
         assert_eq!(admit(&mut z, &t), Some("replace-terms"), "{}", t);
     }
     // without a fee there is nothing to raise: the answers are those of an ordinary second tx
-    assert_eq!(admit(&mut z, &name_tx(&a, "alpha", 0, None)), Some("seq"));
+    assert_eq!(admit(&mut z, &name_tx(&a, "alpha", 0, NET)), Some("seq"));
     assert_eq!(z.pending, vec![old]);
     let mut z = chain();
     mine(&mut z, &a.address, vec![]);
-    let bag = a.signed(vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", json!(b.address)), ("sira", json!(0))]);
+    let bag = signed(&a, vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", json!(b.address)), ("sira", json!(0))]);
     z.pending.push(bag.clone());
     assert_eq!(z.admit_tx(&pay(&a, high, 0), BIG, PER_SENDER).is_some(), z.pending.contains(&bag), "a free record is not replaced");
 }
@@ -183,12 +178,12 @@ fn the_limits_of_the_queue_do_not_stop_a_raise() {
 #[test]
 fn a_longer_fee_cannot_pass_the_size_limit() {
     let a = acct(1);
-    let mut z = Chain::new_(Config::from_rules(&json!({ "feeHeight": 1, "network": "n".repeat(TX_SIZE) }), 1));
+    let mut z = net::chain(json!({ "network": "n".repeat(TX_SIZE) }));
     mine(&mut z, &a.address, vec![]);
     let with = |fee: i64, name: &str| transfer_tx_(&a, &acct(2).address, 1000, fee, 0, Some(name));
     let long = |t: &Value| t.to_string().encode_utf16().count();
     let name = "n".repeat(TX_SIZE - long(&with(999_999, "")));
-    let mut rules = Chain::new_(Config::from_rules(&json!({ "feeHeight": 1, "network": name }), 1));
+    let mut rules = net::chain(json!({ "network": name }));
     std::mem::swap(&mut z, &mut rules);
     mine(&mut z, &a.address, vec![]);
     assert_eq!(long(&with(999_999, &name)), TX_SIZE);
