@@ -425,6 +425,7 @@ def all_trials():
                                                        transferHeight=1, nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')))
     node = t.Node(folder, port)
     t.setting('kapi', str(port))
+    t.trial('the clipboard', t.emptied_while_held)  # what is read below is read there
     parts = [('a long conversation', long_one, sender, who), ('"Reply"', answered, sender, who), ('two accounts', accounts, sender, who), ('somebody without a mailbox', refused, nobodys, nobody),
              ('the node does not answer', without_an_answer, sender, who), ('nothing stays', nothing_stays, sender, who), ('mail', mail, sender, who),
              ('without the password', without_the_password, sender, who)]  # the last one: it ends the picture
