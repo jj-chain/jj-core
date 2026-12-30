@@ -71,6 +71,9 @@ static const TakasDurum TAKAS_DURUM[] = {
     {"answer-refused", L"Satıcının cevabı anlaşılan şartlara uymuyor. Bir şey ödemedin, istek kendiliğinden kapanır.", L"şartlara uymuyor", L"yok"},
     {"answer-unseen", L"Satıcının cevabı şu an denetlenemiyor. Yeniden denenecek; bir şey ödemedin.", L"görülemedi", L"henüz yok"},
     {"locking-jj", L"JJ'lerin kilitleniyor, sonraki blok bekleniyor.", L"blok bekleniyor", L"henüz yok"},
+    {"lock-number-taken",
+     L"Bu takasta kilitli bir şeyin yok: bu hesaptan giden başka bir işlem kilidin yerini aldı. Takas bekliyor; büyük olasılıkla hiçbir şey olmadan biter.",
+     L"kilitli değil", L"henüz yok"},
     {"jj-locked", L"JJ'lerin kilitli. Karşı tarafın {1} kilitlemesi bekleniyor; gelmezse JJ'lerin kendiliğinden döner.", L"kilitli",
      L"karşı taraf bekleniyor"},
     {"other-lock-wrong", L"Karşı tarafın kilidi şartlara uymuyor, alınmadı. Düzelmezse JJ'lerin kendiliğinden döner.", L"kilitli",
@@ -91,6 +94,7 @@ static const TakasDurum TAKAS_DURUM[] = {
     {"locked", L"Bu takas parolanı bekliyor: aşağıdan masayı aç.", L"", L""},
     {"complete", L"Takas tamamlandı.", L"", L""},
     {"returned", L"Takas olmadı. Kilitlediğin tutar geri döndü.", L"", L""},
+    {"not-locked", L"Takas olmadı. JJ'lerin hiç kilitlenmedi, hiçbir şey kaybetmedin.", L"", L""},
     {"not-sent", L"Takas olmadı. Kilidin öteki ağa hiç ulaşmadı, {1} hâlâ adresinde.", L"", L""},
     {"over", L"İsteğin süresi doldu. Bir şey kilitlemedin.", L"", L""},
     {"take-gone", L"İsteğin düğümde artık yok. Bir şey kilitlemedin.", L"", L""},
@@ -260,6 +264,7 @@ static bool takasOku(const std::string& o, TakasAcik& t, bool bitti) {
     t.donusIcinde = tamSayi(d, "withinMs", -1);
     t.kayip = jsonEvet(d, "elseLost");
   }
+  if (t.durum == "lock-number-taken" && !t.kayip) t.kilitli = false; // onAgain comes from the wallet's file, which holds the lock that was sent: but none of ours stands, and nothing is to be said of its end or its return
   takasTutar(o, "claimFee", t.almaUcreti); // only there when it is more than was agreed to
   return takasTutar(o, "jj", t.jj) && takasTutar(o, "other", t.oteki);
 }
