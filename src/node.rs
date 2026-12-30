@@ -24,7 +24,7 @@
 //!        [--mining-thread n] (threads that mine, default 1; 0: only a miner at --stratum) [--mine-only-idle 1] (not while mouse or keyboard are in use; Windows only)
 //!        [--mine-low-priority 1] (a quarter of the speed while they are in use; Windows only) [--stratum 1|<port>] (work for a miner such as xmrig on 127.0.0.1, at port + 20 or this port; needs RandomX in the rules)
 //!        [--public-port <port>] [--public-ip <address>] (a second port for other nodes and readers, only the paths in `public_allowed`; default address 0.0.0.0)
-//!        [--eth-rpc url,...] [--polygon-rpc ...] [--base-rpc ...] [--kaia-rpc ...] [--sol-rpc ...] (name bridge: whom to ask on other networks; off without one)
+//!        [--eth-rpc url,...] [--base-rpc ...] (name bridge: whom to ask on other networks; off without one)
 //!        [--bind-renew s] (looks at bound names again, default 600) [--bind-fail-limit n] (failed looks in a row until one is suspended, default 6) [--bind-max-age days] (0: any)
 //!        [--randomx-height h] [--randomx-version 1|2] (a NEW test chain only)
 //!        [--join <name>] (join.rs: a network in the list built into the program: its rules hash and seeds; the first start needs a signed
@@ -2732,14 +2732,17 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let gateway_listener = TcpListener::bind(("127.0.0.1", port + 10)).map_err(|e| println!("{} {} {}: pages of the network do not open on this computer", clock_text(), name, port_trouble(port + 10, &e))).ok();
     let ready = Arc::new(AtomicBool::new(false));
     // name bridge: read endpoints of the other networks. Without any the bridge is off; the node asks nowhere.
-    // --eth-rpc: Ethereum (.eth names, UD names on Ethereum) · --polygon-rpc: Polygon (Unstoppable Domains names: .polygon, .crypto, .x ...)
-    // --base-rpc: Base (.base.eth) · --kaia-rpc: Kaia (.kaia) · --sol-rpc: Solana (.sol)
+    // --eth-rpc: Ethereum (.eth names) · --base-rpc: Base (.base.eth)
     // Each takes several endpoints, comma-separated (--eth-rpc https://a,https://b,https://c): every read goes to all of them and a result counts only
     // when more than half agree. With a single endpoint the node warns at startup (that endpoint alone decides).
     // --bind-fail-limit N (default 6): consecutive failed re-checks after which a binding is suspended · --bind-max-age D (days, default 0 = off; an age limit makes nodes disagree):
     // largest age of a new binding record · --bind-renew S (default 600): re-check interval in seconds
     let read_url = |name: &str| o.get(name).map(|u| endpoints(u)).unwrap_or_default();
-    let bridge = Arc::new(BridgeConfig { eth_rpc: read_url("eth-rpc"), polygon_rpc: read_url("polygon-rpc"), base_rpc: read_url("base-rpc"), kaia_rpc: read_url("kaia-rpc"), sol_rpc: read_url("sol-rpc") });
+    let bridge = Arc::new(BridgeConfig { eth_rpc: read_url("eth-rpc"), base_rpc: read_url("base-rpc") });
+    // options of earlier versions: a start with one of them still works
+    for (n, names) in [("sol-rpc", ".sol names"), ("kaia-rpc", ".kaia names"), ("polygon-rpc", "names of Unstoppable Domains")] {
+        if o.contains_key(n) { println!("NOTE name bridge: --{} is not used any more. {} are not in use: none can be bound, and none resolves.", n, names); }
+    }
     { let (main_, ready, rpc) = (main_.clone(), ready.clone(), bridge.clone()); std::thread::spawn(move || { for b in listener.incoming().flatten() { let (a, h, r) = (main_.clone(), ready.clone(), rpc.clone()); std::thread::spawn(move || connection(b, a, false, false, clock_offset, h, r)); } }); }
     if let Some(k) = gateway_listener { let (main_, ready) = (main_.clone(), ready.clone()); std::thread::spawn(move || { for b in k.incoming().flatten() { let (a, h) = (main_.clone(), ready.clone()); std::thread::spawn(move || connection(b, a, true, false, clock_offset, h, Arc::new(BridgeConfig::default()))); } }); }
     // public port: opened only if --public-port is given (--public-ip selects the interface; all if omitted). Limits are in public_enter, allowed endpoints in public_allowed.

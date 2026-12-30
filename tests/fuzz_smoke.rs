@@ -7,7 +7,7 @@
 //   parse_percent  : no '%' -> unchanged; full percent-encoding round-trips; never longer than the input
 //   base64_decode  : decode(encode(b)) == b; output length bound; unknown characters are skipped
 //   verify_site / verify_mailbox_manifest : a mutated govde or imza is never accepted; accepted sites respect the limits
-//   bind_decode    : a signature is never valid for another name / address / time (eth: another signer; sol: rejected)
+//   bind_decode    : a signature is never valid for another name / address / time (another signer comes out)
 //   apply_tx       : a mutated signed tx never applies; applied txs keep supply == sum of balances, no negative balance,
 //                    the sender's sequence +1; the same tx never applies twice
 //   add_block      : accepted (mutated) blocks keep supply == sum of balances and no negative balance; height = parent + 1
@@ -16,7 +16,7 @@
 // Not reachable without changing src (private functions): node.rs parse_parts (chunked HTTP replies), the HTTP request parser in
 // connection(), public_key_of (IPv6 /64 grouping). Those are covered end to end by tests/e2e/p2p-robustness-test.mjs.
 // Run: cargo test --release --test fuzz_smoke
-use jj_core::bridge::{bind_decode, bind_text, eth_address, eth_sign, is_bridge_name, sol_address, sol_sign};
+use jj_core::bridge::{bind_decode, bind_text, eth_address, eth_sign, is_bridge_name};
 use jj_core::chain::{apply_tx, block_hash, find_work, payouts_sorted, sig_valid, tx_fee, Chain, Config, Name, State, MIN_FEE, UNIT};
 use jj_core::services::{base64_decode, base64_encode, content_type_ok, parse_percent, read_address, verify_mailbox_manifest, verify_site, write_address, FILE_LIMIT, SITE_FILE_COUNT, SITE_LIMIT};
 use jj_core::wallet::{account_from_seed, derive_mailbox, mailbox_manifest, name_tx, open_envelope, open_keystore, seal_envelope, site_manifest, transfer_tx, transfer_tx_, Account};
@@ -309,11 +309,8 @@ fn bind_decode_signature_is_not_transferable() {
     let eth_secret = "11".repeat(32);
     let eth = eth_address(&eth_secret).unwrap();
     let eth_rec = json!({ "isim": "alice.eth", "adres": jj1, "zaman": t, "imza": eth_sign(&eth_secret, &bind_text("alice.eth", &jj1, t)).unwrap() });
-    let sol_secret = "22".repeat(32);
-    let sol = sol_address(&sol_secret).unwrap();
-    let sol_rec = json!({ "isim": "bob.sol", "adres": jj1, "zaman": t, "imza": sol_sign(&sol_secret, &bind_text("bob.sol", &jj1, t)).unwrap(), "imzalayan": sol });
     let other_name = json!({ "isim": "carol.base.eth", "adres": jj1, "zaman": t, "imza": eth_sign(&eth_secret, &bind_text("carol.base.eth", &jj1, t)).unwrap() });
-    let templates = [(eth_rec, "alice.eth", eth.clone()), (sol_rec, "bob.sol", sol.clone()), (other_name, "carol.base.eth", eth.clone())];
+    let templates = [(eth_rec, "alice.eth", eth.clone()), (other_name, "carol.base.eth", eth.clone())];
     for (rec, name, signer) in &templates { let b = bind_decode(rec).expect("valid record"); assert_eq!((b.name_.as_str(), b.signer.as_str(), b.time_), (*name, signer.as_str(), t)); }
     for i in 0..N {
         let (rec, name, signer) = &templates[i % templates.len()];
@@ -325,7 +322,6 @@ fn bind_decode_signature_is_not_transferable() {
             assert_eq!(read_address(adres).as_deref(), Some(b.address.as_str()), "{}", text);
             let same_text = b.name_ == *name && adres == jj1 && b.time_ == t;
             if !same_text { assert_ne!(&b.signer, signer, "the signature of {} also 'signs' {} / {} / {}", name, b.name_, adres, b.time_); }
-            if name.ends_with(".sol") && rec["isim"] == m["isim"] { assert!(same_text, "a .sol record decoded with another text: {}", text); }
         }
     }
 }

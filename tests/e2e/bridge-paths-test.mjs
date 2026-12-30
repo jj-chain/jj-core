@@ -1,8 +1,7 @@
 // NAME BRIDGE, end to end for every network: an external name is bound to a JJ address, then a message, a mail and a payment sent
-// to that NAME (jjnet msg-send / mail-send / send) arrive at the right JJ wallet. Networks: ENS (.eth), Basenames (.base.eth), Kaia (.kaia),
-// Unstoppable Domains on Polygon (.polygon) and on Ethereum (.x), Solana Name Service (.sol).
+// to that NAME (jjnet msg-send / mail-send / send) arrive at the right JJ wallet. Networks: ENS (.eth) and Basenames (.base.eth).
 // Plus the negative paths: unbound name, the name changes hands (on the registry or on the address record), expiry, a signature reused
-// for another name, older records replayed (also after an unbind), a signature of the wrong network type, upper case and Unicode
+// for another name, older records replayed (also after an unbind), upper case and Unicode
 // homographs, an RPC that lies, hangs or returns malformed data, an outage while the name changes hands, the re-check ("cache") period,
 // a node joining later, and the /bridge page.
 // All reads go to MOCK RPC servers inside this test; the test decides who owns which name. No outside network in the default run.
@@ -55,28 +54,22 @@ const cli = (keystore, node, ...a) => new Promise((resolve) => {
 const readUntil = async (keystore, node, command, re, ms = 25000) => { const t = Date.now(); let last = ''; while (Date.now() - t < ms) { last = (await cli(keystore, node, command)).out; if (re.test(last)) return { ok: true, out: last }; await sleep(1000); } return { ok: false, out: last }; };
 
 // ---------------------------------------------------------------- mock chains (shared state) and mock RPC servers (one set per node)
-const ENS_REG = '0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e', BASE_REG = '0xb94704422c2a1e396835a571837aa5ae53285a95', KAIA_REG = '0x0892ed3424851d2bab4ac1091fa93c9851eb5d7d';
-const UD_POLYGON = '0xa9a6a3626993d487d2dbda3173cf58ca1a9d9e9f', UD_ETHEREUM = '0x049aba7510f45ba5b64ea9e658e342f904db358d', UD_LEGACY = '0xd1e5b0ff1287aa9f9a268759062e4ab08b9dacbe';
+const ENS_REG = '0x00000000000c2e074ec69a0dfb2997ba6c7d2e1e', BASE_REG = '0xb94704422c2a1e396835a571837aa5ae53285a95';
 const RESOLVER = '0x' + 'c0'.repeat(20), SEL_OWNER = '02571be3';          // owner(bytes32) on an ENS-style registry; every other registry call is answered as resolver(bytes32)
 // base registrars (nameExpires(uint256 labelhash), any selector is answered as that) and the ENS NameWrapper (ownerOf(uint256 node)); same addresses as bridge.rs
-const REGISTRAR_OF = { eth: '0x57f1887a8bf19b14fc0df6fd9b2acc9af147ea85', base: '0x03c4738ee98ae44591e1a4a4f3cab6641d95dd9a', kaia: '0x0345b51bd06b0993a6b56890308f5830f04f9498' };
+const REGISTRAR_OF = { eth: '0x57f1887a8bf19b14fc0df6fd9b2acc9af147ea85', base: '0x03c4738ee98ae44591e1a4a4f3cab6641d95dd9a' };
 const WRAPPER = '0xd4416b13d2b3a9abae7acd5d6c2bbdbe25686401', FUTURE = Math.floor(Date.now() / 1000) + 365 * 86400;
-const ROOT_LABELS = { eth: 1, base: 2, kaia: 1 };          // labels in the root: .eth, .base.eth, .klay
-const NAME_PROGRAM = 'namesLPneVptA9Z5rqUDD9tMTWEJwofgaYwp8cawRkX', ROOT_SOL = '58PwtjSDuFHuUkYjH9BYnnQKHfwo9reZhC2zMJv9JPkx';
-const ENS_REGISTRY_OF = { eth: ENS_REG, base: BASE_REG, kaia: KAIA_REG };
-const LABEL = { [REGISTRAR_OF.eth]: 'ENS registrar', [REGISTRAR_OF.base]: 'Basenames registrar', [REGISTRAR_OF.kaia]: 'KNS registrar', [WRAPPER]: 'NameWrapper', [ENS_REG]: 'ENS registry', [BASE_REG]: 'Basenames registry', [KAIA_REG]: 'KNS registry', [RESOLVER]: 'resolver', [UD_POLYGON]: 'UD Polygon', [UD_ETHEREUM]: 'UD Ethereum', [UD_LEGACY]: 'UD legacy' };
+const ROOT_LABELS = { eth: 1, base: 2 };          // labels in the root: .eth, .base.eth
+const ENS_REGISTRY_OF = { eth: ENS_REG, base: BASE_REG };
+const LABEL = { [REGISTRAR_OF.eth]: 'ENS registrar', [REGISTRAR_OF.base]: 'Basenames registrar', [WRAPPER]: 'NameWrapper', [ENS_REG]: 'ENS registry', [BASE_REG]: 'Basenames registry', [RESOLVER]: 'resolver' };
 const pad = (address) => '0x' + address.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const hashCache = new Map(), nh = (name) => { if (!hashCache.has(name)) hashCache.set(name, tool('node', name)); return hashCache.get(name); };
 const labelCache = new Map(), lh = (label) => { if (!labelCache.has(label)) labelCache.set(label, tool('label', label)); return labelCache.get(label); };
-const accountCache = new Map(), solAccount = (name) => { if (!accountCache.has(name)) accountCache.set(name, tool('sol-account', name)); return accountCache.get(name); };
-const b58Cache = new Map(), b58 = (address) => { if (!b58Cache.has(address)) b58Cache.set(address, Buffer.from(tool('b58-hex', address), 'hex')); return b58Cache.get(address); };
 // ENS-style chains: name hash -> { addr (address record), owner (registry owner / registrant), wrapped (registry owner is the NameWrapper) }.
 // expiry: label hash (the registered label, right before the root) -> expired? A label not in it was never registered (nameExpires 0 = expired).
 // The real registry keeps the records of an expired name until it is registered again, so an expired name still answers resolver -> addr here;
 // only the registrar's expiry tells.
-const ens = { eth: new Map(), base: new Map(), kaia: new Map() }, expiry = { eth: new Map(), base: new Map(), kaia: new Map() };
-const ud = new Map();        // "chain|registry|token id" -> owner (ERC-721 ownerOf); no record = the contract reverts
-const sol = new Map();       // name account -> owner (Solana address)
+const ens = { eth: new Map(), base: new Map() }, expiry = { eth: new Map(), base: new Map() };
 
 function evmAnswer(m, rq) {
   const call = (rq.params || [])[0] || {}, target = String(call.to || '').toLowerCase(), data = String(call.data || ''), sel = data.slice(2, 10), arg = data.slice(10);
@@ -88,18 +81,7 @@ function evmAnswer(m, rq) {
   if (reg && target === RESOLVER) { const r = ens[m.chain].get(arg); return { result: pad(r?.addr || '0x0') }; }
   if (reg && target === REGISTRAR_OF[m.chain]) { const e = expiry[m.chain].get(arg); return { result: pad((e === undefined ? 0 : e ? 1 : FUTURE).toString(16)) }; }
   if (m.chain === 'eth' && target === WRAPPER) { const r = ens.eth.get(arg); return { result: pad(r?.wrapped ? r.owner : '0x0') }; }
-  const o = ud.get(m.chain + '|' + target + '|' + arg);
-  if (o) return { result: pad(o) };
-  if (m.chain === 'eth' || m.chain === 'polygon') return { error: { code: 3, message: 'execution reverted: ERC721: invalid token ID' } };
   return { result: pad('0x0') };          // anything else (an expiry query, an unknown contract): zero, i.e. "expired in 1970" / "nothing"
-}
-function solAnswer(m, rq) {
-  m.calls.add(String(rq.method));
-  if (rq.method !== 'getAccountInfo') return { error: { code: -32601, message: 'method not found' } };
-  if (m.mode === 'short') return { result: { context: { slot: 1 }, value: { data: ['AAAA', 'base64'], executable: false, lamports: 1, owner: NAME_PROGRAM, rentEpoch: 0 } } };
-  const owner = m.mode === 'lie' ? m.liar : sol.get((rq.params || [])[0]);
-  const value = owner ? { data: [Buffer.concat([b58(ROOT_SOL), b58(owner), Buffer.alloc(32)]).toString('base64'), 'base64'], executable: false, lamports: 1, owner: NAME_PROGRAM, rentEpoch: 0 } : null;
-  return { result: { context: { slot: 1 }, value } };
 }
 // modes: ok · down (connection dropped) · hang (never answers) · garbage (not JSON) · noresult (JSON without result) · http500 · short (well-formed JSON, too-short result) · lie
 const servers = [];
@@ -115,41 +97,32 @@ const makeMock = (chain, port) => {
       if (m.mode === 'http500') return reply(res, 500, { jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'internal error' } });
       if (m.mode === 'noresult') return reply(res, 200, { jsonrpc: '2.0', id: 1 });
       let rq; try { rq = JSON.parse(body); } catch { return reply(res, 200, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }); }
-      reply(res, 200, { jsonrpc: '2.0', id: rq.id ?? 1, ...(chain === 'sol' ? solAnswer(m, rq) : evmAnswer(m, rq)) });
+      reply(res, 200, { jsonrpc: '2.0', id: rq.id ?? 1, ...evmAnswer(m, rq) });
     });
   }).listen(port, '127.0.0.1');
   servers.push(server);
   return m;
 };
-const CHAINS = ['eth', 'polygon', 'base', 'kaia', 'sol'];
+const CHAINS = ['eth', 'base'];
 const mockSet = (ports) => Object.fromEntries(CHAINS.map((c, i) => [c, makeMock(c, ports[i])]));
 const rpcOpts = (ports) => CHAINS.flatMap((c, i) => [`--${c}-rpc`, u(ports[i])]);
-const [A, B, L, R, N, ...rest] = await freePorts(25), [FOR_A, FOR_B, FOR_L, FOR_R] = [0, 5, 10, 15].map((i) => rest.slice(i, i + 5));
+const [A, B, L, R, N, ...rest] = await freePorts(13), [FOR_A, FOR_B, FOR_L, FOR_R] = [0, 2, 4, 6].map((i) => rest.slice(i, i + 2));
 const MA = mockSet(FOR_A), MB = mockSet(FOR_B), ML = mockSet(FOR_L), MR = mockSet(FOR_R);
 
 // ---------------------------------------------------------------- networks
 const NETS = [
-  { id: 'ENS (.eth)', key: 'eth', suffix: 'eth', kind: 'ens', chain: 'eth' },
-  { id: 'Basenames (.base.eth)', key: 'base', suffix: 'base.eth', kind: 'ens', chain: 'base' },
-  { id: 'Kaia (.kaia)', key: 'kaia', suffix: 'kaia', kind: 'ens', chain: 'kaia' },
-  { id: 'Unstoppable Domains on Polygon (.polygon)', key: 'udp', suffix: 'polygon', kind: 'ud', chain: 'polygon', registry: UD_POLYGON },
-  { id: 'Unstoppable Domains on Ethereum (.x)', key: 'ude', suffix: 'x', kind: 'ud', chain: 'eth', registry: UD_ETHEREUM },
-  { id: 'Solana Name Service (.sol)', key: 'sol', suffix: 'sol', kind: 'sol', chain: 'sol' },
+  { id: 'ENS (.eth)', key: 'eth', suffix: 'eth', chain: 'eth' },
+  { id: 'Basenames (.base.eth)', key: 'base', suffix: 'base.eth', chain: 'base' },
 ];
 const NET = Object.fromEntries(NETS.map((n) => [n.key, n]));
 const nameOf = (net, label) => label + '.' + net.suffix;
-const chainName = (net, name) => (net.chain === 'kaia' ? name.replace(/\.kaia$/i, '.klay') : name);       // a .kaia name lives under the .klay root on chain
 const own = (net, name, addr, extra = {}) => {
-  if (net.kind === 'ens') {
-    const cn = chainName(net, name), h = nh(cn), parts = cn.split('.'), label = parts[parts.length - 1 - ROOT_LABELS[net.chain]];
-    if (addr) { ens[net.chain].set(h, { addr, owner: extra.registrant || addr, wrapped: !!extra.wrapped }); expiry[net.chain].set(lh(label), !!extra.expired); }      // (re)registered: not expired unless said
-    else ens[net.chain].delete(h);
-  }
-  else if (net.kind === 'ud') { const k = net.chain + '|' + net.registry + '|' + nh(name); addr ? ud.set(k, addr) : ud.delete(k); }
-  else { const a = solAccount(name); addr ? sol.set(a, addr) : sol.delete(a); }
+  const h = nh(name), parts = name.split('.'), label = parts[parts.length - 1 - ROOT_LABELS[net.chain]];
+  if (addr) { ens[net.chain].set(h, { addr, owner: extra.registrant || addr, wrapped: !!extra.wrapped }); expiry[net.chain].set(lh(label), !!extra.expired); }      // (re)registered: not expired unless said
+  else ens[net.chain].delete(h);
 };
-const genKey = (net) => tool(net.kind === 'sol' ? 'gen-sol' : 'gen').split(' ');                       // [secret, address] of the network's own key type
-const sign = (net, secret, name, jj, time) => JSON.parse(tool(net.kind === 'sol' ? 'sign-sol' : 'sign', secret, name, jj, String(time)));
+const genKey = () => tool('gen').split(' ');                       // [secret, address]
+const sign = (net, secret, name, jj, time) => JSON.parse(tool('sign', secret, name, jj, String(time)));
 const bindOn = async (port, name) => get(u(port) + '/bind/' + encodeURIComponent(name));
 const balanceOn = async (port, hex) => (await get(u(port) + '/status'))?.bakiye?.[hex] ?? 0;
 const seqOf = async (hex) => (await get(u(B) + '/seq/' + hex))?.sira;
@@ -166,10 +139,10 @@ try {
   for (const w of [carol, mallory, ...NETS.map(rcp)]) await cli(w.ks, u(A), 'msg-read');       // every recipient announces its mailbox on the network
   const boxes = await until(async () => (await Promise.all([carol, mallory, ...NETS.map(rcp)].map((w) => get(u(B) + '/mailbox-of/' + w.hex)))).every(Boolean), 30000);
   const funded = await until(async () => (await balanceOn(B, bob.hex)) >= 15 * UNIT, 120000);
-  check('the two nodes run with all five read endpoints; recipients\' mailboxes and the sender\'s mined JJ reached the sender\'s node', (await get(u(A) + '/status'))?.kopru === true && (await get(u(B) + '/status'))?.kopru === true && boxes >= 0 && funded >= 0, `mailboxes ${boxes}, funds ${funded}`);
+  check('the two nodes run with both read endpoints; recipients\' mailboxes and the sender\'s mined JJ reached the sender\'s node', (await get(u(A) + '/status'))?.kopru === true && (await get(u(B) + '/status'))?.kopru === true && boxes >= 0 && funded >= 0, `mailboxes ${boxes}, funds ${funded}`);
 
   // ---------------------------------------------------------------- the full path, network by network
-  const AMOUNTS = { eth: '1.25', base: '2.5', kaia: '0.75', udp: '3', ude: '1.5', sol: '0.5' };
+  const AMOUNTS = { eth: '1.25', base: '2.5' };
   const keys = {};
   for (const net of NETS) {
     console.log(net.id);
@@ -204,12 +177,6 @@ try {
     const reused = { ...sign(net, s1, name, carol.jj, Date.now()), isim: other };
     const ru = await post(u(A) + '/bind', { bag: reused });
     check(`${name}: its signature moved onto ${other} (same owner) is refused (${ru?.hata})`, ['not-owner', 'sig'].includes(ru?.hata) && (await bindOn(A, other)) === null, JSON.stringify(ru));
-    // a signature of the wrong network type (Solana on an Ethereum-style name, Ethereum on a .sol name)
-    let wrong;
-    if (net.kind === 'sol') { const [es] = tool('gen').split(' '); wrong = { ...JSON.parse(tool('sign', es, name, carol.jj, String(Date.now()))), imzalayan: o1 }; }
-    else { const [ss] = tool('gen-sol').split(' '); wrong = JSON.parse(tool('sign-sol', ss, name, carol.jj, String(Date.now()))); }
-    const wr = await post(u(A) + '/bind', { bag: wrong });
-    check(`${name}: a ${net.kind === 'sol' ? 'Ethereum (secp256k1)' : 'Solana (ed25519)'} signature is refused (sig) and the binding is unchanged`, wr?.hata === 'sig' && (await bindOn(A, name))?.adres === r.hex, JSON.stringify(wr));
     // upper case: cannot be bound as a separate name, even if someone holds that unnormalised spelling on chain; the wallet lowercases (as ENS clients do)
     const upper = name.toUpperCase();
     own(net, upper, ox);
@@ -243,9 +210,9 @@ try {
     check(`${name}: the new owner bound it to another JJ wallet; the next message went there and not to the old owner`, nb?.tamam === true && m6.code === 0 && rc.ok && !/for the new owner of|must not arrive/.test(ro.out), (JSON.stringify(nb) + ' ' + rc.out + ' | ' + ro.out).slice(-260));
   }
 
-  // ---------------------------------------------------------------- ENS-style names: registrant transfer without an address change, and expiry
-  console.log('ENS-style names (.eth, .base.eth, .kaia): transfer of the registry owner, expiry');
-  for (const net of [NET.eth, NET.base, NET.kaia]) {
+  // ---------------------------------------------------------------- registrant transfer without an address change, and expiry
+  console.log('transfer of the registry owner, expiry');
+  for (const net of NETS) {
     const { s1, o1, o2 } = keys[net.key], r = rcp(net), name = nameOf(net, 'xfer-' + net.key);
     own(net, name, o1);
     const b = await post(u(A) + '/bind', { bag: sign(net, s1, name, r.jj, Date.now()) });
@@ -278,7 +245,6 @@ try {
     check(`${wother}: a wrapped name held by someone else is not bound by the address record holder (not-owner)`, wo?.hata === 'not-owner', JSON.stringify(wo));
   }
   note('calls node A made to the mock Ethereum: ' + [...MA.eth.calls].sort().join(', '));
-  note('expiry is not applicable to Unstoppable Domains (no renewal) and to .sol names (SNS names do not expire)');
   check('node A asked the registry owner, the registrar expiry and the NameWrapper on Ethereum', ['ENS registry:' + SEL_OWNER, 'ENS registrar:d6e4fa86', 'NameWrapper:6352211e'].every((c) => MA.eth.calls.has(c)), [...MA.eth.calls].join(', '));
 
   // ---------------------------------------------------------------- replay after an unbind (no tombstone)
@@ -319,13 +285,12 @@ try {
   // ---------------------------------------------------------------- RPC lies (node L trusts a lying endpoint)
   console.log('an RPC that lies about the owner');
   {
-    const [xe, xeAddr] = tool('gen').split(' '), [xs, xsAddr] = tool('gen-sol').split(' ');
-    for (const c of ['eth', 'polygon', 'base', 'kaia']) { ML[c].mode = 'lie'; ML[c].liar = xeAddr; }
-    ML.sol.mode = 'lie'; ML.sol.liar = xsAddr;
+    const [xe, xeAddr] = tool('gen').split(' ');
+    for (const c of CHAINS) { ML[c].mode = 'lie'; ML[c].liar = xeAddr; }
     start(L, ['--peers', u(A), ...await joinArgs(u(A)), ...rpcOpts(FOR_L), '--bind-renew', '2', '--mine', '0']); await ready(L);
-    for (const net of [NET.eth, NET.sol]) {
+    for (const net of NETS) {
       const name = nameOf(net, 'pay-' + net.key);
-      const x = await post(u(L) + '/bind', { bag: sign(net, net.kind === 'sol' ? xs : xe, name, mallory.jj, Date.now()) });
+      const x = await post(u(L) + '/bind', { bag: sign(net, xe, name, mallory.jj, Date.now()) });
       // ACCEPTED TRUST (not a defect): with a single endpoint per network the node trusts it alone and says so at startup (WARNING ... single endpoint).
       // Several endpoints are the remedy (majority, checked below); the other nodes re-verify themselves, so the lie stays on this node.
       check(`${name}: a node whose ONLY endpoint lies trusts it (documented single-endpoint trust; the node warns at startup)`, x?.tamam === true, JSON.stringify(x));
@@ -338,10 +303,10 @@ try {
     procs.get(L).kill(); await sleep(1500);
     // the same lying endpoint as one of three (the other two honest): the majority decides, the attacker's record is refused
     const triple = (c) => [ML[c].port, MA[c].port, MB[c].port].map(u).join(',');
-    start(L, ['--peers', u(A), ...await joinArgs(u(A)), '--eth-rpc', triple('eth'), '--polygon-rpc', triple('polygon'), '--base-rpc', triple('base'), '--kaia-rpc', triple('kaia'), '--sol-rpc', triple('sol'), '--bind-renew', '2', '--mine', '0'], 'v' + L + '-majority'); await ready(L);
-    for (const net of [NET.eth, NET.sol]) {
+    start(L, ['--peers', u(A), ...await joinArgs(u(A)), '--eth-rpc', triple('eth'), '--base-rpc', triple('base'), '--bind-renew', '2', '--mine', '0'], 'v' + L + '-majority'); await ready(L);
+    for (const net of NETS) {
       const name = nameOf(net, 'pay-' + net.key);
-      const x = await post(u(L) + '/bind', { bag: sign(net, net.kind === 'sol' ? xs : xe, name, mallory.jj, Date.now()) });
+      const x = await post(u(L) + '/bind', { bag: sign(net, xe, name, mallory.jj, Date.now()) });
       const got = await until(async () => (await bindOn(L, name))?.adres === carol.hex, 20000);
       check(`${name}: with three endpoints (one lying, two honest) the attacker's record is refused (not-owner) and the node takes the real binding from its peer (${(got / 1000).toFixed(1)} s)`, x?.hata === 'not-owner' && got >= 0, JSON.stringify(x));
     }
@@ -350,7 +315,7 @@ try {
 
   // ---------------------------------------------------------------- RPC hangs (no answer at all)
   console.log('an RPC that does not answer');
-  for (const net of [NET.eth, NET.sol]) {
+  for (const net of NETS) {
     const { s1, o1 } = keys[net.key], name = nameOf(net, 'hang-' + net.key), bound = nameOf(net, 'pay-' + net.key);
     own(net, name, o1);
     MA[net.chain].mode = 'hang';
@@ -365,30 +330,29 @@ try {
     MA[net.chain].mode = 'ok';
   }
   await sleep(10000);                                        // let the re-check thread finish the reads that were still waiting on the hung endpoint
-  await until(async () => (await Promise.all([NET.eth, NET.udp, NET.sol].map((net) => get(u(A) + '/bind/' + nameOf(net, 'pay-' + net.key))))).every((x) => x?.durum === 'dogrulandi'), 30000);
+  await until(async () => (await Promise.all(NETS.map((net) => get(u(A) + '/bind/' + nameOf(net, 'pay-' + net.key))))).every((x) => x?.durum === 'dogrulandi'), 30000);
 
   // ---------------------------------------------------------------- malformed RPC replies
   console.log('malformed RPC replies');
-  const watched = [NET.eth, NET.udp, NET.sol];
   for (const mode of ['garbage', 'noresult', 'http500', 'short']) {
-    for (const c of ['eth', 'polygon', 'sol']) MA[c].mode = mode;
+    for (const c of CHAINS) MA[c].mode = mode;
     const errors = [];
-    for (const net of watched) {
+    for (const net of NETS) {
       const { s1, o1 } = keys[net.key], name = nameOf(net, `mal-${mode}-${net.key}`);
       own(net, name, o1);
       const x = await post(u(A) + '/bind', { bag: sign(net, s1, name, carol.jj, Date.now()) });
       errors.push((x?.hata || JSON.stringify(x)) + ((await bindOn(A, name)) === null ? '' : ' (BOUND)'));
     }
     // stricter than before (#31): every malformed reply is "unreadable", never "no such name" (was: unreadable or no-name; "short" gave no-name)
-    check(`RPC replies "${mode}": new bindings are refused as unreadable on all three networks, never as "no such name" (${errors.join(', ')})`, errors.every((e) => e === 'unreadable'));
+    check(`RPC replies "${mode}": new bindings are refused as unreadable on both networks, never as "no such name" (${errors.join(', ')})`, errors.every((e) => e === 'unreadable'));
     await sleep(5000);                                       // re-check rounds with the malformed endpoint (fewer than --bind-fail-limit 6)
-    const after = await Promise.all(watched.map((net) => raw(u(A) + '/bind/' + nameOf(net, 'pay-' + net.key))));
+    const after = await Promise.all(NETS.map((net) => raw(u(A) + '/bind/' + nameOf(net, 'pay-' + net.key))));
     check(`RPC replies "${mode}": existing bindings are kept (the record is never deleted) and never point anywhere else`, after.every((x) => x.body?.isim && (x.body.adres === carol.hex || x.body.adres === undefined)), JSON.stringify(after.map((x) => x.body?.durum)));
-    check(`RPC replies "${mode}": treated as unreadable, the re-check kept all three bindings resolving (shown as unverified)`, after.every((x) => x.code === 200 && x.body?.adres === carol.hex && x.body?.durum === 'dogrulanamiyor'), JSON.stringify(after.map((x) => [x.code, x.body?.durum])));
-    for (const c of ['eth', 'polygon', 'sol']) MA[c].mode = 'ok';
+    check(`RPC replies "${mode}": treated as unreadable, the re-check kept both bindings resolving (shown as unverified)`, after.every((x) => x.code === 200 && x.body?.adres === carol.hex && x.body?.durum === 'dogrulanamiyor'), JSON.stringify(after.map((x) => [x.code, x.body?.durum])));
+    for (const c of CHAINS) MA[c].mode = 'ok';
     // a successful read resets the failure count; wait for it so the next mode starts from zero (failures in a row would add up across modes)
-    const back = await until(async () => (await Promise.all(watched.map((net) => get(u(A) + '/bind/' + nameOf(net, 'pay-' + net.key))))).every((x) => x?.durum === 'dogrulandi'), 20000);
-    check(`RPC replies "${mode}": once the endpoint answered properly again the three bindings were verified again (${(back / 1000).toFixed(1)} s)`, back >= 0);
+    const back = await until(async () => (await Promise.all(NETS.map((net) => get(u(A) + '/bind/' + nameOf(net, 'pay-' + net.key))))).every((x) => x?.durum === 'dogrulandi'), 20000);
+    check(`RPC replies "${mode}": once the endpoint answered properly again both bindings were verified again (${(back / 1000).toFixed(1)} s)`, back >= 0);
   }
 
   // ---------------------------------------------------------------- outage while the name changes hands
@@ -440,7 +404,7 @@ try {
     await until(async () => !!(await get(u(N) + '/mailbox-of/' + carol.hex)), 30000);        // mailboxes also arrive by polling
     const names = NETS.map((net) => nameOf(net, 'pay-' + net.key));
     const got = await until(async () => (await Promise.all(names.map((n) => bindOn(N, n)))).every((x) => x?.adres === carol.hex), 30000);
-    check(`a node started later took all six bindings from its peer by polling /binds and verified each itself (${(got / 1000).toFixed(1)} s)`, got >= 0);
+    check(`a node started later took both bindings from its peer by polling /binds and verified each itself (${(got / 1000).toFixed(1)} s)`, got >= 0);
     // shared tombstone: N got it from its peer, so the deleted binding's old signature is refused there too
     const nt = await until(async () => ((await get(u(N) + '/bind-tombs')) || []).some((x) => x.isim === tombName), 20000);
     const nr = await post(u(N) + '/bind', { bag: tombOld });
@@ -450,17 +414,17 @@ try {
     // verifies itself); only a tombstone signed by the owner (above) stops such a replay network-wide. The nodes that saw the drop still refuse it.
     const rn = nameOf(NET.eth, 'replay-eth'), na = await post(u(N) + '/bind', { bag: replayOld.eth });
     check(`${rn}: on the late node (no tombstone) the older but genuine record of the current owner is accepted after verification; node A (which saw the drop) still refuses it`, na?.tamam === true && (await bindOn(N, rn))?.adres === rcp(NET.eth).hex && (await post(u(A) + '/bind', { bag: replayOld.eth }))?.hata === 'tombstone', JSON.stringify(na));
-    const m = await cli(bob.ks, u(N), 'msg-send', names[5], 'via the late node');
+    const m = await cli(bob.ks, u(N), 'msg-send', names[1], 'via the late node');
     const rc = await readUntil(carol.ks, u(A), 'msg-read', /via the late node/);
-    check('a message to a .sol name sent through the late node reached the bound wallet', m.code === 0 && rc.ok, (m.out + rc.out).slice(-200));
+    check('a message to a .base.eth name sent through the late node reached the bound wallet', m.code === 0 && rc.ok, (m.out + rc.out).slice(-200));
   }
 
   // ---------------------------------------------------------------- the /bridge page
   console.log('/bridge page');
   {
     const page = await fetch(u(A) + '/bridge').then(async (r) => ({ code: r.status, text: await r.text() })).catch(() => ({ code: 0, text: '' }));
-    const listed = ['.eth', '.base.eth', '.kaia', '.polygon', '.sol', 'Unstoppable Domains'].filter((x) => page.text.includes(x));
-    check(`GET /bridge loads and lists the networks (${listed.join(' ')})`, page.code === 200 && listed.length === 6 && /personal_sign/.test(page.text) && /signMessage/.test(page.text) && /JJ baglama\\nisim: /.test(page.text) && /fetch\('\/bind'/.test(page.text), `code ${page.code}`);
+    const listed = ['example.eth', 'example.base.eth'].filter((x) => page.text.includes(x));
+    check(`GET /bridge loads and lists the networks (${listed.join(' ')})`, page.code === 200 && listed.length === 2 && !/kaia|\.sol|unstoppable/i.test(page.text) && /personal_sign/.test(page.text) && /JJ baglama\\nisim: /.test(page.text) && /fetch\('\/bind'/.test(page.text), `code ${page.code}`);
   }
 
   console.log(`         (mock reads: A ${CHAINS.map((c) => c + ' ' + MA[c].reads).join(', ')}; B ${CHAINS.map((c) => c + ' ' + MB[c].reads).join(', ')})`);
@@ -469,12 +433,10 @@ try {
   if (LIVE) {
     console.log('real networks (--live, read only)');
     const [P] = await freePorts(1);
-    start(P, ['--eth-rpc', 'https://ethereum-rpc.publicnode.com', '--sol-rpc', 'https://solana-rpc.publicnode.com', '--polygon-rpc', 'https://polygon-bor-rpc.publicnode.com', '--mine', '0']); await ready(P);
-    const [fe] = tool('gen').split(' '), [fs] = tool('gen-sol').split(' ');
+    start(P, ['--eth-rpc', 'https://ethereum-rpc.publicnode.com', '--mine', '0']); await ready(P);
+    const [fe] = tool('gen').split(' ');
     const v = await post(u(P) + '/bind', { bag: sign(NET.eth, fe, 'vitalik.eth', mallory.jj, Date.now()) }, 40000);
     check('real Ethereum: a forged binding for vitalik.eth (random key) is refused as not-owner', v?.hata === 'not-owner', JSON.stringify(v));
-    const s = await post(u(P) + '/bind', { bag: sign(NET.sol, fs, 'bonfida.sol', mallory.jj, Date.now()) }, 40000);
-    check('real Solana: a forged binding for bonfida.sol (random key) is refused as not-owner', s?.hata === 'not-owner', JSON.stringify(s));
     const n = await post(u(P) + '/bind', { bag: sign(NET.eth, fe, 'jj-net-no-such-name-2026.eth', mallory.jj, Date.now()) }, 40000);
     check('real Ethereum: a name that does not exist is refused as no-name', n?.hata === 'no-name', JSON.stringify(n));
   }

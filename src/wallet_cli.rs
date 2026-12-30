@@ -127,8 +127,9 @@ fn is_name(s: &str) -> bool {
     let h = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
     !b.is_empty() && b.len() <= 32 && h(b[0]) && h(b[b.len() - 1]) && b.iter().all(|&c| h(c) || c == b'-')
 }
-/// is it another network's name (.eth or Unstoppable Domains): same rule as on the node
+/// is it another network's name: same rule as on the node
 fn is_bridge_name(s: &str) -> bool { crate::bridge::is_bridge_name(s) }
+use crate::bridge::is_closed_name;
 
 // ---------------------------------------------------------------- input: the password is asked without echo in the terminal; piped input is read line by line
 /// `quiet`: whoever reads the answers wants data only, no questions. `room`: what comes in after the record (`swap-room`)
@@ -262,6 +263,8 @@ fn plain_http_warning(node_: &str) -> Option<String> {
 fn find_address(text: &str, node_: &str) -> Outcome<String> {
     let m = text.trim().to_lowercase();
     if m.starts_with("jj1") { return read_address(&m).ok_or_else(|| "invalid recipient address (a character is wrong or missing). Nothing was sent.".to_string()); }
+    // not left to the node, which can be of an earlier version (bridge.rs, `is_closed_name`)
+    if is_closed_name(&m) { return Err(format!("{} cannot be used here: of the names of other networks only those that end in .eth can. Ask for the jj1 address. Nothing was sent.", m)); }
     if is_bridge_name(&m) {
         let (code_, body) = request("GET", &format!("{}/bind/{}", node_, m), None, 5000).ok_or_else(|| format!("cannot reach node: {}", node_))?;
         let b: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -346,7 +349,7 @@ fn first_name(node_: &str, address: &str) -> Option<String> {
 /// The .jj name of an address, else another network's name bound to it. The node is not believed: what is no name is not shown as one
 fn known_name(node_: &str, address: &str, until: std::time::Instant) -> Option<String> {
     let first_ = |path_: &str| ask_name(&format!("{}/{}/{}", node_, path_, address), Some(until)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
-    first_("names").filter(|n| is_name(n)).map(|n| format!("{}.jj", n)).or_else(|| first_("binds-by-address").filter(|d| is_bridge_name(d)))
+    first_("names").filter(|n| is_name(n)).map(|n| format!("{}.jj", n)).or_else(|| first_("binds-by-address").filter(|d| is_bridge_name(d) && !is_closed_name(d)))
 }
 /// sender's display name: the .jj name if any, else another network's name bound to JJ, else the short address
 fn sender_name(address: &str, names: &mut post::Names) -> String {
@@ -1964,6 +1967,32 @@ mod tests {
             let _ = done.send(wait_for_commit(&fake_node(at), &|t| t["imza"] == "mine", &|_| {}, &rules, &mut patience));
         });
         end.recv_timeout(std::time::Duration::from_secs(60)).expect("the wait has no end")
+    }
+    /// A node of an earlier version still has names that are not in use: nothing goes to one, and none is shown as a name
+    #[test]
+    fn a_name_not_in_use_is_not_taken_from_the_node() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let node_ = format!("http://{}", l.local_addr().unwrap());
+        let (to, other) = (crate::services::Identity::new_().address, crate::services::Identity::new_().address);
+        let (there, second) = (to.clone(), format!("/binds-by-address/{}", other));
+        std::thread::spawn(move || for mut c in l.incoming().flatten() {
+            let mut b = [0u8; 4096];
+            let n = c.read(&mut b).unwrap_or(0);
+            let path = String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("").to_string();
+            let v = match path.as_str() {
+                p if p.starts_with("/bind/") => json!({ "adres": there, "durum": "dogrulandi", "dogrulama": 1 }),
+                p if p.starts_with(&second) => json!(["ayse.eth"]),
+                p if p.starts_with("/binds-by-address/") => json!(["ayse.sol"]),
+                _ => json!([]),
+            }.to_string();
+            let _ = c.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{}", v.len(), v).as_bytes());
+        });
+        assert_eq!(find_address("ayse.eth", &node_), Ok(to.clone()));
+        for name in ["ayse.sol", " Ayse.SOL ", "ayse.kaia", "ayse.polygon", "ayse.x"] { let e = find_address(name, &node_).unwrap_err(); assert!(e.contains(&name.trim().to_lowercase()) && e.contains("Nothing was sent"), "{e}"); }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        assert_eq!(known_name(&node_, &other, until).as_deref(), Some("ayse.eth"));
+        assert_eq!(known_name(&node_, &to, until), None);
     }
     /// no pause, and no time that a slow computer could reach
     fn patient() -> Patience { let long = std::time::Duration::from_secs(3600); Patience { pause: std::time::Duration::from_millis(1), silent: long, opening: long, all: long, refill: long, ..Patience::new() } }

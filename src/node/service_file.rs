@@ -81,7 +81,7 @@ impl Cleaning {
 mod tests {
     use super::super::tests::{post, test_node};
     use super::super::*;
-    use crate::bridge::{b58_encode, sol_sign, unbind_text, unbind_text_jj};
+    use crate::bridge::{eth_address, eth_sign, unbind_text, unbind_text_jj};
     use crate::services::base64_encode;
 
     const FILE: &str = "hizmet.jsonl";
@@ -123,15 +123,14 @@ mod tests {
     }
     fn site_line(i: &Identity, version: i64, content: &str) -> Value { json!({ "t": "site", "beyan": site(i, version, content) }) }
     fn mailbox_line(i: &Identity, version: i64, stamp: i64) -> Value { json!({ "t": "kutu", "beyan": signed(i, json!({ "tur": "kutu", "sahip": i.address, "kutu": "ab".repeat(44), "surum": version })), "d": stamp }) }
-    const SOL: [&str; 2] = ["0101010101010101010101010101010101010101010101010101010101010101", "0202020202020202020202020202020202020202020202020202020202020202"];
-    fn sol_address(secret: &str) -> String { let t: [u8; 32] = hex::decode(secret).unwrap().try_into().unwrap(); b58_encode(&ed25519_dalek::SigningKey::from_bytes(&t).verifying_key().to_bytes()) }
+    const KEYS: [&str; 2] = ["0101010101010101010101010101010101010101010101010101010101010101", "0202020202020202020202020202020202020202020202020202020202020202"];
     fn bind(name_: &str, to: &Identity, time_: i64, secret: &str) -> Value {
         let jj1 = write_address(&to.address).unwrap();
-        json!({ "isim": name_, "adres": jj1, "zaman": time_, "imza": sol_sign(secret, &crate::bridge::bind_text(name_, &jj1, time_)).unwrap(), "imzalayan": sol_address(secret) })
+        json!({ "isim": name_, "adres": jj1, "zaman": time_, "imza": eth_sign(secret, &crate::bridge::bind_text(name_, &jj1, time_)).unwrap() })
     }
-    fn bind_line(name_: &str, to: &Identity, time_: i64, secret: &str) -> Value { json!({ "t": "bag", "kayit": bind(name_, to, time_, secret), "sahip": sol_address(secret) }) }
+    fn bind_line(name_: &str, to: &Identity, time_: i64, secret: &str) -> Value { json!({ "t": "bag", "kayit": bind(name_, to, time_, secret), "sahip": eth_address(secret).unwrap() }) }
     fn owner_tomb(name_: &str, time_: i64, secret: &str) -> Value {
-        json!({ "t": "bag-sil", "isim": name_, "zaman": time_, "kayit": { "isim": name_, "zaman": time_, "imza": sol_sign(secret, &unbind_text(name_, time_)).unwrap(), "imzalayan": sol_address(secret) } })
+        json!({ "t": "bag-sil", "isim": name_, "zaman": time_, "kayit": { "isim": name_, "zaman": time_, "imza": eth_sign(secret, &unbind_text(name_, time_)).unwrap() } })
     }
     fn jj_tomb(name_: &str, by: &Identity, time_: i64, secret: &str) -> Value {
         let jj1 = write_address(&by.address).unwrap();
@@ -151,7 +150,7 @@ mod tests {
     fn history(r: &mut Dice, people: &[Identity], n: usize) -> Vec<Value> {
         let mut out = Vec::new();
         for _ in 0..n {
-            let (p, name_, s, t) = (&people[r.roll(3) as usize], ["a.sol", "b.sol"][r.roll(2) as usize], SOL[r.roll(2) as usize], 1000 * (1 + r.roll(40) as i64));
+            let (p, name_, s, t) = (&people[r.roll(3) as usize], ["a.eth", "b.eth"][r.roll(2) as usize], KEYS[r.roll(2) as usize], 1000 * (1 + r.roll(40) as i64));
             let mut line = match r.roll(12) {
                 0 | 1 => site_line(p, 1 + r.roll(9) as i64, CONTENTS[r.roll(4) as usize]),
                 2 => { let c = CONTENTS[r.roll(3) as usize]; let mut l = site_line(p, 1 + r.roll(9) as i64, c); l["icerik"] = base64_encode(c.as_bytes()).into(); l }
@@ -352,11 +351,11 @@ mod tests {
         let d = Dir::new("older");
         let (i, k) = (Identity::new_(), Identity::new_());
         std::fs::write(d.0.join("dosya").join(file_hash(b"<p>one</p>")), "<p>one</p>").unwrap();
-        d.write(&[site_line(&i, 1, "<p>one</p>"), padding(), site_line(&i, 2, "<p>one</p>"), bind_line("a.sol", &i, 5000, SOL[0]), json!({ "t": "bag-sil", "isim": "a.sol" }), bind_line("a.sol", &k, 6000, SOL[0]), bind_line("b.sol", &k, 7000, SOL[0]), owner_tomb("b.sol", 7000, SOL[0]), mail_line(1, DAY),
-            bind_line("c.sol", &k, 8000, SOL[0]), json!({ "t": "bag-sil", "isim": "c.sol", "zaman": 9000 })]);
+        d.write(&[site_line(&i, 1, "<p>one</p>"), padding(), site_line(&i, 2, "<p>one</p>"), bind_line("a.eth", &i, 5000, KEYS[0]), json!({ "t": "bag-sil", "isim": "a.eth" }), bind_line("a.eth", &k, 6000, KEYS[0]), bind_line("b.eth", &k, 7000, KEYS[0]), owner_tomb("b.eth", 7000, KEYS[0]), mail_line(1, DAY),
+            bind_line("c.eth", &k, 8000, KEYS[0]), json!({ "t": "bag-sil", "isim": "c.eth", "zaman": 9000 })]);
         let now = state(&d.start());
         assert_eq!(d.lines().iter().map(|l| l["t"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["mail-gone", "site", "bag-sil", "bag", "bag-sil", "mail", "bag-sil"]);
-        assert_eq!(d.lines()[2], json!({ "t": "bag-sil", "isim": "a.sol", "zaman": 5000 }), "a removal without a time took it from the record it removed");
+        assert_eq!(d.lines()[2], json!({ "t": "bag-sil", "isim": "a.eth", "zaman": 5000 }), "a removal without a time took it from the record it removed");
         // without the lines an older program does not know
         let old: Vec<Value> = d.lines().into_iter().filter(|l| l["t"] != "mail-gone").collect();
         d.write(&old);
