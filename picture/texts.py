@@ -173,6 +173,7 @@ ALLOW = set(' '.join(ALLOW).split())
 # one function, one variable: read for something that is no part of what is agreed to
 ONLY = {
     ('kazmaBas', 'agVar'): 'without a node nothing begins', ('kazmaBas', 'agMaden'): 'whether the button means start or stop', ('kazmaBas', 'agKapi'): 'where mining is stopped: nothing is agreed to for that',
+    ('madenKoy', 'agMaden'): 'after the yes: whether the node mines now', ('madenKoy', 'madenKilit'): 'the same', ('madenKoy', 'madenSira'): 'the same: older answers of the node no longer count', ('dugmeDurdurur', 'ozAna'): 'what the button that was pressed says',
     ('kazmaNotu', 'agVar'): 'the note beside the button', ('kazmaNotu', 'agMaden'): 'the note beside the button',
     ('baskaKazan', 'agListe'): 'can only refuse', ('baskaKazan', 'agListeKilit'): 'can only refuse', ('baskaKazan', 'agKapi'): 'can only refuse',
     ('bilinenAglar', 'agListe'): 'the one read for the menu and for the warning about a borrowed name', ('bilinenAglar', 'agListeKilit'): 'the same',

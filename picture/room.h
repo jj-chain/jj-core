@@ -1767,6 +1767,11 @@ static const wchar_t* anaDugmeYazisi() {
   if (const std::string ad = isimFormu(); !ad.empty() && yarimHal(ad, parolaYer, &geri) == YI_SURER) return geri ? D(L"Depozitoyu geri al") : D(L"Kaldığı yerden sürdür");
   return kazmaSekmesi(o.komut[odaSekme]) && !kazmaKasasiz() ? kazmaDugme() : ozRenk == 0 && kasaYok() ? D(L"Cüzdan kur") : o.dugme[odaSekme];
 }
+static bool dugmeDurdurur() { // what stands on the button, not what the node has said since: a press does what was read there
+  wchar_t y[100] = L"";
+  GetWindowTextW(ozAna, y, 100);
+  return !wcscmp(y, D(L"Kazmayı durdur"));
+}
 // places of the fields, the password and the main button for the chosen tab
 static void odaYerlesim() {
   const Ozellik& o = OZELLIK[ozRenk];

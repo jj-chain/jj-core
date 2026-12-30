@@ -119,7 +119,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `live.h` | what moves: rewards, transactions, sparks |
 | `data.h` | JSON reader, requests to the node, threads |
 | `node.h` | reads the node, log of the program |
-| `window.h` | the window on the desktop, zoom, menu |
+| `window.h` | the window on the desktop, zoom, menu. The next start finds it where the user has put it, also with its middle past the edge of the screen; if nothing of it could be seen there, or the screen is another one by then, it comes to the middle |
 | `wallet.h` | starts `jjnet`, turns its lines into Turkish |
 | `clipboard.h` | puts a text on the clipboard, and takes a copied message off it when the messages close |
 | `unseen.h` | characters that a text to be signed or sent may not hold; the wallet program reads the same list |

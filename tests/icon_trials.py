@@ -2,7 +2,7 @@
 
 What it proves, with the finished file and the mouse:
 - "Smaller" and "Larger" change the picture by the same step, down to the smallest size and up to more than its own, and its middle stays where it is; the size is kept;
-- the picture is dragged with the mouse, its place is kept, and a new start finds it there with its size. "Fit to the wallpaper" puts both back;
+- the picture is dragged with the mouse, its place is kept, and a new start finds it there with its size, also with its middle past the edge of the screen. "Fit to the wallpaper" puts both back;
 - "Always on top" does so, is kept, and is taken back; and each window of the program lies above the picture then: the mouse meets each of its buttons, and Esc closes it (not tried with a room);
 - "Open the log" and "Open the node's log" open the file in Notepad, and what stands there is what the program wrote;
 - "Network status" says the block of the node, and the version of the program as `jjnet --version` does; without a node it says that none can be reached.
@@ -134,11 +134,11 @@ def sizes():
     closes(p)
 
 
-def drags(p, dx, dy):
+def drags(p, dx, dy, grabbed=lambda h: c.place(h, True)):
     """with the button held. A pixel of the picture can be gone when the mouse is there: then it is looked for again"""
     h = t.body(p)
     for _ in range(10):
-        at = c.place(h, True)
+        at = grabbed(h)
         user.SetCursorPos(*at)
         time.sleep(0.15)
         if user.WindowFromPoint(w.POINT(*at)) == h:
@@ -149,6 +149,20 @@ def drags(p, dx, dy):
         user.SetCursorPos(at[0] + dx * k // 10, at[1] + dy * k // 10)
     time.sleep(0.3)
     user.mouse_event(4, 0, 0, 0, None)
+
+
+def on_the_right(x, y):
+    """a line of the picture, well to the right of its middle: whoever has that one can take the middle past the left edge"""
+    def grabbed(h):
+        end = time.time() + 20
+        while time.time() < end:
+            for k in range(120, 60, -1):
+                for off in range(-30, 31, 3):
+                    for at in ((x + k, y + k + off), (x + k, y - k + off)):
+                        if user.WindowFromPoint(w.POINT(*at)) == h:
+                            return at
+        raise AssertionError(f'no line of the picture to the right of {x},{y}')
+    return grabbed
 
 
 def place():
@@ -174,6 +188,19 @@ def place():
     time.sleep(2)
     after = rect(p)
     c.said(near(kept(), (x + dx, y + dy, size)) and max(abs(a - b) for a, b in zip(before, after)) <= 4, 'a new start finds it there', f'{kept()}; {before}, now {after}')
+
+    x1, y1 = x + dx, y + dy
+    drags(p, -x1, 0, on_the_right(x1, y1))  # the mouse stays on the screen, the middle does not
+    is_there(p, (0, y1, size), 'its middle is at the left edge')
+    drags(p, -60, 0, on_the_right(0, y1))
+    is_there(p, (-60, y1, size), 'and now past it')
+    time.sleep(1)
+    before = rect(p)
+    closes(p)
+    p = t.picture('--ag', t.free_port())
+    time.sleep(2)
+    after = rect(p)
+    c.said(near(kept(), (-60, y1, size)) and max(abs(a - b) for a, b in zip(before, after)) <= 4, 'a new start finds it past the edge too', f'{kept()}; {before}, now {after}')
     line(p, FIT, 'fit to the wallpaper')
     is_there(p, (x, y, first), 'it is back in the middle, with the size of a first start')
     closes(p)

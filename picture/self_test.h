@@ -10,6 +10,52 @@ struct IzYeri {
 struct Iz { // a part of a text that stands nowhere else, as Windows writes it and as UTF-8. Its letters are of a script that the program does not use: a few of them are enough
   std::vector<BYTE> genis, dar;
 };
+struct SahteDugum { // a node on this computer that mines, as far as its answers go
+  SOCKET kapisi = INVALID_SOCKET;
+  int kapi = 0;
+  std::atomic<int> istek{0};    // how often mining was switched
+  std::string son;              // the last such request
+  std::function<void()> yolda;  // happens while the answer about the state is on its way
+  std::thread is;
+  SahteDugum() {
+    WSADATA w;
+    WSAStartup(MAKEWORD(2, 2), &w);
+    kapisi = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // from this computer only
+    int n = sizeof a;
+    if (bind(kapisi, (sockaddr*)&a, sizeof a) || listen(kapisi, 8) || getsockname(kapisi, (sockaddr*)&a, &n)) return;
+    kapi = ntohs(a.sin_port);
+    is = std::thread([this] {
+      for (SOCKET s; (s = accept(kapisi, nullptr, nullptr)) != INVALID_SOCKET; closesocket(s)) {
+        const DWORD sure = 4000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&sure, sizeof sure);
+        std::string g;
+        char t[4096];
+        size_t bas;
+        for (int k; (bas = g.find("\r\n\r\n")) == std::string::npos || (g[0] == 'P' && g.find('}', bas) == std::string::npos);) {
+          if ((k = recv(s, t, sizeof t, 0)) <= 0) break;
+          g.append(t, k);
+        }
+        std::string c = "{\"yukseklik\":5,\"mining\":true}";
+        if (bas != std::string::npos && g.rfind("POST /mine ", 0) == 0) {
+          son = g.substr(bas);
+          istek++;
+          c = son.find("\"on\":true") != std::string::npos ? "{\"mining\":true}" : "{\"mining\":false}";
+        } else if (yolda) yolda();
+        c = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + std::to_string(c.size()) + "\r\n\r\n" + c;
+        send(s, c.data(), (int)c.size(), 0);
+        shutdown(s, 1); // nothing more comes
+      }
+    });
+  }
+  ~SahteDugum() {
+    closesocket(kapisi);
+    if (is.joinable()) is.join();
+    WSACleanup();
+  }
+};
 static const char* denemeNerede = ""; // what a trial does just now that could end the program: said if it does (denemeCoktu)
 static std::string izBul(const Iz& iz) {
   std::vector<IzYeri> parca;
@@ -2307,6 +2353,37 @@ static int kendiniDene(const std::wstring& yol) {
       const float ol0 = ol, hedef0 = hedefOl;
       const bool denetim0 = denetim;
       denetim = false;
+      {
+        const std::wstring ekran0 = yerEkran;
+        const RECT e = butunEkran();
+        const int ox0 = GetSystemMetrics(SM_CXSCREEN) / 2, oy0 = GetSystemMetrics(SM_CYSCREEN) / 2;
+        auto sonra = [&](int x, int y, const std::wstring& ekran) { // put there on this screen, and the program is started again
+          merkezX = x;
+          merkezY = y;
+          ol = hedefOl = 0.5f;
+          yerEkran = ekran;
+          ayarYaz();
+          merkezX = merkezY = 7;
+          ol = hedefOl = 1;
+          yerEkran.clear();
+          ayarOku();
+          return ol == 0.5f && hedefOl == 0.5f;
+        };
+        auto orada = [&](int x, int y) { return merkezX == x && merkezY == y; };
+        const std::wstring bu = ekranYazi();
+        bool hep = true;
+        for (const POINT& p : {POINT{e.right + 60, oy0}, POINT{e.left - 60, oy0}, POINT{ox0, e.bottom + 60}, POINT{ox0, e.top - 60}}) hep &= sonra(p.x, p.y, bu) && orada(p.x, p.y) && yerEkran == bu;
+        bak("the picture was dragged past an edge, any of the four: the next start finds it there, with its size", hep);
+        bak("and the start after that too, though nobody has moved it", (ayarYaz(), ayarOku(), orada(ox0, e.top - 60)));
+        bak("the screen is another one by then: it comes to the middle, for that can be a monitor that is gone", sonra(e.right + 60, oy0, L"0,0,1,1") && orada(ox0, oy0) && yerEkran == bu);
+        bak("as with settings from before the screen was written down", sonra(e.right + 60, oy0, L"") && orada(ox0, oy0));
+        bak("but with its middle on the screen it stays on any", sonra(e.left + 40, oy0, L"0,0,1,1") && orada(e.left + 40, oy0) && sonra(e.left + 40, oy0, L"") && orada(e.left + 40, oy0));
+        const int kose = (int)(enUzak * 0.5f * 0.75f); // its box reaches into the corner of the screen, no line of it does
+        const Gorus g = gorusHesapla(0.5f, e.right + kose, e.bottom + kose);
+        bak("nothing of it could be seen there: it comes to the middle, also if its empty corner reaches the screen", g.sol < e.right && g.ust < e.bottom && !resimGorunur(0.5f, e.right + kose, e.bottom + kose) && sonra(e.right + kose, e.bottom + kose, bu) && orada(ox0, oy0));
+        DeleteFileW(ayarYolu().c_str());
+        yerEkran = ekran0;
+      }
       auto basla = [&] { // as a start of the program: is it said
         temiz();
         ilkAcilis = false;
@@ -8701,11 +8778,11 @@ static int kendiniDene(const std::wstring& yol) {
         agHiz = 5;
         const std::wstring fare = kaziyorNotu();
         std::map<std::string, std::string> d = jsonAlanlar("{\"mining\":true,\"miningHeld\":5}");
-        madenOku(d);
+        madenOku(d, madenSira);
         const std::wstring ag = kaziyorNotu();
         const bool durur = !kazmaKivilcimi();
         d = jsonAlanlar("{\"mining\":true}");
-        madenOku(d);
+        madenOku(d, madenSira);
         bak("mining waits for the network: no sparks meanwhile", durur && kazmaKivilcimi());
         bak("mining waits for the network: said in place of the mouse and of the speed", ag == D(L"Kazma açık, ağı bekliyor: düğüm en yeni bloğa yetişince kazar.") && ag != fare && kaziyorNotu() == fare && fare == D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar."));
         agBekler = bekler0;
@@ -8729,6 +8806,48 @@ static int kendiniDene(const std::wstring& yol) {
         if (kasaPencere) DestroyWindow(kasaPencere);
         std::lock_guard<std::mutex> k(agListeKilit);
         liste.swap(agListe);
+      }
+      { // mining is switched while an answer of the node from before is still on its way
+        SahteDugum node;
+        const int kapi0 = agKapi;
+        const std::wstring yol0 = kapiAnahtarYolu;
+        wchar_t gecici[MAX_PATH] = L"", anahtar[MAX_PATH] = L"";
+        GetTempPathW(MAX_PATH, gecici);
+        GetTempFileNameW(gecici, L"jj", 0, anahtar);
+        if (FILE* a = _wfopen(anahtar, L"wb")) {
+          fputs("abc", a);
+          fclose(a);
+        }
+        kapiAnahtarYolu = anahtar;
+        agKapi = node.kapi;
+        auto durur = [] { return anaDugmeYazisi() == std::wstring(D(L"Kazmayı durdur")); };
+        int sira = 0;
+        agMaden = 1;
+        node.yolda = [] { madenKoy(false); };
+        std::map<std::string, std::string> d = jsonAlanlar(durumSor(sira));
+        madenOku(d, sira);
+        const bool eski = d["mining"] == "true" && agMaden == 0;
+        node.yolda = nullptr;
+        d = jsonAlanlar(durumSor(sira));
+        madenOku(d, sira);
+        bak("mining was switched while the node was asked: that answer changes nothing, the next one does", eski && agMaden == 1);
+        odaYerlesim();
+        const bool once = durur();
+        d = jsonAlanlar(durumSor(sira));
+        ozCalistir(odaSekme);
+        const bool durdu = node.istek == 1 && node.son.find("\"on\":false") != std::string::npos && agMaden == 0 && !durur();
+        madenOku(d, sira);
+        bak("a press stops mining, and an answer from before it does not bring it back", once && durdu && agMaden == 0);
+        agMaden = 1; // the node says so, and the button is not drawn again yet
+        ozCalistir(odaSekme);
+        bak("a button that says start never stops: it says that mining is on", node.istek == 1 && agMaden == 1 && durur() && odaDurumYazi == kazmaNotu());
+        agMaden = 0;
+        ozCalistir(odaSekme);
+        bak("and one that says stop never starts", node.istek == 2 && node.son.find("\"on\":false") != std::string::npos && agMaden == 0 && !kasaPencere);
+        if (kasaPencere) DestroyWindow(kasaPencere);
+        agKapi = kapi0;
+        kapiAnahtarYolu = yol0;
+        DeleteFileW(anahtar);
       }
       agVar = var0;
       agMaden = maden0;
