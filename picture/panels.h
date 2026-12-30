@@ -356,6 +356,10 @@ static LRESULT CALLBACK panelAlanIslem(
     InvalidateRect(h, nullptr, TRUE);
     return 0;
   }
+  if (alanKopyala(h, m, false) != AK_DEGIL) { // these windows have no place for a sentence: the log has it
+    InvalidateRect(h, nullptr, TRUE);
+    return 0;
+  }
   LRESULT s = CallWindowProcW(panelAlanEski, h, m, w, l);
   if (m == WM_CHAR || m == WM_KEYDOWN || m == WM_VSCROLL || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP || m == WM_SETTEXT || m == WM_PASTE ||
       m == WM_CUT || m == WM_KILLFOCUS || m == WM_SETFOCUS || m == EM_SETPASSWORDCHAR || (m == WM_MOUSEMOVE && (w & MK_LBUTTON)))

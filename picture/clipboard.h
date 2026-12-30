@@ -5,6 +5,7 @@
 static const wchar_t* panoSozu() { return L"--to-clipboard"; }
 static const DWORD PANO_SURE = 1000, PANO_EN_COK = 4 << 20; // the process is ended after so long, whatever holds it up; and more letters than any text here has
 static GUID panoIzi{};                                       // of every message that this run of the program copies; made with the first one
+static int panoOda = 0;                                      // it was copied in a field of this room (odaNo), and goes when the room is left. 0: a message of the conversation, which goes when the messages close
 static bool panoDurur = false;                               // one of them may stand there. True before it is tried: a copy that is said to have failed can still have arrived
 #ifdef JJ_DENETIM
 static bool kosucu();                                              // passage.h

@@ -180,7 +180,7 @@ ONLY = {
     ('ozCalistir', 'agKapi'): 'the address of a page that is opened in the browser', ('agSecMenusu', 'agKapi'): 'the tick in the menu', ('klasorEkle', 'agKlasor'): 'the check build', ('bilgi', 'agKlasor'): 'the check build',
     ('kaziyorNotu', 'agBekler'): 'the note beside the button', ('kaziyorNotu', 'agKazmaBekler'): 'the note beside the button', ('kaziyorNotu', 'agHiz'): 'the note beside the button', ('cuzdanYap', 'ciktiGizli'): 'keeps secrets out of the log',
     ('odaOnde', 'sahne'): 'which window owns the new one', ('odaOnde', 'odaHazir'): 'the same', ('odaOnde', 'denemeArkada'): 'the check build',
-    ('panoyaKoy', 'panoIzi'): 'the mark of a copied message, for taking it off the clipboard', ('panoBirak', 'panoIzi'): 'the same', ('panoyaKoy', 'panoDurur'): 'the same', ('panoBirak', 'panoDurur'): 'the same',
+    ('panoyaKoy', 'panoIzi'): 'the mark of a copied message, for taking it off the clipboard', ('panoBirak', 'panoIzi'): 'the same', ('panoyaKoy', 'panoDurur'): 'the same', ('alanKopyala', 'panoOda'): 'the same: in which room it was copied', ('panoBirak', 'panoDurur'): 'the same',
     ('panelOlcek', 'yuk'): 'a parameter of its own has this name', ('panelAc', 'yuk'): 'the same', ('radyal', 'PW'): 'the size of the picture', ('radyal', 'PH'): 'the size of the picture',
     ('kapanDursunMu', 'agAciliyor'): 'can only refuse: a node that still opens takes no order to stop',
     ('kendiSor', 'beklenen'): 'the question waits until no job is waited for', ('kendiSor', 'ilkKlasor'): 'what is written into the settings after the yes; the question is about the folder of kendiBul, which is this one', ('kendiSor', 'ilkKapi'): 'the same',

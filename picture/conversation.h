@@ -101,7 +101,7 @@ static bool konusmaAdresi() { // nothing stands in the form but the address of i
   return ozRenk == 1 && !odaForm.empty() && ozAlan[1] && !GetWindowTextLengthW(ozAlan[1]);
 }
 static std::wstring odaninSozu() { // what can stand below the button and belongs to the room, or is said for a moment: it stays with no form
-  std::wstring y = odaSusSon + L"\n" + odaHesapSoz + L"\n" + odaBaskaSoz + L"\n" + D(L"Mesaj kopyalandı; mesajlar kapanınca panodan silinir.") + L"\n" + D(L"Kopyalanamadı; yeniden dene.") + L"\n" + kutuSozu("yok") + L"\n" + kutuSozu("eski");
+  std::wstring y = odaSusSon + L"\n" + odaHesapSoz + L"\n" + odaBaskaSoz + L"\n" + D(L"Mesaj kopyalandı; mesajlar kapanınca panodan silinir.") + L"\n" + D(L"Kopyalandı; bu odadan çıkınca panodan silinir.") + L"\n" + D(L"Kopyalanamadı; yeniden dene.") + L"\n" + kutuSozu("yok") + L"\n" + kutuSozu("eski");
   for (int r = 0; r < 4; r++) y += L"\n" + isHaberYazi(r);
   return y;
 }
@@ -332,6 +332,7 @@ static int konusmaBul(POINT p) { // the text under the mouse, or -1
 static void konusmaTikla(POINT p) { // a text goes to the clipboard as it is shown
   const int i = konusmaBul(p);
   if (i < 0) return;
+  panoOda = 0;
   odaDurum(panoyaKoy(mesajlar.l[i].metin, true) ? D(L"Mesaj kopyalandı; mesajlar kapanınca panodan silinir.") : D(L"Kopyalanamadı; yeniden dene."));
 }
 static void konusmaOkundu() { // what has stood on the screen is read. The newest end has to be seen for that: whoever reads an older part has not seen what came below it

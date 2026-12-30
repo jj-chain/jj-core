@@ -965,6 +965,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"Daha eskisi için tekerlekle kaydır", L"Scroll with the wheel for older ones" },
   { L"En eskisi bu", L"This is the oldest" },
   { L"Mesaj kopyalandı; mesajlar kapanınca panodan silinir.", L"Message copied; it leaves the clipboard when the messages close." },
+  { L"Kopyalandı; bu odadan çıkınca panodan silinir.", L"Copied; it leaves the clipboard when you leave this room." },
   { L"Kopyalanamadı; yeniden dene.", L"It could not be copied; try again." },
   { L"Mesaj gönderildi.", L"Message sent." },
   { L"Mesaj gönderilmedi.", L"The message was not sent." },
