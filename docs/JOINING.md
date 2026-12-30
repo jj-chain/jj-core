@@ -17,7 +17,7 @@ Put the `jjnet` file anywhere and start it. Check the download first, see [`RELE
   If it runs already, it says so. The window tells you that
   the node runs, at which block it is, and how to stop it. If it ends with an error, its window waits for a key, so that you can read why.
 - `jjnet setup --terminal` asks the same questions in the terminal, in English. This also happens over SSH and on a Linux machine without a display.
-  `--no-open` prints the address of the page and opens no browser.
+  `--no-open` prints the address of the page and opens no browser. The environment variable `JJ_NO_BROWSER=1` does the same.
 
 In the examples, write the name of the file you downloaded instead of `jjnet`.
 

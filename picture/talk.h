@@ -410,11 +410,15 @@ static void oturumOnde() { // the conversation that is open got something while 
   for (size_t i : mesajKisi[odaAcikSatir].l)
     if (!mesajlar.l[i].giden && !kutuOkunduMu(mesajlar.l[i].zarf)) return konusmaOkundu();
 }
+static void panoSaat() { // however the messages were closed: neither open nor on the screen. As long as the clipboard cannot be had, while the computer is locked for one, it is tried again
+  if (!moVar() && !mesajVar && !mesajTamVar) panoBirak();
+}
 static void oturumSaat(ULONGLONG simdi) { // every two seconds
   oturumYerBak(simdi);
   oturumDagit();
   oturumBorcBak(simdi);
   oturumOnde();
+  panoSaat();
 }
 static bool oturumSurer() { return oturumArka || (moVar() && !moHazir); }
 #ifdef JJ_DENETIM

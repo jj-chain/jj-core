@@ -3,6 +3,8 @@
 //! relays message envelopes, stores mailbox records and mail, keeps and serves sites and their files, resolves names; site gateway (port + 10).
 //! NOT INCLUDED: the old "fake ledger" endpoints and the cheating node kind (used only in tests).
 //! Usage: node --port 7803 --data <dir> --peers http://127.0.0.1:7801,... [--name name] [--reward <address>] [--mine 0] [--difficulty 16] [--rate 3000]
+//!        [--network <name>] (with --block-time: the name of a NEW chain, written into its rules; otherwise the node starts only if its rules have this name)
+//!        [--address http://host:port] (where other nodes reach this one, default http://127.0.0.1:<port>; the main port also takes requests under this host name)
 //!        [--faucet 1] (test faucet POST /pay, off by default) [--finality 0] [--finality-min n] [--block-time s] [--fee-height h] [--prober address] [--score-height h] [--clock-offset ms]
 //!        [--clock-max-correction s] (largest clock correction taken from peers, default 600; beyond it the node stops producing blocks)
 //!        --difficulty: for a new chain, which gets it written into its rules, and for rules without the key `difficulty`

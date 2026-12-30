@@ -1,4 +1,4 @@
-// Does block finality work before and after the switch to RandomX: two Rust nodes (ports 7884-7885), a prober, temporary folder. Never touches a live network.
+// Does block finality work before and after the switch to RandomX: two Rust nodes on free ports, a prober, temporary folder. Never touches a live network.
 // A small copy of a live network's history: membership and finality are set up with the old method (SHA-256), the chain switches to RandomX
 // at a given height, and finality must keep going.
 // Usage: node tests/e2e/rx-finality-test.mjs
@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -29,7 +30,7 @@ const start = (port, peer, reward) => {
   p.stdout.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d)); p.stderr.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
   processes.set(port, p); return p;
 };
-const [A, B] = [7884, 7885], w1 = wallet(), w2 = wallet();
+const [A, B] = await freePorts(2), w1 = wallet(), w2 = wallet();
 
 try {
   start(A, B, w1.address); start(B, A, w2.address);

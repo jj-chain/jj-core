@@ -476,7 +476,7 @@ Node.
 | `known-peers.json` | outgoing peers that answered under the same rules ("Peer selection") |
 | `supervisor-key.txt` | control key of the running supervisor, new at every start |
 | `name-commits.json` | next to the keystore: purchases of names that were begun, with the secret that finishes them. Do not delete it |
-| `takas` | next to the keystore: files of open swaps (directory). Do not delete one while its swap is open |
+| `takas` | next to the keystore (directory): the files of swaps, and `my-offers`: which of your offers still count, and how much of each is agreed. The buyer's file stays as a record after its swap has ended, the seller's is removed. Do not delete the file of an open swap, nor `my-offers` while an offer of yours stands |
 
 ## Supervisor config (`bekci.json`)
 
@@ -709,7 +709,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `zincir` | chain |
 | `zorluk` | difficulty |
 | `acar` | secret that opens the lock of a swap |
-| `ag` | name of the network |
+| `ag` | name of the network. In the keystore always the fixed text `JJ`; the name of its network, if it has one, is in `network` there |
 | `basarisiz` | number of failed checks in a row |
 | `baslar` | begins (UNIX ms) |
 | `biter` | ends (UNIX ms) |
@@ -720,7 +720,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `dogrulandi` | verified |
 | `eskiAnahtar` | messages may lie under an older key |
 | `izin` | permission for another key |
-| `kanit` | proof that a node holds a site file |
+| `kanit` | proof that a node holds a site file; as a value of `tur` slashing evidence ("Finality records") |
 | `liste` | digest of a prober's node list |
 | `vakit` | end time of a lock |
 | `yeni` | new: in a prober's record the nodes that are not in the list yet; as a value of `kutu` the mailbox of this epoch |

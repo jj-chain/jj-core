@@ -13,6 +13,7 @@ The settings of a node are options and files, not variables: see the header of [
 | `LOCALAPPDATA` | `src/own_folders.rs` | Windows: the list of the user's own node folders is in `JJ\folders.json` there. |
 | `XDG_STATE_HOME`, then `HOME` | `src/own_folders.rs` | Other systems: the same list is in `jj/folders.json` there, or in `.local/state/jj/folders.json` in the home folder. |
 | `SSH_CONNECTION`, `DISPLAY`, `WAYLAND_DISPLAY` | `src/setup.rs` | `jjnet setup` opens a browser only if the first one is not set and, on Linux, one of the other two is. |
+| `JJ_NO_BROWSER` | `src/setup.rs` | Set to anything but an empty text: the setup opens no browser, neither from `jjnet setup` nor from the desktop program. It prints the address of its page, as with `--no-open`. |
 
 ## For the build
 

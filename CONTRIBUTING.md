@@ -27,7 +27,7 @@ cargo test --release --test <name>
 cargo check --manifest-path fuzz/Cargo.toml --bins
 
 # End-to-end suite (after a release build; Node.js 21.7+, no npm packages)
-# Run one suite at a time because the local ports are fixed
+# Run one suite at a time: some of them measure times
 node tests/e2e/format-test.mjs
 
 # Recovery drill

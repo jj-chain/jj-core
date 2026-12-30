@@ -5,7 +5,7 @@
 //       nothing. Run it after a crash and on every backup you rely on. NOTE: the node deals with it by itself, or you should know it.
 //       PROBLEM: you have to act. Exit code 0: no problem, 1: problems, 2: wrong arguments. It checks form and links, not the rules: for those use verify-chain.
 //   node scripts/recovery-drill.mjs run --program <jjnet>
-//       plays the cases on two throwaway local nodes (ports 8200, 8201 and 8210, 8211; temporary folder): a damaged chain file, a
+//       plays the cases on two throwaway local nodes (free ports, temporary folder): a damaged chain file, a
 //       missing rules file, a restored backup. Exit code 1 if a node does not behave as documented.
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -13,6 +13,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { waitUntil } from '../tests/e2e/lib/wait.mjs';
+import { freePorts } from '../tests/e2e/lib/ports.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 // src/supervisor.rs BACKUP_FILES and the site files; vote-log-marker.json is never in a backup
@@ -90,7 +91,7 @@ function check(dir, wantedHash) {
 
 // ---------------------------------------------------------------- run: two throwaway nodes
 async function run(program) {
-  const [A, B] = [8200, 8201], temp = mkdtempSync(join(tmpdir(), 'jj-drill-')), procs = new Map();
+  const [A, B] = await freePorts(2), temp = mkdtempSync(join(tmpdir(), 'jj-drill-')), procs = new Map();
   const sleep = (ms) => new Promise((c) => setTimeout(c, ms));
   const u = (port) => 'http://127.0.0.1:' + port;
   const get = async (port, p) => { try { const r = await fetch(u(port) + p, { signal: AbortSignal.timeout(4000) }); return r.ok ? await r.json() : null; } catch { return null; } };

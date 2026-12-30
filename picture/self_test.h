@@ -2184,7 +2184,7 @@ static int kendiniDene(const std::wstring& yol) {
     auto temiz = [] { // nothing is said, nothing waits
       haberSira.clear();
       haberBorc.clear();
-      haberVar = haberVerildi = haberListede = false;
+      haberVar = haberVerildi = haberListede = haberGec = false;
       haberSessiz = false;
       for (int& n : haberYerSay) n = 0;
       haberBakis = 0;
@@ -2251,7 +2251,46 @@ static int kendiniDene(const std::wstring& yol) {
     bak("news of a message: a click opens the messages", hedef() == 1);
     bak("the notice belongs to the icon", haberSon.cbSize == sizeof tepsi && haberSon.hWnd == GetDesktopWindow() && haberSon.uID == 7);
     tepsi = simge;
-    bak("the notice itself", haberSon.uFlags == NIF_INFO && haberSon.dwInfoFlags == NIIF_USER && haberSon.szInfoTitle == std::wstring(L"JJ") && haberSon.szInfo == std::wstring(kutuYazi(1)));
+    { // the mark in the colour of the room
+      auto renkler = [](HICON i) { // the two colours that most of it has
+        std::map<uint32_t, int> say;
+        ICONINFO b{};
+        if (!i || !GetIconInfo(i, &b)) return std::vector<uint32_t>{};
+        BITMAP o{};
+        GetObjectW(b.hbmColor, sizeof o, &o);
+        BITMAPINFO bi{};
+        bi.bmiHeader = {sizeof bi.bmiHeader, o.bmWidth, -o.bmHeight, 1, 32};
+        std::vector<uint32_t> px((size_t)o.bmWidth * o.bmHeight);
+        const HDC dc = GetDC(nullptr);
+        GetDIBits(dc, b.hbmColor, 0, o.bmHeight, px.data(), &bi, DIB_RGB_COLORS);
+        ReleaseDC(nullptr, dc);
+        DeleteObject(b.hbmColor);
+        DeleteObject(b.hbmMask);
+        for (uint32_t p : px)
+          if (p >> 24 == 255) say[p & 0xFFFFFF]++;
+        std::vector<std::pair<int, uint32_t>> l;
+        for (auto& s : say) l.push_back({-s.second, s.first});
+        std::sort(l.begin(), l.end());
+        std::vector<uint32_t> r;
+        for (size_t n = 0; n < l.size() && n < 2 && o.bmWidth == GetSystemMetrics(SM_CXICON); n++) r.push_back(l[n].second);
+        std::sort(r.begin(), r.end());
+        return r;
+      };
+      auto ton = [](int r, float beyaz) {
+        uint32_t c = 0;
+        for (int k = 0; k < 3; k++) c = c << 8 | (uint32_t)lroundf(R4[r][k] + (255 - R4[r][k]) * beyaz);
+        return c;
+      };
+      bool hepsi = true;
+      for (int r = 0; r < 4; r++) {
+        std::vector<uint32_t> ol{ton(r, 0), ton(r, 0.45f)};
+        std::sort(ol.begin(), ol.end());
+        hepsi &= renkler(haberSimgesi(r)) == ol && haberSimgesi(r) == haberSimgesi(r);
+      }
+      const std::vector<uint32_t> oz = renkler(haberSimgesi(4));
+      bak("the mark in a notice: two tones of the colour of its room, and its own colours where it is about none", hepsi && oz.size() == 2 && (oz[0] & 255) > (oz[0] >> 16) && (oz[1] & 255) < (oz[1] >> 16) && haberSon.hBalloonIcon == haberSimgesi(1) && haberRengi(Haber{3, HB_SONUC}) == 3 && haberRengi(Haber{-1, HB_SORU}) == 0 && haberRengi(Haber{}) == 4);
+    }
+    bak("the notice itself", haberSon.uFlags == NIF_INFO && haberSon.dwInfoFlags == (NIIF_USER | NIIF_LARGE_ICON) && haberSon.szInfoTitle == std::wstring(L"JJ") && haberSon.szInfo == std::wstring(kutuYazi(1)));
     {
       auto acik = [](bool kayip, long long donus) {
         TakasAcik t;
@@ -3196,6 +3235,24 @@ static int kendiniDene(const std::wstring& yol) {
       tikla();
       bak("one was clicked there: it counts no more. One that was only followed by another does", tiklandi14 && duran14 && tepsiPencere && !ozPencere);
       kapa();
+      temiz();
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      haberGeri(HB_SONUC, 3); // read, and Windows has not said that it shows it ("do not disturb")
+      const bool gidecek14 = haberGec;
+      haberVer(2, L"JJ", L"mail", HB_MAIL);
+      kapandi(3000);
+      const bool ikisi14 = haberYerler() == 1 << 4;
+      tikla();
+      bak("one was read before Windows had shown it, and another was given: a click in the list of Windows does not guess", gidecek14 && ikisi14 && tepsiPencere && !ozPencere && haberYerler() == 1 << 4);
+      kapa();
+      temiz();
+      haberVer(2, L"JJ", L"mail", HB_MAIL);
+      kapandi(3000);
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      haberGeri(HB_SONUC, 3);
+      tikla();
+      bak("the same while none is given after it: the click can have been on either, and nothing is over", haberGec && haberYerler() == 1 << 3 && tepsiPencere && !ozPencere);
+      kapa();
       // the warning, as the desk gives it
       {
         const long long simdi = _time64(nullptr) * 1000, saat = 3600000LL;
@@ -3306,6 +3363,7 @@ static int kendiniDene(const std::wstring& yol) {
     haberVerildi = false;
     haberIleri();
     bak("one that waits says what is left", hedef() == 2 && haberSon.szInfo == std::wstring(kutuYazi(2)));
+    ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
     ileti(WM_APP + 12, 0, 2);
     bak("both were read, or another wallet: the notice is taken back", !haberVar && haberSon.uFlags == NIF_INFO && !*haberSon.szInfo && !*haberSon.szInfoTitle);
     ileti(WM_APP + 12, 3, 0);
@@ -4038,14 +4096,14 @@ static int kendiniDene(const std::wstring& yol) {
             ac();
             kapat_();
           } else haberGeri(HB_SONUC, 3);
-          const bool hicbiri = geriAlindi() && !kondu(1020) && !kondu(3100) && !haberBakis;
+          const bool hicbiri = !geriAlindi() && !kondu(1020) && !kondu(3100) && !haberBakis;
           wcscpy_s(haberSon.szInfo, L"-");
           denemeVar = true;
           goster();
           const bool yine2 = geriAlindi() && kondu(1020);
           wcscpy_s(haberSon.szInfo, L"-");
           goster();
-          bak(acildi ? "closed before Windows had shown it, and it comes up late: taken back again and looked for, each time" : "read before Windows had shown it, and it comes up late: taken back again and looked for, each time", hicbiri && yine2 && geriAlindi() && haberBakis == 1);
+          bak(acildi ? "closed before Windows had shown it, and it comes up late: taken back then and not before, and looked for, each time" : "read before Windows had shown it, and it comes up late: taken back then and not before, and looked for, each time", hicbiri && yine2 && geriAlindi() && haberBakis == 1);
           temiz();
         }
         // Windows has not shown it yet
@@ -4060,12 +4118,116 @@ static int kendiniDene(const std::wstring& yol) {
         kapat_();
         haberVer(3, L"x", L"y");
         ac();
-        const bool erken2 = !geriAlindi();
         kapat_();
-        const bool kapandi2 = geriAlindi() && !haberVar;
-        haberVer(3, L"x", L"y");
+        const bool erken2 = !geriAlindi() && !haberVar;
         goster();
-        bak("closed before that: taken back with the closing, and the next one stays", erken2 && kapandi2 && haberVar && !geriAlindi() && !kondu(1020));
+        bak("closed before that: taken back all the same when Windows shows it, and not before", erken2 && geriAlindi());
+        haberVer(3, L"x", L"y");
+        ac();
+        kapat_();
+        haberVer(3, L"x", L"z");
+        goster();
+        haberCekBak(haberGosterAn + 1000);
+        bak("another one was given meanwhile: that one stays", !haberGec && haberVar && haberVerildi && !geriAlindi() && !kondu(400));
+        temiz();
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool gidecekti = haberGec;
+        tepsiKoy();
+        const bool yeniSimge = gidecekti && !haberGec && !geriAlindi();
+        kapat_();
+        bak("the icon was put there anew: the one that was to go is gone with the old one", yeniSimge);
+        temiz();
+        std::vector<std::wstring> soylenen;
+        denemeVerirken = [&](const std::wstring& y) { soylenen.push_back(y); };
+        haberVer(3, L"x", L"first", HB_SONUC);
+        haberGeri(HB_SONUC, 3);
+        haberVer(3, L"x", L"second", HB_SONUC);
+        denemeVerirken = nullptr;
+        bak("one that was read before Windows had shown it: nothing empty is sent, and the next one is given and stays", soylenen == std::vector<std::wstring>{L"first", L"second"} && haberVar && !haberGec);
+        temiz();
+        // with "do not disturb" on it goes into the list of Windows, and is never said to be shown
+        haberVer(3, L"x", L"y", HB_SONUC);
+        haberGeri(HB_SONUC, 3);
+        haberBak(haberAn + 25000);
+        const bool dahaDegil = haberGec && !geriAlindi() && !haberBakis;
+        goster();
+        bak("read, and never said to be shown: it is let be, and taken back if it comes up after all", dahaDegil && geriAlindi());
+        temiz();
+        haberVer(3, L"x", L"y", HB_SONUC);
+        haberBak(haberAn + 20000);
+        wcscpy_s(haberSon.szInfo, L"-");
+        const bool borclu = haberBorc.size() == 1;
+        haberGeri(HB_SONUC, 3);
+        const bool okununca = !geriAlindi() && haberBorc.empty();
+        goster();
+        bak("the same, read only after 20 s: not owed any more, and taken back if it comes up after all", borclu && okununca && geriAlindi());
+        temiz();
+        // Windows says that it shows it, and it is not there yet
+        auto bekle = [&](auto ne) {
+          for (const ULONGLONG son = GetTickCount64() + 5000; !ne() && GetTickCount64() < son; Sleep(2))
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+          return ne();
+        };
+        denemeVar = denemeBurada = false;
+        haberVer(3, L"x", L"y");
+        haberVer(2, L"x", L"next");
+        goster();
+        acikBasla(nullptr); // no window of the icon: a slow computer needs a second to make it
+        haberCekBak(haberGosterAn + 900);
+        const bool dahaYok = !haberVar && haberGec && !geriAlindi();
+        denemeBurada = true;
+        haberCekBak(haberGosterAn + 900);
+        const bool gelince = geriAlindi() && !haberGec;
+        acikBitti(nullptr);
+        bak("Windows says it before the notice is there: taken back when it is", dahaYok && gelince);
+        temiz();
+        denemeBurada = false;
+        denemeVar = true; // of another program
+        haberVer(3, L"x", L"y", HB_SONUC);
+        goster();
+        haberGeri(HB_SONUC, 3);
+        haberCekBak(haberGosterAn + 500);
+        const bool baskasiVar = haberGec && !geriAlindi();
+        denemeVar = false;
+        haberCekBak(haberGosterAn + 500);
+        const bool baskasiGitti = haberGec && !geriAlindi();
+        denemeVar = true; // ours
+        haberCekBak(haberGosterAn + 500);
+        denemeBurada = true;
+        bak("another one stood there as it was given: that one is not taken for it", baskasiVar && baskasiGitti && geriAlindi());
+        temiz();
+        denemeBurada = false;
+        denemeVar = true; // of another program, and it stays
+        haberVer(3, L"x", L"y", HB_SONUC);
+        goster();
+        haberGeri(HB_SONUC, 3);
+        haberCekBak(haberGosterAn + 999);
+        const bool halaVar = haberGec && !geriAlindi();
+        haberCekBak(haberGosterAn + 1000);
+        bak("and if that one stays: ours is taken back a second after Windows has said that it shows it", halaVar && !haberGec && geriAlindi());
+        temiz();
+        denemeVar = false;
+        denemeBurada = false;
+        haberVer(3, L"x", L"y", HB_SONUC);
+        haberVer(2, L"x", L"next");
+        goster();
+        haberGeri(HB_SONUC, 3);
+        const bool sirada = !haberVar && haberSira.size() == 1 && !geriAlindi();
+        const bool sonraki = bekle([] { return !haberGec; }) && haberVar; // at once, not with the next look of the clock (haberBak)
+        const ULONGLONG gecti = GetTickCount64() - haberGosterAn;
+        denemeBurada = true;
+        bak("it never comes: after a second, and then the next one is given", sirada && sonraki && hedef() == 2 && gecti >= 1000);
+        temiz();
+        denemeBurada = false;
+        haberVer(3, L"x", L"y", HB_SONUC);
+        haberVer(2, L"x", L"next");
+        goster();
+        haberGeri(HB_SONUC, 3);
+        const bool bekliyor = haberGec && !haberVar;
+        haberBak(haberGosterAn + 1000);
+        denemeBurada = true;
+        bak("the same if the timer that looks were not there: the clock does it", bekliyor && !haberGec && hedef() == 2);
         temiz();
         haberVer(3, L"x", L"y");
         goster();
@@ -5652,6 +5814,19 @@ static int kendiniDene(const std::wstring& yol) {
     odaKapat();
     bak("a result that was looked at is not kept", hazir && !sahne && odaKalan.empty());
     denemeArkada = false;
+    // in the taskbar (Windows+M): closed from there, and another room chosen meanwhile
+    {
+      auto kucult = [] {
+        ShowWindow(ozPencere, SW_SHOWMINNOACTIVE);
+        return odaKucuk() && !IsWindowVisible(sahne);
+      };
+      const bool kucuk = gir(1) && kucult();
+      odaKapat();
+      bak("a room in the taskbar is closed: it goes at once, without its passage over the desktop", kucuk && !sahne && !ozPencere);
+      const bool yine = gir(1) && kucult(), gecti = yine && odaGec(0);
+      bak("another room is chosen while one is in the taskbar: it comes back first, and the view goes over with its curtain", gecti && akisVar() && !odaKucuk() && IsWindowVisible(sahne));
+      if (sahne) DestroyWindow(sahne);
+    }
     // panels that are open already belong to the room that is entered; the window of a site's request to none
     onayPenceresi(0, o);
     {
@@ -5674,6 +5849,31 @@ static int kendiniDene(const std::wstring& yol) {
       odaArkayaKoy(baska);
       bak("a room goes below another program with its panel", once && ustunde(baska, onayPencere) && ustunde(onayPencere, ozPencere) && ustunde(ozPencere, sahne));
       DestroyWindow(baska);
+    }
+    // the room goes into the taskbar, and comes back
+    {
+      auto gor = [](HWND h) { return IsWindowVisible(h) != 0; };
+      RECT once{}, sonra{};
+      GetWindowRect(ozPencere, &once);
+      const bool perdeli = gor(sahne) && (tutar(nullptr, GetCurrentProcessId(), 5) & TUT_PERDE) && odaOnde();
+      SetFocus(ozAlan[1]);
+      SendMessageW(ozPencere, WM_ACTIVATE, WA_INACTIVE, 0);
+      ShowWindow(ozPencere, SW_SHOWMINNOACTIVE);
+      bak("Windows can put a room into the taskbar, and its curtain and its panel go with it", (GetWindowLongW(ozPencere, GWL_STYLE) & WS_MINIMIZEBOX) && perdeli && odaKucuk() && !gor(sahne) && !gor(onayPencere));
+      bak("there it is not in front, and holds no notice back", !odaOnde() && !(tutar(nullptr, GetCurrentProcessId(), 5) & TUT_PERDE));
+      const int g = penW, y = penH;
+      denemeEkran = RECT{0, 0, g - 100, y - 100};
+      odaEkranSaat();
+      const bool durdu = penW == g && penH == y && odaKucuk();
+      denemeEkran = RECT{0, 0, 0, 0};
+      bak("there it is not laid out anew: it is on no screen", durdu);
+      SetFocus(nullptr);
+      SendMessageW(ozPencere, WM_ACTIVATE, MAKEWPARAM(WA_ACTIVE, 1), 0); // Windows says it while the room is still small
+      odaOne();
+      GetWindowRect(ozPencere, &sonra);
+      bak("it is chosen: it comes back where it was, over its curtain, with its panel", !odaKucuk() && gor(sahne) && gor(onayPencere) && ustunde(onayPencere, ozPencere) && ustunde(ozPencere, sahne) && EqualRect(&once, &sonra) && odaOnde() && (tutar(nullptr, GetCurrentProcessId(), 5) & TUT_PERDE));
+      if (GetActiveWindow() != ozPencere) gunluk("kucuk oda: etkin pencere baska");
+      bak("and the keyboard is in the field where it was", GetFocus() == ozAlan[1]);
     }
     // back from another program the keyboard is where it was
     auto gidipGel = [](HWND h) {
@@ -5766,6 +5966,51 @@ static int kendiniDene(const std::wstring& yol) {
       ol = o0;
       hedefOl = h0;
       gorusEkran = ekran;
+    }
+    { // "Hep üstte" and the program's own windows: the picture stays below them, whatever puts it in its place
+      const bool once = std::exchange(ustte, false);
+      const DWORD altta = anaBicim();
+      ustte = true;
+      ana = CreateWindowExW(anaBicim(), L"STATIC", L"", WS_POPUP, denemeKay, 0, 16, 16, nullptr, nullptr, ornek, nullptr);
+      bak("on top: it is so from the moment it is made, and only then", !once && enUstte(ana) && !(altta & WS_EX_TOPMOST));
+      ShowWindow(ana, SW_SHOWNOACTIVATE);
+      std::string nasil;
+      auto bakYer = [&](const char* ne, bool iyi) { // red: what stood where, for this differs from one Windows to the next
+        if (!iyi) {
+          nasil = std::string(ne) + " (picture on top " + (enUstte(ana) ? "yes" : "no");
+          for (HWND h : {durumPencere, tepsiPencere}) nasil += !h ? ", no window" : ustunde(h, ana) ? ", window above it" : ", window below it";
+          nasil += LockSetForegroundWindow(LSFW_UNLOCK) ? ", may come to the front)" : ", may not come to the front)";
+        }
+        bak(iyi ? ne : nasil.c_str(), iyi);
+      };
+      menuYap(0, POINT{});
+      bakYer("on top: with no window of the program it is above others", enUstte(ana));
+      durumPenceresiAc();
+      menuYap(0, POINT{}); // a menu that is closed without a choice
+      const bool bir = durumPencere && enUstte(ana) && ustunde(durumPencere, ana);
+      tepsiPenceresiAc(POINT{}, false);
+      menuYap(0, POINT{});
+      bakYer("on top: below the window of the network and that of the icon, and still above others", bir && tepsiPencere && enUstte(ana) && ustunde(durumPencere, ana) && ustunde(tepsiPencere, ana));
+      for (HWND h : {durumPencere, tepsiPencere}) SetWindowPos(h, ana, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); // as if Windows had lifted it for a menu: a program behind others may not lift its own
+      const bool kalkti = ustunde(ana, durumPencere) && ustunde(ana, tepsiPencere);
+      yerineOtur();
+      bakYer("on top: lifted by Windows, it goes below them again", kalkti && enUstte(ana) && ustunde(durumPencere, ana) && ustunde(tepsiPencere, ana));
+      auto yer = [](UINT bayrak) { // where the picture lets Windows put it
+        WINDOWPOS y{ana, HWND_TOP, 0, 0, 0, 0, bayrak};
+        anaIslem(ana, WM_WINDOWPOSCHANGING, 0, (LPARAM)&y);
+        return y.hwndInsertAfter;
+      };
+      bak("on top: Windows cannot lift it above them, and what leaves the order alone stays as it is", yer(SWP_NOMOVE | SWP_NOSIZE) == durumPencere && yer(SWP_NOZORDER) == HWND_TOP);
+      bak("a menu that opened nothing: the keyboard goes back to the window of the program that had it", klavyeGeriMi(durumPencere, ana));
+      bak("but not if another window has it now, if the picture had it, or if it was another program's",
+          !klavyeGeriMi(durumPencere, tepsiPencere) && !klavyeGeriMi(ana, ana) && !klavyeGeriMi(GetShellWindow(), ana) && !klavyeGeriMi(nullptr, ana));
+      ustte = false;
+      yerineOtur();
+      bak("not on top: it is below other windows again", !enUstte(ana));
+      if (tepsiPencere) DestroyWindow(tepsiPencere);
+      if (durumPencere) DestroyWindow(durumPencere);
+      DestroyWindow(ana);
+      ana = nullptr;
     }
   }
   { // the forms say what is so
@@ -6002,6 +6247,25 @@ static int kendiniDene(const std::wstring& yol) {
         kaldi &= odaDurumYazi == L"done one\n" + odaSozu(turkceCikti("balance", l1 + "\r\n", 0), 0) && odaSatirlar.size() == 1;
       }
       bak("a payment that waits: said by the balance after a sending: it stays below the result", kaldi);
+      { // both on one result: the list of the names says it, and has the name that the result calls not shown yet
+        ac(3);
+        const IsimSayfa sayfa0 = isimSayfa;
+        const std::string l1 = "DID NOT GO: the payment of 5,00 JJ to " + kendi + ", signed 28.12.2026 09:01. Block 812 has another transaction of this account with its number, so it cannot go any more. x";
+        if (FILE* d = _wfopen(denemeCuzdan.c_str(), L"wb")) {
+          fprintf(d, "@echo %s\r\n@echo abcde.jj  (account 0)  365 days left\r\n", l1.c_str());
+          fclose(d);
+        }
+        isimSayfa = {};
+        isimSayfa.hal = 2;
+        isimSayfa.ad = "abcde";
+        isimSayfa.soz = L"not shown yet";
+        isimSayfa.acik = {"not shown yet", "the list has it", {"abcde", "", false, 5}, simdikiKasa()};
+        odaDurumYazi.clear();
+        odaSonuc("name-renew", "not shown yet", 0, simdikiKasa());
+        bak("what did not go stands below the result of a name, and the result says what the list has", odaDurumYazi == L"the list has it\n" + odaSozu(turkceCikti("balance", l1 + "\r\n", 0), 0) && isimSayfa.soz == L"the list has it" && isimSayfa.acik.yeni.empty());
+        isimSayfa = sayfa0;
+        ac(0);
+      }
       DeleteFileW(denemeCuzdan.c_str());
       denemeCuzdan = once;
       odaDurumYazi.clear();
@@ -6720,7 +6984,7 @@ static int kendiniDene(const std::wstring& yol) {
           odaDurumYazi.clear();
           odaSatirAc(satir(ayse));
           bak("below the button: a sentence about the own mailbox does not come back with the result", odaDurumYazi == D(L"Mesaj gönderildi.") && mesajUyari().empty());
-          odaDurum(D(L"Mesaj kopyalandı."));
+          odaDurum(D(L"Mesaj kopyalandı; mesajlar kapanınca panodan silinir."));
           odaSatirAc(-1);
           const bool kop = odaDurumYazi.empty();
           odaSatirAc(satir(ayse));
@@ -6892,6 +7156,134 @@ static int kendiniDene(const std::wstring& yol) {
         const bool once = durur();
         odaListeSil();
         bak("messages: a short text does not stay behind in the memory of the list", once && odaSatirlar.capacity() && !durur());
+        { // a click copies a message. On a window station of its own: it has a clipboard of its own, and that of whoever uses this computer is not touched
+          std::string nerede = "it was not tried";
+          bool gorur = false, konur = false, ayni = true, isaret = false, kalir = false, gider = false, baskasi = false, elle = false, yarida = false, alandan = false, kullanici = false;
+          std::thread([&] {
+            const HWINSTA eski = GetProcessWindowStation(), yeni_ = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
+            if (!yeni_ || !SetProcessWindowStation(yeni_)) return;
+            const HDESK masa = CreateDesktopW(L"jj-trial", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+            std::wstring ad = masa && SetThreadDesktop(masa) ? masaAdi() : L"";
+            if (ad.find(L"\\jj-trial") != std::wstring::npos && _wcsnicmp(ad.c_str(), L"WinSta0", 7)) { // else nothing is copied here: it would be the clipboard of the user
+              auto duran = [](const wchar_t* ad = nullptr) { // what stands there: the text, or what a mark holds
+                std::wstring o;
+                if (!OpenClipboard(nullptr)) return std::wstring(L"?");
+                if (const HANDLE b = GetClipboardData(ad ? RegisterClipboardFormatW(ad) : CF_UNICODETEXT)) {
+                  const wchar_t* p = (const wchar_t*)GlobalLock(b);
+                  if (ad) o = std::to_wstring(*(const DWORD*)p);
+                  else o = p;
+                  GlobalUnlock(b);
+                }
+                CloseClipboard();
+                return o;
+              };
+              const wchar_t* const marklar[] = {L"ExcludeClipboardContentFromMonitorProcessing", L"CanIncludeInClipboardHistory", L"CanUploadToCloudClipboard"};
+              Iz izi;
+              {
+                const Silinen<std::wstring> y = izYazi(izi, 40);
+                gorur = !izBul(izi).empty();
+                izDerin([&] { konur = panoyaKoy(y, true); });
+              }
+              nerede = izBul(izi); // it stands on the clipboard now
+              isaret = true;
+              for (const wchar_t* m : marklar) isaret &= duran(m) == L"0";
+              const bool v = mesajVar, tv = mesajTamVar;
+              mesajTamVar = false;
+              mesajVar = true;
+              panoyaKoy(L"a message", true);
+              panoSaat();
+              kalir = duran() == L"a message"; // it still stands in the room
+              mesajVar = false;
+              { // somebody else has the clipboard, as while the computer is locked: later, then
+                std::promise<bool> tutuyor;
+                std::promise<void> yeter;
+                std::thread tutan([&] {
+                  const HWND h = SetThreadDesktop(masa) ? CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr) : nullptr;
+                  const bool o = h && OpenClipboard(h);
+                  tutuyor.set_value(o);
+                  yeter.get_future().wait();
+                  if (o) CloseClipboard();
+                  if (h) DestroyWindow(h);
+                });
+                gider = tutuyor.get_future().get();
+                panoSaat();
+                gider &= panoDurur;
+                yeter.set_value();
+                tutan.join();
+              }
+              gider &= duran() == L"a message";
+              panoSaat();
+              gider &= duran().empty() && !panoDurur;
+              panoyaKoy(L"a message", true);
+              panoyaKoy(L"an address"); // without our mark, as from another program
+              for (const wchar_t* m : marklar) isaret &= duran(m).empty();
+              panoDurur = true;
+              panoSaat();
+              baskasi = duran() == L"an address" && !panoDurur;
+              denemePano = true;
+              yarida = !panoyaKoy(L"a message", true) && duran() == L"a message";
+              denemePano = false;
+              panoSaat();
+              yarida &= duran().empty() && !panoDurur;
+              if (const HWND alan = CreateWindowExW(0, L"EDIT", L"own copy", WS_POPUP, 0, 0, 100, 20, nullptr, nullptr, nullptr, nullptr)) { // of this thread, which waits for the other process
+                SendMessageW(alan, EM_SETSEL, 0, -1);
+                SendMessageW(alan, WM_COPY, 0, 0);
+                alandan = duran() == L"own copy" && GetClipboardOwner() == alan;
+                alandan &= panoyaKoy(L"an address") && duran() == L"an address";
+                DestroyWindow(alan);
+              }
+              mesajVar = v, mesajTamVar = tv;
+              std::wstring satir = L"cmd.exe /c echo by hand, and long enough to be taken|"; // a pipe, but from another program
+              for (const std::wstring& p : resimKomutu()) satir += L" \"" + p + L"\"";
+              satir += std::wstring(L" ") + panoSozu();
+              STARTUPINFOW si{};
+              si.cb = sizeof si;
+              si.lpDesktop = &ad[0];
+              PROCESS_INFORMATION pi{};
+              if (CreateProcessW((sistemKlasoru() + L"\\cmd.exe").c_str(), &satir[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                DWORD kod = 0;
+                if (WaitForSingleObject(pi.hProcess, 20000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &kod);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                elle = kod == 2 && duran() == L"an address";
+              }
+              for (const wchar_t* y : {L"jj1qqqq", L"a", L"\u4f60\u597d", L"\u011f\u0131\u015f \U0001F600\ntwo lines\r\nand \"three\" --setup ", L" "}) ayni &= panoyaKoy(y) && duran() == y;
+            }
+            SetProcessWindowStation(eski);
+          }).join();
+          { // here is the desktop of the user. The process gets no text at all, so there is nothing that it could write
+            wchar_t ci[64];
+            const DWORD n = GetEnvironmentVariableW(L"CI", ci, 64);
+            SetEnvironmentVariableW(L"CI", nullptr);
+            HANDLE oku = nullptr, yaz = nullptr;
+            PROCESS_INFORMATION pi{};
+            std::vector<std::wstring> k = resimKomutu();
+            k.push_back(panoSozu());
+            if (CreatePipe(&oku, &yaz, nullptr, 0)) {
+              const bool acildi = surecAc(k, false, oku, nullptr, nullptr, 0, pi);
+              CloseHandle(oku);
+              CloseHandle(yaz);
+              DWORD kod = 0;
+              if (acildi) {
+                if (WaitForSingleObject(pi.hProcess, 20000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &kod);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+              }
+              kullanici = kod == 4;
+            }
+            SetEnvironmentVariableW(L"CI", n && n < 64 ? ci : nullptr);
+          }
+          bak(("messages: one that was copied stands on the clipboard, and nowhere in the memory of the program" + (nerede.empty() ? "" : ": " + nerede)).c_str(), gorur && konur && nerede.empty());
+          bak("what is copied arrives as it is, letter by letter", konur && ayni);
+          bak("a copied message is marked for Windows: in no history of the clipboard, on no other device; an address is not", isaret);
+          bak("it stays on the clipboard as long as the messages stand there", kalir);
+          bak("the messages are closed: it goes, also when somebody else held the clipboard at first", gider);
+          bak("but what was copied after it stays", baskasi);
+          bak("one that arrived there although copying was said to have failed goes too", yarida);
+          bak("a text is copied also when a field of this window copied the one before", alandan);
+          bak("a trial cannot write to the clipboard of the user", kullanici);
+          bak("whoever starts by hand what puts a text there: nothing happens", elle);
+        }
         mesajSil();
         odaDurumYazi.clear();
       }

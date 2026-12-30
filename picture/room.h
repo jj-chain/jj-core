@@ -2471,7 +2471,6 @@ static void odaBitti(int no, const std::string& komut, const std::string& c, DWO
   if (no == odaNo) odaSonuc(komut, c, kod, yer);
   else if (!odaListeIsi(komut)) odaKalanVer(isRengi(komut), y);
 }
-static bool panoyaKoy(HWND h, const std::wstring& y);
 static void odaKopya(int i) { // line of an account or transaction: the full address goes to the clipboard
   std::wstring a = odaSatirlar[i].adres;
   const bool hesap = !odaSatirlar[i].metin.empty();
@@ -2488,7 +2487,7 @@ static void odaKopya(int i) { // line of an account or transaction: the full add
     a = genis(t);
   }
   if (a.empty()) return;
-  if (!panoyaKoy(ozPencere, a)) return odaDurum(D(L"Kopyalanamadı; yeniden dene."));
+  if (!panoyaKoy(a)) return odaDurum(D(L"Kopyalanamadı; yeniden dene."));
   odaDurum((hesap ? D(L"Hesabının adresi kopyalandı: ") : D(L"Karşı tarafın adresi kopyalandı: ")) + a);
 }
 static void odaListeGetir(const char* komut) {
@@ -2909,8 +2908,16 @@ static void odaUstte(bool ust) {
   odaKat(ozPencere, ust);
 }
 static bool denemeArkada = false; // check build: as if another program were in front; its windows are never in front themselves
+static bool odaKucuk() { return ozPencere && IsIconic(ozPencere); } // it is in the taskbar: Windows+M, or a click on its button there
+static void odaBuyut() { // chosen while it is in the taskbar: it comes back, and its curtain with it (WM_SIZE)
+  if (odaKucuk()) ShowWindow(ozPencere, denemeKay ? SW_SHOWNOACTIVATE : SW_RESTORE);
+}
+static void odayaDon(HWND h) { // a question is over: back to the window that asked it
+  if (h == ozPencere) odaBuyut();
+  if (!denemeKay) SetForegroundWindow(h);
+}
 static bool odaOnde() { // the room is in front, or a window that belongs to it
-  if (!sahne || !odaHazir) return false;
+  if (!sahne || !odaHazir || odaKucuk()) return false;
   if (denemeKay) return !denemeArkada;
   const HWND on = GetForegroundWindow();
   return on && GetAncestor(on, GA_ROOTOWNER) == sahne;
@@ -3039,7 +3046,7 @@ static void odaKapat() { // leave: the fields vanish, the view draws back
   odaCikisBas = simdiMs();
   if (!geride) odaUstte(true); // before the panels are let go: they come to lie above it
   odaPanelBirak();
-  if (geride) { // closed from the taskbar while another program is in front: no passage over that program
+  if (geride) { // closed from the taskbar while another program is in front, or the room is only there: no passage over that program
     odaGorulmeyen();
     gunluk("oda kapandi: onde degildi");
     DestroyWindow(sahne);
@@ -3460,6 +3467,15 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     return (LRESULT)odaDesen;
   }
   case WM_DRAWITEM: odaDugmeCiz((const DRAWITEMSTRUCT*)l); return TRUE;
+  case WM_SIZE:
+    if (!sahne || !odaHazir) return 0; // on the way the curtain is all there is to be seen
+    if (w == SIZE_MINIMIZED) ShowWindow(sahne, SW_HIDE); // or it covers the desktop alone. The room owns nothing that would stay: Windows takes its panels along
+    else if (!IsWindowVisible(sahne)) {
+      SetWindowPos(sahne, h, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+      odaYerBak = simdiMs() + 3000; // the screen can be another one by now
+      if (GetActiveWindow() == h) odakGeri(h, WM_ACTIVATE, WA_ACTIVE, odaOdakTut); // it was told so while it was still small, when no field takes the keyboard
+    }
+    return 0;
   case WM_DISPLAYCHANGE: odaYerBak = simdiMs() + 3000; return 0; // the rest is done with the next frame (odaEkranSaat)
   case WM_MOUSEMOVE: odaUcBak((int)(short)LOWORD(l), (int)(short)HIWORD(l)); return 0;
   case WM_LBUTTONDOWN: {
@@ -3764,7 +3780,7 @@ static void ekranSec(POINT p, MONITORINFO& mi) { // the same for what is just be
 }
 static bool odaEkrani(MONITORINFO& mi) { // the one on which the open room stands. Asked by its window: when another screen becomes the main one all get new places, and Windows takes the window along
   RECT r;
-  if (ozPencere && GetWindowRect(ozPencere, &r) && !IsRectEmpty(&r) && ekranBilgi(POINT{(r.left + r.right) / 2 - denemeKay, (r.top + r.bottom) / 2}, mi)) return true;
+  if (ozPencere && !odaKucuk() && GetWindowRect(ozPencere, &r) && !IsRectEmpty(&r) && ekranBilgi(POINT{(r.left + r.right) / 2 - denemeKay, (r.top + r.bottom) / 2}, mi)) return true;
   return ekranBilgi(POINT{penX + penW / 2, penY + penH / 2}, mi);
 }
 static void odaEkranBul(bool acik) { // the screen that the room covers: that of an open one, or for a new one that of the picture
@@ -3910,7 +3926,7 @@ static void odaPencereKur() { // the window of the room ozRenk; unseen until the
   // window of the fields: the whole screen; appears when the passage is over. Texts and lines are drawn into the window's image (odaStatikCiz), the fields stand on it.
   odaBmp = odaYuzey(odaDC, penW, penH, &odaPx);
   odaYaziKur();
-  ozPencere = CreateWindowExW(WS_EX_LAYERED | WS_EX_CONTROLPARENT | WS_EX_TOPMOST | (denemeKay ? WS_EX_TOOLWINDOW : WS_EX_APPWINDOW), L"JJOda", o.baslik, WS_POPUP | WS_CLIPCHILDREN,
+  ozPencere = CreateWindowExW(WS_EX_LAYERED | WS_EX_CONTROLPARENT | WS_EX_TOPMOST | (denemeKay ? WS_EX_TOOLWINDOW : WS_EX_APPWINDOW), L"JJOda", o.baslik, WS_POPUP | WS_MINIMIZEBOX | WS_CLIPCHILDREN, // without that box Windows+M passes it over, and it goes on covering the desktop
                               penX + denemeKay, penY, penW, penH, sahne, nullptr, ornek, nullptr);
   SetLayeredWindowAttributes(ozPencere, 0, 0, LWA_ALPHA);
   auto koy = [&](const wchar_t* sinif, const wchar_t* yazi, DWORD st, int kimlik, HFONT f) {

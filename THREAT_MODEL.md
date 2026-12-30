@@ -426,10 +426,10 @@ still take a small node offline.
 
 - **Releases.** None has been published. There is no signing key yet, so builds stay unsigned until one exists. Build from the source in this
   repository.
-- **Dependencies** are pinned by `Cargo.lock`. [`DEPENDENCIES.md`](DEPENDENCIES.md) records the review status of those it lists, today one: the
-  Noise library `snow` 0.10.3. The README inside that version says it has not received any formal audit. The library's current README
-  mentions one audit and does not say of which version. **We make no audit claim for `snow` or for the primitive crates at these
-  versions.** The other dependencies are not listed there yet, and we make no claim about them either.
+- **Dependencies** are pinned by `Cargo.lock`. [`DEPENDENCIES.md`](DEPENDENCIES.md) lists every direct one. It has a review status for two of them: the
+  Noise library `snow` 0.10.3 and `libc`. The README inside that version of `snow` says it has not received any formal audit. The library's current README
+  mentions one audit and does not say of which version. We know of no formal audit of `libc`. **We make no audit claim for `snow` or for the primitive crates at these
+  versions,** and we make no claim about the other dependencies either.
 - **RandomX** is built from the source in `third_party/RandomX`. Its README lists four audits from 2019. They cover RandomX at that time, not
   later additions or the way JJ uses it.
 - CI does not compare the dependencies with a list of known vulnerabilities.
