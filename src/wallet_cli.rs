@@ -59,8 +59,8 @@ fn plain_reasons(mut v: Value) -> Value {
     v
 }
 fn send_to(url: &str, body: &Value) -> Option<Value> { crate::client::send_to(url, body).filter(|v| v.is_object()).map(plain_reasons) }
-/// A mail with its stamp. `work`: so long the stamp may take. What no node takes gets none: the larger a mail is, the more work it would be
-fn give_mail(node_: &str, tag: &str, envelope: &Value, work: std::time::Duration) -> Outcome<Value> {
+/// A mail with its stamp. `work`: so long the stamp may take, with no key in the memory. What no node takes gets none: the larger a mail is, the more work it would be
+fn give_mail(node_: &str, tag: &str, envelope: &Value, work: std::time::Duration, _: stamp::KeysGone) -> Outcome<Value> {
     let size = envelope["icerik"].as_str().map_or(0, str::len) / 2;
     if size > MAIL_ENVELOPE_MAX { return Err(format!("the mail is too long: it has {} bytes with its subject and what belongs to it, and {} is the most. Nothing was sent.", size, MAIL_ENVELOPE_MAX)); }
     stamp::with_stamp(&mail_stamp_text(tag, envelope), MAIL_BITS + size_bits(envelope), work, |stamp| {
@@ -1508,7 +1508,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 }
                 let own = prepare_mailbox(&t[..], &h);
                 say!("step 2/2: {}.jj revealed ({} JJ burned, processed in the next block; if another reveal for it enters a block first, your deposit comes back instead, as long as that registration came after your commitment). Your page: {}/s/{}", name_, jj(name_price(&name_)), node_, name_);
-                post::mailbox_note(&own);
+                post::mailbox_note(own.state, own.clock_off);
                 return Ok(());
             }
             if finish { return Err("this chain takes no second step for names now. Nothing was sent.".into()); }
@@ -1525,7 +1525,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             }
             let own = prepare_mailbox(&t[..], &h);                       // so the name owner can receive mail and messages right away
             say!("{}.jj {} ({} JJ burned; processed in the next block). Your page: {}/s/{}", name_, if k["sahip"].is_string() { "extended by one year" } else { "is yours" }, jj(name_price(&name_)), node_, name_);
-            post::mailbox_note(&own);
+            post::mailbox_note(own.state, own.clock_off);
         }
         "mailbox-open" => { let (t, h) = unlock(&mut input)?; let own = prepare_mailbox(&t[..], &h); match own.state { "yeni" => {} _ if own.clock_off => return Err(format!("{}: your mailbox was not announced. Set the clock and try again.", post::CLOCK)), "bilinmiyor" => return Err(format!("{}. Try again later.", post::NOT_SAID)), _ => return Err(format!("{}: it is not open. Try again later.", post::NOT_OPEN)) } println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
         "msg-send" => {
@@ -1551,12 +1551,17 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let to = to.unwrap_or_else(|| RecipientBox { mailbox: public, caps: OWN_CAPS.map(String::from).to_vec() });
             // padding: always when the recipient announces "pad1"; otherwise off (older wallets cannot open it), --pad 1 turns it on
             let pads = to.pads() || PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on"));
-            let web = post::Web::working(&node_, stamp_time);
-            let sent = crate::messages::send(&web, &crate::messages::Signer::account(&h), &secret, &crate::messages::To { address: &recipient, mailbox: &to.mailbox, pads, permits: to.permits() }, &text, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, &web.refused.borrow())))?;
-            if input.quiet { println!("{}", post::sent_data(&recipient, &sent, own.state)); return Ok(()); }
+            let web = post::Web::new(&node_);
+            let ready = crate::messages::prepare(&web, &crate::messages::Signer::account(&h), &secret, &crate::messages::To { address: &recipient, mailbox: &to.mailbox, pads, permits: to.permits() }, &text, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, "")))?;
+            // the work for the stamps can take long: no key stays in the memory for that time
+            let (post::Own { ring, old, state, clock_off, .. }, to_self) = (own, recipient == h.address);
+            drop((ring, old, secret));
+            let web = post::Web::working(&node_, stamp_time, stamp::keys_gone(h, &mut input));
+            let sent = ready.send(&web, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, &web.refused.borrow())))?;
+            if input.quiet { println!("{}", post::sent_data(&recipient, &sent, state)); return Ok(()); }
             say!("message sent -> {}", short(&recipient));
-            if !sent.copy && recipient != h.address { post::note(if sent.id.is_some() { "note: the node did not say whether it keeps your copy: msg-read may not show this message" } else { "note: no copy could be kept for you: msg-read will not show this message" }); }
-            post::mailbox_note(&own);
+            if !sent.copy && !to_self { post::note(if sent.id.is_some() { "note: the node did not say whether it keeps your copy: msg-read may not show this message" } else { "note: no copy could be kept for you: msg-read will not show this message" }); }
+            post::mailbox_note(state, clock_off);
         }
         // messages without the password being asked again, for a program with a window: PROTOCOL.md, "A session"
         "msg-room" => {
@@ -1579,7 +1584,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             // what lies under the keys that the published manifest names, or under the right days, was not asked for
             if own.incomplete || own.clock_off { r.cut_short(); }
             if input.quiet { for l in post::reading_lines(r, &h.address, own.state, None, post::Names::new(&node_, MINUTE)) { println!("{}", l); } return Ok(()); }
-            post::mailbox_note(&own);
+            post::mailbox_note(own.state, own.clock_off);
             let mut names = post::Names::new(&node_, MINUTE);
             if old_form {
                 let (list, cut) = post::one_list(&r, &mut names);
@@ -1607,7 +1612,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let envelope = write_mail_padded(&h, &to.mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
             let tag = to.mail_tag(today());
             // with a work stamp: a computation against spam, short unless the network is busy
-            match give_mail(&node_, &tag, &envelope, stamp_time)? { v if v["tamam"] == true => println!("mail delivered -> {}", short(&recipient)), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
+            match give_mail(&node_, &tag, &envelope, stamp_time, stamp::keys_gone(h, &mut input))? { v if v["tamam"] == true => println!("mail delivered -> {}", short(&recipient)), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
         }
         "mail-read" => {
             let (t, h) = unlock(&mut input)?;
@@ -1616,7 +1621,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let mut opened = read_mail(&node_, &own.ring, &own.old)?;
             opened.sort_by_key(|m| m.time_);
             let mut names = post::Names::new(&node_, MINUTE);
-            post::mailbox_note(&own);
+            post::mailbox_note(own.state, own.clock_off);
             if pick.get("as").map(String::as_str) == Some("json") {      // one line, for a program: nothing in a text can be taken for something else
                 println!("{}", Value::Array(opened.iter().map(|m| letter_data(m, &mut names)).collect()));
                 return Ok(());
@@ -1649,7 +1654,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 "mail-oku" => {
                     let (t, h) = unlock(&mut input)?;
                     let own = prepare_mailbox(&t[..], &h);
-                    post::mailbox_note(&own);
+                    post::mailbox_note(own.state, own.clock_off);
                     let mut opened: Vec<MailItem> = read_mail(&node_, &own.ring, &own.old)?;
                     opened.sort_by_key(|m| -m.time_);
                     let mut names = post::Names::new(&node_, MINUTE);
@@ -1666,7 +1671,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     let padding = to.padding(Padding::mail(), PADDING_DEFAULT_ON);
                     let envelope = write_mail_padded(&h, &to.mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
                     let tag = to.mail_tag(today());
-                    match give_mail(&node_, &tag, &envelope, stamp_time)? { v if v["tamam"] == true => json!({ "tamam": true, "alici": recipient }), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
+                    match give_mail(&node_, &tag, &envelope, stamp_time, stamp::keys_gone(h, &mut input))? { v if v["tamam"] == true => json!({ "tamam": true, "alici": recipient }), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
                 }
                 "ode" => {                  // payment: recipient, amount and fee as the window showed them to the user
                     if pick.get("fee-exact").map_or(true, |f| f.trim().is_empty()) { return Err("a payment for a site needs the fee the user agreed to (fee-exact). Nothing was sent.".into()); }
@@ -1810,7 +1815,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_mail_that_no_node_takes_gets_no_stamp() {
-        let give = |bytes: usize| give_mail("http://127.0.0.1:9", "ab", &json!({ "icerik": "00".repeat(bytes) }), std::time::Duration::ZERO).unwrap_err();
+        let give = |bytes: usize| give_mail("http://127.0.0.1:9", "ab", &json!({ "icerik": "00".repeat(bytes) }), std::time::Duration::ZERO, stamp::keys_gone(crate::wallet::account_from_seed([7; 32]), &mut Input { lines_: None, terminal: false, quiet: false, room: None })).unwrap_err();
         assert!(give(MAIL_ENVELOPE_MAX + 1).starts_with("the mail is too long: it has 200001 bytes "));
         assert!(give(MAIL_ENVELOPE_MAX).starts_with("THIS NEEDS LONGER WORK: "));
     }

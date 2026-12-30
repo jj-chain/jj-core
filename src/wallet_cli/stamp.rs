@@ -11,6 +11,14 @@ const LUCK: u32 = 3;
 /// Below this no computer needs a minute, and nothing is measured
 const EASY: i64 = 22;
 
+/// Work that can take longer than `ALONE` begins only with this: the account's key and what is left of the input, with the password, are out of the memory. Only `keys_gone` makes one
+pub(super) struct KeysGone(());
+pub(super) fn keys_gone(h: Account, input: &mut Input) -> KeysGone {
+    drop(h);        // the signing key overwrites itself
+    for l in input.lines_.iter_mut().flatten() { zeroize::Zeroize::zeroize(l); }
+    KeysGone(())
+}
+
 /// How long the work may take, from what the user said
 pub(super) fn limit(pick: &HashMap<String, String>) -> Outcome<Duration> {
     let Some(m) = pick.get("work-minutes") else { return Ok(ALONE) };
@@ -88,6 +96,12 @@ mod tests {
         let mut given = vec![];
         let r = with_speed("x", 4, limit, (EASY, &|| speed), |n| { given.push(n); match asks.get(given.len() - 1) { Some(b) => ("no", Some(*b)), None => ("yes", None) } });
         (given, r)
+    }
+    #[test]
+    fn the_password_is_out_of_the_input_before_the_work() {
+        let mut input = Input { lines_: Some(vec![String::from("secret").into(), String::from("secret").into()]), terminal: false, quiet: true, room: None };
+        keys_gone(crate::wallet::account_from_seed([7; 32]), &mut input);
+        assert!(input.lines_.unwrap().iter().all(|l| l.is_empty()));
     }
     fn has(n: u64, bits: i64) -> bool { stamp_ok("x", Some(&json!(n)), bits) }
     #[test]

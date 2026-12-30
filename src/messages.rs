@@ -145,12 +145,34 @@ pub fn clock_is_off(relay: &dyn Relay, now: i64) -> bool { relay.clocks().iter()
 /// Sends a message and keeps a copy for the sender (`own`: the mailbox secret of the present epoch). Sent is only what the node holds afterwards. The codes of the
 /// errors: `uzun`, `eski-cuzdan`, `bitti`, `kutu-yok`, `saat`, `dugum`, `ret`, `yogun`: nothing went out. `dolu`, `bilinmiyor`: it may have
 pub fn send(relay: &dyn Relay, by: &Signer, own: &StaticSecret, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Sent, &'static str> {
-    deliver(relay, by, to, text, now).map(|d| copy(relay, by, own, to, text, d, now))
+    prepare(relay, by, own, to, text, now)?.send(relay, now)
+}
+/// A message and the sender's copy, both signed and sealed. To send it neither the account's key nor the one of the mailbox is needed: the work for the stamps can take
+/// long, and nobody has to hold them for that time. `copies`: what the tags of the copies are made from
+pub struct Prepared { ready: Ready, copy: Option<Sealed>, own_address: bool, copies: zeroize::Zeroizing<[u8; 32]> }
+pub fn prepare(relay: &dyn Relay, by: &Signer, own: &StaticSecret, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Prepared, &'static str> {
+    let ready = ready(relay, by, to, text, now)?;
+    let own_address = to.address == by.address;
+    let copy = if own_address { None } else { seal_copy(by, own, to.address, text, ready.time) };
+    Ok(Prepared { ready, copy, own_address, copies: zeroize::Zeroizing::new(copies_secret(own)) })
+}
+impl Prepared {
+    pub fn send(self, relay: &dyn Relay, now: &dyn Fn() -> i64) -> Result<Sent, &'static str> {
+        let d = self.ready.deliver(relay)?;
+        // a message to the own address is there already
+        if self.own_address { return Ok(Sent { time: d.time, copy: false, id: Some(d.id) }); }
+        relay.within(COPY);
+        let copy = self.copy.and_then(|c| c.keep(relay, &self.copies, d.time, now));
+        Ok(Sent { time: d.time, copy: copy.as_ref().map_or(false, |c| c.1), id: copy.map(|c| c.0) })
+    }
 }
 /// A message that the node holds: its time, and its own id
 pub struct Delivered { pub time: i64, id: String }
 /// The first half of `send`: the message
-pub fn deliver(relay: &dyn Relay, by: &Signer, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Delivered, &'static str> {
+pub fn deliver(relay: &dyn Relay, by: &Signer, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Delivered, &'static str> { ready(relay, by, to, text, now)?.deliver(relay) }
+/// The message, signed, sealed and with its tag
+struct Ready { time: i64, id: String, tag: String, envelope: Value }
+fn ready(relay: &dyn Relay, by: &Signer, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Ready, &'static str> {
     if !fits(text) { return Err("uzun"); }
     // it would be shown there as "signature invalid"
     if by.permission.is_some() && !to.permits { return Err("eski-cuzdan"); }
@@ -161,33 +183,43 @@ pub fn deliver(relay: &dyn Relay, by: &Signer, to: &To, text: &str, now: &dyn Fn
     let envelope = seal(by, &ic, to.mailbox, text, to.pads)?;
     let day = now().div_euclid(DAY_MS);
     if !day_fits(time, day) { return Err("saat"); }
-    let tag = message_tag(to.mailbox, day);
-    let put = relay.put(&tag, &envelope);
-    match put { Put::NotSent => return Err("dugum"), Put::Refused => return Err("ret"), Put::Busy => return Err("yogun"), Put::Taken | Put::Unknown => {} }
-    relay.within(LOOKS);
-    match (held(relay, &tag, &envelope, put), put) { (Some(true), _) => {} (Some(false), Put::Taken) => return Err("dolu"), _ => return Err("bilinmiyor") }
-    Ok(Delivered { time, id: id_of(&ic) })
+    Ok(Ready { time, id: id_of(&ic), tag: message_tag(to.mailbox, day), envelope })
+}
+impl Ready {
+    fn deliver(self, relay: &dyn Relay) -> Result<Delivered, &'static str> {
+        let put = relay.put(&self.tag, &self.envelope);
+        match put { Put::NotSent => return Err("dugum"), Put::Refused => return Err("ret"), Put::Busy => return Err("yogun"), Put::Taken | Put::Unknown => {} }
+        relay.within(LOOKS);
+        match (held(relay, &self.tag, &self.envelope, put), put) { (Some(true), _) => {} (Some(false), Put::Taken) => return Err("dolu"), _ => return Err("bilinmiyor") }
+        Ok(Delivered { time: self.time, id: self.id })
+    }
 }
 /// The second half: the sender's copy
 pub fn copy(relay: &dyn Relay, by: &Signer, own: &StaticSecret, to: &To, text: &str, d: Delivered, now: &dyn Fn() -> i64) -> Sent {
     // a message to the own address is there already
     if to.address == by.address { return Sent { time: d.time, copy: false, id: Some(d.id) }; }
     relay.within(COPY);
-    let copy = keep_copy(relay, by, own, to.address, text, d.time, now);
+    let copy = seal_copy(by, own, to.address, text, d.time).and_then(|c| c.keep(relay, &copies_secret(own), d.time, now));
     Sent { time: d.time, copy: copy.as_ref().map_or(false, |c| c.1), id: copy.map(|c| c.0) }
 }
-/// Its id, and whether the node says that it holds it. None: there is no copy
-fn keep_copy(relay: &dyn Relay, by: &Signer, own: &StaticSecret, recipient: &str, text: &str, time: i64, now: &dyn Fn() -> i64) -> Option<(String, bool)> {
+/// The copy, signed and sealed
+struct Sealed { id: String, envelope: Value }
+fn seal_copy(by: &Signer, own: &StaticSecret, recipient: &str, text: &str, time: i64) -> Option<Sealed> {
     let mailbox = mailbox_public_of(own);
     let ic = inner(by.address, &mailbox, Some(recipient), text, time);
-    let envelope = seal(by, &ic, &mailbox, text, true).ok()?;
-    let (secret, day) = (copies_secret(own), now().div_euclid(DAY_MS));
-    if !day_fits(time, day) { return None; }
-    let tag = copy_tag(&secret, day, next_copy(relay, &secret, day)?);
-    let put = relay.put(&tag, &envelope);
-    if matches!(put, Put::NotSent | Put::Refused | Put::Busy) { return None; }
-    let held = held(relay, &tag, &envelope, put);
-    (held != Some(false)).then(|| (id_of(&ic), held == Some(true)))
+    Some(Sealed { envelope: seal(by, &ic, &mailbox, text, true).ok()?, id: id_of(&ic) })
+}
+impl Sealed {
+    /// Its id, and whether the node says that it holds it. None: there is no copy
+    fn keep(self, relay: &dyn Relay, secret: &[u8; 32], time: i64, now: &dyn Fn() -> i64) -> Option<(String, bool)> {
+        let day = now().div_euclid(DAY_MS);
+        if !day_fits(time, day) { return None; }
+        let tag = copy_tag(secret, day, next_copy(relay, secret, day)?);
+        let put = relay.put(&tag, &self.envelope);
+        if matches!(put, Put::NotSent | Put::Refused | Put::Busy) { return None; }
+        let held = held(relay, &tag, &self.envelope, put);
+        (held != Some(false)).then(|| (self.id, held == Some(true)))
+    }
 }
 
 // ---------------------------------------------------------------- reading

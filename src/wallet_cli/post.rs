@@ -12,8 +12,9 @@ const REFUSED: [(u16, &str); 7] = [(400, "invalid"), (400, "expired"), (400, "st
 /// The node, and the reason it gave when it refused an envelope. `until`: when the time for the questions ends (`Relay::within`). `work`: so long a stamp may take
 pub(super) struct Web<'a> { node_: &'a str, pub refused: RefCell<String>, until: Cell<Option<Instant>>, work: Duration }
 impl Web<'_> {
-    pub fn new(node_: &str) -> Web<'_> { Web::working(node_, super::stamp::ALONE) }
-    pub fn working(node_: &str, work: Duration) -> Web<'_> { Web { node_, refused: Default::default(), until: Default::default(), work } }
+    pub fn new(node_: &str) -> Web<'_> { Web { node_, refused: Default::default(), until: Default::default(), work: super::stamp::ALONE } }
+    /// `work`: so long it may take for one message, with no key in the memory
+    pub fn working(node_: &str, work: Duration, _: super::stamp::KeysGone) -> Web<'_> { Web { work, ..Web::new(node_) } }
     fn left(&self, usual: u64) -> Option<Duration> { let usual = Duration::from_secs(usual); self.until.get().map_or(Some(usual), |t| t.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).map(|d| d.min(usual))) }
 }
 impl Relay for Web<'_> {
@@ -157,9 +158,8 @@ pub(super) const NOT_SAID: &str = "the node did not say whether it has your mail
 pub(super) fn note(text: &str) { use std::io::Write; let _ = writeln!(std::io::stderr(), "{}", text); }
 pub(super) const CLOCK: &str = "the clock of this computer is not the one of the node or of its peers";
 /// For people: who can write to this account
-pub(super) fn mailbox_note(own: &Own) {
-    let state = own.state;
-    if own.clock_off { return note(&format!("WARNING: {}. By such a clock no mailbox is announced, and what came in may not be found", CLOCK)); }
+pub(super) fn mailbox_note(state: &str, clock_off: bool) {
+    if clock_off { return note(&format!("WARNING: {}. By such a clock no mailbox is announced, and what came in may not be found", CLOCK)); }
     match state { "yeni" => {} "bilinmiyor" => note(&format!("WARNING: {}", NOT_SAID)), _ => note(&format!("WARNING: {}. {}", NOT_OPEN, if state == "eski" { "An earlier one is there, so messages still reach you" } else { "Nobody can write to you until it does" })) }
 }
 
