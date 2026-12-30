@@ -323,6 +323,9 @@ fn mode_comes_from_the_option_then_the_rules_and_is_otherwise_require() {
     let (m, w) = p2p::resolve_mode(Some("off"), &json!({ "p2pEncryption": "require" })).unwrap();
     assert_eq!(m, Mode::Off);
     assert!(w.unwrap().contains("WEAKENED"), "weakening the rules is allowed (tests) but logged");
+    let (m, w) = p2p::resolve_mode(Some("off"), &json!({})).unwrap();
+    assert!(m == Mode::Off && w.unwrap().contains("WEAKENED"), "rules that do not say it mean require");
+    assert_eq!(p2p::resolve_mode(Some("off"), &json!({ "p2pEncryption": "off" })).unwrap(), (Mode::Off, None));
     // "prefer" was the mode between the two in jjnet 0.2
     for no in ["maybe", "prefer", "", "Off"] { assert!(p2p::resolve_mode(Some(no), &json!({})).is_err() && p2p::resolve_mode(None, &json!({ "p2pEncryption": no })).is_err(), "{no}"); }
     assert!(p2p::resolve_mode(None, &json!({ "p2pEncryption": 1 })).is_err());

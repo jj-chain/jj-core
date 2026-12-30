@@ -622,7 +622,7 @@ From H on blocks can carry signed votes of members. Votes make blocks justified 
 
 **Vote text:** `kilit2|<root>|<target height>|<target hash>|<source height>|<source hash>`. Exactly six fields. The root (3.1) and the hashes are 64 lower-case hexadecimal characters. Heights are plain decimal numbers without leading
 zero, at most 15 digits, and the target height is above the source height.
-(The form alone also accepts source hash `0` at height 0 with another root; such a source is on no chain.) A text of another form makes the block invalid (`oylar-format`).
+A text of another form makes the block invalid (`oylar-format`).
 
 The records are applied in this order: every `oy` in array order, then every `kanit` in array order.
 

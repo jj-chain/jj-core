@@ -1,6 +1,6 @@
 //! The only way out of the node to another node. The plain socket code (`exchange_plain`) is private to this module, so a peer
 //! call in node.rs cannot bypass the encrypted channel: it has `peer_http` / `peer_json` / `peer_binary`, which go through
-//! p2p.rs (Noise; plain HTTP only to an old peer and only where the mode allows it) and send NOTHING while the transport is not
+//! p2p.rs (Noise; plain HTTP only with the transport off, to every peer) and send NOTHING while the transport is not
 //! installed yet, and `read_rules_plain`, which can read one thing only: a peer's public /rules.
 use super::{parse_parts, private_address, trusted, INCOMING, OUTGOING, PUBLIC_MODE};
 use crate::names::{Missing, Names};
@@ -32,7 +32,7 @@ pub(super) fn peer_address(names: &Names, url: &str, duration: Duration) -> Resu
 fn request_text(method: &str, server: &str, path_: &str, body: &str) -> String {
     format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", method, path_, server, body.len(), body)
 }
-/// One plain HTTP exchange. Callers: `send` (an old peer, when the mode allows it) and `read_rules_plain`; nothing else.
+/// One plain HTTP exchange. Callers: `send_at` with the transport off, and `read_rules_plain`; nothing else.
 fn exchange_plain(address: &SocketAddr, request: &str, duration: Duration, span: Span) -> Option<(u16, Vec<u8>)> {
     exchange_within(address, request, duration, p2p::time_to_send(request.len(), duration * 2), span)
 }
@@ -156,7 +156,7 @@ pub fn read_rules(peer: &str) -> Option<Value> { read_rules_plain(peer, 3000) }
 /// A peer's /rules for the running check (rules.rs compare), over Noise. A plain answer counts only for a peer that never
 /// completed a handshake (and is not pinned by the operator): otherwise someone on the path could block Noise, fake a plain
 /// answer and get a good peer dropped. None: nothing to compare now. The flag: it counts for everything (`PeerSet::only_warned`), because
-/// it came encrypted, or the mode is not "require": then a peer may speak plain, and its word counts like all it says
+/// it came encrypted, or the transport is off: then every peer speaks plain, and its word counts like all it says
 pub(super) fn rules_to_compare(peer: &str, duration_ms: u64) -> Option<(Value, bool)> { compare_rules(p2p::context()?, peer, duration_ms) }
 fn compare_rules(ctx: &Context, peer: &str, duration_ms: u64) -> Option<(Value, bool)> {
     let url = format!("{}/rules", peer);

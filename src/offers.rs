@@ -26,7 +26,7 @@ const ROOM: [usize; 2] = [2000, 1000];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
-    /// the JJ network's name; "" on the network without one
+    /// the JJ network's name
     pub network: String,
     /// JJ address of whoever makes the offer
     pub maker: String,

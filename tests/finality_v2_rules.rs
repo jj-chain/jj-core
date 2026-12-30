@@ -83,6 +83,7 @@ fn vote_text_refused() {
         format!("kilit2|{o}|5|{}|4|{}", t.replace(&t[0..1], "g"), s),
         format!("kilit2|{o}|4|{}|4|{}", t, s),                  // h_t == h_s
         format!("kilit2|{o}|3|{}|4|{}", t, s),                  // h_t < h_s
+        format!("kilit2|{o}|5|{}|0|0", t),                      // the source at height 0 is the root, a hash too; "0" was the one of a network without a name
     ];
     for x in bad { assert_eq!(Link::parse(&x), None, "must be refused: {:?}", x); }
     // the smallest valid heights

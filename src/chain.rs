@@ -313,7 +313,7 @@ const MAX: i64 = SAFE as i64;
 /// The other keys of a rules file
 const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "finalityMembers", "finalityV2Start"];
 /// What is said of rules without a name for the network
-const NO_NAME: &str = "these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network. Nothing was changed";
+const NO_NAME: &str = "these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
 /// The first value of a rules file that is not what its key needs. Such a value used to count as absent, so a typo could leave a rule off without
 /// a word. `null` is absent. `params` has `params_of`, `finalityV2Start` its own message in `check_params`. A key that is not known is refused too: it
 /// is a typing mistake, or a rule that this program would not follow.
@@ -859,7 +859,8 @@ pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static st
         if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
     }
     // Network name: a tx carries the name of its network (field `ag`; the signature covers the whole body, so it covers this too). A tx carrying another
-    // network's name never passes; a tx without a name does not pass after `networkSigHeight`. So a tx of one network cannot be replayed on another.
+    // network's name never passes; a tx without a name does not pass from `networkSigHeight` on. So from there on a tx of one network cannot be replayed on another. A new network
+    // has the height at 1; rules that leave it out are not refused yet, and without it a tx that names no network passes on each of them.
     match t.get("ag") {
         Some(v) => if v.as_str() != Some(&config.network) { return Some("network"); },
         None => if config.network_sig_height.map(|b| d.height >= b).unwrap_or(false) { return Some("network"); },

@@ -50,7 +50,7 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
 fn a_network_needs_a_name_and_the_three_rules_from_its_first_block() {
     let with = |k: &str, v: Value| { let mut r = json!({ "network": "n", "timedHeight": 1, "strictBlockHeight": 1, "feeHeight": 1 }); r[k] = v; r };
     assert_eq!(refused(&with("network", json!("m"))), None);
-    let no_name = Some("these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network. Nothing was changed".to_string());
+    let no_name = Some("these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network".to_string());
     // the first network of all had rules like these, and an even older one had none
     for r in [json!({}), json!({ "timedHeight": 3000, "blockTime": 60000, "feeHeight": 5000 }), with("network", Value::Null), with("network", json!(""))] { assert_eq!(refused(&r), no_name, "{r}"); }
     for k in ["timedHeight", "strictBlockHeight", "feeHeight"] {

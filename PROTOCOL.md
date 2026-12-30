@@ -754,8 +754,8 @@ A node starts with, in this order:
 3. A new data directory with `--network` and `--block-time`: the options make the rules of a new chain. No peer is asked.
 
 Otherwise the node does not start (`RULES MISSING`), whatever its peers serve. `--network` alone is not enough: it fixes the network root, not the rules. A `rules.json` that this program does not follow
-does not start either (`RULES INVALID`, exit code 3): one with a malformed value or an unknown key (it names the key), without a name for the network, or without `timedHeight`, `strictBlockHeight` and `feeHeight` at 1. This is looked at before the node writes
-anything, so a data directory of another program stays as it is. A data directory that has a chain but no `rules.json` does not start, unless `--rules-hash` is given.
+does not start either (`RULES INVALID`, exit code 3): one with a malformed value or an unknown key (it names the key), without a name for the network, or without `timedHeight`, `strictBlockHeight` and `feeHeight` at 1. A file that is there is looked at before the node writes
+anything, so a data directory of another program stays as it is. Rules that come by `--rules-hash` are refused in the same way and are not kept, but by then the node has made its key in the directory. A data directory that has a chain but no `rules.json` does not start, unless `--rules-hash` is given.
 
 **Canonical form and hash.** The canonical form is the rules object as compact JSON (specification, 2.2): no spaces, keys in the order the file carries them, non-ASCII characters as UTF-8, integers in plain decimal. It is
 what `serde_json::Value::to_string` produces. The hash is the SHA-256 of these bytes, in lower-case hex. White space in the file
@@ -1061,7 +1061,7 @@ conditions in "Locked swaps" are met.
 
 | Field | Meaning |
 |---|---|
-| `network` | the JJ network's name, `""` without one |
+| `network` | the JJ network's name |
 | `maker` | JJ address of whoever makes the offer, 88 hex digits |
 | `slot` | 0 to 9: the place among the maker's offers. A later offer in the same place takes the place of the earlier one |
 | `sells` | true: gives JJ for the coin; false: wants JJ for it |
@@ -1093,7 +1093,7 @@ Node behaviour, no consensus effect. The texts of "Agreeing on a swap" travel th
 
 | Field | Meaning |
 |---|---|
-| `network` | the JJ network's name, `""` without one |
+| `network` | the JJ network's name |
 | `offer` | sha256 of the offer's JSON: its maker, place, time, amounts and price |
 | `maker`, `taker` | the two JJ addresses, 88 hex digits |
 | `jj` | how much of the offer |
@@ -1220,7 +1220,8 @@ Transport only; no consensus effect (`src/p2p.rs`).
   - `require`: a peer that speaks plain only is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request; only the network check goes to it in plain).
     A pinned peer that answers like one is refused (`downgrade`) but stays in the list. A plain request is served as a client (reads, wallet
     POSTs), but its `kimden` never makes it a peer.
-  - `off`: plain only, for tests; `/p2p` is answered with 404 or 403. Under rules that say `require` this is allowed, but logged as `P2P ENCRYPTION WEAKENED`.
+  - `off`: plain only, for tests; `/p2p` is answered with 404 or 403. Under rules that say `require`, or do not say it, this is allowed, but logged as `P2P ENCRYPTION WEAKENED`.
+  - Any other value of the option stops the start, before the node writes anything.
   - There is no mode in between: a node never falls back to plain by itself, neither after an answer nor after a handshake that broke.
 - **Pins.** After a handshake the node pins URL -> identity and identity -> static key in `peer-ids.json`, which survives
   restarts. `--peers <identity>@http://host:port` pins up front.

@@ -1,10 +1,10 @@
 {
 "about": "Rules files. `accepted` false: a node with this file does not start. The message is the one of this program, not part of the rules.",
 "cases": [
-{"what":"an empty file","rules":{},"accepted":false,"message":"these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network. Nothing was changed"},
+{"what":"an empty file","rules":{},"accepted":false,"message":"these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network"},
 {"what":"a name, with times, the strict form and the fee rule from block 1","rules":{"network":"vectors","timedHeight":1,"strictBlockHeight":1,"feeHeight":1},"accepted":true,"message":null},
-{"what":"no name","rules":{"network":null,"timedHeight":1,"strictBlockHeight":1,"feeHeight":1},"accepted":false,"message":"these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network. Nothing was changed"},
-{"what":"an empty name is none","rules":{"network":"","timedHeight":1,"strictBlockHeight":1,"feeHeight":1},"accepted":false,"message":"these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network. Nothing was changed"},
+{"what":"no name","rules":{"network":null,"timedHeight":1,"strictBlockHeight":1,"feeHeight":1},"accepted":false,"message":"these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network"},
+{"what":"an empty name is none","rules":{"network":"","timedHeight":1,"strictBlockHeight":1,"feeHeight":1},"accepted":false,"message":"these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network"},
 {"what":"an unknown key","rules":{"network":"vectors","timedHeight":1,"strictBlockHeight":1,"feeHeight":1,"somethingElse":[1]},"accepted":false,"message":"rules: unknown key 'somethingElse': a typing mistake, or the file is for a newer program"},
 {"what":"an unknown key without a value","rules":{"network":"vectors","timedHeight":1,"strictBlockHeight":1,"feeHeight":1,"somethingElse":null},"accepted":false,"message":"rules: unknown key 'somethingElse': a typing mistake, or the file is for a newer program"},
 {"what":"null counts as absent","rules":{"network":"vectors","timedHeight":1,"strictBlockHeight":1,"feeHeight":1,"transferHeight":null,"probers":null},"accepted":true,"message":null},

@@ -28,8 +28,8 @@
 //!        [--join <name>] (join.rs: a network in the list built into the program: its rules hash and seeds; the first start needs a signed
 //!        checkpoint) [--checkpoint-file <file>] (a newer signed checkpoint) [--trust-peers-from-genesis] (start there without one)
 //!        [--check-entry 1] (a folder that somebody else made: the checks of a first start count although it brings a chain, and what its files decide about where it begins does not: checkpoint and fromGenesis in join.json, the decision in finality-halt.json; it starts only if the folder is as its user was shown it, `jjnet folder-yes`)
-//!        [--p2p-encryption off|require] (node-to-node Noise transport, p2p.rs; default from the rules, "require" on networks
-//!        created by this binary; "off" behaves like an old node) — a --peers entry may pin an identity: <identity>@http://host:port
+//!        [--p2p-encryption off|require] (node-to-node Noise transport, p2p.rs; default from the rules, "require" if
+//!        they do not say it; "off", for tests, is plain only) — a --peers entry may pin an identity: <identity>@http://host:port
 //!        [--discovery 0] (tests only: keep the peer list exactly --peers; no discovery, no announcements, no anchors or seeds)
 //!        peer selection (peers.rs): [--seeds url,...] [--min-outgoing 8] [--max-outgoing 16] [--max-incoming 16] [--peer-groups 0]
 //!        (one discovered outgoing peer per /16 or /32 group unless 0) [--peer-drop s] (drop a silent found peer, default 600) [--stall-warn s]
@@ -2705,9 +2705,10 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     }
     let (common_peers, candidates): (Peers, Arc<Mutex<Vec<_>>>) = (Arc::new(Mutex::new(peer_set.all())), Default::default());
     let peer_set = Arc::new(Mutex::new(peer_set));
-    // rules that this program refuses stop the start before anything is written: a folder of jjnet 0.2 stays as it is, for jjnet 0.2
+    // rules that this program refuses stop the start before anything is written: a folder of jjnet 0.2 stays as it is, for jjnet 0.2. So does an option that it refuses ("prefer" was one of 0.2)
+    if let Err(e) = crate::p2p::resolve_mode(o.get("p2p-encryption").map(|s| s.as_str()), &json!({})) { refuse(format!("{} P2P ENCRYPTION SETTING INVALID: {}. Nothing was changed", name, e)); }
     if let Some(k) = data.as_ref().and_then(|v| std::fs::read_to_string(v.join("rules.json")).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|k| k.is_object()) {
-        if let Err(e) = Config::from_rules(&k, number("difficulty", 16)).check_params() { refuse(format!("{} RULES INVALID: {}", name, e)); }
+        if let Err(e) = Config::from_rules(&k, number("difficulty", 16)).check_params() { refuse(format!("{} RULES INVALID: {}. Nothing was changed", name, e)); }
     }
     if let Some(v) = &data { std::fs::create_dir_all(v.join("dosya")).expect("cannot create data directory"); }
     let new_identity = data.as_ref().map_or(false, |v| !v.join("kimlik.json").exists());

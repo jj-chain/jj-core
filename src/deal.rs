@@ -75,7 +75,7 @@ fn no<T>(name: &'static str, text: impl Into<String>) -> Result<T, No> { Err(No(
 /// What the buyer of the JJ wants. Signed with the JJ address that will take them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
-    /// the JJ network's name; "" on the network without one
+    /// the JJ network's name
     pub network: String,
     /// the buyer's JJ address: the recipient of the lock
     pub buyer: String,

@@ -3,8 +3,7 @@
 //! difficulty: only for rules without the key `difficulty` (16 if neither says it).
 //! `--finality-v2-height H` is a rehearsal: it sets `finalityV2Height` = H in the rules before loading (H may lie in the past), and
 //! `finalityV2Start` to the file's block at height S (default H - 1; of several blocks at S, the one of the chain without finality v2),
-//! and `strictBlockHeight` to H unless it is already lower, so every existing block is checked with finality v2 on from H; the output then has a `finalityV2` part (start block, the first
-//! epoch's members, highest justified and final).
+//! so every existing block is checked with finality v2 on from H; the output then has a `finalityV2` part (start block, the first epoch's members, highest justified and final).
 use jj_core::chain::{Config, Chain};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -37,7 +36,6 @@ fn main() {
     let difficulty = Config::start_difficulty(&rules, a.get(4).and_then(|x| x.parse().ok())).unwrap_or_else(|e| { eprintln!("rules invalid: {}", e); std::process::exit(2) });
     if let Some(h) = rehearsal {
         rules["finalityV2Height"] = h.into();
-        if !rules["strictBlockHeight"].as_i64().map_or(false, |s| s != 0 && s <= h) { rules["strictBlockHeight"] = h.into(); }          // check_params needs it
         if h > 1 {
             let s = start.unwrap_or(h - 1);
             let hash = block_at(&a[1], &rules, difficulty, s).unwrap_or_else(|| { eprintln!("the chain has no block at height {}", s); std::process::exit(2) });

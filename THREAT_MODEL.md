@@ -323,8 +323,8 @@ the handshake. After the first contact a node remembers the peer's identity and 
   without contact.
 - Noise does not hide which nodes talk to each other.
 
-**Rules.** A new node needs the rules file, or its hash (`--rules-hash`), from someone you trust. The older private chain is the exception:
-a node that joins it with `--peers` alone takes the rules unchecked over plain HTTP. Use `--rules-hash` there too.
+**Rules.** A new node needs the rules file, or its hash (`--rules-hash`), from someone you trust. A node that is to join a network
+and has neither does not start; it never takes rules from a peer unchecked.
 
 ### Joining a network
 

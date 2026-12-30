@@ -62,12 +62,13 @@ impl Mode {
     pub fn as_str(&self) -> &'static str { match self { Mode::Off => "off", Mode::Require => "require" } }
 }
 /// The mode: the --p2p-encryption option, else the rules' "p2pEncryption", else "require".
-/// Err for an unknown value. The second value is a warning when the option is weaker than the rules.
+/// Err for an unknown value. The second value is a warning when the option is weaker than what holds without it.
 pub fn resolve_mode(option: Option<&str>, rules: &Value) -> Result<(Mode, Option<String>), String> {
     let from_rules = match rules.get("p2pEncryption").filter(|v| !v.is_null()) { None => None, Some(v) => Some(v.as_str().and_then(Mode::parse).ok_or_else(|| format!("rules: p2pEncryption must be off or require, not {}", v))?) };
     let from_option = match option { None => None, Some(s) => Some(Mode::parse(s).ok_or_else(|| format!("--p2p-encryption must be off or require, not '{}'", s))?) };
     let mode = from_option.or(from_rules).unwrap_or(Mode::Require);
-    let warning = match (from_option, from_rules) { (Some(o), Some(r)) if o < r => Some(format!("P2P ENCRYPTION WEAKENED: --p2p-encryption {} although the rules say {}", o.as_str(), r.as_str())), _ => None };
+    let otherwise = from_rules.unwrap_or(Mode::Require);
+    let warning = from_option.filter(|o| *o < otherwise).map(|o| format!("P2P ENCRYPTION WEAKENED: --p2p-encryption {} although {} {}", o.as_str(), if from_rules.is_some() { "the rules say" } else { "the rules do not say it, which means" }, otherwise.as_str()));
     Ok((mode, warning))
 }
 
