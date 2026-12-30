@@ -7208,7 +7208,7 @@ static int kendiniDene(const std::wstring& yol) {
         bak("messages: a short text does not stay behind in the memory of the list", once && odaSatirlar.capacity() && !durur());
         { // a click copies a message. On a window station of its own: it has a clipboard of its own, and that of whoever uses this computer is not touched
           std::string nerede = "it was not tried";
-          bool gorur = false, konur = false, ayni = true, isaret = false, kalir = false, gider = false, baskasi = false, elle = false, yarida = false, alandan = false, kullanici = false;
+          bool gorur = false, konur = false, ayni = true, isaret = false, kalir = false, gider = false, baskasi = false, kopya = false, kesilen = false, gizli = false, odadan = false, elle = false, yarida = false, alandan = false, kullanici = false;
           std::thread([&] {
             const HWINSTA eski = GetProcessWindowStation(), yeni_ = CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
             if (!yeni_ || !SetProcessWindowStation(yeni_)) return;
@@ -7282,6 +7282,54 @@ static int kendiniDene(const std::wstring& yol) {
                 alandan &= panoyaKoy(L"an address") && duran() == L"an address";
                 DestroyWindow(alan);
               }
+              { // fields as the picture has them, made in this thread; their procedure is that of its windows
+                auto alanYap = [&](DWORD tur, const wchar_t* y) {
+                  const HWND a = CreateWindowExW(0, L"EDIT", y, WS_POPUP | tur, 0, 0, 300, 100, nullptr, nullptr, nullptr, nullptr);
+                  const WNDPROC e = (WNDPROC)SetWindowLongPtrW(a, GWLP_WNDPROC, (LONG_PTR)(WNDPROC)korunan<panelAlanIslem>);
+                  if (!panelAlanEski) panelAlanEski = e;
+                  return a;
+                };
+                auto yazan = [](HWND a) { return std::wstring(alanHam(a).c_str()); };
+                auto bizden = [](HWND a) { return GetClipboardOwner() != a; }; // not put there by the field itself
+                const HWND a = alanYap(ES_MULTILINE, L"the first line\r\nand the second");
+                SendMessageW(a, EM_SETSEL, 4, 19);
+                SendMessageW(a, WM_CHAR, 3, 0); // what Ctrl+C gives
+                kopya = duran() == L"first line\r\nand" && bizden(a) && yazan(a) == L"the first line\r\nand the second";
+                SendMessageW(a, EM_SETSEL, 0, 4);
+                SendMessageW(a, WM_CHAR, 24, 0); // Ctrl+X
+                kesilen = duran() == L"the " && bizden(a) && yazan(a) == L"first line\r\nand the second";
+                SendMessageW(a, EM_UNDO, 0, 0);
+                kesilen &= yazan(a) == L"the first line\r\nand the second";
+                SendMessageW(a, EM_SETSEL, 3, 3);
+                SendMessageW(a, WM_COPY, 0, 0);
+                kopya &= duran() == L"the "; // nothing is marked: what stands there stays
+                SendMessageW(a, EM_SETSEL, 0, -1);
+                denemePano = true; // it is said that it did not get there
+                SendMessageW(a, WM_CUT, 0, 0);
+                denemePano = false;
+                kesilen &= yazan(a) == L"the first line\r\nand the second";
+                panoyaKoy(L"an address");
+                const HWND r = alanYap(ES_MULTILINE | ES_READONLY, L"only to read"), s = alanYap(ES_PASSWORD, L"a password");
+                SendMessageW(r, EM_SETSEL, 0, -1);
+                SendMessageW(r, WM_CUT, 0, 0);
+                kesilen &= duran() == L"only to read" && yazan(r) == L"only to read";
+                panoyaKoy(L"an address");
+                SendMessageW(s, EM_SETSEL, 0, -1);
+                for (const UINT m : {WM_COPY, WM_CUT}) SendMessageW(s, m, 0, 0);
+                gizli = duran() == L"an address" && yazan(s) == L"a password";
+                SendMessageW(a, EM_SETSEL, 0, 3);
+                const int oda0 = std::exchange(panoOda, 0);
+                odadan = alanKopyala(a, WM_COPY, true) == AK_OLDU && panoOda == odaNo && ozPencere; // of a message or a mail
+                for (const wchar_t* m : marklar) odadan &= duran(m) == L"0";
+                panoSaat(); // the messages are closed, and the room is there
+                odadan &= duran() == L"the";
+                panoOda = odaNo + 1; // another room by now
+                panoSaat();
+                odadan &= duran().empty() && !panoDurur;
+                panoOda = oda0;
+                for (const HWND x : {a, r, s}) DestroyWindow(x);
+                panoyaKoy(L"an address");
+              }
               mesajVar = v, mesajTamVar = tv;
               std::wstring satir = L"cmd.exe /c echo by hand, and long enough to be taken|"; // a pipe, but from another program
               for (const std::wstring& p : resimKomutu()) satir += L" \"" + p + L"\"";
@@ -7331,6 +7379,42 @@ static int kendiniDene(const std::wstring& yol) {
           bak("but what was copied after it stays", baskasi);
           bak("one that arrived there although copying was said to have failed goes too", yarida);
           bak("a text is copied also when a field of this window copied the one before", alandan);
+          bak("Ctrl+C in a field: exactly what is marked, by the other process and not by the field; with nothing marked nothing happens", kopya);
+          bak("Ctrl+X in a field: it goes from the field only when it stands on the clipboard, and can be brought back; a field that is only read keeps it", kesilen);
+          bak("a hidden password is not copied", gizli);
+          bak("the text of a message or a mail, copied in a field: marked, there as long as the room is, and gone after it", odadan);
+          { // which fields that are, and what the room says. Here it cannot be copied: it is the desktop of the user, or it is said to have failed
+            const std::wstring once = odaDurumYazi, metin = alanHam(ozAlan[1]).c_str(), soz = D(L"Kopyalanamadı; yeniden dene.");
+            const bool durur = panoDurur;
+            const int oda0 = panoOda;
+            SetWindowTextW(ozAlan[1], L"a draft");
+            odaDurum(L"what stood there");
+            denemePano = true;
+            static bool windows; // it reached the field of Windows, which would write to the clipboard of whoever uses this computer: it is held back here
+            windows = false;
+            static WNDPROC gercek;
+            gercek = std::exchange(alanEski, (WNDPROC)[](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+              if (m != WM_COPY && m != WM_CUT) return CallWindowProcW(gercek, h, m, w, l);
+              windows = true;
+              return 0;
+            });
+            SendMessageW(ozAlan[1], EM_SETSEL, 0, -1);
+            SendMessageW(ozAlan[1], WM_CUT, 0, 0);
+            SendMessageW(ozAlan[1], WM_CUT, 0, 0);
+            denemePano = false;
+            alanEski = gercek;
+            bak("it could not be cut: the text stays, and the room says so once, below what stood there", !windows && alanHam(ozAlan[1]) == L"a draft" && odaDurumYazi == L"what stood there\n" + soz);
+            alanKopyaSozu(AK_OLDU, true);
+            const bool ozelde = odaDurumYazi == std::wstring(L"what stood there\n") + D(L"Kopyalandı; bu odadan çıkınca panodan silinir.");
+            alanKopyaSozu(AK_OLDU, false);
+            bak("copied: said for a text that leaves the clipboard again, and for no other", ozelde && odaDurumYazi == L"what stood there");
+            bak("in the room of messages that is the text, not the recipient", ozRenk == 1 && alanOzel(ozAlan[1]) && alanOzel(ozCikti) && !alanOzel(ozAlan[0]) && !alanOzel(ozHesap) && !alanOzel(ozParola));
+            panoBirak(); // a runner has it on its clipboard
+            panoDurur = durur;
+            panoOda = oda0;
+            SetWindowTextW(ozAlan[1], metin.c_str());
+            odaDurum(once);
+          }
           bak("a trial cannot write to the clipboard of the user", kullanici);
           bak("whoever starts by hand what puts a text there: nothing happens", elle);
         }

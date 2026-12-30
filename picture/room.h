@@ -2641,6 +2641,31 @@ static void odaCevapYaz() {
   if (yaz && !denemeKay) SetFocus(yaz);
   odaDurum(r.ad + D(L" için cevap yazıyorsun; alıcı bu kaydı yazan adres."));
 }
+// Every way to copy or cut in a field ends in WM_COPY or WM_CUT: Ctrl+C, Ctrl+X, Ctrl+Insert, Shift+Delete and the menu of the field. What is marked goes the way of everything else that is copied (clipboard.h):
+// Windows' own field would keep it in the memory of the picture. ozel: a text that is not to stay on the clipboard
+enum AlanKopya { AK_DEGIL, AK_BOS, AK_OLDU, AK_OLMADI }; // no copying · nothing is marked · it stands there · it does not, and is not cut either
+static AlanKopya alanKopyala(HWND h, UINT m, bool ozel) {
+  if ((m != WM_COPY && m != WM_CUT) || SendMessageW(h, EM_GETPASSWORDCHAR, 0, 0)) return AK_DEGIL; // Windows refuses it for a password that is hidden
+  DWORD bas = 0, son = 0;
+  SendMessageW(h, EM_GETSEL, (WPARAM)&bas, (LPARAM)&son);
+  const Silinen<std::wstring> y = alanHam(h);
+  if (bas >= son || bas >= y.size()) return AK_BOS;
+  const Silinen<std::wstring> parca(y.data() + bas, std::min<size_t>(son, y.size()) - bas);
+  if (ozel) panoOda = odaNo; // before it is tried (panoDurur)
+  if (!panoyaKoy(parca, ozel)) return AK_OLMADI;
+  if (m == WM_CUT && !(GetWindowLongW(h, GWL_STYLE) & ES_READONLY)) SendMessageW(h, WM_CLEAR, 0, 0); // it can be undone, as before
+  return AK_OLDU;
+}
+static bool alanOzel(HWND h) { // the text of a message; subject and text of a mail, also of one that is read
+  return h == ozCikti ? ozRenk == 1 || ozRenk == 2 : h && ((ozRenk == 1 && h == ozAlan[1]) || (ozRenk == 2 && (h == ozAlan[1] || h == ozAlan[2])));
+}
+static void alanKopyaSozu(AlanKopya k, bool ozel) { // below what stands there: that can be the address of a name, or that nobody knows whether something has gone
+  const std::wstring oldu = D(L"Kopyalandı; bu odadan çıkınca panodan silinir."), olmadi = D(L"Kopyalanamadı; yeniden dene.");
+  satirCikar(odaDurumYazi, oldu);
+  satirCikar(odaDurumYazi, olmadi);
+  if (k == AK_OLMADI || ozel) odaSatirEkle(k == AK_OLMADI ? olmadi : oldu);
+  odaYenile();
+}
 // text fields: drawn again as a whole at every change because of the pattern behind them (no traces)
 static LRESULT CALLBACK alanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   if (m == WM_MOUSEWHEEL && (GetWindowLongW(h, GWL_STYLE) & ES_MULTILINE)) {
@@ -2648,6 +2673,14 @@ static LRESULT CALLBACK alanIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     InvalidateRect(h, nullptr, TRUE);
     return 0;
   } // the wheel moves a field with many lines by three
+  if (m == WM_COPY || m == WM_CUT) {
+    const bool ozel = alanOzel(h);
+    if (const AlanKopya k = alanKopyala(h, m, ozel); k != AK_DEGIL) {
+      if (k != AK_BOS) alanKopyaSozu(k, ozel);
+      InvalidateRect(h, nullptr, TRUE);
+      return 0;
+    }
+  }
   LRESULT s = CallWindowProcW(alanEski, h, m, w, l);
   if (m == WM_SETFOCUS || m == WM_KILLFOCUS)
     SetTimer(GetParent(h), 2, 15, nullptr); // the focus has changed: a line below will light up / go out (odaUstCiz)

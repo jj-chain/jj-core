@@ -54,6 +54,16 @@ def wheel(o, notches):
     time.sleep(0.5)
 
 
+def copied(p, h, what, cut=False):
+    """everything in a field, marked and copied with the keys; it says so, since the text leaves the clipboard with the room"""
+    t.empty_clipboard()
+    t.press_at(*t.middle(h))
+    t.user.SendMessageW(h, 0xB1, 0, -1)
+    t.together(0x11, 0x58 if cut else 0x43)
+    t.step(p, f'Ctrl+{"X" if cut else "C"}: what stood in the field is on the clipboard', lambda: t.clipboard() == what, 10)
+    c.said(t.user.GetClipboardOwner() != h, '  and the field itself has not put it there')
+
+
 def newest(o, right=40):
     """the lowest text of one side of the open conversation, or nothing: found from below, so without going over all of them"""
     for down in range(t.talk_end(o) - 10, 88, -20):
@@ -320,7 +330,15 @@ def nothing_stays(p, node, mine, sender, who):
     o = t.room(p, 1)
     t.tab(p, o, 0, 'write')
     c.said(not field(o, 0) and not field(o, 1), 'the next time the form is empty', f'{field(o, 0)} {field(o, 1)}')
+    draft, h = 'was copied 7394 amber', t.user.GetDlgItem(o, t.FIELD + 1)
+    t.fill(p, o, t.FIELD + 1, draft, 'a text that is copied')
+    copied(p, h, draft)
+    stands(p, {'tr': 'Kopyalandı; bu odadan çıkınca panodan silinir.', 'en': 'Copied; it leaves the clipboard when you leave this room.'}[t.language])
+    c.said(field(o, 1) == draft, 'it still stands in the field', field(o, 1))
+    copied(p, h, draft, cut=True)
+    t.step(p, 'and is gone from the field', lambda: not field(o, 1), 5)
     t.leave(p, o)
+    t.step(p, 'the room left, it is not on the clipboard any more', lambda: t.clipboard() == '', 10)
 
 
 def mail(p, node, mine, sender, who):
@@ -336,6 +354,7 @@ def mail(p, node, mine, sender, who):
     t.line_of_the_list(o, t.talk_end(o) + 26)
     t.step(p, '"Back to the list": the lines stand there again', lambda: t.lines_there(o))
     t.opened_letter(p, o, 'letter 2')
+    copied(p, t.reader(o), 'letter 2')
     reply(o)
     t.step(p, '"Reply": the form is for whoever has written', lambda: field(o, 0) == who)
     t.tab.at = 0
@@ -345,7 +364,9 @@ def mail(p, node, mine, sender, who):
     command(sender, node, 'mail-read')
     send(p, o)
     c.said(bool(c.until(p, lambda: 'an answer by mail' in command(sender, node, 'mail-read') or time.sleep(1), 90)), 'the other one has the answer')
+    c.said((x := t.wait(t.clipboard, 5)) == 'letter 2', 'the letter that was copied is still on the clipboard', f'{x!r}')
     t.leave(p, o)
+    t.step(p, 'the room left, it is not', lambda: t.clipboard() == '', 10)
 
 
 def without_the_password(p, node, mine, sender, who):
