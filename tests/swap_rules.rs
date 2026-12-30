@@ -5,13 +5,16 @@ use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+#[path = "common/net.rs"]
+mod net;
+use net::{signed, NET};
 
 const MINUTE: i64 = 60_000;
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn rules(values: Value) -> Value {
     let mut v = json!({ "swapMinBlocks": 2, "swapMaxBlocks": 50, "swapMaxTime": 100 * MINUTE });
     for (k, x) in values.as_object().unwrap() { v[k] = x.clone(); }
-    json!({ "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1, "params": [{ "height": 0, "values": v }] })
+    net::rules(json!({ "blockTime": MINUTE, "swapHeight": 1, "params": [{ "height": 0, "values": v }] }))
 }
 /// a chain with its own clock
 struct Net { z: Chain, time: i64 }
@@ -46,13 +49,13 @@ fn balanced(z: &Chain, hash: &str) {
 }
 fn hash_of(secret: &[u8]) -> String { hex::encode(Sha256::digest(secret)) }
 fn lock_tx(a: &Account, to: &str, amount: i64, hash: &str, end: i64, time: i64, seq: i64) -> Value {
-    a.signed(vec![("tur", json!("takas-kilit")), ("gon", json!(a.address)), ("al", json!(to)), ("miktar", json!(amount)), ("ozet", json!(hash)), ("son", json!(end)), ("vakit", json!(time)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))])
+    signed(&a, vec![("tur", json!("takas-kilit")), ("gon", json!(a.address)), ("al", json!(to)), ("miktar", json!(amount)), ("ozet", json!(hash)), ("son", json!(end)), ("vakit", json!(time)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))])
 }
 fn take_tx(a: &Account, id: &str, secret: Option<&str>, fee: i64, seq: i64) -> Value {
     let mut f = vec![("tur", json!("takas-al")), ("gon", json!(a.address)), ("kilit", json!(id))];
     if let Some(s) = secret { f.push(("acar", json!(s))); }
     f.extend([("ucret", json!(fee)), ("sira", json!(seq))]);
-    a.signed(f)
+    signed(a, f)
 }
 fn unsigned(t: &Value) -> Map<String, Value> { let mut t = t.as_object().unwrap().clone(); t.shift_remove("imza"); t }
 fn id(t: &Value) -> String { sha(&Value::Object(unsigned(t)).to_string()) }
@@ -410,8 +413,8 @@ fn a_waiting_claim_can_be_raised_and_not_be_kept_out() {
     assert_eq!(n.z.pending, vec![claim(40 * MIN_FEE)]);
     assert_eq!(n.z.admit_tx(&claim(UNIT + 1), 5000, 100), Some("replace-balance"), "more than the lock holds");
     // the queue knows what is left for the recipient's next payment
-    assert_eq!(n.z.add_tx(&transfer_tx_(&b, &a.address, UNIT - 41 * MIN_FEE + 1, MIN_FEE, 1, None)), Some("balance"));
-    assert_eq!(n.z.add_tx(&transfer_tx_(&b, &a.address, UNIT - 41 * MIN_FEE, MIN_FEE, 1, None)), None);
+    assert_eq!(n.z.add_tx(&transfer_tx_(&b, &a.address, UNIT - 41 * MIN_FEE + 1, MIN_FEE, 1, NET)), Some("balance"));
+    assert_eq!(n.z.add_tx(&transfer_tx_(&b, &a.address, UNIT - 41 * MIN_FEE, MIN_FEE, 1, NET)), None);
     assert_eq!(n.z.admit_tx(&claim(80 * MIN_FEE), 5000, 100), Some("replace-balance"), "the payment behind it lives from the claim: it is not thrown out");
     let (block, _) = n.z.candidate(&m.address, 200, n.time + MINUTE);
     assert_eq!(block["txler"].as_array().unwrap().len(), 2);
@@ -484,7 +487,7 @@ fn random_histories_with_branches_agree_with_a_plain_model() {
                 let have = d.balance.get(&a.address).copied().unwrap_or(0);
                 let mine: Vec<(String, String)> = d.swaps.iter().filter(|(_, l)| l.to == a.address).map(|(i, l)| (i.to_string(), l.hash.clone())).collect();
                 let t = match r.next(8) {
-                    0 => transfer_tx_(a, &b.address, 1 + r.next(1 + have as u64 / 3) as i64, MIN_FEE, seq, None),
+                    0 => transfer_tx_(a, &b.address, 1 + r.next(1 + have as u64 / 3) as i64, MIN_FEE, seq, NET),
                     1 | 2 | 3 if !mine.is_empty() => {
                         let (i, h) = &mine[r.next(mine.len() as u64) as usize];
                         let s = hex::encode(if r.next(9) == 0 { [0; 32] } else { secrets[h] });

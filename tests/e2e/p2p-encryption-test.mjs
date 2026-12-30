@@ -1,10 +1,9 @@
-// Node-to-node encryption test (DESIGN-GAPS 3d, core-notlar/NOISE-DESIGN.md; Rust nodes on this machine, ports 7781-7784, relays
-// 7786-7787, gateways 7791-7794, temporary folder; does not touch the live network).
-//   A  7781  mines; --p2p-encryption prefer (the legacy migration mode)
-//   B  7782  default mode of a network made by the new binary: require; reaches A only through the recording relay 7786
-//   R  7783  require (default), --peers A
-//   O  7784  --p2p-encryption off: behaves like an old node (plain HTTP only, answers /p2p with 404); reaches A through the
-//            recording relay 7787, and knows R
+// Node-to-node encryption test (DESIGN-GAPS 3d, core-notlar/NOISE-DESIGN.md; Rust nodes on this machine, free ports, temporary folder; does not touch the live network).
+//   A  mines; --p2p-encryption prefer (the legacy migration mode)
+//   B  default mode of a network made by the new binary: require; reaches A only through the recording relay RELAY_B
+//   R  require (default), --peers A
+//   O  --p2p-encryption off: behaves like an old node (plain HTTP only, answers /p2p with 404); reaches A through the
+//            recording relay RELAY_O, and knows R
 // Checks: the old node and the prefer node work together in plain; the require node never takes the old node as a peer but
 // serves it as a client; the bytes between two new nodes are encrypted after the /p2p upgrade (only the plain client-style
 // /rules read, at first start and for the network check, is in clear), while the old node's traffic is plain (control).
@@ -18,6 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { joinArgs } from './lib/rules.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const NODE = join(ROOT, 'target', 'release', 'node' + (process.platform === 'win32' ? '.exe' : ''));
@@ -49,7 +49,7 @@ const relay = (port, target) => {
   srv.listen(port, '127.0.0.1'); servers.push(srv);
   return () => conns.map((r) => ({ c2s: Buffer.concat(r.c2s), s2c: Buffer.concat(r.s2c) }));
 };
-const [A, B, R, O, RELAY_B, RELAY_O] = [7781, 7782, 7783, 7784, 7786, 7787];
+const [A, B, R, O, RELAY_B, RELAY_O] = await freePorts(6);
 const PLAIN_MARKERS = ['"tepe"', '"yukseklik"', '"txler"', '"kimden"', 'HTTP/1.0', '"saat"'];
 
 try {

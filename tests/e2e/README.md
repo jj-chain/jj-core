@@ -9,7 +9,7 @@ node tests/e2e/<name>.mjs
 
 - Run both from the root of the repository.
 - The suites need Node.js 21.7 or newer and no npm packages.
-- Run them one at a time: many use fixed local ports.
+- Run them one at a time: some measure times, and another suite beside them changes these. Each chooses free ports when it starts.
 - `bad-day.mjs`, `catch-up-test.mjs`, `offers-test.mjs`, `seed-gone-test.mjs` and `unreachable-miner-test.mjs` run another `jjnet` if the environment variable `JJNET` names it.
 - `node-test.mjs` and `metrics-test.mjs` also check a copy of an existing chain if `JJ_TEST_CHAIN` names its directory; see "Tests" in the [README](../../README.md#tests).
 

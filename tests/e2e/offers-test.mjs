@@ -6,8 +6,9 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePorts } from './lib/ports.mjs';
 const EXE = process.env.JJNET || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
-const temp = mkdtempSync(join(tmpdir(), 'jj-offers-')), PW = 'throwaway password', PORT = [8240, 8241, 8242], url = (i) => `http://127.0.0.1:${PORT[i]}`;
+const temp = mkdtempSync(join(tmpdir(), 'jj-offers-')), PW = 'throwaway password', PORT = await freePorts(3), url = (i) => `http://127.0.0.1:${PORT[i]}`;
 let ok = 0, failed = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

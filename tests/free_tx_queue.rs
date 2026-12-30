@@ -2,12 +2,14 @@
 // free `bag` binds are capped at FREE_PER_SENDER per sender and FREE_TOTAL in all (oldest leaves first), a paying tx replaces the
 // oldest free record when the queue is full, and probes (`deneme`) keep their old treatment.
 // Run: cargo test --release --test free_tx_queue
-use jj_core::chain::{find_work, payouts_sorted, tx_fee, Chain, Config, FREE_PER_SENDER, FREE_TOTAL};
+use jj_core::chain::{Chain, FREE_PER_SENDER, FREE_TOTAL, MIN_FEE};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
+#[path = "common/net.rs"]
+mod net;
+use net::{bind, block_on, chain, old, NET};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
-const DIFF: i64 = 1;
 const PER_SENDER: usize = 100;      // node.rs QUEUE_PER_SENDER
 const BIG: usize = 5000;            // node.rs default QUEUE_LIMIT
 
@@ -19,35 +21,22 @@ fn sender(n: u16) -> Account {
     s[1] = n as u8;
     account_from_seed(s)
 }
-fn chain(rules: Value) -> Chain { Chain::new_(Config::from_rules(&rules, DIFF)) }
-fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let height = z.height_at(parent) + 1;
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = Map::new();
-    b.insert("yukseklik".into(), json!(height));
-    b.insert("onceki".into(), json!(parent));
-    b.insert("kazan".into(), json!(miner));
-    b.insert("zorluk".into(), json!(z.config.difficulty));
-    b.insert("txler".into(), Value::Array(txs));
-    b.insert("odeme".into(), Value::Object(payouts));
-    b.insert("nonce".into(), json!(0));
-    let mut b = Value::Object(b);
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
-    b
-}
 fn mine(z: &mut Chain, miner: &str) {
     let tip = z.tip.clone();
     let b = block_on(z, &tip, miner, vec![]);
     z.add_block(&b, i64::MAX).expect("block must be accepted");
 }
-fn bag(a: &Account, seq: i64) -> Value {
+fn bag(a: &Account, seq: i64) -> Value { bind(a, &acct(200).address, seq) }
+/// The same on the unnamed chain before the fee rule, without a stamp. The two tests that fill the queue with 500 of them use it: with stamps
+/// they would search about 500 million hashes.
+fn bag_old(a: &Account, seq: i64) -> Value {
     a.signed(vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", json!(acct(200).address)), ("sira", json!(seq))])
 }
 fn probe(a: &Account, seq: i64) -> Value {
-    a.signed(vec![("tur", json!("deneme")), ("gon", json!(a.address)), ("dugum", json!(acct(201).address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq))])
+    net::probe(a, &acct(201).address, "mesaj", true, seq)
 }
-fn pay(a: &Account, fee: i64, seq: i64) -> Value { transfer_tx_(a, &acct(202).address, 1000, fee, seq, None) }
+/// `fees`: how many times the least fee
+fn pay(a: &Account, fees: i64, seq: i64) -> Value { transfer_tx_(a, &acct(202).address, 1000, fees * MIN_FEE, seq, NET) }
 fn queued(z: &Chain, t: &Value) -> bool { z.pending.iter().any(|x| x["imza"] == t["imza"]) }
 fn free_count(z: &Chain) -> usize { z.pending.iter().filter(|x| x["tur"] == "bag").count() }
 
@@ -72,19 +61,19 @@ fn third_free_record_from_one_sender_is_refused() {
 #[test]
 fn free_total_is_capped_and_the_oldest_leaves() {
     assert_eq!(FREE_TOTAL, 500);
-    let mut z = chain(json!({}));
+    let mut z = Chain::new_(old(json!({})));
     mine(&mut z, &acct(1).address);
-    let first: Vec<Value> = (0..FREE_TOTAL as u16).map(|n| bag(&sender(n), 0)).collect();
+    let first: Vec<Value> = (0..FREE_TOTAL as u16).map(|n| bag_old(&sender(n), 0)).collect();
     for t in &first { assert_eq!(z.admit_tx(t, BIG, PER_SENDER), None); }
     assert_eq!(free_count(&z), FREE_TOTAL);
 
-    let late = bag(&sender(9000), 0);
+    let late = bag_old(&sender(9000), 0);
     assert_eq!(z.admit_tx(&late, BIG, PER_SENDER), None, "a new free record is admitted by evicting the oldest");
     assert_eq!(free_count(&z), FREE_TOTAL);
     assert!(!queued(&z, &first[0]), "the oldest free record left");
     assert!(queued(&z, &first[1]) && queued(&z, &late));
 
-    let later = bag(&sender(9001), 0);
+    let later = bag_old(&sender(9001), 0);
     assert_eq!(z.admit_tx(&later, BIG, PER_SENDER), None);
     assert!(!queued(&z, &first[1]), "then the next oldest");
     assert_eq!(free_count(&z), FREE_TOTAL);
@@ -92,20 +81,20 @@ fn free_total_is_capped_and_the_oldest_leaves() {
 
 #[test]
 fn eviction_only_takes_a_senders_last_tx() {
-    let mut z = chain(json!({}));
+    let mut z = Chain::new_(old(json!({})));
     mine(&mut z, &acct(1).address);
     // sender 0 queues two binds first: only its second one (its last pending tx) may leave, so the rest of its sequence stays valid
-    let (s0a, s0b) = (bag(&sender(0), 0), bag(&sender(0), 1));
+    let (s0a, s0b) = (bag_old(&sender(0), 0), bag_old(&sender(0), 1));
     assert_eq!(z.admit_tx(&s0a, BIG, PER_SENDER), None);
     assert_eq!(z.admit_tx(&s0b, BIG, PER_SENDER), None);
-    for n in 1..(FREE_TOTAL as u16 - 1) { assert_eq!(z.admit_tx(&bag(&sender(n), 0), BIG, PER_SENDER), None); }
+    for n in 1..(FREE_TOTAL as u16 - 1) { assert_eq!(z.admit_tx(&bag_old(&sender(n), 0), BIG, PER_SENDER), None); }
     assert_eq!(free_count(&z), FREE_TOTAL);
-    assert_eq!(z.admit_tx(&bag(&sender(9000), 0), BIG, PER_SENDER), None);
+    assert_eq!(z.admit_tx(&bag_old(&sender(9000), 0), BIG, PER_SENDER), None);
     assert!(queued(&z, &s0a), "a free record followed by a later tx of its sender stays");
     assert!(!queued(&z, &s0b), "the oldest removable free record left");
     // the queue stays applicable in order: one more valid tx still enters and nothing is silently dropped
     let before = z.pending.len();
-    assert_eq!(z.admit_tx(&bag(&sender(9001), 0), BIG, PER_SENDER), None);
+    assert_eq!(z.admit_tx(&bag_old(&sender(9001), 0), BIG, PER_SENDER), None);
     assert_eq!(z.pending.len(), before);
 }
 

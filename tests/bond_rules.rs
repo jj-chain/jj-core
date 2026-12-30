@@ -1,5 +1,5 @@
 // Bonded finality membership (rules key bondHeight; PROTOCOL.md "Bonded membership") on real Chain blocks: the node's own path for votes,
-// evidence and txs (add_vote, add_evidence, add_tx, candidate, add_block), proof of work at difficulty 1.
+// evidence and txs (add_vote, add_evidence, add_tx, candidate, add_block), on a small named network (tests/common/net.rs).
 // E = 8, L = 16, K = 3, stateDepth 7, finalityV2Height 8 (start checkpoint: block 2), bondHeight 9, bondUnbondBlocks 32 (4E), grace 1 to 3 epochs, bond 1 JJ.
 // So the first snapshot that can end the grace is block 24 (the first one at or after 9 + 8), and the hard end is block 40 (9 + 24 -> 40).
 //
@@ -8,26 +8,24 @@
 //
 // Run: cargo test --release --test bond_rules
 use jj_core::bond::Bond;
-use jj_core::chain::{apply_tx, find_work, reward, Chain, Config, State, MIN_FEE, UNIT};
+use jj_core::chain::{apply_tx, reward, Chain, Config, State, MIN_FEE, UNIT};
 use jj_core::finality::{self as fin, Checkpoint, Evidence, Link, Lock, Vote};
 use jj_core::wallet::{account_from_seed, bond_tx, transfer_tx_, unbond_tx, Account};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+#[path = "common/net.rs"]
+mod net;
+use net::{put, root, seal, signed, signed_for, NET};
 
 const E: i64 = 8;
 const BOND: i64 = UNIT;
-/// `add_block`; the first block at the start checkpoint's height is made the one the rules name (a real network knows it beforehand)
-fn put(z: &mut Chain, b: &Value) -> Result<(), &'static str> {
-    if let Some(s) = z.config.finality_v2_start.as_mut().filter(|s| s.1.starts_with("00000000") && b["yukseklik"] == s.0) { s.1 = b["hash"].as_str().unwrap().into(); }
-    z.add_block(b, i64::MAX)
-}
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn rules(extra: Value, params: Value) -> Value {
     let mut p = json!({ "finalityEpochBlocks": E, "finalityInactivityBlocks": 16, "bondAmount": BOND, "bondUnbondBlocks": 32, "bondGraceEpochs": 1, "bondGraceMax": 3 });
     for (k, v) in params.as_object().unwrap() { p[k] = v.clone(); }
-    let mut r = json!({ "probers": [acct(9).address], "stateDepth": 7, "strictBlockHeight": 8, "finalityV2Height": 8, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "bondHeight": 9, "params": [{ "height": 0, "values": p }] });
+    let mut r = json!({ "probers": [acct(9).address], "stateDepth": 7, "finalityV2Height": 8, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "bondHeight": 9, "params": [{ "height": 0, "values": p }] });
     for (k, v) in extra.as_object().unwrap() { r[k] = v.clone(); }
-    r
+    net::rules(r)
 }
 fn sha_of(s: &str) -> String { jj_core::chain::sha(s) }
 
@@ -61,12 +59,12 @@ impl Net {
     fn send(&mut self, t: &Value) { assert_eq!(self.z.add_tx(t), None, "{}", t); }
     fn probe(&mut self, node: &str, ok: bool) {
         let p = acct(9);
-        let t = p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node)), ("is", json!("mesaj")), ("basari", json!(ok)), ("sira", json!(self.seq(&p.address)))]);
+        let t = signed_for(&self.z.config, &p, vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node)), ("is", json!("mesaj")), ("basari", json!(ok)), ("sira", json!(self.seq(&p.address)))]);
         self.send(&t);
     }
-    fn pay(&mut self, to: &str, amount: i64) { let t = transfer_tx_(&self.miner, to, amount, MIN_FEE, self.seq(&self.miner.address), None); self.send(&t); }
-    fn bond(&mut self, a: &Account) { let t = bond_tx(a, MIN_FEE, self.seq(&a.address), None); self.send(&t); }
-    fn unbond(&mut self, a: &Account) { let t = unbond_tx(a, MIN_FEE, self.seq(&a.address), None); self.send(&t); }
+    fn pay(&mut self, to: &str, amount: i64) { let t = transfer_tx_(&self.miner, to, amount, MIN_FEE, self.seq(&self.miner.address), self.z.config.network.as_deref()); self.send(&t); }
+    fn bond(&mut self, a: &Account) { let t = bond_tx(a, MIN_FEE, self.seq(&a.address), self.z.config.network.as_deref()); self.send(&t); }
+    fn unbond(&mut self, a: &Account) { let t = unbond_tx(a, MIN_FEE, self.seq(&a.address), self.z.config.network.as_deref()); self.send(&t); }
     /// what the chain says to a tx that must be refused (nothing is queued)
     fn refused(&mut self, t: &Value) -> &'static str { self.z.add_tx(t).expect("must be refused") }
     fn fin(&self) -> &fin::ChainFinality { self.z.finality_v2_tip().unwrap() }
@@ -91,8 +89,8 @@ impl Net {
             }
         }
         let before = self.z.state().bonds.clone();
-        let (mut b, work) = self.z.candidate(&self.miner.address, 200, 0);
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        let (mut b, _) = self.z.candidate(&self.miner.address, 200, 0);
+        seal(&mut b);
         put(&mut self.z, &b).expect("the honest block is valid");
         assert_eq!(self.z.tip, b["hash"].as_str().unwrap());
         self.minted += reward(self.height()) as i64;
@@ -128,7 +126,7 @@ impl Net {
 }
 /// a double vote for blocks that exist nowhere
 fn double_vote(a: &Account) -> Evidence {
-    let v = |t: &str| { let l = Link::new("0", Checkpoint::new(5, &sha_of("far")), Checkpoint::new(7, &sha_of(t))); Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l } };
+    let v = |t: &str| { let l = Link::new(&root(), Checkpoint::new(5, &sha_of("far")), Checkpoint::new(7, &sha_of(t))); Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l } };
     Evidence { first: v("one"), second: v("two") }
 }
 
@@ -138,11 +136,11 @@ fn bond_unbond_and_the_return() {
     let a = acct(100);
     n.block();
     let (b0, s0) = (n.balance(&a.address), n.z.state().supply);
-    let t = bond_tx(&a, MIN_FEE, 0, None);
-    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE - 1, 0, None)), "fee");
-    assert_eq!(n.refused(&unbond_tx(&a, MIN_FEE, 0, None)), "no-bond");
-    assert_eq!(n.refused(&bond_tx(&acct(60), MIN_FEE, 0, None)), "balance");
-    assert_eq!(n.refused(&a.signed(vec![("tur", json!("uye-ol")), ("gon", json!(a.address)), ("sira", json!(0)), ("ucret", json!(1.5))])), "format", "the queue takes plain integers only");
+    let t = bond_tx(&a, MIN_FEE, 0, NET);
+    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE - 1, 0, NET)), "fee");
+    assert_eq!(n.refused(&unbond_tx(&a, MIN_FEE, 0, NET)), "no-bond");
+    assert_eq!(n.refused(&bond_tx(&acct(60), MIN_FEE, 0, NET)), "balance");
+    assert_eq!(n.refused(&signed(&a, vec![("tur", json!("uye-ol")), ("gon", json!(a.address)), ("sira", json!(0)), ("ucret", json!(1.5))])), "format", "the queue takes plain integers only");
     n.send(&t);
     let share = |n: &Net, from: i64| n.balance(&a.address) - from;       // node shares also arrive: compare with an equal member
     let peer = acct(101).address;
@@ -152,12 +150,12 @@ fn bond_unbond_and_the_return() {
     assert_eq!(share(&n, b0) - (n.balance(&peer) - p0), -(BOND + MIN_FEE), "exactly bondAmount and the fee");
     assert_eq!(n.z.state().supply, s0 + reward(at) as i64, "locking does not change the supply");
     assert_eq!(n.bond_of(&a.address), Some(Bond { amount: BOND, since: at, until: None }));
-    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 1, None)), "bond-exists");
+    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 1, NET)), "bond-exists");
     n.unbond(&a);
     n.block();                                                            // 12
     assert_eq!(n.bond_of(&a.address).unwrap().until, Some(at + 1 + 32));
-    assert_eq!(n.refused(&unbond_tx(&a, MIN_FEE, 2, None)), "bond-unbonding");
-    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 2, None)), "bond-exists", "not while unbonding either");
+    assert_eq!(n.refused(&unbond_tx(&a, MIN_FEE, 2, NET)), "bond-unbonding");
+    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 2, NET)), "bond-exists", "not while unbonding either");
     n.to(at + 32);
     let (b1, p1) = (n.balance(&a.address), n.balance(&peer));
     assert!(n.bond_of(&a.address).is_some());
@@ -183,7 +181,7 @@ fn a_bond_needs_exactly_the_amount_and_the_fee() {
         d.height = 10;
         d.balance.insert(a.address.clone(), have);
         d.supply = have;
-        assert_eq!(apply_tx(&mut d, &bond_tx(&a, MIN_FEE, 0, None), &c), want, "balance {}", have);
+        assert_eq!(apply_tx(&mut d, &bond_tx(&a, MIN_FEE, 0, NET), &c), want, "balance {}", have);
         let left = if want.is_none() { have - BOND - MIN_FEE } else { have };
         assert_eq!((d.balance[&a.address], d.bonds.holds(&a.address)), (left, want.is_none()), "balance {}", have);
     }
@@ -197,17 +195,17 @@ fn a_block_with_a_second_unbond_names_the_error() {
     n.block();
     n.unbond(&a);
     n.block();
-    let (mut b, work) = n.z.candidate(&n.miner.address, 10, 0);
-    b["txler"] = json!([unbond_tx(&a, MIN_FEE, 2, None)]);
-    find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+    let (mut b, _) = n.z.candidate(&n.miner.address, 10, 0);
+    b["txler"] = json!([unbond_tx(&a, MIN_FEE, 2, NET)]);
+    seal(&mut b);
     assert_eq!(n.z.add_block(&b, i64::MAX), Err("tx-bond-unbonding"));
 }
 
 #[test]
 fn strict_fields_and_fees_to_the_miner() {
-    let mut n = Net::new(&rules(json!({ "feeHeight": 1 }), json!({})), 100..104);
+    let mut n = Net::new(&rules(json!({}), json!({})), 100..104);
     let a = acct(100);
-    let extra = a.signed(vec![("tur", json!("uye-ol")), ("gon", json!(a.address)), ("miktar", json!(5)), ("sira", json!(0)), ("ucret", json!(MIN_FEE))]);
+    let extra = signed(&a, vec![("tur", json!("uye-ol")), ("gon", json!(a.address)), ("miktar", json!(5)), ("sira", json!(0)), ("ucret", json!(MIN_FEE))]);
     assert_eq!(n.refused(&extra), "format", "the amount is the rule's, never the sender's");
     n.bond(&a);
     n.block();
@@ -223,7 +221,7 @@ fn a_slash_burns_rewards_and_excludes() {
     let (s0, m0) = (n.z.state().supply, n.balance(&n.miner.address));
     n.z.add_evidence(double_vote(&a)).expect("a member");
     // a second pair against the same identity: only one is taken
-    let l = |t: &str| Link::new("0", Checkpoint::new(1, &sha_of("x")), Checkpoint::new(9, &sha_of(t)));
+    let l = |t: &str| Link::new(&root(), Checkpoint::new(1, &sha_of("x")), Checkpoint::new(9, &sha_of(t)));
     let v = |l: Link| Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l };
     let other = Evidence { first: v(l("p")), second: v(l("q")) };
     n.z.add_evidence(other.clone()).expect("both wait in the pool");
@@ -238,12 +236,12 @@ fn a_slash_burns_rewards_and_excludes() {
     assert_eq!(n.balance(&n.miner.address) - m0, paid + rew, "the reward is on top of odeme");
     assert_eq!(n.bond_of(&a.address).unwrap(), Bond { amount: BOND - cut, since: 10, until: Some(at + 32) }, "the rest unbonds from the slash on");
     assert_eq!(n.z.add_evidence(other), Err("kanit-repeat"));
-    assert_eq!(n.refused(&unbond_tx(&a, MIN_FEE, 1, None)), "bond-unbonding");
+    assert_eq!(n.refused(&unbond_tx(&a, MIN_FEE, 1, NET)), "bond-unbonding");
     n.to(40);
     assert!(!n.set().contains(&a.address), "out of the set of the next snapshot (32), counted from block 40 on");
     n.to(at + 32);
     assert_eq!(n.bond_of(&a.address), None, "the rest is back");
-    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 1, None)), "bond-excluded");
+    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 1, NET)), "bond-excluded");
     n.to(at + 60);
     assert!(!n.set().contains(&a.address) && !n.z.v2_may_vote(&a.address));
     assert!(n.fin().branch.highest_final().height > at + 50, "the other three go on");
@@ -261,7 +259,7 @@ fn evidence_while_unbonding_at_the_return_and_after_it() {
         n.to(40);
         // the vote sources of this pair are on the chain, in epoch 5, the last epoch with the identity in its set
         let src = n.tip();
-        let v = |t: &str| { let l = Link::new("0", src.clone(), Checkpoint::new(44, &sha_of(t))); Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l } };
+        let v = |t: &str| { let l = Link::new(&root(), src.clone(), Checkpoint::new(44, &sha_of(t))); Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l } };
         let known = Evidence { first: v("one"), second: v("two") };
         n.to(47);
         assert!(n.set().contains(&a.address), "right after a snapshot: still a member in the whole next epoch");
@@ -286,7 +284,7 @@ fn evidence_while_unbonding_at_the_return_and_after_it() {
             n.block();
             assert!(n.fin().branch.excluded().contains(&a.address), "it only excludes: the supply check ran with nothing burned");
         }
-        assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 2, None)), "bond-excluded");
+        assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 2, NET)), "bond-excluded");
     }
 }
 
@@ -401,7 +399,7 @@ fn during_the_grace_evidence_against_an_unbonded_member_only_excludes() {
     let a = acct(100);
     n.z.add_evidence(double_vote(&a)).expect("a member by score");
     n.block();
-    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 0, None)), "bond-excluded");
+    assert_eq!(n.refused(&bond_tx(&a, MIN_FEE, 0, NET)), "bond-excluded");
     // not a member, no bond: refused as before
     assert_eq!(n.z.add_evidence(double_vote(&acct(60))), Err("kanit-member"));
 }
@@ -454,7 +452,7 @@ fn a_full_vote_pool_does_not_crowd_out_evidence() {
 fn one_identity_on_two_networks_is_slashable_on_neither() {
     // the same four identities, bonded and voting on networks "a" and "b" at the same heights
     let mut nets = ["a", "b"].map(|name| {
-        let mut n = Net::new(&rules(json!({ "network": name, "timedHeight": 1, "blockTime": 1, "initialWork": 16, "strictBlockHeight": 1, "feeHeight": 1 }), json!({})), 100..104);
+        let mut n = Net::new(&rules(json!({ "network": name }), json!({})), 100..104);
         for k in 100..104 { n.bond(&acct(k)); }
         n.to(40);
         n
@@ -484,9 +482,9 @@ fn one_identity_on_two_networks_is_slashable_on_neither() {
     let vote = Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l };
     assert_eq!(n.z.add_vote(vote.clone()), Err("oy-root"));
     for (record, error) in [(fin::vote_record(&vote), "oy-root"), (fin::evidence_record(&real), "kanit-root"), (fin::evidence_record(&Evidence { first: cast[0][5].clone(), second: cast[1][5].clone() }), "kanit-root")] {
-        let (mut b, work) = n.z.candidate(&n.miner.address, 10, 0);
+        let (mut b, _) = n.z.candidate(&n.miner.address, 10, 0);
         b["oylar"] = json!([record]);
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        seal(&mut b);
         assert_eq!(put(&mut n.z, &b), Err(error));
     }
     nets[0].z.add_evidence(real).expect("on its own network it is evidence");
@@ -516,8 +514,7 @@ fn params_bounds() {
     r["bondHeight"] = json!(null);
     assert!(Config::from_rules(&r, 1).check_params().is_ok(), "without bondHeight the bond parameters are not looked at");
     // the defaults: 10 JJ, 4E = 2880, 50%, 5%, 2 and 8 epochs
-    let d = Config::from_rules(&json!({ "strictBlockHeight": 3, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "bondHeight": 9 }), 1);
-    assert_eq!(d.check_params(), Ok(()));
+    let d = net::config(json!({ "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "bondHeight": 9 }));
     let v: Vec<i64> = ["bondAmount", "bondUnbondBlocks", "bondSlashBps", "bondSlashRewardBps", "bondGraceEpochs", "bondGraceMax"].iter().map(|k| d.param(k, 9)).collect();
     assert_eq!(v, vec![10 * UNIT, 4 * d.param("finalityEpochBlocks", 9), 5000, 500, 2, 8]);
 }
@@ -525,22 +522,24 @@ fn params_bounds() {
 #[test]
 fn without_the_key_nothing_changes() {
     // the same run without the key and with the key far above: the same blocks, states and sets, and the tx kinds do not exist
-    let run = |bond_height: Value, fee: Value| {
-        let mut n = Net::new(&rules(json!({ "bondHeight": bond_height, "feeHeight": fee }), json!({})), 100..105);
+    let run = |bond_height: Value| {
+        let mut n = Net::new(&rules(json!({ "bondHeight": bond_height }), json!({})), 100..105);
         let a = acct(100);
-        for t in [bond_tx(&a, MIN_FEE, 0, None), unbond_tx(&a, MIN_FEE, 0, None)] { assert_eq!(n.refused(&t), "kind"); }
+        for t in [bond_tx(&a, MIN_FEE, 0, NET), unbond_tx(&a, MIN_FEE, 0, NET)] { assert_eq!(n.refused(&t), "kind"); }
         n.z.add_evidence(double_vote(&a)).unwrap();
         n.to(60);
         assert_eq!(n.z.add_evidence(double_vote(&acct(60))), Err("kanit-member"));
         assert!(n.z.state().bonds.0.is_empty() && n.fin().sets.bonded_from.is_none());
         (n.z.tip.clone(), n.z.state().balance.clone(), n.z.state().supply, n.fin().sets.sets.clone(), n.fin().branch.finals())
     };
-    for fee in [Value::Null, json!(1)] { assert_eq!(run(Value::Null, fee.clone()), run(json!(1000), fee)); }
+    assert_eq!(run(Value::Null), run(json!(1000)));
+    // nor on the unnamed chain before the fee rule
+    for t in [bond_tx(&acct(100), MIN_FEE, 0, None), unbond_tx(&acct(100), MIN_FEE, 0, None)] { assert_eq!(apply_tx(&mut State::empty(), &t, &net::old(json!({}))), Some("kind")); }
     // a block that carries one is refused with the old error
     let mut n = Net::new(&rules(json!({ "bondHeight": null }), json!({})), 100..104);
-    let (mut b, work) = n.z.candidate(&acct(1).address, 10, 0);
-    b["txler"] = json!([bond_tx(&acct(100), MIN_FEE, 0, None)]);
-    find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+    let (mut b, _) = n.z.candidate(&acct(1).address, 10, 0);
+    b["txler"] = json!([bond_tx(&acct(100), MIN_FEE, 0, NET)]);
+    seal(&mut b);
     assert_eq!(put(&mut n.z, &b), Err("tx-kind"));
     n.block();
 }
