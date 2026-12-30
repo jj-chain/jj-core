@@ -63,9 +63,10 @@ After both, the miner, the follower and the probers found it again by themselves
 | With 0.1.0 the node that the others reach stood still three times (after blocks 531, 1,639 and 2,140) while the miner went on alone. A miner that nobody can reach had to hand over every block itself, and one that was lost was never handed over again. The first two times the chain file was copied by hand | 0.2.0 hands over what is missing. It healed the third case by itself: 267 blocks. It has not come back, and `tests/e2e/bad-day.mjs` tries it every night |
 | With 0.2.0 a node dropped expired messages only when it was started. After nine days it held about 10,600 where about 6,000 were due | in `main` since pull request #184. After the change of the program the expired ones were gone within minutes |
 
-## Not explained yet
+## Open
 
 - **Three of the 9,352 records of the probers hold one failed message result each** (27 and 29 December). All three are from the same prober. The cause is not known.
-- **The node with 0.2.0 did not end when it was asked to**, before the change of the program on 30 December, and was ended by force after 30 seconds. Its chain file was whole. Whether the program of `main` ends in time will be measured.
+- **The node with 0.2.0 did not end when it was asked to**, before the change of the program on 30 December, and was ended by force after 30 seconds. Its chain file was whole. The program has no answer of its own to the signal with which
+  a container is stopped, and the system passes over that signal for the first process of a container. With `--init`, as [`ops/testnet/docker`](../ops/testnet/docker/README.md) says, a container ends at once; this one had been started without it. The program of `main` does the same and is to be mended.
 
 A fault that touches security and is still open is not described in public before its mend is out ([`SECURITY.md`](../SECURITY.md)).
