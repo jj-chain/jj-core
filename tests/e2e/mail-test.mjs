@@ -134,10 +134,11 @@ try {
   start(G, ['--peers', u(F), ...joined, '--mine', '0', ...little]); await ready(G);
   await until(async () => (await get(u(G) + '/tip'))?.yukseklik >= 2, 20000);
   await stop(G);
-  const ofF = [0, 0, 0, 0, 1].map(newExact), ofG = [0, 0, 2].map(newExact);
+  // four of eight need no extra bits, the fifth three, the sixth five
+  const ofF = [0, 0, 0, 0, 3].map(newExact), ofG = [0, 0, 2].map(newExact);
   for (const z of ofF) await post(u(F) + '/envelope', z);
   const no = await post(u(F) + '/envelope', newExact(0));
-  check('at five of eight the node names five bits more than the usual ones', JSON.stringify(no) === JSON.stringify({ hata: 'stamp', bits: MESSAGE_BITS + 5 }), JSON.stringify(no));
+  check('at five of eight the node names five bits more than the usual ones', JSON.stringify(no) === JSON.stringify({ code: 400, hata: 'stamp', bits: MESSAGE_BITS + 5 }), JSON.stringify(no));
   start(G, ['--mine', '0', ...little]); await ready(G);
   for (const z of ofG) await post(u(G) + '/envelope', z);
   check('each node took its own set', await hasAll(F, [], ofF) && await hasAll(G, [], ofG) && !(await hasEnvelope(F, ofG[0])) && !(await hasEnvelope(G, ofF[0])));
