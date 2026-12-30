@@ -416,6 +416,33 @@ def network(p):
     return h
 
 
+def dragged(p):
+    """the picture is moved with the mouse: whoever had the keyboard has it after that"""
+    t.press_at(size()[0] - 40, 40)
+    time.sleep(0.5)
+    b, r, before = t.body(p), w.RECT(), user.GetForegroundWindow()
+    for way in (1, -1):  # and back again, by one of its lines: the JJ is not in the middle of the screen then
+        x, y = c.place(b, way == 1)
+        for _ in range(20):
+            user.SetCursorPos(x, y)
+            time.sleep(0.3)
+            if user.WindowFromPoint(w.POINT(x, y)) == b:
+                break
+            x, y = c.place(b, way == 1)
+        user.GetWindowRect(b, ctypes.byref(r))
+        left = r.left
+        user.mouse_event(0x2, 0, 0, 0, None)
+        time.sleep(0.2)
+        for k in range(1, 7):
+            user.SetCursorPos(x + way * 10 * k, y)
+            time.sleep(0.1)
+        user.mouse_event(0x4, 0, 0, 0, None)
+        time.sleep(0.5)
+        after = user.GetForegroundWindow()
+        user.GetWindowRect(b, ctypes.byref(r))
+        c.said(way * (r.left - left) > 20 and after == before, 'the picture is dragged, and whoever had the keyboard has it again', f'moved by {r.left - left}; before {t.whose(before)}; after {t.whose(after)}')
+
+
 def everything(node, other, percent):
     p = opens(node)
     try:
@@ -436,6 +463,8 @@ def everything(node, other, percent):
             network(p)
             t.key(0x1B)
             t.gone(p, c.NETWORK)
+        if percent == 100:
+            dragged(p)
         the_icon(p, percent)
         t.key(0x1B)
         t.gone(p, 'JJTepsi')

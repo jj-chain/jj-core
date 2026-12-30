@@ -635,6 +635,19 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
   if (c) ayarYaz();
 }
 static void resimUcBak(int mx, int my);
+// The window that a click opens needs the keyboard, and Windows can refuse it to a program that asks for it only when the button is up. So the picture takes it with the press; a press that opens nothing gives it back
+static HWND klavyeOnce = nullptr; // who had it before the press
+static bool ekranDisi();
+static void klavyeAl(HWND h) {
+  klavyeOnce = nullptr;
+  if (ekranDisi()) return;
+  const HWND once = GetForegroundWindow();
+  if (once != h && SetForegroundWindow(h)) klavyeOnce = once;
+}
+static void klavyeGeri(HWND h) {
+  const HWND once = std::exchange(klavyeOnce, nullptr);
+  if (once && GetForegroundWindow() == h) SetForegroundWindow(once); // else somebody else has it by now
+}
 static bool perdeden = false; // perdeden: the press came from an empty place (the curtain) and does not count as a click
 static const wchar_t* kapanmaz();
 static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a line: drag · right click: menu · wheel: size
@@ -726,6 +739,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_LBUTTONDOWN:
     perdeden = false;
     resimUcBak(-1, -1);
+    klavyeAl(h);
     SetCapture(h);
     surukleniyor = true;
     surukBas = ekranda();
@@ -759,6 +773,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
         }
         float ux = (p.x - merkezX) / ol, uy = (p.y - merkezY) / ol;
         if (perdeden || beklenen > 0) { // while a job is waited for the picture can be moved, but nothing opens
+          klavyeGeri(h);
         } else if (hypotf(ux, uy) > 70) {
           float a = atan2f(uy, ux);
           if (a < 0) a += 2 * PI;
@@ -766,12 +781,15 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
         } else durumPenceresiAc(); // the JJ in the middle: the window of the network (which one, its state, choosing one)
 
       } else {
+        klavyeGeri(h); // and not while the button is down: with the keyboard Windows takes the mouse away, and the picture stands still
         ayarYaz();
         gunluk("tasindi: merkez %d,%d", merkezX, merkezY);
       }
     }
     return 0;
-  case WM_CAPTURECHANGED: surukleniyor = false; return 0;
+  case WM_CAPTURECHANGED:
+    if (std::exchange(surukleniyor, false)) klavyeGeri(h); // the press was taken away
+    return 0;
   case WM_RBUTTONUP: menuAc(false); return 0;
   case WM_SETCURSOR:
     if (beklenen > 0) {
@@ -830,7 +848,10 @@ static LRESULT CALLBACK perdeIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     POINT p{(short)LOWORD(l), (short)HIWORD(l)};
     MapWindowPoints(h, ana, &p, 1);
     LRESULT s = SendMessageW(ana, m, w, MAKELPARAM(p.x, p.y));
-    if (m == WM_LBUTTONDOWN) perdeden = true;
+    if (m == WM_LBUTTONDOWN) {
+      perdeden = true;
+      klavyeGeri(ana); // nothing opens from here
+    }
     return s;
   }
   case WM_MOUSEWHEEL: return SendMessageW(ana, m, w, l);
