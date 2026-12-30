@@ -364,7 +364,7 @@ def mail(p, node, mine, sender, who):
     command(sender, node, 'mail-read')
     send(p, o)
     c.said(bool(c.until(p, lambda: 'an answer by mail' in command(sender, node, 'mail-read') or time.sleep(1), 90)), 'the other one has the answer')
-    c.said(t.clipboard() == 'letter 2', 'the letter that was copied is still on the clipboard', f'{t.clipboard()!r}')
+    c.said((x := t.wait(t.clipboard, 5)) == 'letter 2', 'the letter that was copied is still on the clipboard', f'{x!r}')
     t.leave(p, o)
     t.step(p, 'the room left, it is not', lambda: t.clipboard() == '', 10)
 
