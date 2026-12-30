@@ -79,10 +79,14 @@ try {
   const over = await until(async () => { const s = await status(A); for (const i of ids) if (s && message(s, i) < 0.6) low.push([s.yukseklik, message(s, i)]); return (s?.yukseklik ?? 0) >= H2 + 25; }, 180);
   check(`the chain goes over H2 = ${H2} and 25 blocks further`, over && await same(ALL, 30), String(await height(A)));
   check('no node lost its score on the way', low.length === 0, JSON.stringify(low.slice(0, 5)));
-  const results = await txs(A, (t) => t.tur === 'deneme' || t.tur === 'denemeler');
+  // Three nodes mine, so the last blocks below H2 can be left for others while the tip is over it. Their single results are refused from there on, and the next number of the
+  // first prober at the node is lower than before: that is believed after 60 looks only (docs/PROBERS.md), longer than these 25 blocks take
+  const probes = () => txs(A, (t) => t.tur === 'deneme' || t.tur === 'denemeler'), after = (l) => l.filter((x) => x.height >= H2), crossed = () => (log.match(/the height for records is here; given up/g) ?? []).length;
+  await until(async () => crossed() >= 3 && new Set(after(await probes()).map((x) => x.t.gon)).size === 3, 150);
+  const results = await probes(), said = () => log.split('\n').filter((l) => /height for records|rounds wait: |looks the node/.test(l)).slice(-4).join(' | ');
   check('below H2 only single results of the first prober', results.some((x) => x.height < H2) && results.filter((x) => x.height < H2).every((x) => x.t.tur === 'deneme' && x.t.gon === probers[0]));
-  check('from H2 on only records, of all three probers', results.filter((x) => x.height >= H2).every((x) => x.t.tur === 'denemeler') && new Set(results.filter((x) => x.height >= H2).map((x) => x.t.gon)).size === 3, JSON.stringify([...new Set(results.filter((x) => x.height >= H2).map((x) => x.t.tur + x.t.gon.slice(-6)))]));
-  check('each prober says once that it starts over there', (log.match(/the height for records is here; given up/g) ?? []).length === 3, log.split('\n').filter((l) => /height for records/.test(l)).join(' | '));
+  check('from H2 on only records, of all three probers', after(results).every((x) => x.t.tur === 'denemeler') && new Set(after(results).map((x) => x.t.gon)).size === 3, JSON.stringify([...new Set(after(results).map((x) => x.t.tur + x.t.gon.slice(-6)))]) + ' ' + said());
+  check('each prober says once that it starts over there', crossed() === 3, said());
   const all = await Promise.all(ALL.map(status));
   check('all nodes on one chain with one version', await same(ALL, 30) && all.every((s) => s?.version === all[0]?.version), '');
   await stop(B); start(B);

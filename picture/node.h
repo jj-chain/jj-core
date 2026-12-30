@@ -150,7 +150,24 @@ static void kazilanOku(int n, const std::string& kim) { // what the first answer
   son = n;
 }
 static bool kazmaKivilcimi() { return agMaden == 1 ? !agKazmaBekler : agMaden < 0 && agKazdigi > 0; } // with a node, only if this node mines (has found a block); single attempts cannot be seen
-static void madenOku(std::map<std::string, std::string>& d) {
+// A status that was asked for before mining was switched here says nothing about the time after it, whenever it is read
+static std::mutex madenKilit;
+static int madenSira = 0; // how often it was switched here (madenKilit)
+static std::string durumSor(int& sira) {
+  {
+    std::lock_guard<std::mutex> k(madenKilit);
+    sira = madenSira;
+  }
+  return kapiIstek(agKapi, L"GET", L"/status", "", 4000); // while it works on a block the node can answer late
+}
+static void madenKoy(bool acik) { // the node has said yes to the switch
+  std::lock_guard<std::mutex> k(madenKilit);
+  madenSira++;
+  agMaden = acik;
+}
+static void madenOku(std::map<std::string, std::string>& d, int sira) {
+  std::lock_guard<std::mutex> k(madenKilit);
+  if (sira != madenSira) return; // the next one comes in a second
   agMaden = d["mining"] == "true" ? 1 : d["mining"] == "false" ? 0 : -1;
   agKazmaBekler = agMaden == 1 && !d["miningHeld"].empty();
 }
@@ -176,7 +193,8 @@ static void agDongu() {
   std::string asilTepe;
   ULONGLONG sonCevap = 0, asilSus = 0; // when the node last said which network it is, and since when it has been asked for the first block of a chain without a name and does not say (0: it says)
   while (calisiyor) {
-    const std::string govde = kapiIstek(agKapi, L"GET", L"/status", "", 4000); // while it works on a block the node can answer late
+    int sira = 0;
+    const std::string govde = durumSor(sira);
     std::map<std::string, std::string> d = jsonAlanlar(govde);
     const bool tamam = !d["yukseklik"].empty() && isdigit((unsigned char)d["yukseklik"][0]);
     if (tamam) {
@@ -230,7 +248,7 @@ static void agDongu() {
       agCevapli = !kuralVar || !ag.empty() || agAsil >= 0; // without a name, and the first block is not said: silent like a node that says nothing, so the forms wait
       if (agCevapli) agBaglandi(ag, kuralVar ? agAsil.load() : -1, jsonCoz(d["rulesHash"]));
       sonCevap = GetTickCount64(); // the questions between took their time too
-      madenOku(d);
+      madenOku(d, sira);
       {
         static int once = -1;
         static long long artti = 0;

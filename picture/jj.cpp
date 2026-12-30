@@ -16,6 +16,7 @@
 #include <shellapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <shlwapi.h>
 #include <winhttp.h>
 #include <uxtheme.h>
@@ -62,6 +63,7 @@ using std::max;
 #include "node.h"
 #include "window.h"
 #include "wallet.h"
+#include "clipboard.h"
 #include "messages.h"
 #include "jobs.h"
 #include "purchase.h"
@@ -100,6 +102,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   int kapi = 0;
 #endif
 #endif
+  if (const int k = panoIsi(); k >= 0) return k;
   anaIs = GetCurrentThreadId();
   ornek = h;
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

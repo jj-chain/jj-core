@@ -79,6 +79,11 @@ user.SendInput.argtypes = [w.UINT, ctypes.c_void_p, ctypes.c_int]
 EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 user.EnumChildWindows.argtypes = [w.HWND, EACH, w.LPARAM]
 user.GetClipboardData.argtypes, user.GetClipboardData.restype = [w.UINT], w.HANDLE
+user.GetOpenClipboardWindow.restype = w.HWND
+user.SetClipboardData.argtypes, user.SetClipboardData.restype = [w.UINT, w.HANDLE], w.HANDLE
+user.CreateWindowExW.argtypes, user.CreateWindowExW.restype = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4, w.HWND, w.HMENU, w.HINSTANCE, ctypes.c_void_p], w.HWND
+user.DestroyWindow.argtypes = [w.HWND]
+c.kernel.GlobalAlloc.argtypes, c.kernel.GlobalAlloc.restype = [w.UINT, ctypes.c_size_t], w.HANDLE
 c.kernel.GlobalLock.argtypes, c.kernel.GlobalLock.restype, c.kernel.GlobalUnlock.argtypes = [w.HANDLE], ctypes.c_void_p, [w.HANDLE]
 user.GetForegroundWindow.restype = user.GetShellWindow.restype = w.HWND
 c.kernel.OpenProcess.argtypes, c.kernel.OpenProcess.restype = [w.DWORD, w.BOOL, w.DWORD], w.HANDLE
@@ -307,13 +312,16 @@ def readable(sentence, seen):
 
 
 def clipboard():
+    """the text that stands there; '': none; None: it could not be looked at"""
     if not user.OpenClipboard(None):
-        return ''
+        return None
     try:
+        if not user.IsClipboardFormatAvailable(13):
+            return ''
         d = user.GetClipboardData(13)  # CF_UNICODETEXT
         at = d and c.kernel.GlobalLock(d)
         if not at:
-            return ''
+            return None
         t = ctypes.wstring_at(at)
         c.kernel.GlobalUnlock(d)
         return t
@@ -321,10 +329,47 @@ def clipboard():
         user.CloseClipboard()
 
 
-def empty_clipboard():
-    if user.OpenClipboard(None):
-        user.EmptyClipboard()
+def empty_clipboard(seconds=5):
+    """nothing stands there after it. Windows gives the clipboard to one program at a time, and some look at whatever is copied: while one has it this waits, since a text that stayed would be read as what the next
+    click has copied"""
+    end, holder = time.time() + seconds, None
+    while not user.OpenClipboard(None):
+        if not holder and (h := user.GetOpenClipboardWindow()):
+            holder = whose(h)
+            print('    waiting for the clipboard, open in', holder, flush=True)
+        if time.time() > end:
+            c.said(False, 'the clipboard can be emptied', f'not within {seconds} s; open in {holder}')
+            raise Red
+        time.sleep(0.02)
+    emptied = user.EmptyClipboard()
+    user.CloseClipboard()
+    if not emptied:
+        c.said(False, 'the clipboard can be emptied', 'Windows refused it')
+        raise Red
+
+
+def emptied_while_held():
+    """a text stands there, and a window of another thread has the clipboard open for a moment, as a program does that looks at what was copied"""
+    held = threading.Event()
+
+    def other():
+        h = user.CreateWindowExW(0, 'STATIC', '', 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)  # HWND_MESSAGE
+        words = 'stood there before\0'.encode('utf-16-le')
+        d = c.kernel.GlobalAlloc(2, len(words))  # GMEM_MOVEABLE
+        ctypes.memmove(c.kernel.GlobalLock(d), words, len(words))
+        c.kernel.GlobalUnlock(d)
+        good = wait(lambda: user.OpenClipboard(h), 5) and user.EmptyClipboard() and user.SetClipboardData(13, d)
+        if good:
+            held.set()
+            time.sleep(0.7)
         user.CloseClipboard()
+        user.DestroyWindow(h)
+    other_one = threading.Thread(target=other)
+    other_one.start()
+    there = held.wait(10)
+    empty_clipboard()
+    other_one.join()
+    c.said(there and wait(lambda: clipboard() is not None, 5) and clipboard() == '', 'the clipboard is emptied, also when another program has it open for a moment', f'{there} {clipboard()!r}')
 
 
 def step(p, what, good, seconds=20):
@@ -1191,7 +1236,7 @@ def texts_of(p, o, right):
         empty_clipboard()
         line_of_the_list(o, down, right)
         c.until(p, clipboard, 0.2)
-        return clipboard()
+        return clipboard() or ''
     seen, last, down = [''], 0, 78
     while (down := down + 10) < talk_end(o):
         t = copied(down)
@@ -1913,7 +1958,7 @@ def colours():
 def covered(p):
     """what the program goes by: its curtain is there, and in front is nothing, the taskbar or the desktop, what else their program shows (a folder is not meant), one that stays above all others, or a window of the picture"""
     front, shell, pid, name = user.GetForegroundWindow(), w.DWORD(), w.DWORD(), ctypes.create_unicode_buffer(80)
-    if not user.FindWindowW('JJSahne', None):
+    if not user.IsWindowVisible(user.FindWindowW('JJSahne', None)):  # none, or its room is in the taskbar
         return False
     if not front:
         return True
@@ -1926,12 +1971,19 @@ def covered(p):
 
 
 def out_of_sight(p, o, way):
-    """an open room, and a user who wants to see the desktop. What comes of it is written down and is not red: there is no rule for it yet"""
+    """an open room, and a user who wants to see the desktop. What comes of it is written down; what has to be is said by who asks"""
     before, same = user.GetForegroundWindow(), lambda: sum(a == b for a, b in zip(colours(), out_of_sight.desktop))  # noqa: E731
     open_ = same()
     if way == 'the taskbar':
-        tray = parts(user.FindWindowW('Shell_TrayWnd', None))
-        ours = [x for x in tray if 'Button' in x[0] and x[2].lower().startswith(text(o)[:8].lower())]  # not the icon: its name begins otherwise
+        bar, r = user.FindWindowW('Shell_TrayWnd', None), w.RECT()
+        user.GetWindowRect(bar, ctypes.byref(r))
+        meets = user.GetAncestor(user.WindowFromPoint(w.POINT((r.left + r.right) // 2, (r.top + r.bottom) // 2)), 2)
+        if meets != bar:  # a click there would be one on the room
+            print(f'::notice title=an open room and the taskbar::no mouse reaches the taskbar: {whose(meets)} lies over it', flush=True)
+            return False
+        tray = parts(bar)
+        # not the icon: its name begins otherwise. Server 2025 names the program: "jjnet - 1 running window"
+        ours = [x for x in tray if 'Button' in x[0] and x[2].lower().startswith((text(o)[:8].lower(), 'jjnet - '))]
         print(f'    in the taskbar: {ours or [x[2] for x in tray]}', flush=True)
         if not ours:
             print('::warning title=not tried::an open room and the taskbar: no button of the room was found there', flush=True)
@@ -1943,6 +1995,7 @@ def out_of_sight(p, o, way):
     curtain, now = user.FindWindowW('JJSahne', None), same()
     # an open room hides the picture, which was there when the desktop was looked at: some points cannot be the same
     ends = 'the desktop can be seen' if now > open_ + 200 else 'the curtain covers the desktop' if now <= open_ + 60 else 'not clear'
+    out_of_sight.seen = now > open_ + 200
     middle_ = user.GetAncestor(user.WindowFromPoint(w.POINT(user.GetSystemMetrics(0) // 2, user.GetSystemMetrics(1) // 2)), 2)
     print(f'::notice title=an open room and {way}::{ends}: of 400 points {now} are as on the desktop without a room, with the room open {open_} were. The room is {"minimised" if user.IsIconic(o) else "not minimised"} and {"visible" if user.IsWindowVisible(o) else "hidden"}, '
           f'its curtain {"is there" if curtain and user.IsWindowVisible(curtain) else "is not there"}; in front {whose(before)} before, now {whose(user.GetForegroundWindow())}; in the middle of the screen the mouse would reach {whose(middle_)}', flush=True)
@@ -2121,14 +2174,27 @@ def waits_until_it_is_seen(p, node, mine, sender):
         def closed(o):  # however it stands
             user.PostMessageW(o, 0x10, 0, 0)  # WM_CLOSE
             gone(p, ROOM)
-        # the desktop with an open room: remarks, none of them red
+        # the desktop with an open room: remarks, but for Windows and M, which puts the room into the taskbar
         for way in ('the taskbar', 'Windows and M', 'Windows and D'):
             o = room(p, 0)
+            out_of_sight.seen = False
             if out_of_sight(p, o, way):
                 begun, waits = message(f'after {way}'), covered(p)
                 front = whose(user.GetForegroundWindow())
                 came = c.until(p, lambda: shown(begun), 6)
                 print(f'::notice title=a notice after {way}::by its rule the program {"waits" if waits else "gives it"}, and it {"was given" if came else "was not given"} within 6 s, {unseen(begun)} times unseen; in front {front}', flush=True)
+            if way[-1] == 'M':
+                c.said(user.IsIconic(o) and not covered(p) and out_of_sight.seen, 'Windows and M: the room is in the taskbar, and the desktop can be seen')
+                it_stands(begun, 'the room is in the taskbar')
+                c.said(not unseen(begun), 'and that at the first time', str(unseen(begun)))
+                # as its button there does. ShowWindowAsync from here brings it onto the screen without the keyboard: Windows gives that only to a window that the user, or the program in front, has chosen
+                user.SwitchToThisWindow(o, True)
+                back = c.until(p, lambda: user.GetForegroundWindow() == o, 3) or back_in_sight(p, o)
+                if not back:
+                    print(f'    in front is {whose(user.GetForegroundWindow())}', flush=True)
+                step(p, 'the room is out of the taskbar again', lambda: not user.IsIconic(o), 5)
+                step(p, 'and has the keyboard', lambda: user.GetForegroundWindow() == o, 5)
+                step(p, 'and its curtain is there', lambda: covered(p), 5)
             if way[-1] == 'D':  # all windows back, the picture too
                 together(0x5B, 0x44)
                 time.sleep(1.5)

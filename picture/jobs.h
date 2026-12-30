@@ -788,12 +788,19 @@ static std::wstring kazmaSarti() {
          genis(kazmaAdres.substr(kazmaAdres.size() - 6)) + D(L").\n") + agYazi(kazmaYer) +
          D(L"\nİşlemci çalışır: bilgisayar ısınır, daha çok elektrik harcar. Diğer işlerine öncelik verilir.\nSen durdurana kadar sürer; düğüm yeniden açılınca da devam eder.");
 }
+static bool dugmeDurdurur(); // room.h
 static void kazmaBas() {
   if (!agVar || agMaden < 0) {
     odaDurum(kazmaNotu());
     return;
   }
-  const bool ac = agMaden != 1;
+  const bool ac = !dugmeDurdurur();
+  if (ac && agMaden == 1) { // it was switched on somewhere else meanwhile
+    kazmaEvet = false;
+    odaYerlesim();
+    odaDurum(kazmaNotu());
+    return;
+  }
   DWORD kod = 0;
   if (ac && !kazmaEvet) {
     kazmaYer = simdikiKasa();
@@ -840,7 +847,7 @@ static void kazmaBas() {
       kapiIstek(kapi, L"POST", L"/mine",
               "{\"anahtar\":" + jsonMetin(a) + ",\"on\":" + (ac ? "true,\"reward\":" + jsonMetin(kazmaAdres) : std::string("false")) + "}");
   const bool oldu = !c.empty() && c[0] == '{' && jsonAlan(c, 0, "mining") == (ac ? "true" : "false");
-  if (oldu) agMaden = ac ? 1 : 0;
+  if (oldu) madenKoy(ac);
   kayit("kazma: %s, %s", ac ? D("baslat") : D("durdur"), oldu ? D("oldu") : D("olmadi"));
   if (no != odaNo) return;
   kazmaBak();

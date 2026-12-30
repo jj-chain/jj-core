@@ -38,18 +38,6 @@ static void durumCizim(Panel& P, Gdiplus::Graphics& g) {
     }
   }
 }
-static bool panoyaKoy(HWND h, const std::wstring& y) { // false: it does not stand there
-  HGLOBAL b = GlobalAlloc(GMEM_MOVEABLE, (y.size() + 1) * sizeof(wchar_t));
-  if (!b) return false;
-  memcpy(GlobalLock(b), y.c_str(), (y.size() + 1) * sizeof(wchar_t));
-  GlobalUnlock(b);
-  bool acik = false;
-  for (int i = 0; i < 6 && !(acik = OpenClipboard(h)); i++) Sleep(20); // another program holds it for a moment
-  const bool oldu = acik && EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, b);
-  if (!oldu) GlobalFree(b);
-  if (acik) CloseClipboard();
-  return oldu;
-}
 // The user has seen the summary of this folder and said yes: jjnet writes that down in its own list (src/own_folders.rs)
 // The yes is for the summary that was shown: jjnet refuses if the folder is another one by now. Called from where the yes was pressed, and nowhere else
 struct KlasorOzet {
@@ -336,7 +324,7 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
         break;
       }
       onde = denemeKay || GetForegroundWindow() == sorPencere; // else the user is in another program by now
-      if (m.message == WM_KEYDOWN && m.wParam == 'C' && GetKeyState(VK_CONTROL) < 0 && GetAncestor(m.hwnd, GA_ROOT) == sorPencere) panoyaKoy(sorPencere, satirlar(sorYazi)); // a refusal names a command
+      if (m.message == WM_KEYDOWN && m.wParam == 'C' && GetKeyState(VK_CONTROL) < 0 && GetAncestor(m.hwnd, GA_ROOT) == sorPencere) panoyaKoy(satirlar(sorYazi)); // a refusal names a command
       else if (!odaTusu(m) && !sorTus(m) && !pencereIletisi(sorPencere, m)) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
@@ -345,7 +333,7 @@ static Yanit sorSor(HWND sahip, const std::wstring& yazi, const wchar_t* baslik,
   }
   if (kapat && IsWindow(sahip) && !sorPencere) { // a later question can stand there and need it off
     EnableWindow(sahip, TRUE);
-    if (!denemeKay && !(onde && sorOdaya(sahip))) SetForegroundWindow(sahip);
+    if (!(onde && sorOdaya(sahip))) odayaDon(sahip);
   }
   if (!sorPencere && onde && sorOdaya(sahip)) odaOne();
   if (!sorSonra.empty()) {
@@ -465,8 +453,7 @@ static LRESULT CALLBACK durumIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     else if (LOWORD(w) == KD_KOPYA) {
       for (const AgNot& n : durumNot)
         if (!n.komut.empty()) {
-          panoyaKoy(h, n.komut);
-          SetWindowTextW((HWND)l, D(L"Kopyalandı"));
+          SetWindowTextW((HWND)l, panoyaKoy(n.komut) ? D(L"Kopyalandı") : D(L"Kopyalanamadı"));
           InvalidateRect((HWND)l, nullptr, FALSE);
           break;
         }
