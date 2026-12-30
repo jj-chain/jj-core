@@ -157,6 +157,10 @@ final older than two epochs (about a day): a branch that forks below one is refu
 RECOVERY and meet later than that stay split until operators choose. Near the limit one honest node can halt while another only warns. A
 node that joins and first meets a private branch can stay on it if it learns of the public chain too late. README.md has the steps.
 
+**Several branches and no finals.** A node does not go over to a branch that left its own more than an epoch below its tip, however heavy that branch is, unless it has a new final that is not RECOVERY. So when nothing becomes final for longer than an
+epoch while several branches grow, nodes that know the same blocks can stay on different ones. The operator sees the warning that finality stands still (`no finality for ... blocks`, `/status` `finalityV2.warning`), and at one height another block hash than
+other operators have. The node does not say that it knows a heavier branch. Agree with the other operators on one chain, and restart the nodes that are on another one with `--finality-checkpoint <hash of a block of that chain above the fork>`.
+
 **First members.** Every chain of a network starts from its root, which counts as final. The rules name the members of the first two epochs, about a day (`firstMembers`). **Whoever writes the rules file chooses them,** and nothing in
 the program can tell whether they belong to several people: ask who runs each of them before you rely on a final block of those days. From the third epoch on the scores decide. A first member without a score leaves then, by default one for each
 epoch in a set of up to seven, so probers that never score anybody end the finality of a network after its first days. If a third or more of the first members do not vote (a node that never starts, a key that was copied without its vote log),

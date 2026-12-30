@@ -55,3 +55,24 @@ fn at_every_length_the_branch_ends_on_the_same_tip() {
     // three blocks are too light. The fourth outweighs ours, though it is two blocks lower
     assert_eq!(heights, [30, 30, 30, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
 }
+/// The operator named a block of ours above the fork (`--finality-checkpoint`), and nothing is final: a branch that can never hold that block is not followed, however
+/// heavy it is, also not up to a block below the height of the named one
+#[test]
+fn a_checkpoint_of_the_operator_keeps_the_node_on_its_chain() {
+    let mut z = chain();
+    let own = grow(&mut z, &net::root(), 30, 1000, 1);
+    let mut y = loaded(&[&own[..24]], &None);
+    let side = grow(&mut y, id(&own[23]), 12, 1, 2);
+    let (named, ours) = (Some(id(&own[29]).to_string()), (30, id(&own[29])[..8].to_string()));
+    for k in 1..=side.len() {
+        for (how, tip) in ["as a whole", "one by one", "after a restart"].iter().zip(tips(&[&own], &own[..24], &side[..k], named.clone())) { assert_eq!(tip, ours, "{k} blocks {how}"); }
+        // the branch came first, and the named block after it: the node goes over to that block's chain as soon as it has it, and not before. (After a longer branch
+        // the state at the fork is gone: that is a case for a deep resync)
+        if k > 7 { continue; }
+        let mut z = loaded(&[&own[..24], &side[..k]], &named);
+        for b in &own[24..29] { z.add_block(b, i64::MAX).unwrap(); }
+        if k > 3 { assert_eq!(z.tip, id(&side[k - 1]), "{k} blocks: without the named block nothing is decided"); }
+        z.add_block(&own[29], i64::MAX).unwrap();
+        assert_eq!(z.tip, id(&own[29]), "{k} blocks, and then the named one");
+    }
+}

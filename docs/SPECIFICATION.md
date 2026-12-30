@@ -796,7 +796,11 @@ whichever block came first. Nodes that know the same blocks so have the same tip
 - it has the same block as the tip's chain at height x - E (always true if x <= E), or
 - its highest final is above f and none of its finals above f is RECOVERY.
 
-An operator can lift this rule for a node (`--allow-deep-reorg`).
+An operator can lift this rule for a node (`--allow-deep-reorg`). It is measured from the tip of the moment. So while more than E blocks have no final, the order in which blocks arrive counts: of two rivals that are both heavier a node can stay on one and
+another node on the other, though both know the same blocks, until one of the two gets a final that is not RECOVERY, or an operator decides.
+
+**The operator's block.** An operator can name a block that the chain must contain (`--finality-checkpoint`). Until it is stored it changes nothing. From then on only its ancestors and the blocks whose chain contains it are leaves in step 1, and a tip that is
+neither does not limit the switch: the depth rule then allows every leaf.
 
 **Votes.** A member votes for the tip chosen here, with J as the source. It never signs two votes for one target height, nor one that surrounds or is surrounded by an earlier one. What a node does when it does not know its earlier votes is in PROTOCOL.md, "Finality records".
 
