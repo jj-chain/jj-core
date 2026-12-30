@@ -1,5 +1,5 @@
-// Compact prober records (rules key proberRecordHeight) on two real nodes (ports 8220, 8221) with the real prober, which runs across the
-// height H without being started again. It reaches the second node through a small proxy (port 8225) that answers some rounds wrongly, in a pattern
+// Compact prober records (rules key proberRecordHeight) on two real nodes on free ports with the real prober, which runs across the
+// height H without being started again. It reaches the second node through a small proxy that answers some rounds wrongly, in a pattern
 // of its own. So the results that must stand in the chain for that node are known: every round once and in order. Only at H those may be missing
 // that the prober says it has given up.
 // A temporary folder; never touches a live network. Usage: node tests/e2e/prober-record-test.mjs
@@ -10,10 +10,11 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { probeTx, wallet } from './lib/protocol.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
-const NODE = bin('node'), JJNET = bin('jjnet'), H = 60, A = 8220, B = 8221, PROXY = 8225;
+const NODE = bin('node'), JJNET = bin('jjnet'), H = 60, [A, B, PROXY] = await freePorts(3);
 const temp = mkdtempSync(join(tmpdir(), 'jj-prober-record-')), key = join(temp, 'deneyici.json'), processes = [];
 let ok = 0, failed = 0, log = '';
 const check = (name, condition, detail = '') => { if (condition) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (detail ? '  -> ' + detail : '')); } };

@@ -1,4 +1,4 @@
-// Network metrics test (Rust node, port 7877 and public port 7987, temporary folder; does not touch the live network).
+// Network metrics test (Rust node, free ports for itself and for the public port, temporary folder; does not touch the live network).
 // Checks: do the /metrics.json numbers agree with the node's own status and with each other; does the page open; does it
 // also pass the public port.
 // Usage: node tests/e2e/metrics-test.mjs [--screenshot page.png]
@@ -10,6 +10,7 @@ import { mkdtempSync, mkdirSync, copyFileSync, existsSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -20,7 +21,7 @@ const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok 
 const skip = (name) => { skipped++; console.log('  skip   ' + name); };
 const sleep = (ms) => new Promise((c) => setTimeout(c, ms));
 const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(8000) }); return r.ok ? await r.json() : null; } catch { return null; } };
-const [PORT, PUB] = [7877, 7987], u = (k) => 'http://127.0.0.1:' + k;
+const [PORT, PUB] = await freePorts(2), u = (k) => 'http://127.0.0.1:' + k;
 const screenshot = process.argv.includes('--screenshot') ? process.argv[process.argv.indexOf('--screenshot') + 1] : '';
 
 try {

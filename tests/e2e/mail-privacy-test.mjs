@@ -1,4 +1,4 @@
-// Mail privacy test (Rust nodes on this computer, ports 7600-7602 and their gateways 7610-7612, temporary folder; never touches a live network).
+// Mail privacy test (Rust nodes on this computer, free ports, temporary folder; never touches a live network).
 // Two test wallets (test mnemonics and test passwords written by ./lib/keystore.mjs) send mail and messages with the Rust wallet (jjnet).
 // Then:
 //   - the plaintext (subject, body, message) appears in no file of either node's data folder, in no node log and in no JSON body
@@ -25,6 +25,7 @@ import { seal, envelopeDigest, deriveMailbox, deriveEpochMailbox, mailboxManifes
 import { writeAddress } from './lib/address.mjs';
 import { joinArgs } from './lib/rules.mjs';
 import { findStamps } from './lib/stamps.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const JJNET = join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
@@ -57,7 +58,7 @@ const filesUnder = (dir) => { const out = []; const walk = (d) => { for (const n
 // the forms a plaintext could take in a file or a body: UTF-8, hex, and base64 at the three byte alignments
 const forms = (s) => { const b = Buffer.from(s, 'utf8'); return [s, b.toString('hex'), ...[0, 1, 2].map((k) => b.subarray(k).toString('base64').replace(/=+$/, '').slice(0, -4))]; };
 const leaks = (haystack, needles) => needles.filter((n) => forms(n).some((f) => f.length >= 8 && haystack.includes(f)));
-const [P, Q, R] = [7600, 7601, 7602];          // P: mines; Q: its peer; R: a separate chain
+const [P, Q, R] = await freePorts(3);          // P: mines; Q: its peer; R: a separate chain
 
 try {
   // ---------------------------------------------------------------- setup: two nodes, two Rust wallets

@@ -64,7 +64,7 @@ A node's folder decides which network it joins, whom it calls and who is paid fo
     python -X utf8 clicks.py <check build of jjnet.exe>   every click on the picture and on its icon, on the whole program, on a desktop of its own; in CI also the
                                  program for users, with the mouse itself
     python -X utf8 ../tests/icon_trials.py <the finished jjnet.exe> --mouse --language tr|en   the lines of the icon: size, place, always on top, the logs, the state of the
-                                 network. Only in `windows.yml`, after picture_trials.py. Its list `KNOWN` names the windows that the picture is known to cover
+                                 network. Only in `windows.yml`, after picture_trials.py.
     python -X utf8 ../tests/message_trials.py <the finished jjnet.exe> --mouse --language tr|en   the room of messages with a real wallet: a long conversation and the wheel,
                                  "Reply", two accounts, messages that do not go out, how the messages stay open without the password and end, that nothing of them is left then, and
                                  "Reply" in mail. Only in `windows.yml`
@@ -126,7 +126,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `talk.h` | those messages in the room: until when they are open, the button that ends it, and what is wiped when it ends |
 | `session.h` | messages that stay open for a while: the process of the wallet program that goes on without the password, its lines, and the one way it ends |
 | `edges.h` | from room to room: the edges, the way over the seam, the text that waits |
-| `news.h` | notices of Windows: one way for all of them, one at a time; one waits as long as our room is in front or the computer is locked, and ten minutes at most while a film fills the screen or Windows says that it is busy; behind another program a room holds none back, unless that window stays above all others (one that covers the whole curtain was not measured); one that nobody saw is given again (on Server 2022 the earlier try stayed in the list of Windows beside it in 2 of 7 rounds); the title is JJ, the text one short sentence that says what has happened |
+| `news.h` | notices of Windows: one way for all of them, one at a time; one waits as long as our room is in front or the computer is locked, and ten minutes at most while a film fills the screen or Windows says that it is busy; behind another program a room holds none back, unless that window stays above all others (one that covers the whole curtain was not measured); one that nobody saw is given again (on Server 2022 the earlier try stayed in the list of Windows beside it in 2 of 7 rounds); the title is JJ, the text one short sentence that says what has happened. Windows says "shown" within 50 ms, also while a notice of another program still stands there and ours waits behind it (6 of 6 on Server 2022 and 2025): it does not mean that ours can be seen |
 | `notices.h` | news of another room inside a room: card and light; JJ and names that come in |
 | `panels.h` | look and parts of the small windows |
 | `wallet_window.h` | making a wallet, the 24 words |

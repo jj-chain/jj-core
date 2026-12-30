@@ -1,6 +1,6 @@
 // Deep resync on real nodes (src/resync.rs, src/node/resync_run.rs). Runs only in .github/workflows/long-e2e.yml (about 12 minutes), not in ci.yml.
-// Four member nodes A B C D (8140-8143, gateways 8150-8153). A B C are linked directly; D and A reach each other only through small TCP links in
-// this process (8160, 8161). Test-chain values: E = 100, L = 100, K = 2, stateDepth 30, one block per second, so W = 2E = 200 blocks or seconds.
+// Four member nodes A B C D, on free ports. A B C are linked directly; D and A reach each other only through small TCP links in
+// this process. Test-chain values: E = 100, L = 100, K = 2, stateDepth 30, one block per second, so W = 2E = 200 blocks or seconds.
 //   1. A cut longer than stateDepth, shorter than W: A B C (3 of 4) go on finalizing, D mines alone. After the merge D cannot sync block by
 //      block; it warns about A's final, loads A's chain as a whole, adopts it without a restart, and its chain file holds that chain.
 //   2. A cut longer than W: D refuses, with a warning and without a halt. A halt stored on disk stops D at the next start; with
@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
 import { pinFinalityStart } from './lib/finality-start.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -29,7 +30,7 @@ const until = async (condition, s) => { const end = Date.now() + s * 1000; while
 const U = (port) => 'http://127.0.0.1:' + port;
 
 const E = 100, W = 2 * E, DEPTH = 30;
-const [A, B, C, D] = [8140, 8141, 8142, 8143], ALL = [A, B, C, D], [A_TO_D, D_TO_A] = [8160, 8161];
+const [A, B, C, D, A_TO_D, D_TO_A] = await freePorts(6), ALL = [A, B, C, D];
 const NAMES = new Map([[A, 'A'], [B, 'B'], [C, 'C'], [D, 'D']]);
 const PEERS = { [A]: [B, C, A_TO_D], [B]: [A, C], [C]: [A, B], [D]: [D_TO_A] };
 
@@ -106,8 +107,8 @@ try {
   heal();
   const followed = await until(async () => { st = await status(ALL); return fin(st[3]) > c0 + DEPTH && await follows(); }, 90);
   check(`merge 1: D follows the finalized chain (finals ${st.map(fin)})`, followed && processes.get(D).pid === pid, brief(st));
-  check('merge 1: D warned about A\'s final first, naming the peer', /PEER WARNING: .*8161.*claims final block/.test(log(D)));
-  check('merge 1: by a deep resync over Noise, started and finished', /DEEP RESYNC: started from http:\/\/127\.0\.0\.1:8161 \(identity [0-9a-f]{88}\)/.test(log(D)) && /DEEP RESYNC: \d+ blocks above height \d+ taken from/.test(log(D)), log(D).split('\n').filter((l) => /RESYNC/.test(l)).join(' | '));
+  check('merge 1: D warned about A\'s final first, naming the peer', new RegExp(`PEER WARNING: .*${D_TO_A}.*claims final block`).test(log(D)));
+  check('merge 1: by a deep resync over Noise, started and finished', new RegExp(`DEEP RESYNC: started from http://127\\.0\\.0\\.1:${D_TO_A} \\(identity [0-9a-f]{88}\\)`).test(log(D)) && /DEEP RESYNC: \d+ blocks above height \d+ taken from/.test(log(D)), log(D).split('\n').filter((l) => /RESYNC/.test(l)).join(' | '));
   check('merge 1: /status says so, nobody halted', /taken from/.test(st[3]?.finalityV2?.resync?.text ?? '') && st.every((s) => !s?.finalityV2?.halted), brief(st));
   const disk = onDisk(D);
   check('merge 1: the chain file is one chain from block 1 on, and no second version is left', disk[0].yukseklik === 1 && disk.slice(0, c0 + DEPTH).every((b, i) => i === 0 || b.onceki === disk[i - 1].hash) && !existsSync(join(dir(D), 'zincir.jsonl.new')));

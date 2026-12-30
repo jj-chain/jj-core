@@ -3,25 +3,11 @@
 What it proves, with the finished file and the mouse:
 - "Smaller" and "Larger" change the picture by the same step, down to the smallest size and up to more than its own, and its middle stays where it is; the size is kept;
 - the picture is dragged with the mouse, its place is kept, and a new start finds it there with its size. "Fit to the wallpaper" puts both back;
-- "Always on top" does so, is kept, and is taken back; and each window that a line opens then, see KNOWN;
+- "Always on top" does so, is kept, and is taken back; and each window of the program lies above the picture then: the mouse meets each of its buttons, and Esc closes it (not tried with a room);
 - "Open the log" and "Open the node's log" open the file in Notepad, and what stands there is what the program wrote;
 - "Network status" says the block of the node, and the version of the program as `jjnet --version` does; without a node it says that none can be reached.
-KNOWN is a fault of the program that this trial found on 27.12.2026: with "Always on top" the picture comes to lie over the program's own windows. Each line of the icon
-and of the menu but "Close" and "Start with Windows" ends with putting the picture on top again (window.h, menuYap), also above the window that the line has just opened; and so does a menu that is
-closed without a choice. On the runners' screen of 1024x768, the same in both languages:
-  window                                   lies            what the mouse does not meet                                 a click on its free ground    Esc
-  of the icon, a setting pressed           UNDER           6 of 15 lines: wallet, messages, mail, start with Windows,   does not lift it              closes it
-                                                           open the log, close
-  of the network, from the icon or menu    UNDER           "OK"                                                         lifts it above the picture    closes it
-  for a new wallet, from the icon          UNDER           "New wallet" and "I have 24 words"                           lifts it                      closes it
-  desk for swaps, from the icon            UNDER           "My swaps", now and then: the picture moves                  lifts it                      closes it
-  of the network, a menu closed beside it  UNDER           "OK"                                                         lifts it                      closes it
-  of the network, by a click on the JJ     above           nothing: it meets all                                        -                             closes it
-  the question before closing              above           nothing                                                      -                             closes it
-  a room, from the icon                    above           nothing: the picture is hidden                               -                             not tried
-A second click on the icon closes the icon's window, a third opens it above the picture. What is under the picture is a warning beside each run and not red; any other window there is. When one of them is
-no longer under it the run says "mended", and it has to be taken out of KNOWN. Esc has to close each of them, also those under the picture: it is the way out. Which buttons are met is written into the log and decides nothing for these: it depends on the screen, for the window of
-the icon stands where the mouse is and the picture in the middle.
+Until 29.12.2026 the picture came to lie over the program's own windows then: every line of the icon and of the menu but "Close" and "Start with Windows" puts it on top again, and so does a menu that
+is closed without a choice. The window of the icon after a setting, those of the network, for a new wallet and for swaps lay under it, and some of their buttons could not be reached.
 What it does not prove:
 - the same with the lines of the menu, but for the network;
 - the largest size (5.0): it is made larger until it is above 1, no further;
@@ -193,10 +179,7 @@ def place():
     closes(p)
 
 
-# "always on top" and the program's own windows. {what is said of it: is it in KNOWN}
-KNOWN = {'the window of the icon, once a line for a setting is pressed', 'the network, from the icon', 'the network, from the menu', 'the network, a menu closed beside it',
-         'a new wallet, from the icon', 'the desk for swaps, from the icon'}
-met, mended = [], []
+# "always on top" and the program's own windows
 
 
 def under_the_picture(p, h):
@@ -225,7 +208,7 @@ def ground(h):
 
 
 def beside_the_picture(p, h, name, what, esc=True):
-    """is it above the picture, which of its buttons does the mouse meet, does a click on its ground lift it, does Esc close it. What is in KNOWN may lie below the picture, nothing else"""
+    """is it above the picture, which of its buttons does the mouse meet, does a click on its ground lift it, does Esc close it"""
     time.sleep(1)
     under, all_ = under_the_picture(p, h), buttons(h)
     if not c.said(bool(user.IsWindow(h) and user.IsWindowVisible(h) and all_), f'{what}: it stands there, with its buttons', f'{len(all_)} buttons; {list(c.windows(p.pid))}'):
@@ -238,10 +221,7 @@ def beside_the_picture(p, h, name, what, esc=True):
     always, never = [d for d in all_ if hits[d] == 10], [d for d in all_ if not hits[d]]
     print(f'TABLE {what}: {"UNDER" if under else "above"} the picture; the mouse meets {len(always)} of {len(all_)} buttons each time, {len(never)} never: '
           f'{[t.text(d)[:24] for d in all_ if d not in always]}', flush=True)
-    if what in KNOWN:
-        (met if under else mended).append(what)
-    else:
-        c.said(not under and len(always) == len(all_) > 0, f'{what}: it is above the picture, and the mouse meets each button', f'NEW: under it: {under}; not met: {[t.text(d) for d in all_ if d not in always]}')
+    c.said(not under and len(always) == len(all_) > 0, f'{what}: it is above the picture, and the mouse meets each button', f'under it: {under}; not met: {[t.text(d) for d in all_ if d not in always]}')
     lifted = False
     if under and (at := ground(h)):
         t.press_at(*at)
@@ -252,7 +232,7 @@ def beside_the_picture(p, h, name, what, esc=True):
         t.key(0x1B)
         shut = bool(c.until(p, lambda: name not in c.windows(p.pid), 5))
         print(f'TABLE {what}: Esc {"closes" if shut else "does NOT close"} it', flush=True)
-        c.said(shut, f'{what}: Esc closes it', f'{list(c.windows(p.pid))}')
+        c.said(shut, f'{what}: Esc closes it', f'{list(c.windows(p.pid))}; the keyboard is with {t.whose(user.GetForegroundWindow())}')
         if not shut:  # what comes after it finds a clean screen
             user.PostMessageW(h, 0x10, 0, 0)  # WM_CLOSE: as from the taskbar
         t.gone(p, name)
@@ -496,21 +476,16 @@ def all_trials():
         t.trial(what, f, *more)
         t.close_all()
         ctypes.windll.kernel32.WritePrivateProfileStringW('pencere', 'ustte', None, str(t.ini))  # what is red in one trial is not taken into the next
-    if met:
-        print('::warning title=KNOWN fault of the program::with "always on top" the picture lies over: ' + '; '.join(met), flush=True)
-    if mended:
-        print('::warning title=mended::with "always on top" the picture is no longer over: ' + '; '.join(mended) + '. Take that out of KNOWN in tests/icon_trials.py', flush=True)
 
 
 if __name__ == '__main__':
     begun, at_first, t.tidy = time.time(), notepads(), tidy
     print("This shows: the icon's lines for size, place, always on top, the two logs and the state of the network do what they say. It does not show: the largest size, how the picture is drawn at\n"
-          'another size, the wheel, the line for notices, the warnings of a node, a log that cannot be opened. With "always on top" the picture lies over windows of the program: a known\n'
-          'fault, a warning here and not red.', flush=True)
+          'another size, the wheel, the line for notices, the warnings of a node, a log that cannot be opened.', flush=True)
     try:
         t.trial('all', all_trials)
         t.trial('what was logged', t.nothing_swallowed)
     finally:
         t.tidy()
-    print(f'nothing new is wrong; the known fault was met at {len(met)} windows; {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
+    print(f'all of it went well; {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
     sys.exit(bool(c.bad))

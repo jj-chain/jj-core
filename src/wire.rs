@@ -39,7 +39,7 @@ pub const PROBE_WORK_KINDS: &[(&str, &str)] = &[("site", "site"), ("mail", "mail
 /// Texts and labels that are signed, hashed or used for key derivation. Changing one changes existing signatures,
 /// addresses or proof-of-work.
 pub const SIGNED_TEXTS: &[(&str, &str)] = &[
-    ("JJ site imzasi\nsite: {}\n{}", "site manifest signature text"),
+    ("JJ site imzasi\nsite: {}\n{}", "text of a signature that a site asks the wallet for: the name of the site, then the text"),
     ("JJ baglama\nisim: {}\nadres: {}\nzaman: {}", "name-bridge binding text, signed by an external wallet (Ethereum, Solana)"),
     ("JJ ag {}", "root hash input of a named network"),
     ("kilit|{}", "finality vote text, signed by a finality member"),

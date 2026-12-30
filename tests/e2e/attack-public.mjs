@@ -1,4 +1,4 @@
-// Attack test against the public port (Rust node on this machine, port 7965 and public port 7985, temporary folder; does not touch the live network or any server).
+// Attack test against the public port (Rust node on this machine, free ports for itself and for the public port, temporary folder; does not touch the live network or any server).
 // The public port binds to 127.0.0.1 only. Attacker addresses are 127.0.0.2 ... 127.0.0.40 (the machine's own loopback addresses).
 // Checked: can an outsider stop the node, fill its disk, or block someone else's site publishing?
 //   1) unsigned junk content to /site: must not be written to disk
@@ -18,6 +18,7 @@ import net from 'node:net';
 import http from 'node:http';
 import { wallet, transferTx, blockHash, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { siteManifest } from './lib/mailbox.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -26,7 +27,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'jj-attack-')), dataDir = join(tmp, 'v');
 let passed = 0, failed = 0, proc = null;
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const [MAIN, PUBLIC] = [7965, 7985];
+const [MAIN, PUBLIC] = await freePorts(2);
 // request: the source address can be chosen (the attacker comes from different addresses)
 function request(port, path, { method = 'GET', body = null, source = '127.0.0.1', timeout = 8000 } = {}) {
   return new Promise((resolve) => {

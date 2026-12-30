@@ -1,4 +1,4 @@
-// Sync and RandomX attack test (Rust nodes on this machine, ports 7967-7969, attacker servers 7990-7992; does not touch the live network).
+// Sync and RandomX attack test (Rust nodes on this machine, free ports, also for the attacker servers; does not touch the live network).
 // In this test the attacker server runs on 127.0.0.1. Since a node with a public port never connects to private network addresses, the test nodes
 // run without a public port; in reality the attacker server is on the internet (a public address), and what the node does is the same.
 //   1) a server that says "get the missing blocks from me" and then drips its answer: the node's sync must not stop
@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import http from 'node:http';
 import { wallet, blockHash } from './lib/protocol.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -25,10 +26,10 @@ let passed = 0, failed = 0;
 const binomialCdf = (k, n, p) => { let sum = 0, term = Math.pow(1 - p, n); for (let i = 0; i <= k; i++) { sum += term; term *= ((n - i) / (i + 1)) * (p / (1 - p)); } return Math.min(1, sum); };
 const check = (name, cond, extra = '') => { if (cond) { passed++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const [M, S] = [7967, 7968];
+const [M, S, H, PUBLIC, DRIP, ENDLESS, CONSISTENT, DEAD] = await freePorts(8);          // nobody listens at DEAD
 const u = (port) => 'http://127.0.0.1:' + port;
 const get = async (url, timeout = 4000) => { const t0 = Date.now(); try { const r = await fetch(url, { signal: AbortSignal.timeout(timeout) }); return { j: r.ok ? await r.json() : null, ms: Date.now() - t0 }; } catch { return { j: null, ms: Date.now() - t0 }; } };
-const postPublic = (body, source) => new Promise((resolve) => { const b = Buffer.from(JSON.stringify(body)); const q = http.request({ host: '127.0.0.1', port: 7987, path: '/block', method: 'POST', localAddress: source, agent: false, headers: { 'content-type': 'application/json', 'content-length': b.length } }, (res) => { const p = []; res.on('data', (d) => p.push(d)); res.on('end', () => { try { resolve(res.statusCode === 429 ? { sonuc: 'limit-429' } : JSON.parse(Buffer.concat(p))); } catch { resolve(null); } }); }); q.on('error', () => resolve(null)); q.setTimeout(10000, () => { q.destroy(); resolve(null); }); q.end(b); });
+const postPublic = (body, source) => new Promise((resolve) => { const b = Buffer.from(JSON.stringify(body)); const q = http.request({ host: '127.0.0.1', port: PUBLIC, path: '/block', method: 'POST', localAddress: source, agent: false, headers: { 'content-type': 'application/json', 'content-length': b.length } }, (res) => { const p = []; res.on('data', (d) => p.push(d)); res.on('end', () => { try { resolve(res.statusCode === 429 ? { sonuc: 'limit-429' } : JSON.parse(Buffer.concat(p))); } catch { resolve(null); } }); }); q.on('error', () => resolve(null)); q.setTimeout(10000, () => { q.destroy(); resolve(null); }); q.end(b); });
 const post = async (url, body) => { try { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) }); return await r.json(); } catch { return null; } };
 const height = async (port) => (await get(u(port) + '/tip')).j?.yukseklik ?? -1;
 const until = async (cond, timeout) => { const t = Date.now(); while (Date.now() - t < timeout) { if (await cond()) return Date.now() - t; await sleep(400); } return -1; };
@@ -49,18 +50,18 @@ async function keepsUp(ms) {
 }
 
 try {
-  start(M, ['--reward', w.address, '--public-port', '7987', '--public-ip', '127.0.0.1']);      // attack 4 comes through M's public port (as in reality)
+  start(M, ['--reward', w.address, '--public-port', String(PUBLIC), '--public-ip', '127.0.0.1']);      // attack 4 comes through M's public port (as in reality)
   await until(async () => (await height(M)) >= 6, 90000);
-  start(S, ['--peers', u(M), '--mine', '0', '--address', 'http://127.0.0.1:7999']);      // S announces itself with an unreachable address: M cannot push blocks to it, S catches up only by syncing
+  start(S, ['--peers', u(M), '--mine', '0', '--address', u(DEAD)]);      // S announces itself with an unreachable address: M cannot push blocks to it, S catches up only by syncing
   const first = await until(async () => (await height(S)) >= (await height(M)) - 1 && (await height(S)) > 0, 60000);
   check(`follower node S caught up with M (${(first / 1000).toFixed(1)} s, height ${await height(S)})`, first >= 0);
 
   console.log('1) a server that drips its answer');
   let dripRequests = 0; const dripSockets = [];
   const drip = net.createServer((s) => { dripRequests++; dripSockets.push(s); s.on('error', () => {}); s.once('data', () => { s.write('HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{'); const t = setInterval(() => { if (s.destroyed) return clearInterval(t); s.write(' '); }, 1500); s.on('close', () => clearInterval(t)); }); });
-  drip.listen(7990, '127.0.0.1'); servers.push(drip);
+  drip.listen(DRIP, '127.0.0.1'); servers.push(drip);
   const t1 = (await get(u(S) + '/tip')).j;
-  const r1 = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), (t1?.yukseklik || 0) + 3), kimden: 'http://127.0.0.1:7990' });
+  const r1 = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), (t1?.yukseklik || 0) + 3), kimden: u(DRIP) });
   await sleep(1000);
   check(`S asked the dripping server for what is below its block (${dripRequests} requests)`, r1?.sonuc === 'unknown-parent' && dripRequests > 0, JSON.stringify(r1));
   const y1 = await keepsUp(25000);
@@ -70,14 +71,14 @@ try {
   console.log('2) never-ending fake chain');
   let endlessRequests = 0;
   const endless = http.createServer((q, c) => { endlessRequests++; const h = (q.url.split('/').pop() || ''); const b = fakeBlock(randomBytes(32).toString('hex'), base2 - endlessRequests); c.writeHead(200, { 'content-type': 'application/json' }); c.end(JSON.stringify({ ...b, hash: h })); });
-  endless.listen(7991, '127.0.0.1'); servers.push(endless);
+  endless.listen(ENDLESS, '127.0.0.1'); servers.push(endless);
   await sleep(6000);       // so the previous attack is given up
   // 2a: made-up height (one million)
-  const r2a = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), 1e6), kimden: 'http://127.0.0.1:7991' });
+  const r2a = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), 1e6), kimden: u(ENDLESS) });
   check('a block at height one million was rejected directly', r2a?.sonuc === 'height', JSON.stringify(r2a));
   // 2b: plausible height (tip + 5), but every time the server returns a random block that does not match the requested hash
   const base2 = (await height(S)) + 5; endlessRequests = 0;
-  const r2 = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), base2 + 1), kimden: 'http://127.0.0.1:7991' });
+  const r2 = await post(u(S) + '/block', { blok: fakeBlock(randomBytes(32).toString('hex'), base2 + 1), kimden: u(ENDLESS) });
   const y2 = await keepsUp(15000);
   console.log(`  node response: ${JSON.stringify(r2)}; ${endlessRequests} requests reached the fake server`);
   check(`on the endless fake chain the node gave up at once (${endlessRequests} requests) and kept syncing`, r2?.sonuc === 'unknown-parent' && endlessRequests > 0 && endlessRequests <= 3 && y2.ok, JSON.stringify([r2, y2]));
@@ -89,8 +90,8 @@ try {
   { let prev = randomBytes(32).toString('hex'); for (let y = tipS.yukseklik - 2000; y <= tipS.yukseklik + AHEAD; y++) { const b = fakeBlock(prev, y); chain.set(b.hash, b); prev = b.hash; top = b; } }
   let consistentRequests = 0;
   const consistent = http.createServer((q, c) => { consistentRequests++; const b = chain.get(q.url.split('/').pop()); if (!b) { c.writeHead(404); return c.end('{}'); } c.writeHead(200, { 'content-type': 'application/json' }); c.end(JSON.stringify(b)); });
-  consistent.listen(7992, '127.0.0.1'); servers.push(consistent);
-  const r3 = await post(u(S) + '/block', { blok: top, kimden: 'http://127.0.0.1:7992' });
+  consistent.listen(CONSISTENT, '127.0.0.1'); servers.push(consistent);
+  const r3 = await post(u(S) + '/block', { blok: top, kimden: u(CONSISTENT) });
   const y3 = await keepsUp(15000);
   console.log(`  node response: ${JSON.stringify(r3)}; ${consistentRequests} requests reached the fake server`);
   check(`the fake chain was given up once the floor was passed (${consistentRequests} requests; from tip+600 down to tip-300, at most ~900) and sync continued`, r3?.sonuc === 'unknown-parent' && consistentRequests > AHEAD && consistentRequests <= AHEAD + 320 && y3.ok, JSON.stringify([r3, y3]));
@@ -99,8 +100,8 @@ try {
   console.log('4) forcing RandomX checks with fake proof-of-work blocks');
   // honest miner H: knows M only through its public port and pushes the blocks it mines to M's public port (from 127.0.0.1). M cannot reach H (private address):
   // H's blocks reach M only through this push. While the attack runs, we measure how many seconds H's blocks take to reach M.
-  const H = 7969, hx = wallet();
-  start(H, ['--reward', hx.address, '--peers', 'http://127.0.0.1:7987']);
+  const hx = wallet();
+  start(H, ['--reward', hx.address, '--peers', u(PUBLIC)]);
   await until(async () => (await height(H)) >= (await height(M)) - 1, 60000);
   const watch = (ms) => { const seen = new Map(), t0 = Date.now(); return (async () => {
     while (Date.now() - t0 < ms) { const t = (await get(u(H) + '/tip')).j; if (t?.tepe && !seen.has(t.tepe)) seen.set(t.tepe, { t: Date.now(), reached: -1 });
