@@ -494,7 +494,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
   s.hIcon = LoadIconW(h, MAKEINTRESOURCEW(1));
   RegisterClassW(&s);
   // layered window: a transparent pixel lets the click through to what is below, a pixel with a line belongs to the window
-  ana = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, s.lpszClassName, anaBaslik.c_str(), WS_POPUP, 0, 0, 16, 16,
+  ana = CreateWindowExW(anaBicim(), s.lpszClassName, anaBaslik.c_str(), WS_POPUP, 0, 0, 16, 16,
                         nullptr, nullptr, h, nullptr);
   boyutKur();
   sonKare = simdiMs();

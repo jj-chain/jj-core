@@ -1346,6 +1346,7 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "bildirim gorulmeden bitti: %d. kez, kullanici donunce yeniden", "notice ended before anybody saw it: time %d, again when the user is back" },
   { "bildirim bekliyor: oda %d, Windows %d, tam ekran %d", "a notice waits: a room %d, Windows %d, a full screen %d" },
   { "bildirim: Windows dedi %d, %d ms sonra", "notice: Windows said %d, after %d ms" },
+  { "bildirim: %d renginin simgesi yapilamadi (hata %lu)", "notice: the icon in colour %d could not be made (error %lu)" },
   { "bildirim: Windows gosterdigini soylemedi, beklenmiyor", "notice: Windows did not say that it shows it, no longer waited for" },
   { "bildirim ekranda kaldi: simge kaldirildi ve yeniden kondu, kabul %d", "notice still on the screen: tray icon taken away and added again, accepted %d" },
   { "bildirim: simge yenilendikten sonra ekranda %d", "notice: on the screen after the icon was added again %d" },

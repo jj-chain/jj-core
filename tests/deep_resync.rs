@@ -1,40 +1,34 @@
-// Loading a fork deeper than stateDepth (src/resync.rs, Chain::attach, src/chain_file.rs) on real Chain blocks at difficulty 1: what one attempt
+// Loading a fork deeper than stateDepth (src/resync.rs, Chain::attach, src/chain_file.rs) on real Chain blocks of a small named network: what one attempt
 // verifies, what it leaves behind when it fails, what the existing rules do with the branch it brings, and the files over a crash.
 //
 // E = 8, L = 16, K = 3, stateDepth 7, finality from height 3 with start block 2. Run: cargo test --release --test deep_resync
-use jj_core::chain::{block_hash, find_work, payouts_sorted, tx_fee, Chain, Config};
+use jj_core::chain::{block_hash, Chain};
 use jj_core::chain_file::{check, Halt, NewFile, Stored};
 use jj_core::finality::{self as fin, Checkpoint, ConflictCase, Link, Vote};
 use jj_core::resync::{attempt, final_age, Fail, Goal, Limits, Own, Pauses, Source, Verified, PAUSE_MAX_MS, PAUSE_MS};
 use jj_core::wallet::{account_from_seed, Account};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+#[path = "common/net.rs"]
+mod net;
+use net::seal;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn group(n: u8) -> Vec<Account> { (100..100 + n).map(acct).collect() }
 fn chain(start: &str) -> Chain {
-    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "strictBlockHeight": 3, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": start },
+    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": start },
         "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
-    let c = Config::from_rules(&r, 1);
-    c.check_params().unwrap();
-    Chain::new_(c)
+    net::chain(r)
 }
 fn id(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
-fn block(z: &Chain, txs: Vec<Value>, who: u8) -> Value {
-    let (h, who) = (z.height_at(&z.tip) + 1, acct(who).address);
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let pay: Map<String, Value> = payouts_sorted(z.state(), &z.config, h, &who, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": who, "zorluk": 1, "txler": txs, "odeme": pay, "nonce": 0 });
-    find_work(&mut b, None, 1, 0, u64::MAX).unwrap();
-    b
-}
+fn block(z: &Chain, txs: Vec<Value>, who: u8) -> Value { net::block_on(z, &z.tip, &acct(who).address, txs) }
 fn add(z: &mut Chain, b: &Value) { z.add_block(b, i64::MAX).unwrap(); }
 /// blocks 1 (the members become candidates) and 2 (the start block), then `n` rounds with everyone voting
 fn common(m: &[Account], n: usize, log: &mut Vec<Vote>) -> Chain {
     let p = acct(9);
-    let txs = m.iter().enumerate().map(|(i, a)| p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(a.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(i))])).collect();
+    let txs = m.iter().enumerate().map(|(i, a)| net::probe(&p, &a.address, "mesaj", true, i as i64)).collect();
     let mut z = chain(&"0".repeat(64));
     let b1 = block(&z, txs, 1);
     add(&mut z, &b1);
@@ -262,7 +256,7 @@ fn an_invalid_block_anywhere_is_a_lie() {
     let before = print(&alone);
     let bad_at = most.height_at(&most.tip) - 5;
     // each change is made to one block; with a new hash and proof of work, so that only the rule named is broken
-    let sealed = |f: fn(&mut Value)| move |mut b: Value| { f(&mut b); b["nonce"] = json!(0); find_work(&mut b, None, 1, 0, u64::MAX).unwrap(); b };
+    let sealed = |f: fn(&mut Value)| move |mut b: Value| { f(&mut b); seal(&mut b); b };
     let cases: Vec<(&str, bool, Box<dyn Fn(Value) -> Value>)> = vec![
         ("a block without the hash it was asked for", false, Box::new(|mut b| { b["kazan"] = json!(acct(5).address); b })),
         ("a block without the hash it was asked for", false, Box::new(sealed(|b| b["kazan"] = json!(acct(5).address)))),
@@ -278,8 +272,7 @@ fn an_invalid_block_anywhere_is_a_lie() {
         let mut z = copy(&most);
         let mut b = block(&z, vec![], 1);
         f(&mut b);
-        b["nonce"] = json!(0);
-        find_work(&mut b, None, 1, 0, u64::MAX).unwrap();
+        seal(&mut b);
         assert_eq!(b["hash"], block_hash(&b));
         put_unchecked(&mut z, &b);
         z.tip = id(&b);
@@ -288,7 +281,7 @@ fn an_invalid_block_anywhere_is_a_lie() {
     for (why, replayed, f) in [
         ("payouts", true, (|b| { let a = b["odeme"].as_object().unwrap().keys().next().unwrap().clone(); b["odeme"][a] = json!(1); }) as fn(&mut Value)),
         ("format", false, |b| b["zorluk"] = json!(1.0)),
-        ("bad-pow", false, |b| b["zorluk"] = json!(0)),
+        ("bad-pow", false, |b| b["is"] = json!(1)),
         ("oylar-format", false, |b| b["oylar"] = json!([{ "tur": "oy" }])),
     ] {
         let z = top(f);
@@ -374,8 +367,7 @@ fn the_age_of_our_own_final_counts_blocks_of_both_tips_and_the_clock() {
 
 #[test]
 fn on_a_timed_chain_required_work_and_time_are_checked_before_any_state_work() {
-    let r = json!({ "timedHeight": 1, "blockTime": 1000, "initialWork": 16, "stateDepth": 7 });
-    let config = Config::from_rules(&r, 1);
+    let config = net::config(json!({ "blockTime": 1000, "stateDepth": 7 }));
     let grow = |z: &mut Chain, n: usize, who: u8, t0: i64| for _ in 0..n { let h = z.height_at(&z.tip); let b = z.decode_(&acct(who).address, 10, t0 + 1000 * h); add(z, &b); };
     let mut ours = Chain::new_(config.clone());
     grow(&mut ours, 5, 1, 100_000_000);
@@ -401,9 +393,9 @@ fn on_a_timed_chain_required_work_and_time_are_checked_before_any_state_work() {
     for (field, value) in [("is", json!(1)), ("zaman", json!(1000))] {
         let mut z = Chain::new_(config.clone());
         for b in blocks(&theirs) { add(&mut z, &b); }
-        let (mut b, work) = z.candidate(&acct(2).address, 10, 100_020_000);
+        let (mut b, _) = z.candidate(&acct(2).address, 10, 100_020_000);
         b[field] = value;
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        seal(&mut b);
         put_unchecked(&mut z, &b);
         z.tip = id(&b);
         let (r, replayed) = attempt_at(&z, i64::MAX);

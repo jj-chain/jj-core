@@ -4,22 +4,15 @@ What it proves, with the finished file, the mouse, and a second node as the only
 - ended four times while it mines, at any moment: every block that the node had told of is on the disk; opened again by a double-click it asks nothing, reads at least those blocks from the
   disk and drops none, has the same chain, goes on mining for the same address, and has the same blocks as the other node in the end;
 - ended when a payment has left and is in no block yet: the other node still has it, it comes back from there, and it is paid once;
-- the same when no other node has it: either it is gone (the known fault below), nothing has left the wallet, and another one can be paid; if the first one turns up after that one was sent, as
-  from a node that had kept it, it is not taken. Or the wallet hands it over again: then it is shown as waiting meanwhile, and paid once;
+- the same when no other node has it: the wallet has kept it and hands the very same one over again (handed-over.json); it is shown as waiting meanwhile, and paid once;
 - ended right after the block with the payment: it stays paid, once. The wallet file is the same to the byte after all of it, and the same password opens it.
 What it does not prove:
 - a power cut: here Windows goes on and writes what the programs had handed to it. What is lost then, and a line that is cut off in the middle, is tried by tests/recovery.rs and
   tests/chain_file.rs on the files alone;
 - an end in the middle of a write: one line in a second takes far less than a thousandth of it, so the four ends practically never meet one. tests/chain_file.rs and tests/recovery.rs carry that;
 - an end in the middle of a purchase of a name, or of a swap;
-- that a lost payment which turns up BEFORE another one is sent keeps that one from being paid: it does not. The second then gets the next number, and both are paid, as two payments are;
 - finality votes, and a network of more than two nodes;
-- that the user is told about a payment that is gone. A known fault of the program, printed here and not red. Seen on 27.12.2026 with the commands, on cd1852b, the other node switched off:
-  `jjnet send <address> 1` said "sent: 1,00 JJ -> jj1...  (fee 0,001 JJ)  (processed in the next block)";
-  `jjnet history` then began with "waiting  sent  -1,00 JJ  jj1...  fee 0,001 JJ  account 0  in no block yet";
-  35 seconds after the hard end and the new start that line was missing, nothing stood in its place, and the node had no payment waiting. No money had left the wallet.
-  The same `send` of the same amount again went through and was paid once: it was the very same transaction, so the two could not both have been paid. Here the second one has another amount.
-  nobody_has_it() holds with it and with its mend, in which the wallet keeps what it has sent and hands it over again. When the mend is in main, lost() goes out, and what is lost is red.
+- what the window shows about a payment that was handed over again: the commands of the wallet are asked here. Nor a payment that is older than a day, which goes again only by send-again.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
 import ctypes
@@ -196,7 +189,7 @@ class HardEnd:
         t.step(self.p, 'both nodes have the same blocks', lambda: self.node.status().get('tepe') == self.peer.status().get('tepe'), 90)
         self.peer.stop()
         p, had, before = self.p, (self.money(self.mine), self.money(self.other)), len(self.history())
-        self.sends(p, 1)
+        amount = self.sends(p, 1)
         first = t.step(p, 'the payment waits', self.waits, 60)[0]
         c.said(len(h := self.history()) == before + 1 and h[0] == 'waiting', 'and the wallet says so', f'{h}')
         height = self.node.height()
@@ -204,29 +197,12 @@ class HardEnd:
         p, _ = self.opens(height)
         h, w = self.history(), self.waits()  # in this order: the wallet looks, and hands over what the node does not have
         c.said((self.money(self.mine), self.money(self.other)) == had, 'nothing has left the wallet', f'{had}')
-        if w or len(h) != before:
-            self.handed_over(p, had, first, before, h, w)
-        else:
-            self.lost(p, had, first)
-        self.p = p
-
-    def handed_over(self, p, had, first, before, h, w):
         c.said(w == [first] and len(h) == before + 1 and h[0] == 'waiting', 'the wallet has handed the payment over again: the very same one, and it is shown as waiting', f'{w} {h}')
         self.node.mines(True, self.miner)
-        t.by_block(p, self.node, 'it is paid', lambda: self.money(self.other) == had[1] + JJ + JJ // 2)
+        t.by_block(p, self.node, 'it is paid', lambda: self.money(self.other) == had[1] + amount)
         self.turns_up(first, 'the same one once more, after its block', 'seq')
-        self.stays(had, JJ + JJ // 2, JJ + JJ // 2 + FEE)
-
-    def lost(self, p, had, first):
-        print('    KNOWN FAULT: the payment is gone and not named any more, although it was said to be sent', flush=True)
-        amount = self.sends(p, 2)
-        t.step(p, 'it is paid again, with another amount', lambda: len(self.waits()) == 1, 60)
-        self.turns_up(first, 'the first one turns up beside it', 'replace-terms')
-        self.node.mines(True, self.miner)
-        t.by_block(p, self.node, 'the second one is paid', lambda: self.money(self.other) == had[1] + amount)
-        self.turns_up(first, 'the first one turns up after that', 'seq')
         self.stays(had, amount, amount + FEE)
-        t.leave(p, c.windows(p.pid)[t.ROOM])  # this picture goes on, and an open room takes its place
+        self.p = p
 
     def turns_up(self, tx, what, why):
         answer = t.ask(self.node.port, '/tx', {'tx': tx})
@@ -305,7 +281,7 @@ if __name__ == '__main__':
           '- a power cut: Windows goes on here and writes what it was given (the files alone: tests/recovery.rs, tests/chain_file.rs);\n'
           '- an end in the middle of a write, which these practically never meet (tests/chain_file.rs, tests/recovery.rs), of a purchase or of a swap;\n'
           '- finality votes, and more than two nodes;\n'
-          '- that the window tells its user about a payment that is gone.', flush=True)
+          '- what the window shows about a payment that was handed over again, and one that is older than a day.', flush=True)
     try:
         t.trial('all', all_trials)
         t.trial('what was logged', t.nothing_swallowed)

@@ -1,4 +1,4 @@
-// The halt rule (finality::judge_conflict, resolve_conflicts) on real Chain blocks at difficulty 1: what a node does when it has itself
+// The halt rule (finality::judge_conflict, resolve_conflicts) on real Chain blocks of a small named network: what a node does when it has itself
 // verified two branches with conflicting finals. Each branch is judged by its LOWEST final above the fork:
 //
 //   our first final   the other's first final   the node
@@ -11,23 +11,19 @@
 // final above the fork, and there the verdict does not depend on when a node looks; after that the branch is refused, with a warning.
 //
 // E = 8, L = 16, K = 3, stateDepth 7, finalityV2Height 3. Run: cargo test --release --test halt_rule
-use jj_core::chain::{find_work, payouts_sorted, tx_fee, Chain, Config};
+use jj_core::chain::Chain;
 use jj_core::finality::{self as fin, BranchState, Checkpoint, ConflictCase, Link, MapTree, Vote};
 use jj_core::wallet::{account_from_seed, Account};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, probe, put};
 
-/// `add_block`; the first block at the start checkpoint's height is made the one the rules name (a real network knows it beforehand)
-fn put(z: &mut Chain, b: &Value) -> Result<(), &'static str> {
-    if let Some(s) = z.config.finality_v2_start.as_mut().filter(|s| s.1.starts_with("00000000") && b["yukseklik"] == s.0) { s.1 = b["hash"].as_str().unwrap().into(); }
-    z.add_block(b, i64::MAX)
-}
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn chain() -> Chain {
-    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "strictBlockHeight": 3, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
-    let c = Config::from_rules(&r, 1);
-    c.check_params().unwrap();
-    Chain::new_(c)
+    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
+    net::chain(r)
 }
 /// One side: its chain, every block with the branch state after it, and the votes cast there.
 struct Branch { z: Chain, blocks: Vec<Value>, states: Vec<BranchState>, log: Vec<Vote>, miner: u8 }
@@ -36,12 +32,8 @@ impl Branch {
     fn common(m: &[Account], n: usize) -> Branch {
         let mut z = chain();
         let p = acct(9);
-        let txs: Vec<Value> = m.iter().enumerate().map(|(i, a)| p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(a.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(i))])).collect();
-        let (root, who) = (z.root.clone(), acct(1).address);
-        let fees: i64 = txs.iter().map(tx_fee).sum();
-        let pay: Map<String, Value> = payouts_sorted(&z.states[&root], &z.config, 1, &who, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-        let mut b = json!({ "yukseklik": 1, "onceki": root, "kazan": who, "zorluk": 1, "txler": txs, "odeme": pay, "nonce": 0 });
-        find_work(&mut b, None, 1, 0, u64::MAX).unwrap();
+        let txs: Vec<Value> = m.iter().enumerate().map(|(i, a)| probe(&p, &a.address, "mesaj", true, i as i64)).collect();
+        let b = block_on(&z, &z.root, &acct(1).address, txs);
         put(&mut z, &b).unwrap();
         let mut s = Branch { z, blocks: vec![b], states: vec![], log: vec![], miner: 1 };
         s.rounds(n, m);
@@ -232,10 +224,10 @@ fn near_w_one_block_decides_between_a_halt_and_a_refusal() {
 fn a_final_is_settled_by_blocks_or_by_the_clock() {
     // a timed chain, one block per second; E = 8, W = 16: the final is settled 16 blocks, or 16 seconds, after the block that decided it
     let m = group(3);
-    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "strictBlockHeight": 1, "finalityV2Height": 1, "timedHeight": 1, "blockTime": 1000, "initialWork": 16,
+    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "finalityV2Height": 1, "blockTime": 1000,
         "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
-    let mut z = Chain::new_(Config::from_rules(&r, 1));
-    for (i, a) in m.iter().enumerate() { let t = acct(9).signed(vec![("tur", json!("deneme")), ("gon", json!(acct(9).address)), ("dugum", json!(a.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(i))]); assert_eq!(z.add_tx(&t), None); }
+    let mut z = net::chain(r);
+    for (i, a) in m.iter().enumerate() { let t = probe(&acct(9), &a.address, "mesaj", true, i as i64); assert_eq!(z.add_tx(&t), None); }
     let t0 = 1_800_000_000_000i64;
     let mut log: Vec<Vote> = Vec::new();
     for n in 1..60 {

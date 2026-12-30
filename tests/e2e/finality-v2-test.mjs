@@ -1,4 +1,4 @@
-// Finality v2 on three Rust nodes (ports 7740-7742), a prober, a temporary folder. Never touches a live network.
+// Finality v2 on three Rust nodes on free ports, a prober, a temporary folder. Never touches a live network.
 // The chain starts without finality v2. Once the prober has scored the three node identities, the rules get a block S of the chain
 // (finalityV2Start) and a future H (finalityV2Height) and the nodes restart (lib/finality-start.mjs), so the first epoch set has three
 // members, from the state at S. From H on the nodes sign v2 votes, gossip them
@@ -11,6 +11,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { pinFinalityStart } from './lib/finality-start.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -24,7 +25,7 @@ const D = (port) => 'http://127.0.0.1:' + port;
 const until = async (condition, s) => { for (let i = 0; i < s * 4; i++) { if (await condition()) return true; await sleep(250); } return false; };
 let H = 0;                                        // finalityV2Height, set once the start block is known
 const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address'], { encoding: 'utf8' }).stdout.trim();
-const PORTS = [7740, 7741, 7742];
+const PORTS = await freePorts(3);
 const start = (port, reward) => {
   const peers = PORTS.filter((p) => p !== port).map(D).join(',');
   const p = spawn(NODE, ['--port', String(port), '--name', 'v' + port, '--peers', peers, '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,

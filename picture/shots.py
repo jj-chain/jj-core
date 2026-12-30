@@ -20,6 +20,10 @@ import tempfile
 import threading
 import time
 
+if '--help' in sys.argv[1:] or len(sys.argv) < 3:
+    print(__doc__.splitlines()[0])
+    sys.exit(0 if '--help' in sys.argv[1:] else 2)
+
 from PIL import Image
 
 IDLE, NET, PASSWORD = 0x40, 'sample-test-1', 'sample-pass-1'
@@ -49,7 +53,7 @@ user.SetProcessDPIAware()
 DESK = f'jj-shots-{os.getpid()}'
 desk = user.CreateDesktopW(DESK, None, None, 0, 0x10000000, None)
 assert desk and user.SetThreadDesktop(desk), ctypes.get_last_error()
-listed, missing = [], []
+listed, missing, matched = [], [], []
 
 
 LEFT_OUT = """No image, because the check build has no way there yet:
@@ -195,6 +199,8 @@ def note(name, state, how, files):
 
 
 def wanted(name):
+    if only in name:
+        matched.append(name)
     return only in name
 
 
@@ -508,5 +514,7 @@ if not only:
                                   + '\n\n' + '\n'.join(listed) + '\n\n' + LEFT_OUT, encoding='utf-8')
 server.shutdown()
 shutil.rmtree(work, ignore_errors=True)
+if not matched:
+    sys.exit(f'nothing matched {only!r}: names are compared without the language and .png, and the pages of the setup have one name together, 40-setup')
 print(f'{len(listed)} images' + (f', not made: {missing}' if missing else ''))
 sys.exit(bool(missing))

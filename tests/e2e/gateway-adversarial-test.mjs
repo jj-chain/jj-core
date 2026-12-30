@@ -1,9 +1,9 @@
 // WALLET GATEWAY, adversarial cases (TEST-PLAN.md section 2 "NEAR web4", missing adversarial cases; FEATURES F180, F187, F192).
 // gateway-test.mjs covers the normal flow; this suite covers what a hostile page or a confused host can try.
 // Three Rust nodes on this machine, temporary folders, test keystores and a test password; never touches a live network or a real keystore:
-//   node 1  port 7660, gateway 7670   mines; the wallet agent approves real payments and mail here
-//   node 2  port 7661, gateway 7671   no mining; amount-format table (what the wallet window would show), nothing is approved
-//   node 3  port 7662, gateway 7672   no mining; the total limit of 40 requests
+//   node 1   mines; the wallet agent approves real payments and mail here
+//   node 2   no mining; amount-format table (what the wallet window would show), nothing is approved
+//   node 3   no mining; the total limit of 40 requests
 // A small "wallet agent" stands in for the desktop wallet window (same approach as gateway-test.mjs): it reads a pending request,
 // runs the wallet (jjnet gateway-job) with the test password and leaves the result with the node.
 // Checked:
@@ -22,11 +22,12 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { writeAddress } from './lib/address.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const JJNET = join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
 const PASSWORD = 'test-password', REJECTED = 'reddedildi';
-const P1 = 7660, P2 = 7661, P3 = 7662, D = 'http://127.0.0.1:' + P1, D2 = 'http://127.0.0.1:' + P2, D3 = 'http://127.0.0.1:' + P3, SP = P1 + 10;
+const [P1, P2, P3] = await freePorts(3), D = 'http://127.0.0.1:' + P1, D2 = 'http://127.0.0.1:' + P2, D3 = 'http://127.0.0.1:' + P3, SP = P1 + 10;
 const temp = mkdtempSync(join(tmpdir(), 'jj-gateway-adv-')), data = join(temp, 'data'), data2 = join(temp, 'data2'), data3 = join(temp, 'data3'), processes = [];
 let ok = 0, failed = 0, known = 0;
 const check = (name, condition, detail = '') => { if (condition) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (detail ? '  -> ' + detail : '')); } };
