@@ -5,6 +5,7 @@
 //! is lost. An honest peer beside k others that invent chains needs about k + 1 times as long, however long those chains are.
 use super::peer_http::peer_bytes;
 use super::*;
+use crate::chain::{form_then_hash, Room};
 use std::collections::BTreeSet;
 
 type Hash = [u8; 32];
@@ -31,7 +32,7 @@ struct Body { height: i64, prev: Hash, text: Box<str>, by: Arc<str> }
 struct Mark { height: i64, lowest: i64, below: Hash, by: Arc<str> }
 #[derive(Default)]
 struct Owner { bodies: BTreeSet<(i64, Hash)>, bytes: usize, marks: BTreeSet<(i64, Hash)>, last: Option<Instant> }
-/// Blocks that have been fetched and are not in the chain yet: each has the hash that it was asked for, more is not known of it. They are found by their hash, so
+/// Blocks that have been fetched and are not in the chain yet: each has the form of a block and the hash that it was asked for, more is not known of it. They are found by their hash, so
 /// another peer can go on with them. As text, because a parsed block takes many times as much.
 ///
 /// If there is no room, whoever brought the most loses his highest blocks, so nobody can push out what another one brought. A mark stays in their place. So also a
@@ -177,18 +178,23 @@ impl Fetching {
     /// Is this block here already? Then its peer need not be asked for it again
     pub(super) fn has(&self, hash: &str) -> bool { key(hash).map_or(false, |h| self.store.has(&h)) }
 }
-/// The block that a peer named. `text` and what it follows on, if it came with it
+/// The block that a peer named. `block`: what it follows on and its text, if it came with it
 struct Named { hash: Hash, height: i64, block: Option<(Hash, String)> }
-/// The turn of `peer` begins. False: its block is too large
-fn open(a: &mut Fetching, peer: &str, named: &mut Named, limits: &Limits, now: Instant) -> bool {
+/// A block that came with its name. The node has looked at it already: it answers "unknown-parent" only to a block with the right form and hash. But this is where it
+/// goes into the store, so it is checked here too, and nothing depends on the order of the checks elsewhere.
+fn came(b: &Value, limits: &Limits) -> Result<Named, &'static str> {
+    let height = height_of(b).ok_or("height")?;
+    let c = form_then_hash(b, None, &(limits.room)(height))?;
+    Ok(Named { hash: key(&c.hash).ok_or("hash")?, height, block: Some((before(b).ok_or("unknown-parent")?, c.text)) })
+}
+/// The turn of `peer` begins
+fn open(a: &mut Fetching, peer: &str, named: &mut Named, limits: &Limits, now: Instant) {
     a.lane.turns.insert(peer.into(), now);
     a.lane.waiting.remove(peer);
     a.lane.on = Some(peer.into());
     a.lane.bare = (named.block.is_none() && !a.store.has(&named.hash)).then_some((named.hash, false));
-    let Some((prev, text)) = named.block.take() else { return true };
-    let good = text.len() <= (limits.size)(named.height);
-    if good { a.store.put(named.hash, named.height, prev, text, peer, limits.pin.as_ref().filter(|p| !p.2).map(|p| p.0)); }
-    good
+    let Some((prev, text)) = named.block.take() else { return };
+    a.store.put(named.hash, named.height, prev, text, peer, limits.pin.as_ref().filter(|p| !p.2).map(|p| p.0));
 }
 
 // ---------------------------------------------------------------- one turn
@@ -200,8 +206,8 @@ pub(super) struct Limits {
     pub(super) floor: i64,
     /// the entry checkpoint, and whether our chain has it
     pub(super) pin: Option<(i64, String, bool)>,
-    /// how large may a block be
-    pub(super) size: Box<dyn Fn(i64) -> usize + Send>,
+    /// how large may a block of this height be
+    pub(super) room: Box<dyn Fn(i64) -> Room + Send>,
 }
 /// The node, the peer and the clock. A trait, so that the tests need no network and no time
 trait Way {
@@ -319,19 +325,17 @@ fn fetch(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, begin: Instant, (want, 
     // before every request: one that trickles, or never comes to its end, takes up to two minutes
     let over = || { let now = w.now(); now.saturating_duration_since(begin) >= TURN && all.lock().unwrap().lane.other(peer, now) };
     if over() { return Some(End::Over); }
-    let block = (limits.size)(height);
+    let block = (limits.room)(height).bytes.max(0) as usize;
     let most = { let mut a = all.lock().unwrap(); let p = a.lane.paces.entry(peer.into()).or_default(); (many && p.runs()).then_some(p.n.min((height - ground).max(1) as usize)) };
-    // Puts the blocks of an answer into the store. Some(Ok(n)): so many; Some(Err(())): one is wrong. None: no block in it, but no wrong one either. It was cut off, or
+    // Puts the blocks of an answer into the store. Some(Ok(n)): so many; Some(Err(why)): one is wrong. None: no block in it, but no wrong one either. It was cut off, or
     // it is no such list at all, because something on the way answered instead of the peer (both only without encryption): it counts as no answer, and nobody lied
-    let read = |answer: Vec<u8>, run: bool| -> Option<Result<usize, ()>> {
-        let (mut next, mut y, mut n, mut bad) = (want, height, 0, false);
+    let read = |answer: Vec<u8>, run: bool| -> Option<Result<usize, &'static str>> {
+        let (mut next, mut y, mut n, mut bad) = (want, height, 0, None);
         let whole = each_block(&answer, run, |b| {
             // a run goes further down than needed: what is known already is not looked at
             if n > 0 && y <= ground { return true; }
-            let hash = hex::encode(next);
-            let good = b["hash"].as_str() == Some(&hash) && height_of(&b) == Some(y) && crate::chain::block_hash(&b) == hash;
-            let text = if good { b.to_string() } else { String::new() };
-            let Some(prev) = before(&b).filter(|_| good && text.len() <= (limits.size)(y)) else { bad = true; return false };
+            let good = if b["hash"].as_str() == Some(&hex::encode(next)) { form_then_hash(&b, Some(y), &(limits.room)(y)) } else { Err("hash") };
+            let (prev, text) = match good.and_then(|c| Ok((before(&b).ok_or("unknown-parent")?, c.text))) { Ok(x) => x, Err(why) => { bad = Some(why); return false } };
             let mut a = all.lock().unwrap();
             a.store.put(next, y, prev, text, peer, alone);
             if let Some(x) = a.lane.bare.as_mut().filter(|x| x.0 == next) { x.1 = true; }
@@ -339,7 +343,7 @@ fn fetch(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, begin: Instant, (want, 
             true
         });
         // a list without a block is an answer, and a wrong one
-        if bad || whole && n == 0 { Some(Err(())) } else { (n > 0).then_some(Ok(n)) }
+        if let Some(why) = bad.or((whole && n == 0).then_some("empty")) { Some(Err(why)) } else { (n > 0).then_some(Ok(n)) }
     };
     let mut asked = now;
     let mut came = most.and_then(|n| w.ask(&want, Some(n), block)).and_then(|a| read(a, true));
@@ -355,7 +359,7 @@ fn fetch(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, begin: Instant, (want, 
     let took = w.now().saturating_duration_since(asked);
     match came {
         None => Some(End::Broke),
-        Some(Err(())) => { all.lock().unwrap().store.forget(peer); Some(End::Refused("a block it sent is not the one it was asked for, or too large".into())) }
+        Some(Err(why)) => { all.lock().unwrap().store.forget(peer); Some(End::Refused(format!("an answer without the right block: {}", why))) }
         Some(Ok(n)) => { all.lock().unwrap().lane.paces.entry(peer.into()).or_default().came(run, n, took); None }
     }
 }
@@ -408,31 +412,34 @@ fn read<T: Send + 'static>(main_: &mpsc::Sender<Event>, f: impl FnOnce(&Chain) -
 /// somebody pushed the block and may have named any address
 pub(super) fn start(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, all: Arc<Mutex<Fetching>>, peer: String, b: Result<Value, (String, i64)>, named: bool, limits: Limits) {
     let block = match &b {
-        Ok(b) => (|| Some(Named { hash: key(b["hash"].as_str()?)?, height: height_of(b)?, block: Some((before(b)?, b.to_string())) }))(),
-        Err((h, y)) => key(h).map(|hash| Named { hash, height: *y, block: None }),
+        Ok(b) => came(b, &limits),
+        Err((h, y)) => key(h).map(|hash| Named { hash, height: *y, block: None }).ok_or("format"),
     };
     drop(b);
     // no turn can begin with this. Without a rest it would be asked before all others again and again. Not if the block was pushed: anybody can write any address
-    let Some(mut block) = block else { if named { let t = unusable(&mut all.lock().unwrap(), &peer, Instant::now()); let _ = main_.send(Event::Say(t)); } return };
+    let mut block = match block {
+        Ok(x) => x,
+        Err(why) => { if named { let t = unusable(&mut all.lock().unwrap(), &peer, why, Instant::now()); let _ = main_.send(Event::Say(t)); } return }
+    };
     // another one was quicker: this one has its turn after it. Not if the block was pushed: anybody can write any address, and a peer names its tip soon anyway
     if busy.swap(true, Ordering::SeqCst) { if named { all.lock().unwrap().lane.waits(&peer, Instant::now()); } return; }
     let begin = Instant::now();
-    let good = { let mut a = all.lock().unwrap(); if !a.lane.may(&peer, begin) { busy.store(false, Ordering::SeqCst); return; } open(&mut a, &peer, &mut block, &limits, begin) };
+    { let mut a = all.lock().unwrap(); if !a.lane.may(&peer, begin) { busy.store(false, Ordering::SeqCst); return; } open(&mut a, &peer, &mut block, &limits, begin); }
     let (w, mut said) = (Peer { main_: &main_, peer: &peer, named }, false);
-    let end = if good { turn(&w, &all, &peer, (block.hash, block.height), &limits, &mut said) } else { End::Refused("too-large".into()) };
+    let end = turn(&w, &all, &peer, (block.hash, block.height), &limits, &mut said);
     if let (End::OtherChain, true) = (&end, named) { let _ = main_.send(Event::Path { peer: peer.clone(), path: None }); }
     if let End::Floor = end { let _ = main_.send(Event::SyncFloor(peer.clone())); }
     if let Some(t) = close(&mut all.lock().unwrap(), &peer, &end, begin.elapsed(), Instant::now(), said) { w.say(t); }
     busy.store(false, Ordering::SeqCst);
 }
-/// `peer` named a block that is none: with 64 zeros before it, or a hash that is no hash
-fn unusable(a: &mut Fetching, peer: &str, now: Instant) -> String {
+/// `peer` named a block that is none: `came` refused it, or its hash is no hash
+fn unusable(a: &mut Fetching, peer: &str, why: &str, now: Instant) -> String {
     a.lane.turns.insert(peer.into(), now);
     // a longer rest that is under way goes on
     let before = a.lane.resting.get(peer).copied();
     let until = before.max(Some(now + a.lane.rest(peer, None, false, now))).unwrap();
     a.lane.resting.insert(peer.into(), until);
-    format!("the block that {} names is refused (format): it is not asked for blocks for {} s", peer, until.saturating_duration_since(now).as_secs())
+    format!("the block that {} names is refused ({}): it is not asked for blocks for {} s", peer, why, until.saturating_duration_since(now).as_secs())
 }
 /// What follows from the end of a turn, and the line about it. `said`: the log has the beginning
 fn close(a: &mut Fetching, peer: &str, end: &End, took: Duration, now: Instant, said: bool) -> Option<String> {
@@ -467,7 +474,7 @@ mod tests {
     fn chain(name: &str, n: usize, size: usize) -> Vec<(Hash, Value)> {
         let (mut l, mut prev) = (Vec::new(), hex::encode(ROOT));
         for i in 1..=n {
-            let mut b = json!({ "yukseklik": i, "onceki": prev, "kazan": name, "zorluk": 8, "txler": ["x".repeat(size.saturating_sub(250))], "odeme": {}, "nonce": 0 });
+            let mut b = json!({ "yukseklik": i, "onceki": prev, "kazan": name, "zorluk": 8, "txler": ["x".repeat(size.saturating_sub(270))], "odeme": {}, "nonce": 0, "zaman": i, "is": 1 });
             prev = crate::chain::block_hash(&b);
             b["hash"] = prev.clone().into();
             l.push((key(&prev).unwrap(), b));
@@ -480,6 +487,7 @@ mod tests {
     fn line(c: &[(Hash, Value)], late_ms: u64, rate: usize) -> Line {
         Line { blocks: c.iter().cloned().collect(), tip: (c.last().unwrap().0, c.len() as i64), late: Duration::from_millis(late_ms), rate: rate as f64, runs: true, old: false, lost: Box::new(|_| false), cut: Box::new(|_| false), page: Box::new(|_| false), endless: false, asked: Cell::new(0), given: Cell::new(0), carried: Cell::new(0) }
     }
+    fn limits(floor: i64, pin: Option<(i64, String, bool)>, bytes: usize) -> Limits { Limits { floor, pin, room: Box::new(move |_| Room { txs: 1, bytes: bytes as i64 }) } }
     /// The node, its clock, and its peers by name. `limit`: no trial takes longer. `comes`: blocks that somebody else brings at the n-th request
     struct World { start: Instant, now: Cell<Duration>, limit: Cell<Duration>, comes: RefCell<Option<(usize, Vec<Hash>)>>, chain: RefCell<HashMap<Hash, i64>>, path: RefCell<Vec<Hash>>, why: RefCell<HashMap<Hash, String>>, peers: BTreeMap<String, Line>, all: Mutex<Fetching>, said: RefCell<Vec<String>>, size: usize, floor: i64, pin: Option<(i64, String, bool)>, most_held: Cell<usize>, most_path: Cell<usize>, looked: Cell<usize> }
     fn world(peers: Vec<(&str, Line)>) -> World {
@@ -490,15 +498,15 @@ mod tests {
         fn passed(&self) -> Duration { self.now.get() - S(10_000) }
         fn clear(&self) { self.all.lock().unwrap().clear(Way::now(&At(self, ""))); }
         fn kept(&self) -> usize { self.all.lock().unwrap().store.count() }
-        /// one turn, as `start` does it. `came`: the named block has come with its name
+        /// one turn, as `start` does it. `with_text`: the named block has come with its name
         fn turn(&self, peer: &str) -> End { self.turn_with(peer, true) }
-        fn turn_with(&self, peer: &str, came: bool) -> End {
+        fn turn_with(&self, peer: &str, with_text: bool) -> End {
             let (l, now) = (&self.peers[peer], Way::now(&At(self, peer)));
-            let limits = Limits { floor: self.floor, pin: self.pin.clone(), size: { let s = self.size; Box::new(move |_| s) } };
+            let limits = limits(self.floor, self.pin.clone(), self.size);
             let b = &l.blocks[&l.tip.0];
-            let mut named = Named { hash: l.tip.0, height: l.tip.1, block: came.then(|| (before(b).unwrap(), b.to_string())) };
-            let (good, mut said) = (open(&mut self.all.lock().unwrap(), peer, &mut named, &limits, now), false);
-            let end = if good { turn(&At(self, peer), &self.all, peer, l.tip, &limits, &mut said) } else { End::Refused("too-large".into()) };
+            let (mut named, mut said) = (if with_text { came(b, &limits).ok().unwrap() } else { Named { hash: l.tip.0, height: l.tip.1, block: None } }, false);
+            open(&mut self.all.lock().unwrap(), peer, &mut named, &limits, now);
+            let end = turn(&At(self, peer), &self.all, peer, l.tip, &limits, &mut said);
             let t = close(&mut self.all.lock().unwrap(), peer, &end, Way::now(&At(self, peer)) - now, Way::now(&At(self, peer)), said);
             self.said.borrow_mut().extend(t);
             end
@@ -546,7 +554,7 @@ mod tests {
             if (l.lost)(l.asked.get()) { self.pause(step); return None; }
             let mut list = Vec::new();
             let (mut at, mut bytes) = (*hash, 0);
-            while let Some(b) = l.blocks.get(&at).filter(|_| list.len() < most.map_or(1, |n| if l.old { RUN } else { n }) && bytes <= RUN_BYTES) { let t = b.to_string(); bytes += t.len(); list.push(t); at = before(b).unwrap(); }
+            while let Some(b) = l.blocks.get(&at).filter(|_| list.len() < most.map_or(1, |n| if l.old { RUN } else { n }) && bytes <= RUN_BYTES) { let t = b.to_string(); bytes += t.len(); list.push(t); let Some(p) = before(b) else { break }; at = p; }
             if list.is_empty() || most.is_some() && !l.runs { return None; }
             assert!(bytes <= limit + 65_536, "{bytes}");
             // the end of the answer moves on with what comes, but not beyond the time for one block (`Span::Grows`); and the sender has an end too
@@ -564,7 +572,7 @@ mod tests {
         fn add(&self, b: Value, _: bool) -> Option<String> {
             let h = key(b["hash"].as_str().unwrap()).unwrap();
             if let Some(w) = self.0.why.borrow().get(&h) { return Some(w.clone()); }
-            if b.get("junk").is_some() { return Some("format".into()); }
+            if b["txler"][0] == "spoiled" { return Some("tx-sig".into()); }
             if self.0.has(&h) { return Some("exists".into()); }
             if !self.0.has(&before(&b).unwrap()) { return Some("unknown-parent".into()); }
             self.0.chain.borrow_mut().insert(h, height_of(&b).unwrap());
@@ -842,8 +850,7 @@ mod tests {
         let (main_, _events) = mpsc::channel();
         let all = Arc::new(Mutex::new(Fetching::default()));
         for named in [false, true] {
-            let limits = Limits { floor: 0, pin: None, size: Box::new(|_| 1000) };
-            start(main_.clone(), Arc::new(AtomicBool::new(true)), all.clone(), "a".into(), Err(("ab".repeat(32), 5)), named, limits);
+            start(main_.clone(), Arc::new(AtomicBool::new(true)), all.clone(), "a".into(), Err(("ab".repeat(32), 5)), named, limits(0, None, 1000));
             assert_eq!(all.lock().unwrap().lane.is_waiting("a", Instant::now()), named);
         }
     }
@@ -875,7 +882,7 @@ mod tests {
         let mut c = Vec::new();
         let mut prev = hex::encode(ROOT);
         for i in 101..=150 {
-            let mut b = json!({ "yukseklik": i, "onceki": prev, "kazan": "x", "zorluk": 8, "txler": [], "odeme": {}, "nonce": 0 });
+            let mut b = json!({ "yukseklik": i, "onceki": prev, "kazan": "x", "zorluk": 8, "txler": [], "odeme": {}, "nonce": 0, "zaman": i, "is": 1 });
             prev = crate::chain::block_hash(&b);
             b["hash"] = prev.clone().into();
             c.push((key(&prev).unwrap(), b));
@@ -884,12 +891,12 @@ mod tests {
         assert_eq!((w.turn("a"), w.kept(), w.chain.borrow().len()), (End::Refused("height".into()), 0, 1));
         assert!(before(&json!({ "onceki": "0" })).is_none() && before(&json!({ "onceki": hex::encode(ROOT) })) == Some(ROOT));
     }
-    /// The hash does not cover what else stands in a block. A copy with something more in it does not cost the honest peer its chain
+    /// The hash covers only the signature of a transaction. A copy with another transaction under the same signature does not cost the honest peer its chain
     #[test]
     fn a_spoiled_copy_is_fetched_again_from_the_peer_whose_chain_it_is() {
         let c = chain("a", 600, 500);
         let mut spoiled = c.clone();
-        for x in &mut spoiled[..300] { x.1["junk"] = json!(1); }
+        for x in &mut spoiled[..300] { x.1["txler"][0] = json!("spoiled"); }
         let w = world(vec![("l", line(&spoiled, 50, 100_000)), ("h", line(&c, 50, 100_000))]);
         for (h, b) in &spoiled { w.all.lock().unwrap().store.put(*h, height_of(b).unwrap(), before(b).unwrap(), b.to_string(), "l", None); }
         assert_eq!(w.turn("h"), End::Here);
@@ -897,25 +904,24 @@ mod tests {
         assert!(w.said.borrow().iter().any(|t| t.starts_with("a block that l had sent for the chain of h is bad")));
         // by itself it is refused
         let w = world(vec![("l", line(&spoiled, 50, 100_000))]);
-        assert_eq!(w.turn("l"), End::Refused("format".into()));
-        assert_eq!((w.all.lock().unwrap().store.count(), w.said.borrow().last().unwrap().as_str()), (0, "the chain of l is refused (format): what it sent is dropped, 0 blocks of others are kept, and it is not asked for blocks for 5 s"));
+        assert_eq!(w.turn("l"), End::Refused("tx-sig".into()));
+        assert_eq!((w.all.lock().unwrap().store.count(), w.said.borrow().last().unwrap().as_str()), (0, "the chain of l is refused (tx-sig): what it sent is dropped, 0 blocks of others are kept, and it is not asked for blocks for 5 s"));
     }
     /// A block that is too large, and one that is not the one that was asked for
     #[test]
     fn a_bad_block_ends_the_turn() {
         let mut c = chain("a", 100, 500);
-        let w = World { size: 400, ..world(vec![("a", line(&c, 50, 100_000))]) };
-        assert_eq!((w.turn("a"), w.kept()), (End::Refused("too-large".into()), 0));
+        assert_eq!(came(&c[99].1, &limits(0, None, 400)).err(), Some("too-large"));
         // its newest block is small, the one below it is not
-        let mut tip = json!({ "yukseklik": 101, "onceki": hex::encode(c[99].0), "kazan": "a", "zorluk": 8, "txler": [], "odeme": {}, "nonce": 0 });
+        let mut tip = json!({ "yukseklik": 101, "onceki": hex::encode(c[99].0), "kazan": "a", "zorluk": 8, "txler": [], "odeme": {}, "nonce": 0, "zaman": 101, "is": 1 });
         let hash = crate::chain::block_hash(&tip);
         tip["hash"] = hash.clone().into();
         let w = World { size: 400, ..world(vec![("a", line(&[&c[..], &[(key(&hash).unwrap(), tip)]].concat(), 50, 100_000))]) };
-        assert!(matches!(w.turn("a"), End::Refused(why) if why.ends_with("or too large")) && w.kept() == 0 && w.peers["a"].given.get() > 0);
+        assert!(matches!(w.turn("a"), End::Refused(why) if why.ends_with(": too-large")) && w.kept() == 0 && w.peers["a"].given.get() > 0);
         for i in [95, 50] {
             let right = std::mem::replace(&mut c[i].1["nonce"], json!(7));
             let w = world(vec![("a", line(&c, 50, 100_000))]);
-            assert!(matches!(w.turn("a"), End::Refused(_)), "{i}");
+            assert!(matches!(w.turn("a"), End::Refused(why) if why.ends_with(": hash")), "{i}");
             c[i].1["nonce"] = right;
         }
         // what the node says to a block: refused, or not now
@@ -925,6 +931,36 @@ mod tests {
             assert_eq!(w.turn("a"), end);
             assert_eq!((w.all.lock().unwrap().store.count(), w.has(&c[48].0), w.has(&c[49].0)), (kept, true, false));
             if kept > 0 { assert_eq!(w.said.borrow().last().unwrap(), "the chain of a cannot be taken now (time-ahead); 51 blocks are kept, and it is asked again after 5 s"); }
+        }
+    }
+    /// A block with a wrong form costs no hash, whether it was asked for or came with its name, and nothing of it is kept
+    #[test]
+    fn a_block_with_a_wrong_form_is_refused_before_it_is_hashed() {
+        use crate::chain::tests::{changed, hashes, wrong_forms};
+        let c = chain("a", 5, 500);
+        let good = &c[4].1;
+        let mut l: Vec<(&str, Value, u64)> = wrong_forms(good).into_iter().map(|(why, b)| (why, b, 0)).collect();
+        l.push(("too-large", changed(good, |b| { b.insert("txler".into(), json!([1, 2])); }), 0));
+        l.push(("too-large", changed(good, |b| { b.insert("txler".into(), json!(["x".repeat(2000)])); }), 0));
+        l.push(("unknown-parent", changed(good, |b| { b.insert("onceki".into(), json!("0")); }), 1));
+        let mut false_hash = good.clone();
+        false_hash["hash"] = json!("ab".repeat(32));
+        l.push(("hash", false_hash, 1));
+        for (why, b, n) in l {
+            let tip = key(b["hash"].as_str().unwrap()).unwrap();
+            // only its name is known, and the peer is asked for it
+            let w = world(vec![("a", line(&[(tip, b.clone())], 50, 100_000))]);
+            assert_eq!(hashes(|| fetch(&At(&w, "a"), &w.all, "a", Way::now(&At(&w, "a")), (tip, 5), false, 0, &limits(0, None, 1000), None)), (Some(End::Refused(format!("an answer without the right block: {why}"))), n), "{b}");
+            assert_eq!(w.kept(), 0);
+            // it came with its name
+            for named in [true, false] {
+                let ((main_, events), all) = (mpsc::channel(), Arc::new(Mutex::new(Fetching::default())));
+                assert_eq!(hashes(|| start(main_, Arc::new(AtomicBool::new(false)), all.clone(), "a".into(), Ok(b.clone()), named, limits(0, None, 1000))).1, n, "{b}");
+                let said: Vec<String> = events.try_iter().map(|e| match e { Event::Say(t) => t, _ => panic!("the node is asked for something") }).collect();
+                assert_eq!(said.len(), usize::from(named));
+                assert!(said.iter().all(|t| t.starts_with(&format!("the block that a names is refused ({why})"))), "{said:?}");
+                assert!(all.lock().unwrap().store.count() == 0 && !all.lock().unwrap().has(b["hash"].as_str().unwrap()));
+            }
         }
     }
     /// The entry checkpoint: another chain is left as soon as it has another block at that height, and of the right one nothing is taken before it is recognised,
@@ -1015,10 +1051,10 @@ mod tests {
         for (i, p) in peers.iter().enumerate() { f.lane.waits(p, now + S(i as u64)); }
         let next = |f: &mut Fetching, busy| f.next_(busy, &peers, now + S(2), || Some("usual".into())).unwrap();
         assert_eq!((next(&mut f, true).as_str(), next(&mut f, false).as_str()), ("usual", "a"));
-        assert_eq!(unusable(&mut f, "a", now + S(2)), "the block that a names is refused (format): it is not asked for blocks for 5 s");
+        assert_eq!(unusable(&mut f, "a", "format", now + S(2)), "the block that a names is refused (format): it is not asked for blocks for 5 s");
         f.lane.waits("b", now + S(3));
         f.lane.rest("c", Some(S(600)), true, now);
-        assert!(unusable(&mut f, "c", now + S(9)).ends_with("591 s") && f.lane.rests("c", now + S(599)) && !f.lane.rests("c", now + S(600)));
+        assert!(unusable(&mut f, "c", "format", now + S(9)).ends_with("591 s") && f.lane.rests("c", now + S(599)) && !f.lane.rests("c", now + S(600)));
         assert!(f.lane.rests("a", now + S(6)) && !f.lane.may("a", now + S(8)) && f.lane.may("b", now + S(8)));
         l.waits("a", now);
         assert!(!l.may("a", now) && !l.waiting.contains_key("a") && l.rests("a", now + S(4)) && !l.rests("a", now + S(5)));

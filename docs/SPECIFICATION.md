@@ -191,18 +191,20 @@ A block is checked in this order. The state before is the state of the parent, w
 
 | | Check | Error |
 |---|---|---|
-| 1 | `hash` is a string and equal to 3.3 | `hash` |
-| 2 | `yukseklik` is an integer | `height` |
+| 1 | `hash` is a string | `hash` |
+| 2 | `yukseklik` is an integer, and the parent's + 1 if `onceki` is the root or a known block | `height` |
 | 3 | count and size (3.4) | `too-large` |
 | 4 | strict form (3.5) | `format` |
 | 5 | if there is an `oylar`, its form (10.1) | `oylar-format` |
-| 6 | `onceki` is the root or a known valid block | `unknown-parent` |
-| 7 | height is the parent's + 1 | `height` |
+| 6 | `hash` is equal to 3.3 | `hash` |
+| 7 | `onceki` is the root or a known valid block | `unknown-parent` |
 | 8 | time (4.2: `time-behind`, then `time-ahead`); `is` is the required work of 4.4 (`bad-pow`); with RandomX the range of `nonce` (`rules`); proof of work 4.1 or 4.3 (`bad-pow`) | as named |
 | 9 | every transaction, in order (5 and 6) | `tx-` and the name of section 5 or 7; `unauthorized` becomes `tx-auth` |
 | 10 | `odeme` (8) | `payouts` |
 | 11 | the finality records (10) | `oy-...`, `kanit-...` |
 
+The hash stands behind size and form, so a block that is no block costs nobody a hash. This holds wherever a block of somebody else is read: pushed, fetched, in a
+deep resync, on the way to a checkpoint, and from the chain file (`form_then_hash` in `src/chain.rs`).
 **Vectors:** the `chain-*.json` files. Each has the rules, the difficulty, blocks in the order in which they are given to a node, the result of each, and the state after each valid one.
 
 ## 4. Proof of work, time, difficulty

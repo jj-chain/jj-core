@@ -251,10 +251,10 @@ fn a_final_is_settled_by_blocks_or_by_the_clock() {
     let by_blocks = z.settled().unwrap();
     assert!(decided(&by_blocks) == 59 - 17, "more than 16 blocks below the tip: {}", decided(&by_blocks));
     // the node is off for ten seconds, then sees a block again (here: a refused one, only its clock counts)
-    assert_eq!(z.add_block(&json!({ "hash": "x" }), t0 + 69_000), Err("hash"));
+    assert_eq!(z.add_block(&json!({ "hash": "x" }), t0 + 69_000), Err("height"));
     let by_clock = z.settled().unwrap();
     assert_eq!(decided(&by_clock), 52, "more than 16 seconds old");
-    assert_eq!(z.add_block(&json!({ "hash": "x" }), t0 + 3_600_000), Err("hash"));
+    assert_eq!(z.add_block(&json!({ "hash": "x" }), t0 + 3_600_000), Err("height"));
     assert_eq!(z.settled().unwrap(), br.highest_final(), "after an hour every final is settled");
     // a fork from the block before it is refused, one that contains it is not
     let path = z.path_(&z.tip);

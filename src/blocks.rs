@@ -11,7 +11,7 @@
 //! Threads. An `ChainFile` is a handle that can be cloned; any thread may read. A line has a place only once it is written as a whole, so no reader sees a
 //! half one. The file and the places change together in `replace`, behind one lock: readers finish the block they are at, the read handle is closed (on
 //! Windows an open one can refuse the rename), the file is replaced, and the next reader opens the new one with the new places.
-use crate::chain::block_hash;
+use crate::chain::{form_then_hash, Room};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -144,7 +144,11 @@ impl ChainFile {
         if check(&bytes) != place.check { return Err(format!("the {} bytes at {} are not the ones that were stored", place.len, place.offset)); }
         let line = String::from_utf8(bytes).map_err(|_| "not UTF-8")?;
         let b: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-        if block_hash(&b) != hash { return Err("the block there has another hash".into()); }
+        match form_then_hash(&b, None, &Room::ANY) {
+            Ok(c) if c.hash == hash => {}
+            Ok(_) | Err("hash") => return Err("the block there has another hash".into()),
+            Err(why) => return Err(format!("what is there is no block ({})", why)),
+        }
         Ok(Some((Arc::from(line), Some(b))))
     }
     /// Runs `with`, which may replace the chain file, while nobody reads it and no read handle is open. If it did (Some), the places are those of the
@@ -206,5 +210,32 @@ fn read_at(f: &File, b: &mut [u8], offset: u64) -> io::Result<()> {
         let mut done = 0;
         while done < b.len() { match std::os::windows::fs::FileExt::seek_read(f, &mut b[done..], offset + done as u64) { Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()), Ok(n) => done += n, Err(e) if e.kind() == io::ErrorKind::Interrupted => {} Err(e) => return Err(e) } }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chain::tests::{changed, hashes, wrong_forms};
+    use serde_json::json;
+    /// What stands at a place of the file and has not the form of a block is not given out, and nobody hashes it
+    #[test]
+    fn a_line_with_a_wrong_form_is_not_given_out() {
+        let good = changed(&json!({ "yukseklik": 5, "onceki": "cd".repeat(32), "kazan": "m", "zorluk": 1, "txler": [], "odeme": {}, "nonce": 0, "zaman": 1, "is": 1 }), |_| {});
+        let path = std::env::temp_dir().join(format!("jj-wrong-line-{}.jsonl", std::process::id()));
+        let read = |b: &Value| {
+            let (line, s) = (b.to_string(), ChainFile::new(&path, 0));
+            std::fs::write(&path, format!("{line}\n")).unwrap();
+            s.written(b["hash"].as_str().unwrap(), 0, &line);
+            let (l, n) = hashes(|| s.line(b["hash"].as_str().unwrap()));
+            (l.is_some(), n, s.warning())
+        };
+        for (why, b) in wrong_forms(&good) {
+            let (there, n, says) = read(&b);
+            assert_eq!((there, n), (false, 0), "{b}");
+            assert!(says.unwrap().contains(&format!("what is there is no block ({why})")));
+        }
+        assert_eq!(read(&good), (true, 1, None));
+        std::fs::remove_file(&path).unwrap();
     }
 }

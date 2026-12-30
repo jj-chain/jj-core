@@ -267,7 +267,7 @@ fn a_new_node_follows_only_the_chain_with_the_signed_block() {
 fn the_start_of_the_network_limits_what_a_new_node_follows() {
     let d = Dir::new("start");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-    for (name, start, height, why) in [("listed", Some((now + 3_600_000).to_string()), 1002, "height"), ("low", Some((now + 3_600_000).to_string()), 1000, "hash"), ("unlisted", None, 1002, "hash")] {
+    for (name, start, height, why) in [("listed", Some((now + 3_600_000).to_string()), 1002, "height"), ("low", Some((now + 3_600_000).to_string()), 1000, "format"), ("unlisted", None, 1002, "format")] {
         let dir = d.0.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();

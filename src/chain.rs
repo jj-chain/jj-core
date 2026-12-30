@@ -701,7 +701,7 @@ fn drop_columns(d: &mut State, l: &[(String, String, String)]) {
     }
 }
 /// The form of a block: only the fields the block hash covers, all of them there, with exact types, and plain integers for all numbers
-/// (a walk over the block that allocates nothing, after the size check and before signatures and proof of work). So nothing outside the hash can
+/// (a walk over the block that allocates nothing, after the size check and before the hash). So nothing outside the hash can
 /// be changed by whoever relays it, and one proof of work has one hash: RandomX covers the value of the nonce, the hash its spelling, and the hash
 /// decides who may join a member set (`finality::change_rank`). The field of the finality records (`oylar`, hashed as `v`) is there only in a block that has
 /// some, as an array.
@@ -1002,9 +1002,44 @@ fn hash_preimage(b: &Value, with_nonce: bool) -> String {
     if let Some(v) = b.get(fin::RECORDS_FIELD) { m.insert("v".into(), v.clone()); }
     Value::Object(m).to_string()
 }
-/// Block hash (the block's identity): sha256(hash preimage, nonce included)
+/// Block hash (the block's identity): sha256(hash preimage, nonce included). For a block that this program made itself; one from anybody else goes through
+/// `form_then_hash`.
 pub fn block_hash(b: &Value) -> String {
+    #[cfg(test)]
+    HASHED.with(|n| n.set(n.get() + 1));
     sha(&hash_preimage(b, true))
+}
+#[cfg(test)]
+thread_local! {
+    /// how many blocks this thread has hashed: the tests of `form_then_hash` and of those that call it
+    pub(crate) static HASHED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// How many transactions and bytes a block may have
+pub struct Room { pub txs: i64, pub bytes: i64 }
+impl Room {
+    /// at this height, by the rules
+    pub fn at(config: &Config, height: i64) -> Room { Room { txs: config.param("blockMaxTxs", height), bytes: config.param("blockMaxBytes", height) } }
+    /// for a block in our own chain file: its size was checked before it was written
+    pub const ANY: Room = Room { txs: i64::MAX, bytes: i64::MAX };
+}
+/// the finality records of a block, if it has the field for them
+pub type Records = Option<(Vec<fin::Vote>, Vec<fin::Evidence>)>;
+/// What `form_then_hash` gives back about a block: its hash, its compact text, its finality records
+pub struct Checked { pub hash: String, pub text: String, pub records: Records }
+/// The only place that hashes a block which this program did not make itself: one from a peer, from a miner's program or from a file. The checks stand in this order:
+/// height, size, form with records, hash. So a block of a wrong form costs no hash, and only a block of the right form ever has one. `height`: the one
+/// that it must have, None if the caller does not know it. Signatures, the place in the chain, work and state are not checked here.
+pub fn form_then_hash(b: &Value, height: Option<i64>, room: &Room) -> Result<Checked, &'static str> {
+    let claimed = text(b.get("hash")).ok_or("hash")?;
+    let stated = height_of(b).ok_or("height")?;
+    if height.map_or(false, |h| h != stated) { return Err("height"); }
+    if txs(b).len() as i64 > room.txs { return Err("too-large"); }
+    let written = b.to_string();
+    if written.len() as i64 > room.bytes { return Err("too-large"); }
+    if !block_form_ok(b) { return Err("format"); }
+    let records = match b.get(fin::RECORDS_FIELD) { Some(v) => Some(fin::parse_records(v)?), None => None };
+    if block_hash(b) != claimed { return Err("hash"); }
+    Ok(Checked { hash: claimed.to_string(), text: written, records })
 }
 /// Blob mined with RandomX (76 bytes): "JJRX" · version (1 byte) · 2 zero bytes · sha256(hash preimage without nonce) (32 bytes) ·
 /// nonce (4 bytes, little-endian, at byte 39) · 33 zero bytes. xmrig mines this blob as is.
@@ -1160,25 +1195,19 @@ impl Chain {
         let total: f64 = l[..n].iter().map(|x| x.1 as f64).sum();
         16f64.max((total * target / duration + 0.5).floor())
     }
-    /// What a block says by itself, without its parent: hash, size, form and records. Returns its hash, height, parent and finality records.
-    #[allow(clippy::type_complexity)]
-    fn check_form(&self, b: &Value) -> Result<(String, i64, String, Option<(Vec<fin::Vote>, Vec<fin::Evidence>)>), &'static str> {
-        let hash = text(b.get("hash")).ok_or("hash")?.to_string();
-        if self.blocks.contains_key(&hash) { return Err("exists"); }
-        if block_hash(b) != hash { return Err("hash"); }
-        let height_field = full(b.get("yukseklik")).ok_or("height")?;
-        if !self.pin_allows(height_field, &hash) { return Err("checkpoint"); }          // the entry checkpoint only (`pin` module)
-        if txs(b).len() as i64 > self.config.param("blockMaxTxs", height_field) || b.to_string().len() as i64 > self.config.param("blockMaxBytes", height_field) { return Err("too-large"); }
-        if !block_form_ok(b) { return Err("format"); }
-        let records = match b.get(fin::RECORDS_FIELD) { Some(v) => Some(fin::parse_records(v)?), None => None };
-        Ok((hash, height_field, text(b.get("onceki")).ok_or("unknown-parent")?.to_string(), records))
+    /// What a block says by itself (`form_then_hash`), and its height if its parent is known. Returns its hash, height, parent and finality records.
+    fn check_form(&self, b: &Value) -> Result<(String, i64, String, Records), &'static str> {
+        if text(b.get("hash")).map_or(false, |h| self.blocks.contains_key(h)) { return Err("exists"); }
+        let (stated, prev) = (height_of(b).unwrap_or(0), text(b.get("onceki")).unwrap_or(""));
+        let c = form_then_hash(b, self.height_of(prev).map(|h| h + 1), &Room::at(&self.config, stated))?;
+        if !self.pin_allows(stated, &c.hash) { return Err("checkpoint"); }          // the entry checkpoint only (`pin` module)
+        Ok((c.hash, stated, prev.to_string(), c.records))
     }
     /// How far the time of a block may be ahead of the clock
     pub(crate) fn ahead_limit(&self) -> i64 { self.config.future_limit.unwrap_or(FUTURE_LIMIT) }
-    /// What a block says about its place after `prev` (a known block): height, time, required work and the proof of work. `known`: the
+    /// What a block says about its place after `prev` (a known block; `check_form` has compared the height): time, required work and the proof of work. `known`: the
     /// proof of work was checked before (our own stored blocks), so the RandomX value is not computed again. Returns time and work.
     fn check_place(&self, b: &Value, hash: &str, height_field: i64, prev: &str, now_: i64, known: bool) -> Result<(i64, i64), &'static str> {
-        if height_field != self.height_at(prev) + 1 { return Err("height"); }
         let (z, i) = match (full(b.get("zaman")), full(b.get("is"))) { (Some(z), Some(i)) => (z, i), _ => return Err("format") };
         if self.blocks.get(prev).map_or(false, |parent_| z <= parent_.time) { return Err("time-behind"); }
         if z > now_.saturating_add(self.ahead_limit()) { return Err("time-ahead"); }
@@ -1880,4 +1909,101 @@ pub fn find_work(b: &mut Value, work: Option<i64>, difficulty: i64, nonce: u64, 
         n += 1;
     }
     None
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use serde_json::json;
+    /// What `f` gives back, and how many blocks this thread hashed meanwhile
+    pub(crate) fn hashes<T>(f: impl FnOnce() -> T) -> (T, u64) { let before = HASHED.get(); let r = f(); (r, HASHED.get() - before) }
+    /// `b` with a change, and with the hash that fits it
+    pub(crate) fn changed(b: &Value, f: impl FnOnce(&mut Map<String, Value>)) -> Value {
+        let mut b = b.clone();
+        f(b.as_object_mut().unwrap());
+        b["hash"] = block_hash(&b).into();
+        b
+    }
+    /// `good` with one fault each that shows before the hash, and the name of the fault. The hash fits, so whoever hashes first finds nothing wrong with it
+    pub(crate) fn wrong_forms(good: &Value) -> Vec<(&'static str, Value)> {
+        let with = |k: &str, v: Value| changed(good, |b| { b.insert(k.into(), v); });
+        let mut l = vec![("height", with("yukseklik", json!(5.0))), ("height", with("yukseklik", json!("5"))), ("height", changed(good, |b| { b.remove("yukseklik"); }))];
+        l.extend([with("ek", json!(1)), with("zaman", json!(1e3)), with("nonce", json!(-1)), with("kazan", json!(7)), with("odeme", json!({ "x": 1.5 })), with("oylar", json!({}))].map(|b| ("format", b)));
+        l.extend(["is", "txler", "zorluk"].map(|k| ("format", changed(good, |b| { b.remove(k); }))));
+        l.push(("oylar-format", with("oylar", json!([5]))));
+        l
+    }
+    fn first_block() -> (Chain, Value) {
+        let z = Chain::new_(Config::from_rules(&json!({ "network": "n", "initialWork": 1, "params": [{ "height": 0, "values": { "blockMaxTxs": 10, "blockMaxBytes": 10_000 } }] }), 1));
+        let b = z.decode_("m", 10, 1000);
+        (z, b)
+    }
+
+    #[test]
+    fn a_block_with_a_wrong_form_is_refused_before_it_is_hashed() {
+        let (mut z, good) = first_block();
+        let mut l = wrong_forms(&good);
+        l.push(("height", changed(&good, |b| { b.insert("yukseklik".into(), json!(2)); })));
+        l.push(("too-large", changed(&good, |b| { b.insert("txler".into(), json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])); })));
+        l.push(("too-large", changed(&good, |b| { b.insert("kazan".into(), json!("m".repeat(10_000))); })));
+        let mut nameless = good.clone();
+        nameless.as_object_mut().unwrap().remove("hash");
+        l.push(("hash", nameless));
+        for (why, b) in &l {
+            assert_eq!(hashes(|| z.add_block(b, i64::MAX)), (Err(*why), 0), "{b}");
+            assert_eq!(hashes(|| z.add_known_block(b, i64::MAX)), (Err(*why), 0), "{b}");
+            assert_eq!(hashes(|| z.add_header(b, i64::MAX)), (Err(*why), 0), "{b}");
+        }
+        // a hash is computed once, and only if all of that is right
+        let mut false_hash = good.clone();
+        false_hash["hash"] = json!("ab".repeat(32));
+        assert_eq!(hashes(|| z.add_block(&false_hash, i64::MAX)), (Err("hash"), 1));
+        assert_eq!(hashes(|| z.add_block(&changed(&good, |b| { b.insert("onceki".into(), json!("ab".repeat(32))); }), i64::MAX)).0, Err("unknown-parent"));
+        assert_eq!(hashes(|| z.add_block(&good, i64::MAX)), (Ok(()), 1));
+        assert_eq!(hashes(|| z.add_block(&good, i64::MAX)), (Err("exists"), 0));
+    }
+    /// The first of several faults is the one that is named
+    #[test]
+    fn the_checks_of_a_block_stand_in_their_order() {
+        let (_, good) = first_block();
+        let mut b = changed(&good, |b| { b.insert("yukseklik".into(), json!(2)); b.insert("txler".into(), json!([1, 2])); b.insert("ek".into(), json!(1)); b.insert("oylar".into(), json!([5])); });
+        b["hash"] = json!("ab".repeat(32));
+        let small = Room { txs: 1, bytes: 10_000 };
+        let says = |b: &Value, room: &Room| form_then_hash(b, Some(1), room).err();
+        assert_eq!(says(&b, &small), Some("height"));
+        b["yukseklik"] = json!(1);
+        assert_eq!(says(&b, &small), Some("too-large"));
+        let bytes = b.to_string().len() as i64;
+        assert_eq!([bytes - 1, bytes].map(|n| says(&b, &Room { txs: 2, bytes: n })), [Some("too-large"), Some("format")]);
+        b.as_object_mut().unwrap().remove("ek");
+        assert_eq!(says(&b, &Room::ANY), Some("oylar-format"));
+        b.as_object_mut().unwrap().remove("oylar");
+        assert_eq!(says(&b, &Room::ANY), Some("hash"));
+        b["hash"] = block_hash(&b).into();
+        let c = form_then_hash(&b, Some(1), &Room::ANY).ok().unwrap();
+        assert_eq!((c.hash.as_str(), c.text, c.records), (b["hash"].as_str().unwrap(), b.to_string(), None));
+        assert!(form_then_hash(&b, None, &Room::ANY).is_ok() && says(&good, &Room::ANY).is_none());
+    }
+    /// Whoever hashes a block of somebody else goes through `form_then_hash`. The other functions here hash a block that this program made, or got back from its own miner
+    #[test]
+    fn only_these_functions_hash_a_block() {
+        fn files(dir: &std::path::Path, l: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { files(&p, l); } else if p.extension().map_or(false, |x| x == "rs") { l.push(p); } }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let (mut l, mut found) = (Vec::new(), std::collections::BTreeSet::new());
+        files(&src, &mut l);
+        assert!(l.len() > 50);
+        for p in &l {
+            let (text, name) = (std::fs::read_to_string(p).unwrap().replace("\r\n", "\n"), p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"));
+            let program = ["\nmod tests {", "\npub(crate) mod tests {"].iter().filter_map(|m| text.find(m)).min().map_or(text.as_str(), |at| &text[..at]);
+            let mut within = String::new();
+            for line in program.lines().map(str::trim).filter(|l| !l.starts_with("//") && !l.starts_with("use ")) {
+                if let Some(at) = line.find("fn ").filter(|at| *at == 0 || line[..*at].ends_with(' ')) { within = line[at + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect(); }
+                if ["block_hash", "hash_preimage"].iter().any(|w| line.contains(w)) { found.insert(format!("{name} {within}")); }
+            }
+        }
+        assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), ["bin/rx-chain-test.rs put_nonce", "bin/stratum.rs main", "chain.rs block_hash", "chain.rs find_work", "chain.rs form_then_hash", "chain.rs hash_preimage",
+            "chain.rs rx_blob", "chain.rs rx_find", "node.rs mining_result"]);
+    }
 }

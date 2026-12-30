@@ -8,7 +8,7 @@
 //! Why `Chain::checkpoint` (--finality-checkpoint) is not enough for a new node: it is asked in the fork choice between branches that are
 //! already loaded. While the checkpoint block is not loaded it excludes nothing, and without finality v2 it is not asked at all. A
 //! new node could settle on another chain first and throw away the states it needs to leave it.
-use crate::chain::{block_hash, height_of};
+use crate::chain::{form_then_hash, height_of, Room};
 use crate::chain_file::Lines;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -92,9 +92,24 @@ pub fn path_in_file(file: &Path, height: i64, hash: &str) -> std::io::Result<Opt
 fn path_with<'a>(mut block: impl FnMut(&str) -> Option<Cow<'a, Value>>, height: i64, hash: &str) -> Option<Vec<String>> {
     let (mut path, mut at, mut h) = (Vec::new(), hash.to_string(), height);
     while let Some(b) = block(&at) {
-        if height_of(&b) != Some(h) || block_hash(&b) != at { break; }
+        if !form_then_hash(&b, Some(h), &Room::ANY).map_or(false, |c| c.hash == at) { break; }
         path.push(std::mem::replace(&mut at, b["onceki"].as_str().unwrap_or("").to_string()));
         h -= 1;
     }
     (!path.is_empty()).then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chain::tests::{changed, hashes, wrong_forms};
+    use serde_json::json;
+    /// The way to a checkpoint ends at a block with a wrong form, and nobody hashes it
+    #[test]
+    fn a_block_with_a_wrong_form_is_on_no_way() {
+        let good = changed(&json!({ "yukseklik": 5, "onceki": "cd".repeat(32), "kazan": "m", "zorluk": 1, "txler": [], "odeme": {}, "nonce": 0, "zaman": 1, "is": 1 }), |_| {});
+        let way = |b: &Value, h: i64| hashes(|| path_to(&[b.clone()], h, b["hash"].as_str().unwrap()).map(|l| l.len()));
+        for (_, b) in wrong_forms(&good) { assert_eq!(way(&b, 5), (None, 0), "{b}"); }
+        assert_eq!((way(&good, 4), way(&good, 5)), ((None, 0), (Some(1), 1)));
+    }
 }

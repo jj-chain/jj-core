@@ -623,11 +623,11 @@ const SINGLES: usize = 10;
 const RETRIES: usize = 4;
 /// The blocks before one that somebody pushed to the public port, from the address that came with it: one by one, for at most 10 minutes, and all of them go to the
 /// node at the end. Our own fetching (`fetching`) does not wait for it. Limits:
-///  - every downloaded block must have the requested hash (the hash must match its content) and a height exactly one below the previous one
+///  - every downloaded block must have the requested hash, a height exactly one below the previous one, and the size and form of a block (`form_then_hash`)
 ///  - floor: never goes below the pruned state or finality (if no known state is reached by then, this chain cannot be accepted anyway)
-fn fetch_pushed(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, peer: String, b: Value, floor_: i64, pin: Option<(i64, String, bool)>) {
+fn fetch_pushed(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, peer: String, b: Value, limits: fetching::Limits) {
     if busy.swap(true, Ordering::SeqCst) { return; }
-    let started = Instant::now();
+    let (started, fetching::Limits { floor: floor_, pin, room }) = (Instant::now(), limits);
     let mut heap = vec![b];
     let whole = loop {
         let last_ = heap.last().unwrap();
@@ -639,7 +639,7 @@ fn fetch_pushed(main_: mpsc::Sender<Event>, busy: Arc<AtomicBool>, peer: String,
         if last_height - 1 <= floor_ { let _ = main_.send(Event::SyncFloor(peer.clone())); break false; }
         if !lower_hex(&prev, 64) || started.elapsed() > Duration::from_secs(600) { break false; }
         let Some(x) = peer_json(&format!("{}/block/{}", peer, prev), 3000) else { break false };
-        if x["hash"].as_str() != Some(prev.as_str()) || crate::chain::block_hash(&x) != prev || height_of(&x) != Some(last_height - 1) { break false; }
+        if x["hash"].as_str() != Some(prev.as_str()) || crate::chain::form_then_hash(&x, Some(last_height - 1), &room(last_height - 1)).is_err() { break false; }
         heap.push(x);
     };
     // the entry checkpoint is not in our chain yet: nothing of this chain is taken before it is known to contain that block
@@ -1068,7 +1068,7 @@ impl Node {
         fetching::Limits {
             floor: self.height() - config.state_depth.unwrap_or(300),
             pin: self.z.pin.as_ref().map(|p| (p.height, p.hash.clone(), !self.z.awaits_pin())),
-            size: Box::new(move |h| largest_block(&config, h)),
+            room: Box::new(move |h| crate::chain::Room::at(&config, h)),
         }
     }
     fn fetch(&self, peer: String, b: Result<Value, (String, i64)>, named: bool) {
@@ -1112,7 +1112,7 @@ impl Node {
             Err("unknown-parent") if sender.is_some() => {
                 if from_public || !fetched { self.orphans.seen(height_of(b).unwrap_or(0), Instant::now()); }
                 let (main_, peer, b) = (self.main_.clone(), sender.unwrap().to_string(), b.clone());
-                if from_public { let (busy, fetching::Limits { floor, pin, .. }) = (self.busy_public.clone(), self.limits()); std::thread::spawn(move || fetch_pushed(main_, busy, peer, b, floor, pin)); }
+                if from_public { let (busy, limits) = (self.busy_public.clone(), self.limits()); std::thread::spawn(move || fetch_pushed(main_, busy, peer, b, limits)); }
                 else { self.fetch(peer, Ok(b), fetched); }
                 Some("unknown-parent".into())
             }
@@ -2393,8 +2393,6 @@ fn push_limit(config: &Config) -> usize {
     let most = config.params.iter().map(|(h, _)| *h).chain(std::iter::once(0)).map(|h| config.param("blockMaxBytes", h)).max().unwrap_or(0);
     (most.max(0) as usize).saturating_add(4096).clamp(BODY, 9 * 1024 * 1024)
 }
-/// The largest block that is fetched for this height
-fn largest_block(config: &Config, height: i64) -> usize { config.param("blockMaxBytes", height).max(0) as usize }
 /// What the log says about a pushed block over the limit: at most one line in 10 minutes, with the number of those in between
 #[derive(Default)]
 struct BigBlocks { said: Option<Instant>, silent: u64 }
@@ -3334,16 +3332,16 @@ mod tests {
         assert_eq!(ceiling(i64::MAX, Some(i64::MAX), 0.0), i64::MAX);
         let mut d = test_node(mpsc::channel().0);
         d.z.config.block_time = Some(60_000.0);
-        // the block itself is worthless: what is not too high is looked at, and refused for its hash
+        // the block itself is worthless: what is not too high is looked at, and refused for its form
         let of = |d: &mut Node, height: i64| d.block_arrived(&json!({ "yukseklik": height, "hash": "x" }), None, false).unwrap();
         for (start, last) in [(Some(d.now_() - DAY), 15_400), (Some(d.now_() + DAY), 1000), (None, 2_000_000)] {
             d.start_time = start;
-            assert_eq!((of(&mut d, last).as_str(), of(&mut d, last + 2).as_str()), ("hash", "height"), "{start:?}");
+            assert_eq!((of(&mut d, last).as_str(), of(&mut d, last + 2).as_str()), ("format", "height"), "{start:?}");
         }
         // with a chain the time of its newest block counts, and no longer the start
         d.start_time = Some(d.now_() - DAY);
         let b = mine(&d, "a");
-        assert_eq!((d.block_arrived(&b, None, false), of(&mut d, 1001).as_str(), of(&mut d, 1003).as_str()), (None, "hash", "height"));
+        assert_eq!((d.block_arrived(&b, None, false), of(&mut d, 1001).as_str(), of(&mut d, 1003).as_str()), (None, "format", "height"));
     }
     /// Mining waits on an old chain until a peer names a block of it
     #[test]
@@ -3815,7 +3813,7 @@ mod tests {
         assert_eq!(of(json!({ "params": params(&[(0, 10_000)]) })), BODY, "never below 256 KB");
         assert_eq!(of(json!({ "params": params(&[(0, 3_000_000), (40, 2_000_000), (60, 2_500_000)]) })), 3_004_096, "the largest at any height");
         assert_eq!(of(json!({ "params": params(&[(9, 100_000_000)]) })), 9 * 1024 * 1024);
-        let fetched = |k: Value, h| largest_block(&Config::from_rules(&k, 1), h);
+        let fetched = |k: Value, h| crate::chain::Room::at(&Config::from_rules(&k, 1), h).bytes;
         let k = json!({ "params": params(&[(50, 3_000_000), (60, 2_500_000)]) });
         assert_eq!([49, 50, 60].map(|h| fetched(k.clone(), h)), [1_000_000, 3_000_000, 2_500_000]);
         // the largest block of the rules fits into the request that carries it
@@ -3907,11 +3905,45 @@ mod tests {
         assert_eq!((own(&d).1, own(&d).2), (json!(900), json!(1)), "only what a peer of ours says counts");
         assert_eq!(d.request("GET", "/probe-list/x", b"").code_, 404);
     }
+    /// the transport of all tests here that speak to a stand-in for a peer: plain
+    fn in_plain() { crate::p2p::install(crate::p2p::Context { mode: crate::p2p::Mode::Off, local: crate::p2p::Local::new(&Identity::new_(), [7; 32], "r"), pins: Mutex::new(crate::p2p::PinStore::new(None)), names: Default::default(), name: "t".into(), encrypted: AtomicU64::new(0), refused: AtomicU64::new(0) }); }
+    /// Somebody pushes a block to the public port and serves the one before it with a wrong form: it costs no hash, and the node gets none of them
+    #[test]
+    fn before_a_pushed_block_a_wrong_form_is_refused_before_it_is_hashed() {
+        use crate::chain::tests::{changed, hashes, wrong_forms};
+        in_plain();
+        let good = changed(&json!({ "yukseklik": 5, "onceki": "cd".repeat(32), "kazan": "m", "zorluk": 1, "txler": [], "odeme": {}, "nonce": 0, "zaman": 1, "is": 1 }), |_| {});
+        let mut l: Vec<(Value, u64)> = wrong_forms(&good).into_iter().map(|(_, b)| (b, 0)).collect();
+        l.push((changed(&good, |b| { b.insert("yukseklik".into(), json!(4)); }), 0));
+        l.push((changed(&good, |b| { b.insert("txler".into(), json!([1, 2])); }), 0));
+        l.push((good, 1));           // it is taken, and the peer has nothing below it
+        for (b, n) in l {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let peer = format!("http://{}", listener.local_addr().unwrap());
+            let (hash, answer) = (b["hash"].as_str().unwrap().to_string(), b.to_string());
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let seen = asked.clone();
+            std::thread::spawn(move || for mut c in listener.incoming().flatten() {
+                let (mut head, mut one) = (Vec::new(), [0u8; 1]);
+                while !head.ends_with(b"\r\n\r\n") && c.read(&mut one).unwrap_or(0) > 0 { head.push(one[0]); }
+                seen.lock().unwrap().push(String::from_utf8_lossy(&head).split(' ').nth(1).unwrap_or("").to_string());
+                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{}", answer.len(), answer).as_bytes());
+            });
+            let (main_, events) = mpsc::channel();
+            let node = std::thread::spawn(move || events.into_iter().filter(|e| match e { Event::Query { response, .. } => { let _ = response.send(false); false } _ => true }).count());
+            let limits = fetching::Limits { floor: 0, pin: None, room: Box::new(|_| crate::chain::Room { txs: 1, bytes: 10_000 }) };
+            let pushed = json!({ "yukseklik": 6, "onceki": hash, "hash": "ab".repeat(32) });
+            assert_eq!(hashes(|| fetch_pushed(main_, Arc::new(AtomicBool::new(false)), peer, pushed, limits)).1, n, "{b}");
+            assert_eq!(node.join().unwrap(), 0, "the node got something: {b}");
+            assert_eq!(asked.lock().unwrap().len(), 1 + n as usize);
+            assert_eq!(asked.lock().unwrap()[0], format!("/block/{hash}"));
+        }
+    }
     #[test]
     fn only_checked_votes_of_members_are_kept_and_passed_on() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let peer = format!("http://{}", listener.local_addr().unwrap());
-        crate::p2p::install(crate::p2p::Context { mode: crate::p2p::Mode::Off, local: crate::p2p::Local::new(&Identity::new_(), [7; 32], "r"), pins: Mutex::new(crate::p2p::PinStore::new(None)), names: Default::default(), name: "t".into(), encrypted: AtomicU64::new(0), refused: AtomicU64::new(0) });
+        in_plain();
         let (got, relayed) = mpsc::channel::<String>();
         std::thread::spawn(move || for mut c in listener.incoming().flatten() {
             let _ = c.set_read_timeout(Some(Duration::from_millis(300)));
