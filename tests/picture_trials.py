@@ -307,13 +307,16 @@ def readable(sentence, seen):
 
 
 def clipboard():
+    """the text that stands there; '': none; None: it could not be looked at"""
     if not user.OpenClipboard(None):
-        return ''
+        return None
     try:
+        if not user.IsClipboardFormatAvailable(13):
+            return ''
         d = user.GetClipboardData(13)  # CF_UNICODETEXT
         at = d and c.kernel.GlobalLock(d)
         if not at:
-            return ''
+            return None
         t = ctypes.wstring_at(at)
         c.kernel.GlobalUnlock(d)
         return t
@@ -1191,7 +1194,7 @@ def texts_of(p, o, right):
         empty_clipboard()
         line_of_the_list(o, down, right)
         c.until(p, clipboard, 0.2)
-        return clipboard()
+        return clipboard() or ''
     seen, last, down = [''], 0, 78
     while (down := down + 10) < talk_end(o):
         t = copied(down)
@@ -1913,7 +1916,7 @@ def colours():
 def covered(p):
     """what the program goes by: its curtain is there, and in front is nothing, the taskbar or the desktop, what else their program shows (a folder is not meant), one that stays above all others, or a window of the picture"""
     front, shell, pid, name = user.GetForegroundWindow(), w.DWORD(), w.DWORD(), ctypes.create_unicode_buffer(80)
-    if not user.FindWindowW('JJSahne', None):
+    if not user.IsWindowVisible(user.FindWindowW('JJSahne', None)):  # none, or its room is in the taskbar
         return False
     if not front:
         return True
@@ -1926,7 +1929,7 @@ def covered(p):
 
 
 def out_of_sight(p, o, way):
-    """an open room, and a user who wants to see the desktop. What comes of it is written down and is not red: there is no rule for it yet"""
+    """an open room, and a user who wants to see the desktop. What comes of it is written down; what has to be is said by who asks"""
     before, same = user.GetForegroundWindow(), lambda: sum(a == b for a, b in zip(colours(), out_of_sight.desktop))  # noqa: E731
     open_ = same()
     if way == 'the taskbar':
@@ -1950,6 +1953,7 @@ def out_of_sight(p, o, way):
     curtain, now = user.FindWindowW('JJSahne', None), same()
     # an open room hides the picture, which was there when the desktop was looked at: some points cannot be the same
     ends = 'the desktop can be seen' if now > open_ + 200 else 'the curtain covers the desktop' if now <= open_ + 60 else 'not clear'
+    out_of_sight.seen = now > open_ + 200
     middle_ = user.GetAncestor(user.WindowFromPoint(w.POINT(user.GetSystemMetrics(0) // 2, user.GetSystemMetrics(1) // 2)), 2)
     print(f'::notice title=an open room and {way}::{ends}: of 400 points {now} are as on the desktop without a room, with the room open {open_} were. The room is {"minimised" if user.IsIconic(o) else "not minimised"} and {"visible" if user.IsWindowVisible(o) else "hidden"}, '
           f'its curtain {"is there" if curtain and user.IsWindowVisible(curtain) else "is not there"}; in front {whose(before)} before, now {whose(user.GetForegroundWindow())}; in the middle of the screen the mouse would reach {whose(middle_)}', flush=True)
@@ -2128,14 +2132,27 @@ def waits_until_it_is_seen(p, node, mine, sender):
         def closed(o):  # however it stands
             user.PostMessageW(o, 0x10, 0, 0)  # WM_CLOSE
             gone(p, ROOM)
-        # the desktop with an open room: remarks, none of them red
+        # the desktop with an open room: remarks, but for Windows and M, which puts the room into the taskbar
         for way in ('the taskbar', 'Windows and M', 'Windows and D'):
             o = room(p, 0)
+            out_of_sight.seen = False
             if out_of_sight(p, o, way):
                 begun, waits = message(f'after {way}'), covered(p)
                 front = whose(user.GetForegroundWindow())
                 came = c.until(p, lambda: shown(begun), 6)
                 print(f'::notice title=a notice after {way}::by its rule the program {"waits" if waits else "gives it"}, and it {"was given" if came else "was not given"} within 6 s, {unseen(begun)} times unseen; in front {front}', flush=True)
+            if way[-1] == 'M':
+                c.said(user.IsIconic(o) and not covered(p) and out_of_sight.seen, 'Windows and M: the room is in the taskbar, and the desktop can be seen')
+                it_stands(begun, 'the room is in the taskbar')
+                c.said(not unseen(begun), 'and that at the first time', str(unseen(begun)))
+                # as its button there does. ShowWindowAsync from here brings it onto the screen without the keyboard: Windows gives that only to a window that the user, or the program in front, has chosen
+                user.SwitchToThisWindow(o, True)
+                back = c.until(p, lambda: user.GetForegroundWindow() == o, 3) or back_in_sight(p, o)
+                if not back:
+                    print(f'    in front is {whose(user.GetForegroundWindow())}', flush=True)
+                step(p, 'the room is out of the taskbar again', lambda: not user.IsIconic(o), 5)
+                step(p, 'and has the keyboard', lambda: user.GetForegroundWindow() == o, 5)
+                step(p, 'and its curtain is there', lambda: covered(p), 5)
             if way[-1] == 'D':  # all windows back, the picture too
                 together(0x5B, 0x44)
                 time.sleep(1.5)
