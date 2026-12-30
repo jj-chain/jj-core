@@ -288,7 +288,7 @@ fn what_the_program_says_to_the_page_is_keys_and_values() {
         for c in ask(body)["checks"].as_array().unwrap() { assert!(known(&c["what"]) && known(&c["key"]) && c.get("text").is_none(), "{c}"); }
     }
     for body in [json!({ "kind": "new", "dir": dir }), json!({ "kind": "new", "network": "a", "blockTime": "60", "dir": "x" }), json!({ "kind": "rules", "peers": GOOD, "dir": dir }), json!({ "kind": "catalogue", "network": "x", "dir": dir }),
-        json!({ "kind": "rules", "rulesFile": "{\"finalityV2Height\":5}", "peers": "192.0.2.9:1", "dir": dir }), json!({ "kind": "new", "network": "a", "blockTime": "60", "dir": std::env::current_exe().unwrap().to_string_lossy() })] {
+        json!({ "kind": "rules", "rulesFile": "{\"network\":\"n\",\"finalityV2Height\":5}", "peers": "192.0.2.9:1", "dir": dir }), json!({ "kind": "new", "network": "a", "blockTime": "60", "dir": std::env::current_exe().unwrap().to_string_lossy() })] {
         let e = ask(body.clone())["problem"].clone();
         assert!(known(&e["key"]) && e["values"].is_array() && e.as_object().unwrap().len() == 3, "{body}: {e}");
     }

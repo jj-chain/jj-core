@@ -68,46 +68,43 @@ fn neither_many_nor_chosen_keys_need_a_deep_stack() {
 }
 
 // ---------------------------------------------------------------- the histories
-/// the height of the chain's root here, far enough up for names to run out
-const ROOT: i64 = 600_000;
 const DEPTH: usize = 20;
 /// how long an expired name stays taken
 const GRACE: i64 = 1441;
 fn acct(n: u8) -> &'static Account { static ALL: OnceLock<Vec<Account>> = OnceLock::new(); &ALL.get_or_init(|| (0..40).map(|n| account_from_seed([n; 32])).collect())[n as usize] }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 #[derive(Clone, Copy, PartialEq)]
-enum Finality { Off, V2 }
-fn rules(finality: Finality) -> Value {
-    let h = |n: i64| ROOT + n;
+enum Voters { None, Six }
+/// Without voters only the root is final, and with long epochs a deep branch can still win
+fn rules(voters: Voters) -> Value {
+    let e = if voters == Voters::None { 3 * DEPTH + 2 } else { DEPTH + 2 };
     let p = |l: std::ops::Range<u8>| l.map(|n| acct(n).address.clone()).collect::<Vec<_>>();
     // the time of a block decides how heavy the ones after it are
-    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "initialWork": 16, "window": 10, "probers": p(1..3), "scoreHeight": h(20),
-        "proberSetHeight": h(60), "proberSchedule": [{ "height": h(90), "probers": p(1..4) }, { "height": h(170), "probers": p(2..5) }, { "height": h(230), "probers": p(1..5) }, { "height": h(330), "probers": p(1..4) }],
-        "proberRecordHeight": h(110),
-        "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 12, "nameGraceBlocks": GRACE, "nameCommitsPerSender": 3, "proberNodeIdle": 15, "proberNodeIdleRounds": 4, "finalityEpochBlocks": DEPTH + 2,
-            "finalityInactivityBlocks": 2 * DEPTH + 4, "finalitySpanEpochs": 2, "bondAmount": UNIT, "bondUnbondBlocks": 4 * DEPTH + 8, "bondGraceEpochs": 1, "bondGraceMax": 3 } }, { "height": h(200), "values": { "nameCommitMaxAge": 9, "bondSlashBps": 3000 } }] });
-    match finality {
-        Finality::Off => {}
-        Finality::V2 => { r["finalityV2Height"] = h(130).into(); r["finalityV2Start"] = json!({ "height": h(125), "hash": "0".repeat(64) }); r["bondHeight"] = h(140).into(); }
-    }
+    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "initialWork": 16, "window": 10, "probers": p(1..3), "scoreHeight": 20,
+        "proberSetHeight": 60, "proberSchedule": [{ "height": 90, "probers": p(1..4) }, { "height": 170, "probers": p(2..5) }, { "height": 230, "probers": p(1..5) }, { "height": 330, "probers": p(1..4) }],
+        "proberRecordHeight": 110,
+        "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 12, "nameGraceBlocks": GRACE, "nameCommitsPerSender": 3, "proberNodeIdle": 15, "proberNodeIdleRounds": 4, "finalityEpochBlocks": e,
+            "finalityInactivityBlocks": 2 * e, "finalitySpanEpochs": 2, "bondAmount": UNIT, "bondUnbondBlocks": 4 * e, "bondGraceEpochs": 1, "bondGraceMax": 3 } }, { "height": 200, "values": { "nameCommitMaxAge": 9, "bondSlashBps": 3000 } }] });
+    if voters == Voters::Six { r["firstMembers"] = json!(p(20..26)); r["bondHeight"] = 140.into(); }
     r
 }
-/// The state everything starts from: payers with money, 300 more addresses (so that the maps have more than one level), names that run out soon.
+/// The state everything starts from: payers with money, 300 more addresses (so that the maps have more than one level), names that run out soon
+/// (as if somebody had registered them a year before the root: heights below 0 are only numbers here).
 fn first_state() -> State {
     let mut d = State::empty();
-    d.height = ROOT;
     for i in 0..300 { d.balance.insert(format!("302a300506032b6570032100{}", sha(&format!("address {i}"))), i); d.supply += i; }
     for n in 1..30 { d.balance.insert(acct(n).address.clone(), 3000 * UNIT); d.supply += 3000 * UNIT; }
     // the grace of every second one ends, so that somebody else can take it; the others run out and their owners can renew them
-    for i in 0..20 { let expiry = ROOT + 8 * i as i64 - if i % 2 == 0 { GRACE } else { 0 }; d.names.insert(name(i), Name { owner: acct(10 + i as u8 % 6).address.clone(), expiry, reg: expiry - NAME_YEAR, prev_end: -1 }); }
+    for i in 0..20 { let expiry = 8 * i as i64 - if i % 2 == 0 { GRACE } else { 0 }; d.names.insert(name(i), Name { owner: acct(10 + i as u8 % 6).address.clone(), expiry, reg: expiry - NAME_YEAR, prev_end: -1 }); }
     d
 }
 fn name(i: usize) -> String { format!("somename{i}") }
 fn empty(config: &Config) -> Chain {
     let mut z = Chain::new_(config.clone());
     let root = z.root.clone();
-    z.blocks.root_height = ROOT;
-    z.states.insert(root, std::sync::Arc::new(first_state()));
+    let mut d = first_state();
+    d.finality = z.states[&root].finality.clone();
+    z.states.insert(root, std::sync::Arc::new(d));
     z
 }
 
@@ -200,7 +197,8 @@ impl History {
     /// the finality records for a block after `parent`: votes of the members that are awake, seldom a proof against one of them
     fn records(&mut self, z: &Chain, parent: &str) -> Vec<Value> {
         let height = z.height_at(parent) + 1;
-        let (Some(f), true) = (z.finality_v2(parent), z.config.v2_on(height)) else { return vec![] };
+        if z.config.first_members.is_none() || height == 1 { return vec![]; }
+        let f = z.finality_v2(parent).unwrap();
         let (rules, tip) = (fin::Rules::at(&z.config, height), fin::Checkpoint::new(height - 1, parent));
         let (mut votes, mut evidence) = (vec![], vec![]);
         for k in 20..26u8 {
@@ -251,9 +249,6 @@ impl History {
     }
     /// Gives the block to the chain and to the second opinion, and compares.
     fn add(&mut self, z: &mut Chain, b: &Value) -> Result<(), &'static str> {
-        // the start checkpoint is the first block at its height that the chain takes (a real network knows it beforehand; see `history`)
-        let start = z.config.finality_v2_start.clone();
-        if let Some(s) = z.config.finality_v2_start.as_mut().filter(|s| s.1.starts_with("00000000") && b["yukseklik"] == s.0) { s.1 = id(b).into(); }
         let told = z.add_block(b, i64::MAX);
         let parent = b["onceki"].as_str().unwrap();
         match (told, self.plain[parent].after(z, b)) {
@@ -269,10 +264,9 @@ impl History {
                 self.plain.insert(id(b).into(), p);
                 self.blocks.insert(id(b).into(), b.clone());
             }
-            (Err("settled" | "ignored-branch" | "v2-start" | "unknown-parent"), _) => self.note("branch refused"),          // not for its state
+            (Err("settled" | "ignored-branch" | "unknown-parent"), _) => self.note("branch refused"),          // not for its state
             (Err(e), p) => { assert_eq!(Some(e), p.err()); self.note("block refused"); }
         }
-        if told.is_err() { z.config.finality_v2_start = start; }
         self.compare(z);
         told
     }
@@ -311,7 +305,6 @@ impl History {
         for _ in 0..n { let b = self.block(&y, &y.tip, 4, false); if self.add(&mut y, &b).is_err() { break; } side.push(b); }
         if side.is_empty() { return; }
         let states = side.iter().filter_map(|b| y.states.get(id(b)).map(|d| (id(b).to_string(), d.clone()))).collect();
-        z.config.finality_v2_start = y.config.finality_v2_start.clone();          // the side may have brought the first block at its height
         drop(y);
         let before = z.tip.clone();
         match z.attach(Branch { blocks: side.clone(), states }) {
@@ -345,27 +338,23 @@ impl History {
         *z = new;
     }
 }
-/// One history up to `blocks` blocks above the root. Returns what happened in it.
-fn history(finality: Finality, seed: u64, blocks: i64) -> BTreeMap<String, usize> {
-    let config = net::config(rules(finality));
+/// One history of `blocks` blocks. Returns what happened in it.
+fn history(voters: Voters, seed: u64, blocks: i64) -> BTreeMap<String, usize> {
+    let config = net::config(rules(voters));
     let mut z = empty(&config);
     let root = z.root.clone();
-    let mut h = History { dice: Dice(seed), plain: HashMap::from([(root, Plain::of(&first_state()))]), blocks: HashMap::new(), file: vec![], promised: vec![], votes: HashMap::new(), awake: 10, stamps: 1, gap: false, seen: BTreeMap::new() };
+    let mut h = History { dice: Dice(seed), plain: HashMap::from([(root.clone(), Plain::of(&z.states[&root]))]), blocks: HashMap::new(), file: vec![], promised: vec![], votes: HashMap::new(), awake: 10, stamps: 1, gap: false, seen: BTreeMap::new() };
     let mut rival: Option<String> = None;                                      // the tip of a branch that grows until it wins, is left behind or, kept out by a final block, is far ahead
     let mut tries = 0;
-    while z.height_at(&z.tip) < ROOT + blocks {
+    while z.height_at(&z.tip) < blocks {
         tries += 1;
         assert!(tries < 6 * blocks, "the chain stands still at {}", z.height_at(&z.tip));
         let height = z.height_at(&z.tip);
-        // Around the start checkpoint there is one branch: a network takes a block for it that no heavier branch can push out any more. A chain that has left
-        // it stands still there, as it must (`start_checkpoint.rs`)
-        let one = config.finality_v2_start.as_ref().map_or(false, |s| (s.0 - 5..s.0 + DEPTH as i64).contains(&height));
         if h.dice.one_in(60) { h.awake = [10, 10, 9, 5][h.dice.below(4)]; }
         if rival.as_ref().map_or(true, |x| !z.states.contains_key(x) || (height - z.height_at(x)).abs() > DEPTH as i64) { rival = None; }
-        if one { rival = None; }
-        if !one && rival.is_none() && h.dice.one_in(14) { let back = 1 + h.dice.below(DEPTH); rival = z.path_(&z.tip).get(back).filter(|x| z.states.contains_key(*x)).cloned(); }
+        if rival.is_none() && h.dice.one_in(14) { let back = 1 + h.dice.below(DEPTH); rival = z.path_(&z.tip).get(back).filter(|x| z.states.contains_key(*x)).cloned(); }
         let racing = rival.is_some() && !h.dice.one_in(4);
-        let parent = if racing { rival.clone().unwrap() } else if !one && h.dice.one_in(12) { let mut l: Vec<&String> = z.states.keys().collect(); l.sort(); l[h.dice.below(l.len())].clone() } else { z.tip.clone() };
+        let parent = if racing { rival.clone().unwrap() } else if h.dice.one_in(12) { let mut l: Vec<&String> = z.states.keys().collect(); l.sort(); l[h.dice.below(l.len())].clone() } else { z.tip.clone() };
         let broken = h.dice.one_in(15);
         let weight = if racing { 4 } else { 1 + h.dice.below(2) as i64 };
         let b = h.block(&z, &parent, weight, broken);
@@ -380,14 +369,14 @@ fn history(finality: Finality, seed: u64, blocks: i64) -> BTreeMap<String, usize
             *most = left.max(*most);
         }
         if h.dice.one_in(6) { h.queue(&mut z); }
-        if !one && h.dice.one_in(90) { let (back, n) = (1 + h.dice.below(if finality == Finality::Off { 3 * DEPTH } else { DEPTH - 1 }), 5 + h.dice.below(30)); h.attach(&mut z, back, n); }
+        if h.dice.one_in(90) { let (back, n) = (1 + h.dice.below(if voters == Voters::None { 3 * DEPTH } else { DEPTH - 1 }), 5 + h.dice.below(30)); h.attach(&mut z, back, n); }
         if h.dice.one_in(90) { h.restart(&mut z); }
     }
     h.seen
 }
-fn histories(finality: Finality, seeds: std::ops::Range<u64>, blocks: i64, wanted: &[&str]) {
+fn histories(voters: Voters, seeds: std::ops::Range<u64>, blocks: i64, wanted: &[&str]) {
     let mut all: BTreeMap<String, usize> = BTreeMap::new();
-    for s in seeds { for (k, n) in history(finality, 0x9E37_79B9 + s * 7_919, blocks) { let x = all.entry(k.clone()).or_default(); if k == "deepest reorg" { *x = n.max(*x); } else { *x += n; } } }
+    for s in seeds { for (k, n) in history(voters, 0x9E37_79B9 + s * 7_919, blocks) { let x = all.entry(k.clone()).or_default(); if k == "deepest reorg" { *x = n.max(*x); } else { *x += n; } } }
     println!("{all:?}");
     let common = ["para", "deneme", "denemeler", "bag", "isim", "devir", "isim-niyet", "reorg", "branch attached", "restart", "scores deleted", "name taken over", "block refused", "refused balance", "refused name-commit", "refused name-owner", "refused network"];
     let missing: HashSet<&str> = common.iter().chain(wanted).copied().filter(|k| !all.contains_key(*k)).collect();
@@ -395,6 +384,6 @@ fn histories(finality: Finality, seeds: std::ops::Range<u64>, blocks: i64, wante
     assert!(all["deepest reorg"] >= DEPTH / 2, "{}", all["deepest reorg"]);
 }
 #[test]
-fn random_histories_have_the_same_states_in_both_forms() { histories(Finality::Off, 0..3, 420, &["deep branch attached"]); }
+fn random_histories_have_the_same_states_in_both_forms() { histories(Voters::None, 0..3, 420, &["deep branch attached"]); }
 #[test]
-fn also_with_finality_v2_and_bonds() { histories(Finality::V2, 0..2, 420, &["uye-ol", "uye-cik", "evidence", "bond returned", "finals", "bonds required"]); }
+fn also_with_votes_and_bonds() { histories(Voters::Six, 0..2, 420, &["uye-ol", "uye-cik", "evidence", "bond returned", "finals", "bonds required"]); }

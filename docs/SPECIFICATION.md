@@ -44,9 +44,8 @@ valid or invalid is. Where a block breaks several rules, the order of the checks
 | effective score | the score of a node for one work kind that all rules read (7.2) |
 | tip | the block whose chain a node follows |
 | **Finality v2** | |
-| H | `finalityV2Height` |
-| S | the start checkpoint (10.2). Not to be confused with S in a signature |
-| checkpoint | a block, named by height and hash. Every block from H on is one |
+| first members | the members of the first two epochs, named by `firstMembers` in the rules file (10.3) |
+| checkpoint | a block, or the root, named by height and hash. The root has height 0 and is the start checkpoint (10.2) |
 | link s -> t | a vote's content: source checkpoint s, target checkpoint t |
 | justified, final | 10.5 |
 | RECOVERY, normal | the two marks of a final (10.6) |
@@ -145,7 +144,7 @@ The root is the `onceki` of the first block: `sha256("JJ ag " || name)`, where t
 | `txler` | array | the transactions, in order |
 | `odeme` | object | payouts: address -> units (8) |
 | `nonce` | integer | free; with RandomX 0 to 2^32 - 1 |
-| `oylar` | array | finality records (10.1); absent if there are none; only from H on |
+| `oylar` | array | finality records (10.1); absent if there are none |
 | `zaman` | integer | time of the block, UNIX time in milliseconds |
 | `is` | integer | required work (4.4) |
 | `hash` | string | 3.3 |
@@ -167,10 +166,10 @@ The order of the keys in a block is free. It changes the block's text but neithe
 | `d` | `odeme`, its keys in the order of the block |
 | `s` | `zaman` |
 | `i` | `is` |
-| `v` | `oylar`, the whole array, only in a block at or above H |
+| `v` | `oylar`, the whole array |
 
 A field that the block does not have is left out, with its key. `t` is always there: `[]` if `txler` is missing or no array, and `null` in it for an entry that is no object or has no `imza`. A field with the
-value `null` is there and is hashed as `null`. Below H, and on a network without H, `oylar` is not in the hash.
+value `null` is there and is hashed as `null`.
 **Vectors:** `block-hash.json` (with the hashed texts).
 
 ### 3.4 Size
@@ -182,7 +181,7 @@ transactions and at most `blockMaxBytes` bytes (12), with the values of its own 
 
 A block is valid only if (`format`)
 
-- it has no other fields than those of 3.2, and `oylar` only from H on;
+- it has no other fields than those of 3.2;
 - `zorluk`, `zaman` and `is` are integers, `nonce` is an integer of at least 0, `kazan` a string, `txler` an array, `odeme` an object, and `oylar`, if there, an array;
 - every number anywhere in the block, also inside the transactions and in fields that no rule reads, is a plain integer (2.1).
 
@@ -202,7 +201,7 @@ A block is checked in this order. The state before is the state of the parent, w
 | 8 | time (4.2: `time-behind`, then `time-ahead`); `is` is the required work of 4.4 (`bad-pow`); with RandomX the range of `nonce` (`rules`); proof of work 4.1 or 4.3 (`bad-pow`) | as named |
 | 9 | every transaction, in order (5 and 6) | `tx-` and the name of section 5 or 7; `unauthorized` becomes `tx-auth` |
 | 10 | `odeme` (8) | `payouts` |
-| 11 | from H on: S is on the block's chain; then the finality records (10) | `v2-start`; `oy-...`, `kanit-...` |
+| 11 | the finality records (10) | `oy-...`, `kanit-...` |
 
 **Vectors:** the `chain-*.json` files. Each has the rules, the difficulty, blocks in the order in which they are given to a node, the result of each, and the state after each valid one.
 
@@ -363,7 +362,7 @@ Such a transaction is invalid here, with the error of the check above that it do
 ### 5.6 Locked swaps
 
 > **Not for coins of value yet.** Two people use these locks to exchange JJ for a coin of another chain, and the one who pays there relies on this chain keeping the lock. `swapHeight` belongs on a network whose coins have value only when
-> 1. finality v2 is in force there, with members run by independent operators, and has been stable, and
+> 1. its finality members are run by independent operators, and finality there has been stable, and
 > 2. several independent miners make blocks, so that no single one can leave out a claim.
 >
 > A program cannot check either, so the rules file is accepted without them. On a test network the key can be set at any time.
@@ -417,7 +416,7 @@ With h the height of the block and "before" the state of its parent:
 4. The payouts, computed from the state **before** and the fees of the block (8), are compared with `odeme` and added to the balances. So nobody can spend in a block what the block pays.
    Supply + sum of the payouts - sum of the fees.
 5. Old commitments go, their deposits are burned (5.4).
-6. From S on: the finality records, then justified and final checkpoints, then, in a snapshot block, the set of a new epoch (10). Candidates for activity votes come from the state **before**,
+6. The finality records, then justified and final checkpoints, then, in a snapshot block, the set of a new epoch (10). Candidates for activity votes come from the state **before**,
    candidates for the set from the state after step 5.
 7. From `bondHeight` on: every `kanit` of the block slashes its identity's bond, then the bonds whose time is over return to the balances (11).
 
@@ -548,8 +547,7 @@ parameter at height h is that of the entry with the largest height <= h that nam
 | `proberSchedule` | list | empty | 7 |
 | `proberSetHeight` | height | never | one score per prober, median |
 | `proberRecordHeight` | height | never | `denemeler` instead of `deneme` |
-| `finalityV2Height` | height | never | H |
-| `finalityV2Start` | `{ "height": S, "hash": <64 hex> }` | 10.2 | S |
+| `firstMembers` | list of different addresses with the prefix of 2.6, at least as many as `finalityMinMembers` | empty | the members of the first two epochs (10.3). Without it no block becomes final before the snapshot of a later epoch has members |
 | `bondHeight` | height | never | bonds |
 | `swapHeight` | height | never | locked swaps (5.6; read the note there first) |
 | `params` | list | empty | section 12 |
@@ -557,7 +555,7 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 An address in `probers` and `proberSchedule` has the full form of 2.6, prefix included.
 
-**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
+**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height`, `finalityV2Start` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
 What they switched on holds here from the first block.
 
 Not consensus, but known keys: `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused.
@@ -570,10 +568,10 @@ A rules file is refused, at any height and not only at the present one, unless:
 - it has a `network` name;
 - at height 0 and at the height of every entry of `params`, `nameCommitMinAge` < `nameCommitMaxAge`; and **the largest `nameCommitMaxAge` is below the smallest `nameGraceBlocks`**, where the defaults and every entry count, also those that never
   apply together. Lowering the grace below 1441 is therefore impossible;
-- with H: H >= 1; `finalityV2Start` is absent if H = 1, and otherwise there with exactly its two keys, 1 <= S < H and 64 lower-case hexadecimal characters; every `finalityEpochBlocks` (default
-  and entries) > `stateDepth`; neither `finalityEpochBlocks` nor `finalitySpanEpochs` changes in an entry at or above H compared with height H - 1; `finalitySpanEpochs` >= 2 and
-  `finalityInactivityBlocks` >= `finalityEpochBlocks` at height 0 and at every entry. Without H there is no `finalityV2Start`;
-- with `bondHeight`: H <= `bondHeight`; at `bondHeight` and at every later entry `bondUnbondBlocks` >= 4 * `finalityEpochBlocks` and `bondGraceEpochs` <= `bondGraceMax`;
+- every `finalityEpochBlocks` (default and entries) > `stateDepth`; no entry of `params` above height 0 gives `finalityEpochBlocks` or `finalitySpanEpochs` another value than they have at height 0; `finalitySpanEpochs` >= 2 and
+  `finalityInactivityBlocks` >= `finalityEpochBlocks` at height 0 and at every entry;
+- with `firstMembers`: no address stands in it twice, and it has at least as many as every `finalityMinMembers` that applies at height 0 or comes with an entry at a height of at most 2E. An empty list is refused, unless that is 0;
+- with `bondHeight`: at `bondHeight` and at every later entry `bondUnbondBlocks` >= 4 * `finalityEpochBlocks` and `bondGraceEpochs` <= `bondGraceMax`;
 - with `swapHeight`: `network` has at most 32 UTF-16 code units, so that a claim with the longest secret fits into a transaction; at `swapHeight` and at every later entry `swapMinBlocks` <= `swapMaxBlocks` and `swapMin` >= minFee;
 - with `proberSetHeight`: `scoreHeight` <= `proberSetHeight`;
 - with `proberRecordHeight`: `proberSetHeight` <= `proberRecordHeight`; and, at that height and at every later change of `params` or of `proberSchedule`: number of different probers
@@ -583,7 +581,7 @@ A rules file is refused, at any height and not only at the present one, unless:
 
 ## 10. Finality v2: records, sets, finals
 
-From H on blocks can carry signed votes of members. Votes make blocks justified and final. The finality data of a block depends only on its own chain. **Votes outside blocks count nowhere in this part.**
+Blocks can carry signed votes of members, from the first block on. Votes make blocks justified and final. The finality data of a block depends only on its own chain. **Votes outside blocks count nowhere in this part.**
 
 ### 10.1 Records
 
@@ -600,25 +598,24 @@ The records are applied in this order: every `oy` in array order, then every `ka
 
 ### 10.2 Start checkpoint
 
-S is the root if H = 1, otherwise the block named by `finalityV2Start`, with a height below H. From H on a block whose chain does not contain S is invalid (`v2-start`). Below H such a chain is valid. S is justified and final (normal) without
-votes, and counts as decided at its own height. Between S and H there are no records.
+The root (3.1), at height 0. It is justified and final (normal) without votes, and counts as decided at height 0. So every chain of a network has the same start, and nothing in the rules file names a block.
 
 ### 10.3 Epochs and member sets
 
-Epochs count from H: epoch(x) = floor((x - H) / E), and 0 for every height below H.
+Epochs count from the first block: epoch(x) = floor((x - 1) / E), and 0 for the root.
 
-| Epoch e | Heights | Snapshot: the block at height |
+| Epoch e | Heights | Members from |
 |---|---|---|
-| 0 | H to H + E - 1 | S |
-| 1 | H + E to H + 2E - 1 | S |
-| 2 and more | H + eE to H + (e + 1)E - 1 | H + (e - 1)E |
+| 0 | 1 to E | `firstMembers` |
+| 1 | E + 1 to 2E | `firstMembers` |
+| 2 and more | eE + 1 to (e + 1)E | the snapshot: the block at height (e - 1)E + 1 |
 
 **Candidates** in a state: the identities with an effective `mesaj` score of at least 0.6 and, once bonds are required on the branch (11.4), a locked bond.
 
-The set of epochs 0 and 1 is all candidates in the state after S. With H = 1 that set is empty. For e >= 2, with the snapshot block Q at height q, the set of e is computed in Q from the set of e - 1, with the parameters of height q:
+The set of epochs 0 and 1 is `firstMembers`, whatever scores they have; without that key it is empty. For e >= 2, with the snapshot block Q at height q, the set of e is computed in Q from the set of e - 1, with the parameters of height q:
 
 1. **Excluded:** every identity with a `kanit` on the chain up to and including Q.
-2. **Inactive**, only if q - L >= H: every identity without an `oy` record of its own in a block at one of the heights q - L + 1 to q. Votes for activity (10.4) count too. This applies to members and to candidates outside the set alike.
+2. **Inactive**, only if q - L >= 1: every identity without an `oy` record of its own in a block at one of the heights q - L + 1 to q. Votes for activity (10.4) count too. This applies to members and to candidates outside the set alike.
 3. **Wanted** = candidates in the state after Q (6, step 6), without the excluded and the inactive.
 4. **delta** = max(`finalityChangeMin`, floor(n * `finalityChangeBps` / 10000)), n the size of the set of e - 1, before anybody leaves.
 5. Of the members that are not wanted the first delta leave. Of the wanted that are no members the first delta join. The others wait. At the next snapshot all is computed anew.
@@ -637,9 +634,9 @@ A block at height h with parent p. All parameters are those of height h.
 **`oy`**, in this order:
 
 1. The root is this chain's (`oy-root`).
-2. The target t is an ancestor of the block (so at most at height h - 1), at or above H (`oy-target`).
+2. The target t is a block and an ancestor of this one (so at height 1 to h - 1; the root is no target) (`oy-target`).
 3. t is above the highest final of the chain up to p (`oy-final`).
-4. The source s is an ancestor of t, at or above S (`oy-source`). It need not be justified.
+4. The source s is an ancestor of t, or the root (`oy-source`). It need not be justified.
 5. The chain, this block included, has no earlier `oy` of the same voter for the same target height (`oy-repeat`).
 6. The signature is valid (`oy-signature`).
 7. If the voter is in at least one of the **sets of the link** (10.5), it is a *member vote*. Otherwise it is an *activity vote*, which counts for no link, and:
@@ -655,7 +652,7 @@ A member with a `kanit` against it stays a member, and its votes count, until it
 3. The two votes are **slashable** (`kanit-not-slashable`): a *double vote*, the same target height and any difference in the rest, also only in the source; or a *surrounding vote*, one with source height below and target height above those of the
    other: s1 < s2 and t2 < t1. Whether the blocks they name exist is not asked.
 4. The chain, this block included, has no earlier `kanit` against the identity (`kanit-repeat`).
-5. The identity has a bond, locked or unbonding, in the state before. Or it is a member of the set of epoch(h), or of the set of epoch(height of s) for one of the two sources s that is an ancestor of the block at or above S (`kanit-member`).
+5. The identity has a bond, locked or unbonding, in the state before. Or it is a member of the set of epoch(h), or of the set of epoch(height of s) for one of the two sources s that is an ancestor of the block, or the root (`kanit-member`).
 
 Effect: the identity is excluded from all sets that are computed from this block on, for ever, and can never bond again; its bond is slashed (11.3).
 
@@ -680,7 +677,7 @@ After the records of a block, this is evaluated in rounds:
 
 When f becomes final in the block at height h, let g be the highest final below f. f is **RECOVERY** if
 
-- height of f - max(height of g, H) >= E (finality had stalled), or
+- height of f - max(height of g, 1) >= E (finality had stalled), or
 - going back from f along the justifications (f's link, its source's link, and so on, until a source at or below g) a link is met that passed through the escape.
 
 Otherwise it is **normal**. The mark never changes. No guarantee rests on a RECOVERY final. f is *decided* in the block at height h.
@@ -745,14 +742,14 @@ Values that `params` can change from a height on (9.1). All are integers. Reason
 | `proberNodesMax` | 5000 | 1 to 20000 | nodes | `proberRecordHeight` | 7.4 |
 | `proberNodeIdle` | 10080 | 1 to 1000000 | blocks | `proberRecordHeight` | 7.4 |
 | `proberNodeIdleRounds` | 50 | 2 to 100000 | records | `proberRecordHeight` | 7.4 |
-| `finalityEpochBlocks` | 720 | 2 to 1000000 | blocks | H | 10 (E) |
-| `finalityCheckpointEvery` | 1 | 1 to 1 | blocks | H | every block is a checkpoint |
-| `finalityInactivityBlocks` | 1440 | 2 to 1000000 | blocks | H | 10.3 (L) |
-| `finalitySpanEpochs` | 3 | 1 to 1000 | epochs | H | 10.5 (K) |
-| `finalityChangeBps` | 2500 | 0 to 10000 | 1/10000 of the set | H | 10.3 |
-| `finalityChangeMin` | 1 | 0 to 1000 | members | H | 10.3 |
-| `finalityMinMembers` | 3 | 1 to 1000 | members | H | 10.3, 10.5, 11.4 |
-| `finalityActivityPerBlock` | 16 | 0 to 1000 | votes | H | 10.4 |
+| `finalityEpochBlocks` | 720 | 2 to 1000000 | blocks | block 1 | 10 (E) |
+| `finalityCheckpointEvery` | 1 | 1 to 1 | blocks | block 1 | every block is a checkpoint |
+| `finalityInactivityBlocks` | 1440 | 2 to 1000000 | blocks | block 1 | 10.3 (L) |
+| `finalitySpanEpochs` | 3 | 1 to 1000 | epochs | block 1 | 10.5 (K) |
+| `finalityChangeBps` | 2500 | 0 to 10000 | 1/10000 of the set | block 1 | 10.3 |
+| `finalityChangeMin` | 1 | 0 to 1000 | members | block 1 | 10.3 |
+| `finalityMinMembers` | 3 | 1 to 1000 | members | block 1 | 10.3, 10.5, 11.4 |
+| `finalityActivityPerBlock` | 16 | 0 to 1000 | votes | block 1 | 10.4 |
 | `bondAmount` | 1000000000 | 1 to 100000000000000 | units | `bondHeight` | 11.1 |
 | `bondUnbondBlocks` | 2880 | 8 to 100000000 | blocks | `bondHeight` | 11.2 |
 | `bondSlashBps` | 5000 | 1 to 10000 | 1/10000 of the bond | `bondHeight` | 11.3 |
@@ -780,25 +777,19 @@ The total work of a block is the sum of the work (4.1, 4.3) of all blocks from t
 A node keeps the state of blocks down to `stateDepth` blocks below its tip. States are kept from the height `tip - stateDepth` on, that one included. That is the least a node keeps. It can keep the state of a lower block on a side branch a little longer, and then accepts a block on it, so nodes can differ about a fork at this limit. A block whose parent has no state is refused as `unknown-parent`. That is no judgement of the block, and nothing is remembered against it. So in the ordinary way it changes only to branches that fork
 within this depth. A deeper fork needs a deep resync (PROTOCOL.md, "Conflicting finals") or a new start.
 
-### 13.2 Without finality v2, and before it
+### 13.2 The tip
 
-A new valid block becomes the tip if its total work is **greater** than that of the tip. Nothing is final here. On a tie the block that came first stays, so two nodes can keep different tips until the next block.
+The node chooses again after every block:
 
-With H set, while neither the tip nor the new block has a height of H - 1 or more: a chain that has another block than S at S's height never becomes the tip, and a tip on such a chain is left for the first block of a chain with S, whatever its work.
-
-### 13.3 With finality v2
-
-As soon as the tip or the new block is at height H - 1 or above, the node chooses again after every block:
-
-1. **Leaves:** blocks at height H - 1 or above with S on their chain, whose state is kept and that have no known child with a kept state; and the tip.
+1. **Leaves:** the blocks whose state is kept and that have no known child with a kept state; and the tip.
 2. Branches that section 14 ignores are out. If it halts the node, the tip stays.
 3. **Eligible** are the tip, and every leaf that the **depth rule** allows.
 4. F = the highest final of the eligible leaves (at equal height the smaller hash). Only leaves whose chain contains F remain.
 5. J = the highest justified checkpoint of these (at equal height the smaller hash). Only leaves on whose **own** chain J is justified remain. It is not enough that the chain contains the block J.
 6. Of these the one with the most total work is the tip; on a tie the one with the **smaller hash** (as text).
 
-So a branch with less work can become the tip if only there more than two thirds justified a higher block. While the tip is still below H - 1, a branch is taken only if it ends in the new block and has more work than the tip. A tip on a chain with another block than S at S's height
-is left for a chain with S in any case, at every height, as in 13.2.
+So a branch with less work can become the tip if only there more than two thirds justified a higher block. While nothing above the root is justified, steps 4 and 5 change nothing: the most work decides, on a tie the smaller hash, at every height and
+whichever block came first. Nodes that know the same blocks so have the same tip from the first block on.
 
 **Depth rule.** Let f be the highest final on the tip's chain and x the height of the tip. A leaf is allowed if its chain contains f, and
 
@@ -823,7 +814,7 @@ A branch that forks below such a final is refused (`settled`), with a warning an
 | RECOVERY | RECOVERY | halts |
 | RECOVERY | normal | halts; an operator decides |
 
-The check runs at every choice (13.3), over all leaves:
+The check runs at every choice (13.2), over all leaves:
 
 1. Every leaf is compared with the branch of the tip, which is "ours". One pair that halts is enough to halt. A leaf that is ignored or `settled` is out.
 2. The rest is compared in pairs, beginning with the leaf with the highest final (at equal height the smaller hash), until no two conflict.
@@ -843,7 +834,7 @@ HTTP with JSON bodies, between nodes inside the encrypted transport of PROTOCOL.
 
 | Request | Answer or effect |
 |---|---|
-| `GET /tip` | `{ "tepe": <hash>, "yukseklik": <height> }`, with finality v2 also `"final": { "height", "hash" }` |
+| `GET /tip` | `{ "tepe": <hash>, "yukseklik": <height> }`, and `"final": { "height", "hash" }`, at first the root: height 0 |
 | `GET /block/<hash>` | the block, also of a side branch; 404 if it is not there |
 | `GET /blocks/<hash>` | array: this block and its ancestors, highest first, at most 500 and about 4 MB |
 | `GET /chain` | array: all blocks from the first to the tip |

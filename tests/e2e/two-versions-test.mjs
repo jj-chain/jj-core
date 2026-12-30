@@ -3,7 +3,7 @@
 // - one of 0.2 or earlier: they have no network in common. Does each refuse the folder and the rules of the other, say so, and change nothing? And does the other then go on with its folder?
 //   node tests/e2e/two-versions-test.mjs --old <jjnet of the earlier version> [--new <jjnet>]      (default: target/release/jjnet)
 // The prober of one version must be able to test the nodes of the other (mail, messages, sites): where it cannot, they lose their scores and their membership, and the test says
-// that the start block could not be set. Then all nodes and probers have to be upgraded together.
+// that the nodes have no scores. Then all nodes and probers have to be upgraded together.
 // (Two versions of 0.2 are compared by this file as it is on the branch of 0.2.)
 // Run by .github/workflows/by-hand.yml. At most three nodes on free ports, all finality members, every rule of a new network active. A temporary folder; never touches a live network.
 import { spawn, spawnSync } from 'node:child_process';
@@ -12,8 +12,8 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pinFinalityStart } from './lib/finality-start.mjs';
 import { freePorts } from './lib/ports.mjs';
+import { addresses, allScored } from './lib/first-members.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..'), option = (name) => { const i = process.argv.indexOf(name); return i > 0 ? resolve(process.argv[i + 1]) : null; };
 const OLD = option('--old'), NEW = option('--new') ?? join(ROOT, 'target', 'release', 'jjnet' + (process.platform === 'win32' ? '.exe' : ''));
@@ -72,14 +72,13 @@ async function together() {
   for (const p of ALL) { tool(program.get(p), `w${p}.json`, p, 'create', '--network', 'two-versions'); rewards.set(p, tool(program.get(p), `w${p}.json`, p, 'address', '--internal', '1').output.split(/\s+/).pop()); address.set(p, tool(program.get(p), `w${p}.json`, p, 'address').output.split(/\s+/).pop()); mkdirSync(data(p)); }
   const key = join(temp, 'prober.json'), prober = spawnSync(OLD, ['prober', '--key', key, '--address'], { encoding: 'utf8' }).stdout.trim();
   const rules = { network: 'two-versions', p2pEncryption: 'require', blockTime: 1000, window: 20, initialWork: 4000, scoreHeight: 1, minFee: 100000,
-    proberSetHeight: 1, proberRecordHeight: 1, probers: [prober] };
+    proberSetHeight: 1, proberRecordHeight: 1, probers: [prober], firstMembers: ALL.map((p) => addresses(program.get(p), [data(p)])[0]) };
   for (const p of ALL) { writeFileSync(join(data(p), 'rules.json'), JSON.stringify(rules)); start(p); }
   check('old, new and old run together', await until(async () => (await Promise.all(ALL.map(status))).every(Boolean), 40), log.slice(-1500));
   const probe = (exe) => { const p = run(exe, ['prober', '--nodes', ALL.map(u).join(','), '--key', key, '--interval', '3', '--mail-wait', '1']); others.push(p); return p; };
   let pr = probe(OLD);
-  const pin = await pinFinalityStart({ ports: ALL, members: ALL, get, url: u, dataDir: data, stop, start });
-  if (!pin) throw new Error('the start block could not be set: ' + JSON.stringify((await status(A))?.puan));
-  check(`finality v2 starts at ${pin.H}`, await until(async () => (await final()).every((x) => x >= pin.H), 150), JSON.stringify(await final()));
+  check('every node has a score of every one', await until(async () => allScored(await Promise.all(ALL.map(status))), 90), JSON.stringify((await status(A))?.puan));
+  check('blocks become final', await until(async () => (await final()).every((x) => x > 0), 90), JSON.stringify(await final()));
   await finals('finals go on with the votes of both versions');
   check('the same chain, supply and scores on all three', await same(40));
 

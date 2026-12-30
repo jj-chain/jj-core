@@ -1,6 +1,6 @@
 // Chain invariants, property style (TEST-PLAN.md section 3f), without new dependencies: a seeded xorshift PRNG drives ~200 blocks of
 // random transfers, commitments to names, registrations, name transfers and node probes (so blocks pay node shares too), with occasional competing forks
-// (some win and reorganize the chain, some tie and lose; fork blocks often spend the same sequence number differently = double spends).
+// (some win and reorganize the chain, some have the same work, and then the smaller hash wins; fork blocks often spend the same sequence number differently = double spends).
 // Main-chain blocks are built by the honest builder (add_tx -> candidate -> add_block); fork blocks are built by hand from txs valid on
 // the fork. After every block, for that block's state and for the tip, from the block list alone (an independent replay):
 //   supply == sum of balances and of the deposits for names; supply + burned prices and deposits == minted rewards; no negative balance;
@@ -181,7 +181,7 @@ fn offer_random_txs(z: &mut Chain, users: &[Account], outsiders: &[String], prob
     }
 }
 
-/// A competing fork from `depth` blocks below the tip: depth + 1 blocks (wins) or depth blocks (ties, stays a side branch).
+/// A competing fork from `depth` blocks below the tip: depth + 1 blocks (wins) or depth blocks (the same work as the tip: the smaller hash wins).
 /// Fork blocks carry txs valid on the fork, often reusing sequence numbers already spent on the main chain.
 fn fork(z: &mut Chain, users: &[Account], rng: &mut Rng, seen: &mut Seen) {
     let tip = z.tip.clone();
@@ -217,7 +217,7 @@ fn fork(z: &mut Chain, users: &[Account], rng: &mut Rng, seen: &mut Seen) {
         assert_eq!(z.tip, parent, "the longer (heavier) fork becomes the tip");
         seen.reorgs += 1;
     } else {
-        assert_eq!(z.tip, tip, "an equally heavy fork does not replace the first seen tip");
+        assert_eq!(z.tip, tip.min(parent), "of two equally heavy forks the one with the smaller hash is the tip");
         seen.ties += 1;
     }
     check(z, &z.tip.clone());

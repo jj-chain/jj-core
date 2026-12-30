@@ -46,11 +46,6 @@ pub fn seal(b: &mut Value) {
     let (work, difficulty) = (b["is"].as_i64(), b["zorluk"].as_i64().unwrap_or(1));
     find_work(b, work, difficulty, 0, u64::MAX).expect("work");
 }
-/// `add_block`; the first block at the start checkpoint's height is made the one the rules name (a real network knows it beforehand)
-pub fn put(z: &mut Chain, b: &Value) -> Result<(), &'static str> {
-    if let Some(s) = z.config.finality_v2_start.as_mut().filter(|s| s.1 == "0".repeat(64) && b["yukseklik"] == s.0) { s.1 = b["hash"].as_str().unwrap().into(); }
-    z.add_block(b, i64::MAX)
-}
 /// signs these fields for this network
 pub fn signed(a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(add_network(fields, NET)) }
 /// signs them for the network of these rules

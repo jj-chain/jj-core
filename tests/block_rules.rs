@@ -413,9 +413,9 @@ fn heavier_fork_wins_even_if_shorter_and_double_spend_follows_the_winner() {
     assert_eq!(z.add_tx(&to_d), Some("seq"), "the double spend is dead on this fork too");
 }
 
-// ---------------------------------------------------------------- reorg: equal work keeps the first seen block (in either order)
+// ---------------------------------------------------------------- reorg: of two blocks with equal work the one with the smaller hash is the tip, in either order, so that all nodes agree
 #[test]
-fn equal_work_keeps_first_seen() {
+fn equal_work_takes_the_smaller_hash() {
     let (x, y, m) = (acct(1), acct(2), acct(9));
     let (z, p) = timed_prefix(&m, &m);
     let bx = block_on(&z, &p, &x.address, vec![], Some(T0 + 5 * MIN));
@@ -425,10 +425,11 @@ fn equal_work_keeps_first_seen() {
         let (mut z, _) = timed_prefix(&m, &m);
         assert_eq!(z.add_block(first, i64::MAX), Ok(()));
         assert_eq!(z.add_block(second, i64::MAX), Ok(()));
-        assert_eq!(z.tip, hash(first), "first seen stays the tip");
+        let (tip, other) = if hash(first) < hash(second) { (first, second) } else { (second, first) };
+        assert_eq!(z.tip, hash(tip));
         assert_eq!(z.work_at(&hash(first)), z.work_at(&hash(second)));
-        // one more block on the second one makes it heavier
-        let next = block_on(&z, &hash(second), &m.address, vec![], Some(T0 + 6 * MIN));
+        // one more block on the other one makes it heavier
+        let next = block_on(&z, &hash(other), &m.address, vec![], Some(T0 + 6 * MIN));
         assert_eq!(z.add_block(&next, i64::MAX), Ok(()));
         assert_eq!(z.tip, hash(&next));
     }
@@ -547,7 +548,7 @@ fn malformed_blocks_rejected() {
     assert_ne!(hash(&reversed), hash(&good));
     assert_eq!(add(&mut z, &reversed), Ok(()));
     assert_eq!(add(&mut z, &good), Ok(()), "both encodings are valid siblings");
-    assert_eq!(z.tip, hash(&reversed), "equal work: the first seen stays");
+    assert_eq!(z.tip, hash(&reversed).min(hash(&good)), "equal work: the smaller hash");
     assert_eq!(z.states[&hash(&reversed)].balance, z.states[&hash(&good)].balance);
 }
 

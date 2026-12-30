@@ -24,7 +24,6 @@ def facts(r):
         if k.endswith("Height"): f[(v or None, k)] = v
         elif k == "params" or k.endswith("Schedule"):
             for e in v: f[(e["height"], k + json.dumps(e, sort_keys=True))] = e
-        elif k == "finalityV2Start": f[(r.get("finalityV2Height"), k)] = v
         else: f[(0, k)] = v
     return {k: v for k, v in f.items() if k[0] is not None}
 x, y = facts(a), facts(b)

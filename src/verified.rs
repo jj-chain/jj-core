@@ -6,7 +6,7 @@
 //! Everything behind those bytes, and everything if the file does not fit, is verified in full.
 //!
 //! Why this is sound. Whether a proof of work holds depends on the block, on the blocks before it (they give the key) and on the rules in
-//! `pow_rules`, and on nothing else (a later `finalityV2Height` changes what a block's hash covers, but then the hash check refuses the block). The running hash fixes the blocks, so a file that was swapped, edited, cut or restored from elsewhere does
+//! `pow_rules`, and on nothing else. The running hash fixes the blocks, so a file that was swapped, edited, cut or restored from elsewhere does
 //! not fit. Lines the chain did not take were not verified: `refused` names them, and they get the full check each time.
 //!
 //! What the identity adds. A hash alone anyone can compute: whoever hands over a chain file could hand over the matching statement. `mac` is keyed with

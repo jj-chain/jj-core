@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PASSWORD: &str = "throwaway password";
 const NET: &str = "handed-test-1";
+/// so many blocks are above the last final one
 const DEPTH: i64 = 5;
 const FUNDED: usize = 20;
 const DAY: i64 = 86_400_000;
@@ -27,7 +28,7 @@ fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_milli
 
 /// `holds`: a transaction is neither taken nor answered; `silent`: it is taken, and the answer never comes; `given`: how often one was handed over
 struct World { z: Chain, rules: Value, blocks: Vec<Value>, miner: String, holds: bool, silent: bool, given: usize, asks: Vec<String>,
-    /// what `/tx` says instead (nothing is taken); no block shows what is in it; the last final block; what happens before the so-manieth question for a number is answered.
+    /// what `/tx` says instead (nothing is taken); no block shows what is in it; the last final block, if it is above the one that is `DEPTH` below the tip; what happens before the so-manieth question for a number is answered.
     /// `over`: so much too high is the next number that it says, one less after each transaction (a waiting one that can no longer be paid is counted until then)
     /// `mute`: questions that begin like this get a 404; `lie`: what this node writes wherever a text of its own can stand
     mute: &'static str, lie: Option<String>, says: Option<(u16, Value)>, hides: bool, last: i64, last_tx: Value, over: i64, /** the next transaction that is handed in clears the queue first, as when what waits can no longer be paid */ clears: bool, then: Option<(usize, Box<dyn FnOnce(&mut World) + Send>)> }
@@ -70,7 +71,7 @@ impl World {
             "/tip" => return Some(json!({ "yukseklik": height, "tepe": self.z.tip })),
             "/pending" => return Some(json!(self.z.pending.iter().take(500).collect::<Vec<_>>())),
             "/offers" => return Some(json!({ "offers": [], "peers": 0, "carrying": 0, "notHeard": 0 })),
-            "/confirmed" => return Some(json!({ "yukseklik": self.last })),
+            "/confirmed" => return Some(json!({ "yukseklik": self.last.max(height - DEPTH) })),
             "/tx" => {
                 self.given += 1;
                 self.over = (self.over - 1).max(0);
@@ -133,7 +134,7 @@ impl Setup {
     fn new() -> Setup {
         let (dir, me) = keystore("w", NET);
         // (with a window of 2 the required work never changes, however fast the blocks come)
-        let rules = json!({ "network": NET, "window": 2, "stateDepth": DEPTH });
+        let rules = json!({ "network": NET, "window": 2 });
         let mut w = World { z: Chain::new_(Config::from_rules(&rules, 1)), rules, blocks: Vec::new(), miner: me[0].address.clone(), holds: false, silent: false, given: 0, asks: Vec::new(), says: None, hides: false, last: 0, last_tx: Value::Null, mute: "", lie: None, over: 0, clears: false, then: None };
         w.mine(FUNDED);
         w.miner = account_from_seed([99; 32]).address;

@@ -27,7 +27,7 @@ pub const TX_KINDS: &[(&str, &str)] = &[
     ("denemeler", "probe results of one round (written by a prober; from proberRecordHeight on)"),
 ];
 
-/// Finality v2 record kinds (`tur` field of the records in a block's `oylar` field; from `finalityV2Height` on).
+/// Finality v2 record kinds (`tur` field of the records in a block's `oylar` field).
 pub const FINALITY_RECORD_KINDS: &[(&str, &str)] = &[
     ("oy", "finality vote record (one signed vote)"),
     ("kanit", "slashing evidence record (two signed votes of one member)"),
@@ -235,7 +235,7 @@ pub const DATA_FIELDS: &[(&str, &str)] = &[
     ("oy", "vote text of an oy record"),
     ("oy1", "first vote text of a kanit record"),
     ("oy2", "second vote text of a kanit record"),
-    ("oylar", "finality records of a block (oy and kanit), from finalityV2Height on; hashed as v"),
+    ("oylar", "finality records of a block (oy and kanit); hashed as v"),
     ("tuz", "salt"),
     ("txler", "transactions"),
     ("ucret", "fee"),

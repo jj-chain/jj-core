@@ -19,13 +19,13 @@ Read the rules of the network you use (`GET /rules`, or `kural` in `/status`) be
 
 | Protection | Rules key |
 |---|---|
-| Finality v2: votes, slashing evidence, RECOVERY marks, halt rule | `finalityV2Height` |
+| Final blocks from the start, instead of after about two days and only as RECOVERY | `firstMembers` |
 | Bonds for finality members | `bondHeight` |
 | One score per prober, median of all probers | `proberSetHeight` |
 | Node-to-node encryption is mandatory | `p2pEncryption: "require"` |
 
 Every network has, from its first block and without a key: a time and an adjusted difficulty in every block, limits on transactions and bytes per block, blocks that hold only fields that their hash covers,
-a fee and the network's name in every transaction, and names that are registered through a hidden commitment first.
+a fee and the network's name in every transaction, names that are registered through a hidden commitment first, and finality v2 (votes, slashing evidence, RECOVERY marks, the halt rule).
 
 Finality v2 and bonds have only been active on test networks.
 
@@ -47,8 +47,8 @@ Finality v2 and bonds have only been active on test networks.
 |---|---|---|
 | Anyone on the internet | send transactions, votes and blocks; create any number of addresses and node identities | spend another address's coins, add blocks without work |
 | A miner | choose which transactions and votes enter its blocks and in which order, throw its own blocks away | make an invalid transaction valid, create coins beyond the reward |
-| A majority of the hash power | censor transactions, replace blocks that are not final, keep votes out of blocks | spend other people's coins; replace a block that a finality v2 node has seen become final |
-| A finality member | vote or stay silent | finalize alone; with finality v2, sign conflicting votes without leaving evidence |
+| A majority of the hash power | censor transactions, replace blocks that are not final, keep votes out of blocks | spend other people's coins; replace a block that a node has seen become final |
+| A finality member | vote or stay silent | finalize alone; sign conflicting votes without leaving evidence |
 | A prober | raise or lower node scores (see [Probers](#probers)) | spend coins, change names or blocks |
 | Someone on the network path | see, delay or block traffic; read and change plain HTTP | read Noise traffic, forge signed content |
 | The node your wallet uses | see your requests and IP address, hide or delay data, give wrong answers | sign for you, read your mail |
@@ -82,8 +82,6 @@ stop it from mining, not more.
 in every node.
 
 ## Finality
-
-Below `finalityV2Height`, and on a network without that key, no block is final: a heavier branch can replace any block down to `stateDepth`.
 
 ### Finality v2
 
@@ -159,10 +157,11 @@ final older than two epochs (about a day): a branch that forks below one is refu
 RECOVERY and meet later than that stay split until operators choose. Near the limit one honest node can halt while another only warns. A
 node that joins and first meets a private branch can stay on it if it learns of the public chain too late. README.md has the steps.
 
-**Start checkpoint.** The rules name one existing block S and a later height from which finality v2 applies (`finalityV2Start`,
-`finalityV2Height`). From that height on, a chain without S is invalid. The first two epochs use the members at S, so whoever picks S
-also picks them. Operators should check the block and its members before they install the rules file. Starting a new network at
-height 1 is possible, but it has no members at first and its first final is RECOVERY. Use that for tests only.
+**First members.** Every chain of a network starts from its root, which counts as final. The rules name the members of the first two epochs, about a day (`firstMembers`). **Whoever writes the rules file chooses them,** and nothing in
+the program can tell whether they belong to several people: ask who runs each of them before you rely on a final block of those days. From the third epoch on the scores decide. A first member without a score leaves then, by default one for each
+epoch in a set of up to seven, so probers that never score anybody end the finality of a network after its first days. If a third or more of the first members do not vote (a node that never starts, a key that was copied without its vote log),
+nothing becomes final until they do, or until later epochs have members of their own; the first final block is RECOVERY then. Every node shows who is missing (`/status` `finalityV2.firstMembers`). A network without `firstMembers` has no final
+block for about 4 epochs, and its first one is RECOVERY. Use that for tests only.
 
 **Weak subjectivity.** A node that is new, or was away for a long time, cannot tell from the data alone which of two histories was
 the public one. Keys of former members can still sign old heights. The program can check a signed checkpoint and then never follows
@@ -434,7 +433,7 @@ still take a small node offline.
 | Risk | What would change it |
 |---|---|
 | No outside audit | an audit of the consensus rules, the wallet and the transport |
-| A majority of the hash power is cheap | more independent miners; finality v2 |
+| A majority of the hash power is cheap | more independent miners; independent finality members |
 | Few probers choose the finality members | independent probers; bonds, once coins are spread wider |
 | Coins not widely spread yet | wider distribution |
 | No forward secrecy for mail if the seed leaks | one-time keys published by the recipient |

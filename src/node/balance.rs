@@ -3,17 +3,17 @@
 use super::*;
 
 impl Node {
-    /// The last final state, as /confirmed reports it: its height, and the state if it is still kept. With finality v2 that is the highest
-    /// block marked kilit on the tip's chain; a RECOVERY final does not count.
+    /// The last final state, as /confirmed reports it: its height, and the state if it is still kept. That is the highest
+    /// block marked kilit on the tip's chain, at first the root; a RECOVERY final does not count.
     pub(super) fn confirmed_state(&self) -> (Option<i64>, Option<&Arc<State>>) {
         match self.z.finality_v2_tip() {
             Some(f) => { let k = f.branch.highest_kilit(); (k.as_ref().map(|k| k.height), k.and_then(|k| self.z.states.get(&k.hash))) }
             None => (Some(0), None),
         }
     }
-    /// The height of the last final state, 0 if there is none yet
+    /// The height of the last final state, 0 while only the root is final
     pub(super) fn final_height(&self) -> i64 { self.confirmed_state().0.unwrap_or(0) }
-    /// An address without an entry has 0. `kesin` is null while there is no last final state to read (none yet, or no longer kept).
+    /// An address without an entry has 0. `kesin` is null while the last final state cannot be read (it is no longer kept).
     /// `own_only` for every address: page_refused in node.rs says why.
     pub(super) fn balance_of(&self, address: &str) -> Reply {
         if !is_address(address) { return error("address"); }
@@ -41,7 +41,6 @@ mod tests {
     fn mine(d: &mut Node, who: &str) -> Checkpoint {
         let (mut b, work) = d.z.candidate(who, 200, local_time());
         find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
-        if let Some(s) = d.z.config.finality_v2_start.as_mut().filter(|s| s.1 == "0".repeat(64) && b["yukseklik"] == s.0) { s.1 = b["hash"].as_str().unwrap().into(); }
         d.z.add_block(&b, i64::MAX).unwrap();
         Checkpoint::new(d.height(), &d.z.tip)
     }
@@ -58,11 +57,11 @@ mod tests {
     fn existing_missing_and_malformed_addresses() {
         let mut d = test_node(mpsc::channel().0);
         let (a, b) = (crate::wallet::account_from_seed([1; 32]), Identity::new_());
-        assert_eq!(of(&mut d, &a.address), json!({ "yukseklik": 0, "bakiye": 0, "sira": 0, "kilitYuksekligi": 0, "kesin": null }), "an empty chain");
+        assert_eq!(of(&mut d, &a.address), json!({ "yukseklik": 0, "bakiye": 0, "sira": 0, "kilitYuksekligi": 0, "kesin": 0 }), "an empty chain");
         mine(&mut d, &a.address);
         let mined = d.z.state().balance[&a.address];
-        assert_eq!(of(&mut d, &a.address), json!({ "yukseklik": 1, "bakiye": mined, "sira": 0, "kilitYuksekligi": 0, "kesin": null }), "nothing is final yet");
-        assert_eq!(of(&mut d, &b.address), json!({ "yukseklik": 1, "bakiye": 0, "sira": 0, "kilitYuksekligi": 0, "kesin": null }), "no entry");
+        assert_eq!(of(&mut d, &a.address), json!({ "yukseklik": 1, "bakiye": mined, "sira": 0, "kilitYuksekligi": 0, "kesin": 0 }), "only the root is final, and nobody has anything there");
+        assert_eq!(of(&mut d, &b.address), json!({ "yukseklik": 1, "bakiye": 0, "sira": 0, "kilitYuksekligi": 0, "kesin": 0 }), "no entry");
         // a waiting payment counts for the next sequence number (as in /seq), not for the balance
         let tx = transfer_tx_(&a, &b.address, 5, MIN_FEE, 0, &d.z.config.network);
         assert_eq!(d.z.add_tx(&tx), None);
@@ -80,7 +79,6 @@ mod tests {
     fn block(d: &Node, parent: &str, list: &[Value]) -> Value { block_with(d, parent, list, &[]) }
     fn block_with(d: &Node, parent: &str, list: &[Value], votes: &[crate::finality::Vote]) -> Value {
         let mut z = Chain::new_(d.z.config.clone());
-        z.states.insert(z.root.clone(), d.z.states[&d.z.root].clone());
         let mut path_ = Vec::new();
         let mut h = parent.to_string();
         while h != d.z.root { let b = d.z.block(&h).unwrap(); h = b["onceki"].as_str().unwrap().into(); path_.push(b); }
@@ -95,7 +93,7 @@ mod tests {
     /// in next is held against the state after that one, not against the one of before
     #[test]
     fn a_tip_that_comes_back_does_not_bring_back_what_was_counted() {
-        let (mut d, m) = node_with_members(json!({ "window": 2, "finalityV2Height": 1 }), 3);
+        let (mut d, m) = node_with_members(json!({ "window": 2 }), 3);
         let (a, b) = (crate::wallet::account_from_seed([1; 32]), Identity::new_());
         let network = d.z.config.network.clone();
         let pay = |amount: i64, seq: i64| transfer_tx_(&a, &b.address, amount, MIN_FEE, seq, &network);
@@ -191,19 +189,11 @@ mod tests {
         let v = of(&mut d, &a.address);
         assert!(v["bakiye"] == i64::MAX && v.to_string().len() < 200, "{}", v);
     }
-    /// With finality v2 "final" means the highest block marked kilit: a RECOVERY final does not count, as in /confirmed.
+    /// "Final" means the highest block marked kilit: a RECOVERY final does not count, as in /confirmed.
     #[test]
-    fn with_finality_v2_a_recovery_final_does_not_count() {
-        let mut d = test_node(mpsc::channel().0);
-        let rules = json!({ "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) },
-            "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
-        d.z = Chain::new_(Config::from_rules(&rules, 1));
-        let (a, members): (Identity, Vec<Identity>) = (Identity::new_(), (0..4).map(|_| Identity::new_()).collect());
-        let root = d.z.root.clone();
-        let on = root.clone();
-        let mut state = (*d.z.states[&root]).clone();
-        for m in &members { state.score.entry("mesaj").or_default().insert(m.address.clone(), 1.0); }
-        d.z.states.insert(root, Arc::new(state));
+    fn a_recovery_final_does_not_count() {
+        let (mut d, members) = node_with_members(json!({ "stateDepth": 7, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] }), 4);
+        let (a, on) = (Identity::new_(), d.z.root.clone());
         let vote = |d: &mut Node, s: &Checkpoint, t: &Checkpoint| for m in &members[..3] { d.z.add_vote(vote_of(&on, m, s, t)).unwrap(); };
         let mut at = vec![Checkpoint::new(0, &d.z.tip)];          // at[h]: the block at height h
         let mut had = vec![0];                                    // had[h]: a's balance there
@@ -217,13 +207,13 @@ mod tests {
         };
         let mut seen = Vec::new();
         for _ in 1..=12 { seen.push(step(&mut d, &mut at)); }
-        assert_eq!((seen[0], seen[1]), ((Some(0), None), (Some(2), Some(2))), "before v2, and at its start block");
-        assert_eq!(seen[11], (Some(2), None), "block 2 is still the last final one, but its state is no longer kept: no balance rather than a wrong one");
-        // 12 is more than an epoch above 2: RECOVERY. 13 after it is an ordinary final.
-        vote(&mut d, &at[2], &at[12]); step(&mut d, &mut at);
+        assert_eq!(seen[0], (Some(0), Some(0)), "only the root is final");
+        assert_eq!(seen[11], (Some(0), None), "it still is the last final one, but its state is no longer kept: no balance rather than a wrong one");
+        // 12 is more than an epoch above the root: RECOVERY. 13 after it is an ordinary final.
+        vote(&mut d, &at[0], &at[12]); step(&mut d, &mut at);
         vote(&mut d, &at[12], &at[13]);
-        assert_eq!(step(&mut d, &mut at), (Some(2), None));
-        assert_eq!(get(&mut d, "/confirmed?h=12").1["finalityV2"], json!({ "final": 12, "kilit": 2, "lock": "recovery", "h": 12 }));
+        assert_eq!(step(&mut d, &mut at), (Some(0), None));
+        assert_eq!(get(&mut d, "/confirmed?h=12").1["finalityV2"], json!({ "final": 12, "kilit": 0, "lock": "recovery", "h": 12 }));
         vote(&mut d, &at[13], &at[14]);
         assert_eq!(step(&mut d, &mut at), (Some(13), Some(13)));
         assert_eq!(agrees(&mut d, &Identity::new_().address)["kesin"], 0, "an address without an entry, once something is final");

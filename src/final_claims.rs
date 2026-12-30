@@ -1,4 +1,4 @@
-//! Finals claimed by peers that this node cannot verify (finality v2 only). A peer says its highest final in `/tip` (`final`:
+//! Finals claimed by peers that this node cannot verify. A peer says its highest final in `/tip` (`final`:
 //! { height, hash }). A claim is compared with this node's own chain and at most produces a warning in the log and in /status: it
 //! is not proof, so it never halts the node, moves its tip or stops its votes. No consensus effect.
 //!
@@ -23,9 +23,9 @@ pub fn parse(tip: &Value) -> Option<Checkpoint> {
     let (h, x) = (crate::chain::full(tip["final"].get("height"))?, tip["final"]["hash"].as_str()?);
     (h > 0 && x.len() == 64 && x.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).then(|| Checkpoint::new(h, x))
 }
-/// our highest final, if the tip has v2 data
+/// our highest final, at first the root
 pub fn own_final(z: &Chain) -> Option<Checkpoint> { z.finality_v2_tip().map(|f| f.branch.highest_final()) }
-/// How a claimed final relates to ours. None: nothing to warn about (it is on our chain at or below our final, or v2 is off).
+/// How a claimed final relates to ours. None: nothing to warn about (it is on our chain at or below our final).
 pub fn judge(z: &Chain, claim: &Checkpoint) -> Option<Kind> {
     let ours = own_final(z)?;
     match z.height(&claim.hash) {

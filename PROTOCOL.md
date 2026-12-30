@@ -66,8 +66,7 @@ lost its vote log, or starts from a backup of it, reads its own votes back this 
 has a justified source above B + 2E, where B is the highest of: its stored blocks after the sync, the peers' tips (one whose blocks
 nobody delivers counts at most 2E above the stored blocks), and the targets of its own votes found. A vote with its source at or above
 another's target is neither a double nor a surrounding vote with it. This is a rule of the node, not of consensus (`src/votelog.rs`). B
-is set once two peers have answered (the highest answer counts), or one after 10 minutes, with a warning in `/status`. If B + 2E is below
-`finalityV2Height`, no vote can exist yet and the node votes as soon as B is set.
+is set once two peers have answered (the highest answer counts), or one after 10 minutes, with a warning in `/status`.
 
 ## Bonded membership
 
@@ -685,7 +684,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `oy` | vote text of an oy record |
 | `oy1` | first vote text of a kanit record |
 | `oy2` | second vote text of a kanit record |
-| `oylar` | finality records of a block (oy and kanit), from finalityV2Height on; hashed as v |
+| `oylar` | finality records of a block (oy and kanit); hashed as v |
 | `tuz` | salt |
 | `txler` | transactions |
 | `ucret` | fee |
@@ -817,7 +816,7 @@ or `--checkpoint-file`, or the one in `join.json`), with `--trust-peers-from-gen
 A bad `--checkpoint-file` refuses the start in every case. The highest checkpoint counts; two with different blocks at one height refuse the start. One older
 than 30 days counts, with a warning that says to get a newer release or checkpoint. Nodes that have a chain, and networks that are not in the list, start as before.
 
-**The entry checkpoint C** is a rule of admission in front of the fork choice, with or without finality v2:
+**The entry checkpoint C** is a rule of admission in front of the fork choice:
 
 - While C is not stored, a block at or below its height is taken only if it is C or one of its ancestors. Which blocks these are follows from the
   hashes: the sync loads a peer's chain from its tip downward and hands nothing on unless C is in it, at the signed height.
@@ -826,9 +825,8 @@ than 30 days counts, with a warning that says to get a newer release or checkpoi
 - A peer whose chain, asked for by this node, has another block there is dropped until a restart. A block that somebody pushes cannot cause that.
 - The node does not mine before C is stored. `/status` shows `entryCheckpoint`: `{ height, hash, reached }`.
 - A chain file from before C was known is loaded as it is. If its chain reaches C's height without C, the node does not start (`CHECKPOINT CONFLICT`). If it ends
-  below, the node goes on to C; when C arrives, a branch that does not lead to it ends, also one that finality v2 had made final.
-  With finality v2, a fork too deep for the ordinary sync is loaded by a deep resync, as one ordered by the operator. Without finality v2 such a
-  node has to start again without its chain file.
+  below, the node goes on to C; when C arrives, a branch that does not lead to it ends, also one that had become final.
+  A fork too deep for the ordinary sync is loaded by a deep resync, as one ordered by the operator.
 
 **A branch that was left.** When C arrives and the node had followed a branch without it, or a start finds such a branch in the chain file that has more work than C's
 chain there, the node logs `BRANCH LEFT`, and `/status` `entryCheckpoint` gets `left`: `{ height, tip, after, blocks, why, file }` (highest block, last common
@@ -865,8 +863,8 @@ Node settings only; no consensus effect (`src/peers.rs`).
   looked up again (2 seconds at most); if the address is another one and the old one does not answer, the peer is judged anew there. Without an address a name is no outgoing peer; a name whose answer comes late is tried again in the next rounds.
 - **Warnings.** `/status` has `peerWarnings` (absent when empty), and the log has `PEER WARNING`, when no new block has arrived
   for `--stall-warn <s>` (default: 30 block times, at least 10 min), or when 2 or more outgoing peers are all in one group.
-- **Finals claimed by peers** (`src/final_claims.rs`; only with finality v2 active at the tip). `/tip` then also has `final`:
-  `{ height, hash }`, the node's highest final. A peer whose claim conflicts with this node's highest final, or stays above it while this
+- **Finals claimed by peers** (`src/final_claims.rs`). `/tip` has `final`:
+  `{ height, hash }`, the node's highest final, at first the root with height 0, which claims nothing. A peer whose claim conflicts with this node's highest final, or stays above it while this
   node's final has not moved for 5 block times (at least 2 min), is named in `peerWarnings`, in the log (at most once an hour per
   peer and kind) and in `/status` `finalityV2.unverifiedFinals` (`peer`, `identity`, `height`, `hash`, `kind`, `since`). A claim is not
   proof: it never halts the node or changes its tip or votes.
@@ -931,10 +929,10 @@ gets 400 `{ "hata": "address" }`. The answer is below 400 bytes whatever the num
 | `yukseklik` | height of the node's tip |
 | `bakiye` | balance at the tip; 0 for an address without an entry |
 | `sira` | next sequence number, the node's waiting transactions counted (as in `/seq/<address>`) |
-| `kilitYuksekligi` | height of the last final block, the same number as `yukseklik` in `/confirmed`: the highest block marked `kilit`; a RECOVERY final does not count. null if there is none, 0 without finality v2 |
-| `kesin` | balance in the state of that block; 0 for an address without an entry there; null if there is no such state: nothing is final yet, or the final block is so far back that its state is no longer kept |
+| `kilitYuksekligi` | height of the last final block, the same number as `yukseklik` in `/confirmed`: the highest block marked `kilit`; a RECOVERY final does not count. At first 0, the root |
+| `kesin` | balance in the state of that block; 0 for an address without an entry there; 0 while only the root is final and its state is kept; null if that block is so far back that its state is no longer kept |
 
-`kesin` can be above `bakiye` (JJ spent since). `kilitYuksekligi` in `/status` is the same height, but 0 if there is none.
+`kesin` can be above `bakiye` (JJ spent since). `kilitYuksekligi` in `/status` is the same height.
 
 In `/status` the node's identity, `adres`, stands before all lists: a prober reads the answer of a node that it only measures up to there and no further.
 
@@ -1296,24 +1294,27 @@ How a schedule is read and which ones are refused: [specification](docs/SPECIFIC
 
 The schedule must keep every `nameGraceBlocks` above every `nameCommitMaxAge` (the default and every entry). Whether a name was free at a commitment's height is answered from the current record alone (its registration height and the end of the previous ownership). That is correct only if a reveal window can never contain a whole earlier ownership. For example, a `nameCommitMaxAge` of 1,000,000 from some height on, together with a grace of 10,080 blocks for an earlier ownership, would allow that: a registration lasts at least 525,600 blocks and its grace, which is less than a window of 1,000,000 blocks, so the answer could be wrong. Such a schedule is refused at start.
 
-Finality v2 (rules key `finalityV2Height`, H). Start checkpoint, epochs and member sets: specification, section 10.
+Finality v2. Start checkpoint, epochs and member sets: specification, section 10.
 
-A node warns in its log and in `/status` `finalityV2.startWarning` (from the moment the start checkpoint is loaded) when the state of that block has fewer than
-`finalityMinMembers` members, with the number, and always when H is 1.
+**The start of a network** (rules key `firstMembers`). The rules name the members of the first two epochs, so blocks become final from the first ones on. Until a block above the root is final, `/status` has `finalityV2.firstMembers`
+(`{ count, voted, missing }`: how many there are, how many have a vote in the chain, and the addresses of the others, at most 100), and the log says the same. Without the key the node warns in its log and in `/status` `finalityV2.startWarning`:
+nobody can vote before an epoch has members by their scores, so the first final comes after about 4 epochs and is RECOVERY, and forks before it can end in CONFLICTING FINALITY.
+
+`jjnet node --data <dir> --print-address` prints the address of the node of a folder and ends. It makes the identity, with its vote-log marker, if the folder has none. So the address can stand in the rules before there is a chain.
 
 Who goes first when the change limit applies follows from a hash of the snapshot block and the address, so nobody knows it before that block exists. Only the miner of the
 snapshot block can influence it, by discarding blocks it has found, at a full proof of work each.
 
 | Name | Default | Unit | Range | Active from | Why this default |
 |---|---|---|---|---|---|
-| `finalityEpochBlocks` | 720 | blocks | 2 to 1000000 | `finalityV2Height` | E: about 12 hours; member sets change per epoch; also the RECOVERY threshold and the depth limit without finality. |
-| `finalityCheckpointEvery` | 1 | blocks | 1 only | `finalityV2Height` | C: votes target every C-th height from H on, and finality needs a link to the next such height. Only 1 (every block) is accepted: other values are not validated. |
-| `finalityInactivityBlocks` | 1440 | blocks | 2 to 1000000 | `finalityV2Height` | L = 2E: a member silent for two epochs leaves at the next snapshot. |
-| `finalitySpanEpochs` | 3 | epochs | 1 to 1000 (at least 2 with the key) | `finalityV2Height` | K: a normal link spans up to two epochs; after a permanent loss finality returns within about K epochs. |
-| `finalityChangeBps` | 2500 | basis points of the set size | 0 to 10000 | `finalityV2Height` | delta = max(min, n/4): at most delta members join AND at most delta leave per epoch (up to 2 delta changes). |
-| `finalityChangeMin` | 1 | members | 0 to 1000 | `finalityV2Height` | delta is at least one, so small sets can still change. |
-| `finalityMinMembers` | 3 | members | 1 to 1000 | `finalityV2Height` | A smaller set counts as empty (no supermajority). |
-| `finalityActivityPerBlock` | 16 | records per block | 0 to 1000 | `finalityV2Height` | Activity votes of candidates per block: about 7.5 KB, far more slots than candidates need. |
+| `finalityEpochBlocks` | 720 | blocks | 2 to 1000000 | block 1 | E: about 12 hours; member sets change per epoch; also the RECOVERY threshold and the depth limit. Fixed from the first block on. |
+| `finalityCheckpointEvery` | 1 | blocks | 1 only | block 1 | C: votes target every C-th height, and finality needs a link to the next such height. Only 1 (every block) is accepted: other values are not validated. |
+| `finalityInactivityBlocks` | 1440 | blocks | 2 to 1000000 | block 1 | L = 2E: a member silent for two epochs leaves at the next snapshot. |
+| `finalitySpanEpochs` | 3 | epochs | 1 to 1000 (at least 2 in the rules) | block 1 | K: a normal link spans up to two epochs; after a permanent loss finality returns within about K epochs. Fixed from the first block on. |
+| `finalityChangeBps` | 2500 | basis points of the set size | 0 to 10000 | block 1 | delta = max(min, n/4): at most delta members join AND at most delta leave per epoch (up to 2 delta changes). |
+| `finalityChangeMin` | 1 | members | 0 to 1000 | block 1 | delta is at least one, so small sets can still change. |
+| `finalityMinMembers` | 3 | members | 1 to 1000 | block 1 | A smaller set counts as empty (no supermajority). |
+| `finalityActivityPerBlock` | 16 | records per block | 0 to 1000 | block 1 | Activity votes of candidates per block: about 7.5 KB, far more slots than candidates need. |
 
 **Conflicting finals** (`finality::resolve_conflicts`; node). Which branch a node refuses or ignores, and when it halts: [specification](docs/SPECIFICATION.md), section 14.
 
@@ -1327,7 +1328,7 @@ honest nodes one can halt (`finalityV2.halted`, CONFLICTING FINALITY in the log)
 The price of the limit: two sides that both finalized through RECOVERY and meet later than W stay split, with a warning. `--finality-checkpoint` is the
 way around the limit. A halt is stored in `finality-halt.json` and stays in force over restarts until the checkpoint is on the node's chain, above the fork.
 
-**Deep resync** (`src/resync.rs`; only with finality v2). Started by a peer's claimed final that this node cannot verify, or by a `--finality-checkpoint`
+**Deep resync** (`src/resync.rs`). Started by a peer's claimed final that this node cannot verify, or by a `--finality-checkpoint`
 that is not stored. Only over Noise; peers of `--peers` first, then chosen, then announced ones. `GET /blocks/<hash>` gives a run of blocks from that one
 downward, highest first: at most 500 blocks and about 4 MB, at least one; it ends above a block that the serving node cannot read back from its disk. Limits per attempt: 20,000 blocks, 256 MB, 2 hours (ten times that for a checkpoint).
 After an attempt without a result the identity is asked again after 10 minutes, doubled each time, at most a day. Order: links and heights, then form, time,
@@ -1349,7 +1350,7 @@ Bonded membership (rules key `bondHeight`): specification, section 11.
 
 Rules key `swapHeight`: specification, 5.6. **Before coins of value are locked, three things have to be true:**
 
-1. Finality v2 is in force with independent members (specification, 5.6).
+1. The finality members are independent (specification, 5.6).
 2. Several independent miners make blocks (the same).
 3. **The seller's program does not have to believe somebody else's node of the other chain.** A lying node can show a lock that does not exist. The program would claim it and so show the secret, and the buyer would take the JJ for nothing. So it needs either the user's own node or a light client that checks the
    proofs of that chain; or at least three nodes of independent operators that all show the lock, all show it final, and whose bytes the program checks itself. Agreement, never the sum of what they say. The programs of today use one public node, which is enough for test coins only.
@@ -1422,7 +1423,7 @@ writes each payment (`para`, `devir`, and their raised versions) to `handed-over
 
   With `--second-payment` or `--instead` the sentence that is true in this run comes as `WARNING: ` and the same words. `send-again <id>` says one line about its payment. It begins with `AT THE NODE:`, `IN A BLOCK:` (the node has that block, and it can still be left) or `DONE:` (it stays) on standard output, exit code 0, or with an error: `NOT TAKEN:`, `NO CLEAR ANSWER:`, `ANOTHER ONE WAITS IN PLACE OF:`, `MAY NOT GO:`, `DID NOT GO:`, `NOT KNOWN WHAT BECAME OF:`, `SEEN EARLIER:` (the block that was noted is not at this node now), `NOT KEPT:` (this wallet does not know that number, or it was over more than seven days ago). Where a line offers `send-again <id>`, a full stop or the end of the line follows the id, and nothing that a node wrote is repeated: a reason is given in the wallet's own words. A command that stays on says what does not change once.
   Standard output is as before. The JSON that `gateway-job` prints has no field for it, because that line is given to the site.
-- **The end of an entry.** It is in a block that stays. That is one at or below the node's final height (`/confirmed`). Where finality v2 is not on (no `finalityV2Height`, or the tip is below it) it is also one `stateDepth` blocks (300 if the rules do not say) below the tip, where a running node follows no other branch. With finality v2 depth alone ends nothing, since a node that was cut off can leave a branch of
+- **The end of an entry.** It is in a block that stays. That is one at or below the node's final height (`/confirmed`). Depth alone ends nothing, since a node that was cut off can leave a branch of
   any depth for the one that was made final (Deep resync). Then it stays as closed for seven days (of all in the file the newest 500), so that `send-again <id>` still says `DONE:`; nothing else speaks of it. Until then a payment
   whose block was left comes back. Or a block has another transaction of the account with its number. While that block can still be left, the payment **may not go**: it is not handed over, every command that looks at the file says so, and `history` has it as an ordinary entry with
   the state `may not go`. When that block stays, by the same measure, the payment cannot go any more. The entry stays as closed for seven days: every command that looks at the file says so for the first 24 hours, `history` has a line

@@ -34,7 +34,7 @@ rule knows the interval: a score moves with each record, so the pace of the reco
 | Single results in the chain, per day, 5 nodes and 3 probers | | 7 MB | 2.4 MB |
 | Compact records (`proberRecordHeight`), the same network | | 0.3 MB | 0.1 MB |
 
-- **Finality v2:** the member set changes once per epoch (about 12 hours) and drops members that do not vote, so the slower pace changes almost nothing.
+- **Finality:** the member set changes once per epoch (about 12 hours) and drops members that do not vote, so the slower pace changes almost nothing.
 - **Rewards:** a dead node keeps its part of the service share for the same time. On the other hand a restart of some minutes costs a node nothing.
 - A shorter interval is for tests. At 20 s, the earlier default, three probers write 105 MB of single results a day for 5 nodes, and more than 5 nodes no longer fit in the blocks of the built-in miner.
   With compact records it is 4.7 MB, but a prober can write one record per block: an interval below the block time piles up rounds.

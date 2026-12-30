@@ -419,17 +419,12 @@ impl Plain {
         for (a, m) in &correct { *d.balance.entry(a.clone()).or_insert(0) += m; printing += m; }
         d.supply += printing - fees;
         name_commit_block_end(&mut d, config.param("nameCommitMaxAge", height));
-        let (votes, evidence) = match b.get(fin::RECORDS_FIELD) { Some(v) if config.v2_on(height) => fin::parse_records(v)?, _ => Default::default() };
-        d.finality = None;
-        if let (Some(_), Some((start, start_hash))) = (config.finality_v2_height, config.finality_v2_start.as_ref()) {
-            if height == *start && hash == start_hash { d.finality = Some(Arc::new(fin::ChainFinality::start(&z.root, fin::Checkpoint::new(height, hash), candidates(&d, config)))); }
-            else if let Some(parent) = self.finality.as_ref().filter(|_| height > *start) {
-                let form = |b: &PlainBonds| Bonds(b.0.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
-                let (before, after) = (form(&self.bonds), form(&d.bonds));
-                let bonds = BondRules::at(config, height).map(|rules| BondView { rules, before: &before, after: &after });
-                d.finality = Some(Arc::new(parent.extend_with_bonds(z, &fin::Checkpoint::new(height, hash), &votes, &evidence, &fin::Rules::at(config, height), &candidates(self, config), &candidates(&d, config), bonds.as_ref())?));
-            }
-        }
+        let (votes, evidence) = match b.get(fin::RECORDS_FIELD) { Some(v) => fin::parse_records(v)?, None => Default::default() };
+        let form = |b: &PlainBonds| Bonds(b.0.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
+        let (before, after) = (form(&self.bonds), form(&d.bonds));
+        let bonds = BondRules::at(config, height).map(|rules| BondView { rules, before: &before, after: &after });
+        let parent = self.finality.as_ref().expect("every state has its finality data");
+        d.finality = Some(Arc::new(parent.extend_with_bonds(z, &fin::Checkpoint::new(height, hash), &votes, &evidence, &fin::Rules::at(config, height), &candidates(self, config), &candidates(&d, config), bonds.as_ref())?));
         if let Some(r) = BondRules::at(config, height) { bond_block_end(&mut d, &r, &evidence, &miner); }
         Ok(d)
     }

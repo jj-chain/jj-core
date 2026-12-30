@@ -194,9 +194,9 @@ fn reorg_moves_name_to_winning_fork_owner() {
     let ta = name_reveal_tx(&a, "alpha", SALT, 1, NET);
     let x6 = add_on(&mut z, &fork_point, &a.address, vec![ta.clone()]);
     assert_eq!((z.tip.clone(), owner(z.state(), "alpha")), (x6.clone(), Some(a.address.as_str())));
-    // competing fork: same height first (equal work, the first seen block stays tip), then one block longer
+    // competing fork: same height first (equal work, the smaller hash is the tip), then one block longer
     let y6 = add_on(&mut z, &fork_point, &b.address, vec![name_reveal_tx(&b, "alpha", SALT, 1, NET)]);
-    assert_eq!(z.tip, x6, "equal work: first seen stays");
+    assert_eq!(z.tip, x6.min(y6.clone()), "equal work: the smaller hash");
     let y7 = add_on(&mut z, &y6, &b.address, vec![]);
     assert_eq!(z.tip, y7, "heavier fork wins");
     let d = z.state();

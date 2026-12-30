@@ -614,7 +614,7 @@ fn a_network_starts_only_without_the_keys_of_jjnet_0_2() {
     let _ = p.kill(); let _ = p.wait();
     assert!(runs, "the new network runs");
     let r: Value = serde_json::from_slice(&std::fs::read(made.join("rules.json")).unwrap()).unwrap();
-    const OLD: [&str; 10] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin"];
+    const OLD: [&str; 12] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start"];
     for k in OLD { assert!(r.get(k).is_none(), "{k}"); }
     for k in OLD {
         let dir = d.0.join(k);
@@ -631,7 +631,7 @@ fn a_decided_halt_in_a_foreign_folder_decides_nothing() {
     let d = Dir::new("halt");
     let (port, dir, k) = (free_port(), d.0.join("n"), Key::throwaway());
     let mut r = rules();
-    for (n, v) in [("probers", json!([])), ("stateDepth", json!(7)), ("finalityV2Height", json!(8)), ("finalityV2Start", json!({ "height": 2, "hash": "0".repeat(64) }))] { r[n] = v; }
+    for (n, v) in [("probers", json!([])), ("stateDepth", json!(7))] { r[n] = v; }
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("rules.json"), r.to_string()).unwrap();
     std::fs::write(dir.join("finality-halt.json"), json!({ "reason": "conflicting finals", "fork": 3, "time": 5, "resolved": "c".repeat(64) }).to_string()).unwrap();

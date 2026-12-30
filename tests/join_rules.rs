@@ -246,8 +246,10 @@ const MINER: [&str; 2] = ["302a300506032b6570032100aaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const FAST: i64 = 1;
 const EVEN: i64 = 1000;
 const SLOW: i64 = 10_000;
-fn chain(v2: bool) -> Chain {
-    let r = if v2 { json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024, "finalityV2Height": 1, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] }) } else { json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024 }) };
+/// `short`: with epochs of 8 blocks, so that a branch of 20 blocks is longer than one
+fn chain(short: bool) -> Chain {
+    let mut r = json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024 });
+    if short { r["params"] = json!([{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }]); }
     net::chain(r)
 }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
@@ -269,23 +271,23 @@ fn add_all(z: &mut Chain, l: &[Value]) -> Vec<&'static str> { l.iter().filter_ma
 
 #[test]
 fn a_new_node_cannot_settle_on_another_chain_first() {
-    for v2 in [false, true] {
+    for short in [false, true] {
         // the right chain; and another one, from the first block on, longer and with far more work
-        let (right, wrong) = (grow(&mut chain(v2), 12, 0, EVEN), grow(&mut chain(v2), 20, 1, FAST));
+        let (right, wrong) = (grow(&mut chain(short), 12, 0, EVEN), grow(&mut chain(short), 20, 1, FAST));
         let (height, hash) = (6, id(&right[5]));
         // --finality-checkpoint alone: the block is not known yet, so nothing is excluded. The node takes the wrong chain, drops the old
         // states, and can never load the right one
-        let mut z = chain(v2);
+        let mut z = chain(short);
         z.checkpoint = Some(hash.into());
         add_all(&mut z, &wrong);
         assert_eq!(z.tip, id(&wrong[19]));
-        assert!(add_all(&mut z, &right).iter().all(|e| *e == "unknown-parent") && z.tip == id(&wrong[19]), "v2 {v2}");
+        assert!(add_all(&mut z, &right).iter().all(|e| *e == "unknown-parent") && z.tip == id(&wrong[19]), "short {short}");
         // the entry checkpoint: not one block of the wrong chain gets in, whatever comes first
-        let mut z = chain(v2);
+        let mut z = chain(short);
         z.pin = Some(Pin::new(height, hash));
         assert!(z.awaits_pin());
         assert_eq!(add_all(&mut z, &wrong)[..6], ["checkpoint"; 6]);
-        assert_eq!((z.blocks.len(), z.height_at(&z.tip)), (0, 0), "v2 {v2}");
+        assert_eq!((z.blocks.len(), z.height_at(&z.tip)), (0, 0), "short {short}");
         assert_eq!(path_to(&wrong, height, hash), None, "its blocks say themselves that they are another chain");
         // the right chain: not before its blocks are known to lead to the checkpoint
         assert_eq!(add_all(&mut z, &right[..5]), ["checkpoint"; 5]);

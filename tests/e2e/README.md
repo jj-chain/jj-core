@@ -54,7 +54,7 @@ node tests/e2e/<name>.mjs
 
 | Suite | What it checks | Options |
 |---|---|---|
-| `finality-v2-test.mjs` | Finality v2 starts at a future height on a running chain of three nodes and advances. | |
+| `finality-v2-test.mjs` | Finality v2 on three nodes that the rules name as first members: nothing is final while one is missing, then it advances. | |
 | `finality-v2-partition-test.mjs` | Finality v2 during and after short partitions, and the removal of a member that votes twice for one height. | |
 | `finality-v2-long-partition-test.mjs` | What each side of a partition longer than an epoch does, during the cut and after it. | |
 | `finality-v2-resync-test.mjs` | A node that was cut off for long loads the chain of the others as a whole, or refuses if the cut was too long. | |
@@ -106,7 +106,7 @@ node tests/e2e/<name>.mjs
 |---|---|
 | `lib/address.mjs` | Converts between the readable address (`jj1...`) and the public key on the chain. |
 | `lib/bip39-english.txt` | The English list of 2048 words for the wallet's mnemonics, read by `lib/keystore.mjs`. |
-| `lib/finality-start.mjs` | Switches a running test network to finality v2 the way a real one is switched. |
+| `lib/first-members.mjs` | The identities of the nodes of a new test network before its first block, for `firstMembers` in the rules. |
 | `lib/keystore.mjs` | Makes wallet keys from a mnemonic, and the keystore file encrypted with a password. For tests only. |
 | `lib/mailbox.mjs` | Builds signed site manifests, mailboxes, and sealed mail and messages. |
 | `lib/ports.mjs` | Chooses free ports for the nodes of a suite and notices when a node does not start. |

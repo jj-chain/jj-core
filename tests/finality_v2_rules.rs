@@ -1,5 +1,5 @@
-// Finality v2 ("kilit" package, rules key finalityV2Height; CONSENSUS-FIXES.md section 4): table tests of the pure rules in
-// jj_core::finality. Nothing here touches Chain: the module is not wired into add_block yet.
+// Finality v2 ("kilit" package; CONSENSUS-FIXES.md section 4): table tests of the pure rules in jj_core::finality. Nothing here touches Chain: that is
+// finality_v2_chain.rs.
 //
 // Run: cargo test --release --test finality_v2_rules
 #[path = "common/net.rs"]
@@ -213,10 +213,10 @@ fn finality_parameters() {
     assert_eq!(p("finalityInactivityBlocks"), ("finalityInactivityBlocks", 1440, 2, 1_000_000));
     assert_eq!(p("finalityMinMembers"), ("finalityMinMembers", 3, 1, 1000));
     let cfg = Config::from_rules(&json!({}), 1);
-    assert_eq!(Rules::at(&cfg, 5), Rules { first: 0, epoch_blocks: 720, every: 1, inactivity_blocks: 1440, min_members: 3, change_bps: 2500, change_min: 1, span_epochs: 3, activity_per_block: 16, checks: Checks::ALL });
-    let cfg = net::config(json!({ "params": [{ "height": 100, "values": { "finalityInactivityBlocks": 60, "finalityMinMembers": 1, "finalityEpochBlocks": 2000 } }] }));
+    assert_eq!(Rules::at(&cfg, 5), Rules { first: 1, epoch_blocks: 720, every: 1, inactivity_blocks: 1440, min_members: 3, change_bps: 2500, change_min: 1, span_epochs: 3, activity_per_block: 16, checks: Checks::ALL });
+    let cfg = net::config(json!({ "params": [{ "height": 100, "values": { "finalityInactivityBlocks": 900, "finalityMinMembers": 1, "finalityChangeMin": 2 } }] }));
     assert_eq!(Rules::at(&cfg, 99).inactivity_blocks, 1440);
-    assert_eq!((Rules::at(&cfg, 100).inactivity_blocks, Rules::at(&cfg, 100).min_members, Rules::at(&cfg, 100).epoch_blocks), (60, 1, 2000));
+    assert_eq!((Rules::at(&cfg, 100).inactivity_blocks, Rules::at(&cfg, 100).min_members, Rules::at(&cfg, 100).change_min), (900, 1, 2));
     for bad in [json!({ "finalityInactivityBlocks": 1 }), json!({ "finalitySpanEpochs": 0 }), json!({ "finalityInactivityBlocks": 1_000_001 }), json!({ "finalityMinMembers": 0 }),
                 json!({ "finalityMinMembers": 1001 }), json!({ "finalityInactivityBlocks": 100.5 }), json!({ "finalityEpochBlocks": 1 }),
                 json!({ "finalityChangeBps": 10_001 }), json!({ "finalityChangeMin": -1 })] {
@@ -226,43 +226,25 @@ fn finality_parameters() {
 }
 
 #[test]
-fn epoch_length_must_exceed_the_state_depth_once_finality_v2_is_set() {
-    let ok = |mut k: serde_json::Value| {
-        if k["finalityV2Height"].as_i64().map_or(false, |h| h > 1) && k.get("finalityV2Start").is_none() { k["finalityV2Start"] = json!({ "height": 60, "hash": "ab".repeat(32) }); }
-        net::unchecked(k).check_params()
-    };
-    // without finalityV2Height nothing new is checked (existing rules files keep working byte for byte)
-    assert!(ok(json!({ "stateDepth": 5000 })).is_ok());
-    assert!(ok(json!({ "params": [{ "height": 1, "values": { "finalityEpochBlocks": 10, "finalityInactivityBlocks": 5 } }] })).is_ok());
-    // with it: E > stateDepth (default 300) and L >= E at every height; the start block must be a real block; K >= 1 by its bounds
-    assert!(ok(json!({ "finalityV2Height": 100 })).is_ok(), "720 > 300, 1440 >= 720");
-    assert!(ok(json!({ "finalityV2Height": 100, "stateDepth": 720 })).is_err(), "E = stateDepth");
-    assert!(ok(json!({ "finalityV2Height": 100, "stateDepth": 719 })).is_ok());
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 50, "values": { "finalityEpochBlocks": 300 } }] })).is_err());
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 50, "values": { "finalityEpochBlocks": 301 } }] })).is_ok());
-    // E and K cannot change after finalityV2Height - 1 (epochs are numbered from the start block on)
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 500, "values": { "finalityEpochBlocks": 800 } }] })).is_err());
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 500, "values": { "finalitySpanEpochs": 4 } }] })).is_err());
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 500, "values": { "finalityEpochBlocks": 720 } }] })).is_ok(), "the same value is no change");
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 500, "values": { "finalityInactivityBlocks": 719 } }] })).is_err(), "L < E");
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 500, "values": { "finalityInactivityBlocks": 720 } }] })).is_ok(), "L = E");
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 50, "values": { "finalityEpochBlocks": 2000 } }] })).is_err(), "E raised above L");
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 50, "values": { "finalitySpanEpochs": 1 } }] })).is_err(), "K >= 2");
-    assert!(ok(json!({ "finalityV2Height": 100, "params": [{ "height": 50, "values": { "finalitySpanEpochs": 2 } }] })).is_ok());
-    assert!(ok(json!({ "params": [{ "height": 500, "values": { "finalitySpanEpochs": 1 } }] })).is_ok(), "not checked without finalityV2Height");
-}
-
-#[test]
-fn the_start_checkpoint_is_the_root_or_a_named_block_below_h() {
-    let h = "ab".repeat(32);
-    let ok = |k: serde_json::Value| net::unchecked(k).check_params().is_ok();
-    assert!(ok(json!({ "finalityV2Height": 1 })), "a new network starts at its root");
-    assert!(ok(json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 99, "hash": h } })) && ok(json!({ "finalityV2Height": 100_000, "finalityV2Start": { "height": 1, "hash": h } })), "any distance");
-    for bad in [json!({ "finalityV2Height": 100 }), json!({ "finalityV2Height": 2 }), json!({ "finalityV2Height": -1 }), json!({ "finalityV2Start": { "height": 5, "hash": h } }),
-        json!({ "finalityV2Height": 1, "finalityV2Start": { "height": 0, "hash": h } }), json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 100, "hash": h } }),
-        json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 0, "hash": h } }), json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 60, "hash": "AB".repeat(32) } }),
-        json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 60 } }), json!({ "finalityV2Height": 100, "finalityV2Start": h }), json!({ "finalityV2Height": 100, "finalityV2Start": { "height": 60, "hash": h, "x": 1 } })] {
-        assert!(!ok(bad.clone()), "{bad}");
+fn epoch_length_must_exceed_the_state_depth() {
+    let ok = |k: serde_json::Value| net::unchecked(k).check_params();
+    let at = |h: i64, k: &str, v: i64| json!([{ "height": h, "values": { k: v } }]);
+    // E > stateDepth (default 300)
+    assert!(ok(json!({})).is_ok(), "720 > 300, 1440 >= 720");
+    assert!(ok(json!({ "stateDepth": 720 })).is_err(), "E = stateDepth");
+    assert!(ok(json!({ "stateDepth": 719 })).is_ok());
+    assert!(ok(json!({ "params": at(0, "finalityEpochBlocks", 300) })).is_err());
+    assert!(ok(json!({ "params": at(0, "finalityEpochBlocks", 301) })).is_ok());
+    // L >= E, at every height
+    assert!(ok(json!({ "params": at(0, "finalityEpochBlocks", 2000) })).is_err(), "E above L");
+    for h in [0, 1, 500] { assert!(ok(json!({ "params": at(h, "finalityInactivityBlocks", 719) })).is_err() && ok(json!({ "params": at(h, "finalityInactivityBlocks", 720) })).is_ok(), "{h}"); }
+    // K >= 2
+    assert!(ok(json!({ "params": at(0, "finalitySpanEpochs", 1) })).is_err() && ok(json!({ "params": at(0, "finalitySpanEpochs", 2) })).is_ok());
+    // E and K cannot change once there is a block: epochs are numbered from block 1 on
+    for h in [1, 500] {
+        assert!(ok(json!({ "params": at(h, "finalityEpochBlocks", 800) })).unwrap_err().contains("cannot change after the first block"), "{h}");
+        assert!(ok(json!({ "params": at(h, "finalitySpanEpochs", 4) })).is_err(), "{h}");
+        assert!(ok(json!({ "params": at(h, "finalityEpochBlocks", 720) })).is_ok(), "{h}: the same value is no change");
     }
 }
 
@@ -277,7 +259,7 @@ fn epochs_and_snapshots() {
     for f in 37..400i64 { for a in (f + 1).max(100)..(f.max(100) + 10) { for h in [a, a + 1] { assert!(r.snapshot(r.epoch(h), 37) <= f, "fork {}, final {}", f, a); } } }
     // with block H as the snapshot of epoch 1 that would fail for forks between S and H
     assert!(100 > 99 && r.epoch(109 + 1) == 1, "final 109, fork 99");
-    // a new network: H = 1, S = the root
+    // as every network has it: H = 1, S = the root
     let n = Rules { first: 1, epoch_blocks: 10, ..rules() };
     for (h, e, s) in [(0, 0, 0), (1, 0, 0), (10, 0, 0), (11, 1, 0), (20, 1, 0), (21, 2, 11), (31, 3, 21)] { assert_eq!((n.epoch(h), n.snapshot(n.epoch(h), 0)), (e, s), "height {}", h); }
 }
@@ -549,7 +531,7 @@ fn justification_and_finality_need_more_than_two_thirds_and_a_direct_child() {
     assert!(st[5].is_final(&b(3)) && st[5].is_justified(&b(4)) && !st[5].is_final(&b(4)));
     assert_eq!(st[5].finals(), vec![b(0), b(3)]);
     // F1 as the rules use it: the last final at or below a height above the highest final (the window keeps only what lies
-    // at or above the highest final, see `oy-final`); before 3 was final, F1(2) was the start block
+    // at or above the highest final, see `oy-final`); before 3 was final, F1(2) was the root
     assert_eq!((st[5].f1(3), st[5].f1(7), st[4].f1(2)), (b(3), b(3), b(0)));
     assert_eq!(st[5].last_finality_block(), 5);
 }

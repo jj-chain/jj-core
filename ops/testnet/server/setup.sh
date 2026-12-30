@@ -4,6 +4,7 @@
 #   setup.sh [--dry-run] check   <node.conf>                                            is this machine fit? changes nothing
 #   setup.sh [--dry-run] install <node.conf> --program <jjnet> --sha256 <hash> [--rules <rules.json>]
 #            [--sums <SHA256SUMS> --sig <SHA256SUMS.sig> --signers <release-signers> --signer <name>]
+#            on a node while NETWORK and RULES_HASH are still empty: only the program, and the node's address for the rules file (firstMembers)
 #   setup.sh [--dry-run] firewall        closes every port except SSH and the node's; undone after 5 minutes unless you keep it
 #   setup.sh [--dry-run] firewall-keep   after a second SSH login worked: keeps the firewall, also after a reboot
 #   setup.sh [--dry-run] start           starts the node (or prober) now and at every boot, and the daily backup and health check
@@ -11,7 +12,7 @@
 # The order is the order above. Everything: docs/TESTNET.md.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ "${1:-}" != --dry-run ] || { DRY=1; shift; echo "DRY RUN: nothing is changed"; }
 command=${1:-}; [ -n "$command" ] || usage; shift
 UNITS=/etc/systemd/system
@@ -78,7 +79,7 @@ write_firewall() {                          # the rules as text
 case $command in
 check)
   [ $# = 1 ] || usage
-  read_conf "$1"; note "$1 is valid: ROLE=$ROLE"
+  read_conf "$1" without-rules; note "$1 is valid: ROLE=$ROLE"
   check_machine
   ;;
 
@@ -89,7 +90,9 @@ install)
     --program) program=$2;; --sha256) sha=$2;; --rules) rules=$2;; --sums) sums=$2;; --sig) sig=$2;; --signers) signers=$2;; --signer) signer=$2;; *) usage;;
   esac; shift 2; done
   [ -n "$program" ] && [ -n "$sha" ] || usage
-  need_root; read_conf "$source_conf"; check_machine
+  need_root; read_conf "$source_conf" without-rules; check_machine
+  address_only=0; if [ "$ROLE" = node ] && [ -z "$RULES_HASH" ]; then address_only=1; fi
+  [ "$address_only" = 0 ] || [ -z "$rules" ] || die "--rules is given, but NETWORK and RULES_HASH in $source_conf are empty"
 
   say "Program"
   check_program "$program" "$sha" "$sums" "$sig" "$signers" "$signer"
@@ -97,7 +100,7 @@ install)
     found=$(rules_hash "$rules")
     [ "$found" = "$RULES_HASH" ] || die "$rules has the hash $found, node.conf says $RULES_HASH"
     note "rules file right: $found"
-  elif [ "$ROLE" = node ] && [ -z "$(conf PEERS)" ]; then die "without PEERS the node cannot fetch the rules: give --rules"
+  elif [ "$ROLE" = node ] && [ "$address_only" = 0 ] && [ -z "$(conf PEERS)" ]; then die "without PEERS the node cannot fetch the rules: give --rules"
   fi
 
   say "System packages"
@@ -111,7 +114,7 @@ install)
   run install -d -o root -g root -m 755 "$ETC" "$PROGRAMS" "$PROGRAMS/bin"
   run install -d -o "$USER_NAME" -g "$USER_NAME" -m 700 /var/lib/jj-testnet "$BACKUPS"
   [ "$ROLE" != node ] || run install -d -o "$USER_NAME" -g "$USER_NAME" -m 700 "$DATA"
-  place "$source_conf" 644 "$CONF"
+  [ "$address_only" = 1 ] || place "$source_conf" 644 "$CONF"
   place "$HERE/backup.sh" 755 "$PROGRAMS/bin/backup.sh"
   place "$HERE/../watch.py" 755 "$PROGRAMS/bin/watch.py"
   if [ -n "$rules" ]; then
@@ -127,6 +130,13 @@ install)
     switch_program "${now#releases/}" previous
   fi
   [ "$now" = "releases/$sha" ] || switch_program "$sha" current
+  if [ "$address_only" = 1 ]; then
+    say "The node's address"
+    note "its key is made on this machine if it is not there; only the address is shown. It goes into the rules file (firstMembers)"
+    as_user sh -c 'umask 077; exec "$0" node --data "$1" --print-address' "$PROGRAMS/current/jjnet" "$DATA"
+    say "Next: with the rules file, fill in NETWORK and RULES_HASH and run this again"
+    exit 0
+  fi
 
   say "Services (installed, not started)"
   units=(jj-testnet-firewall.service)

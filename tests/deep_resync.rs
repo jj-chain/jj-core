@@ -1,8 +1,8 @@
 // Loading a fork deeper than stateDepth (src/resync.rs, Chain::attach, src/chain_file.rs) on real Chain blocks of a small named network: what one attempt
 // verifies, what it leaves behind when it fails, what the existing rules do with the branch it brings, and the files over a crash.
 //
-// E = 8, L = 16, K = 3, stateDepth 7, finality from height 3 with start block 2. Run: cargo test --release --test deep_resync
-use jj_core::chain::{block_hash, Chain};
+// E = 8, L = 16, K = 3, stateDepth 7. The voters are the first members. Run: cargo test --release --test deep_resync
+use jj_core::chain::{block_hash, Chain, Config};
 use jj_core::chain_file::{check, Halt, NewFile, Stored};
 use jj_core::finality::{self as fin, Checkpoint, ConflictCase, Link, Vote};
 use jj_core::resync::{attempt, final_age, Fail, Goal, Limits, Own, Pauses, Source, Verified, PAUSE_MAX_MS, PAUSE_MS};
@@ -17,24 +17,22 @@ use net::seal;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn group(n: u8) -> Vec<Account> { (100..100 + n).map(acct).collect() }
-fn chain(start: &str) -> Chain {
-    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": start },
+fn chain(m: &[Account]) -> Chain {
+    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "firstMembers": m.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(),
         "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
     net::chain(r)
 }
 fn id(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
 fn block(z: &Chain, txs: Vec<Value>, who: u8) -> Value { net::block_on(z, &z.tip, &acct(who).address, txs) }
 fn add(z: &mut Chain, b: &Value) { z.add_block(b, i64::MAX).unwrap(); }
-/// blocks 1 (the members become candidates) and 2 (the start block), then `n` rounds with everyone voting
+/// block 1 (the members become candidates), an empty one, then `n` rounds with everyone voting
 fn common(m: &[Account], n: usize, log: &mut Vec<Vote>) -> Chain {
     let p = acct(9);
     let txs = m.iter().enumerate().map(|(i, a)| net::probe(&p, &a.address, "mesaj", true, i as i64)).collect();
-    let mut z = chain(&"0".repeat(64));
+    let mut z = chain(m);
     let b1 = block(&z, txs, 1);
     add(&mut z, &b1);
     let b2 = block(&z, vec![], 1);
-    z = chain(&id(&b2));
-    add(&mut z, &b1);
     add(&mut z, &b2);
     rounds(&mut z, n, m, log, 1);
     z
@@ -44,7 +42,7 @@ fn rounds(z: &mut Chain, n: usize, voters: &[Account], log: &mut Vec<Vote>, who:
         if let Some(x) = z.vote_choice() {
             let (tip, j) = x.unwrap();
             let t = Checkpoint::new(z.height_at(&tip), &tip);
-            for a in voters.iter().filter(|_| t.height >= 3) {
+            for a in voters {
                 let own: Vec<Link> = log.iter().filter(|v| v.voter == a.address).map(|v| v.link.clone()).collect();
                 if let Some(link) = fin::honest_vote(&z.root, &own, &t, &j) {
                     let v = Vote { voter: a.address.clone(), sig: a.sign_(link.text().as_bytes()), link };
@@ -65,7 +63,7 @@ fn put_unchecked(z: &mut Chain, b: &Value) {
     let head = jj_core::chain::Block { prev: jj_core::headers::Id::of(&z.tip).unwrap(), height_field: z.height_at(&z.tip) + 1, time: 0, work: 0, total: 0.0 };
     z.blocks.insert(&id(b), head);
 }
-fn copy(z: &Chain) -> Chain { let mut c = chain(&z.config.finality_v2_start.as_ref().unwrap().1); for b in blocks(z) { add(&mut c, &b); } c }
+fn copy(z: &Chain) -> Chain { let mut c = Chain::new_(z.config.clone()); for b in blocks(z) { add(&mut c, &b); } c }
 fn final_of(z: &Chain) -> Checkpoint { z.finality_v2_tip().unwrap().branch.highest_final() }
 fn halt(z: &Chain) -> Option<ConflictCase> { match z.vote_choice() { Some(Err(c)) => Some(c.case), _ => None } }
 /// everything that must not change when an attempt fails
@@ -409,16 +407,16 @@ struct Dir(PathBuf);
 impl Dir { fn new(name: &str) -> Dir { let d = std::env::temp_dir().join(format!("jj-deep-resync-{}-{}", name, std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); Dir(d) } }
 impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 /// what a node does with its chain file at start
-fn load(path: &std::path::Path, start: &str) -> Chain {
+fn load(path: &std::path::Path, rules: &Config) -> Chain {
     check(path).unwrap();
-    let mut z = chain(start);
+    let mut z = Chain::new_(rules.clone());
     for l in std::fs::read_to_string(path).unwrap().lines() { if let Ok(b) = serde_json::from_str::<Value>(l) { let _ = z.add_block(&b, i64::MAX); } }
     z
 }
 #[test]
 fn a_crash_while_the_chain_file_is_replaced_leaves_the_old_or_the_new_chain() {
     let (most, alone, _) = lagging(14);
-    let start = alone.config.finality_v2_start.clone().unwrap().1;
+    let rules = alone.config.clone();
     let dir = Dir::new("file");
     let (path, next) = (dir.0.join("zincir.jsonl"), dir.0.join("zincir.jsonl.new"));
     let text = |z: &Chain| blocks(z).iter().map(|b| format!("{b}\n")).collect::<String>();
@@ -427,7 +425,7 @@ fn a_crash_while_the_chain_file_is_replaced_leaves_the_old_or_the_new_chain() {
     for cut in (0..=new.len()).step_by(new.len() / 40) {
         std::fs::write(&path, &old).unwrap();
         std::fs::write(&next, &new[..cut]).unwrap();
-        let z = load(&path, &start);
+        let z = load(&path, &rules);
         assert!(z.tip == alone.tip && !next.exists() && std::fs::read_to_string(&path).unwrap() == old);
     }
     // given up before the commit
@@ -436,12 +434,12 @@ fn a_crash_while_the_chain_file_is_replaced_leaves_the_old_or_the_new_chain() {
     f.finish().unwrap();
     assert!(next.exists());
     drop(f);
-    assert!(!next.exists() && load(&path, &start).tip == alone.tip);
+    assert!(!next.exists() && load(&path, &rules).tip == alone.tip);
     // committed
     let mut f = NewFile::create(&path).unwrap();
     for b in blocks(&most) { f.line(&b).unwrap(); }
     f.commit().unwrap();
-    assert!(!next.exists() && std::fs::read_to_string(&path).unwrap() == new && load(&path, &start).tip == most.tip);
+    assert!(!next.exists() && std::fs::read_to_string(&path).unwrap() == new && load(&path, &rules).tip == most.tip);
 }
 #[test]
 fn a_stored_halt_survives_restarts_until_a_checkpoint_above_the_fork_decides() {

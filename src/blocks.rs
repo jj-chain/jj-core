@@ -11,7 +11,7 @@
 //! Threads. An `ChainFile` is a handle that can be cloned; any thread may read. A line has a place only once it is written as a whole, so no reader sees a
 //! half one. The file and the places change together in `replace`, behind one lock: readers finish the block they are at, the read handle is closed (on
 //! Windows an open one can refuse the rename), the file is replaced, and the next reader opens the new one with the new places.
-use crate::chain::{block_hash, block_hash_legacy};
+use crate::chain::block_hash;
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -144,8 +144,7 @@ impl ChainFile {
         if check(&bytes) != place.check { return Err(format!("the {} bytes at {} are not the ones that were stored", place.len, place.offset)); }
         let line = String::from_utf8(bytes).map_err(|_| "not UTF-8")?;
         let b: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-        // with the finality records field or without it; which one the height needs was decided when the block was taken
-        if block_hash(&b) != hash && block_hash_legacy(&b) != hash { return Err("the block there has another hash".into()); }
+        if block_hash(&b) != hash { return Err("the block there has another hash".into()); }
         Ok(Some((Arc::from(line), Some(b))))
     }
     /// Runs `with`, which may replace the chain file, while nobody reads it and no read handle is open. If it did (Some), the places are those of the
