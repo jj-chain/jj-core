@@ -82,7 +82,7 @@ try {
   start(D, 'node-d', ['--network', 'node-1', '--block-time', '2', '--difficulty', '12', '--fee-height', '1', '--finality-min', '2', '--peers', u(E)]);
   await ready(D);
   let e = start(E, 'node-e', ['--peers', u(D), ...await joinArgs(u(D)), '--reward', reward.address, '--difficulty', '12']);
-  check('node E took the rules from node D and opened', await ready(E) && (await get(u(E) + '/rules'))?.timedHeight === 1);
+  check('node E took the rules from node D and opened', await ready(E) && (await get(u(E) + '/rules'))?.network === 'node-1');
   const ys = await until(async () => { const [d, r] = [await get(u(D) + '/tip'), await get(u(E) + '/tip')]; return d && r && d.yukseklik >= 14 && d.tepe === r.tepe; }, 120000);
   const chain = await get(u(D) + '/chain') || [], minedByE = chain.filter((b) => b.kazan === reward.address).length;
   check(`both nodes met on the same chain (height ${chain.length})`, ys >= 0);

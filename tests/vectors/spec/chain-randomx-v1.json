@@ -1,6 +1,6 @@
 {
 "about": "Two blocks with SHA-256, then RandomX with a key change every 4 blocks.",
-"rules": {"network":"vectors","timedHeight":1,"blockTime":60000,"window":20,"initialWork":4096,"randomxHeight":3,"randomxVersion":1,"randomxEpoch":4,"randomxLag":1,"randomxInitialWork":4,"strictBlockHeight":1},
+"rules": {"network":"vectors","blockTime":60000,"window":20,"initialWork":4096,"randomxHeight":3,"randomxVersion":1,"randomxEpoch":4,"randomxLag":1,"randomxInitialWork":4},
 "difficulty": 12,
 "root": "e98efd7d00214d4c328ac1badd8d5f4df73b3e7b1361dede87c01d6fb3ccd4c3",
 "steps": [

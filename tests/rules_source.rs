@@ -4,9 +4,9 @@
 use jj_core::rules::{canonical, compare, hash, load, may_admit, Given, Notes, Start, Verdict};
 use serde_json::{json, Value};
 
-fn named() -> Value { json!({ "timedHeight": 1, "blockTime": 1000, "p2pEncryption": "require", "network": "test-1", "strictBlockHeight": 1, "feeHeight": 1 }) }
+fn named() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "test-1", "feeHeight": 1 }) }
 /// the rules of a network of jjnet 0.2 without a name
-fn unnamed() -> Value { json!({ "timedHeight": 1, "blockTime": 60000 }) }
+fn unnamed() -> Value { json!({ "blockTime": 60000 }) }
 fn peers() -> Vec<String> { vec!["http://a:1".into(), "http://b:1".into()] }
 /// load with every peer serving `served`; also how often a peer was asked
 fn run(g: Given, served: Option<Value>) -> (Result<Start, String>, usize) {
@@ -124,23 +124,22 @@ fn a_peer_serving_altered_rules_is_dropped() {
 /// A peer can announce our own rules and follow others. That gives its blocks nothing: they are judged by our rules.
 #[test]
 fn what_a_peer_announces_does_not_make_its_blocks_valid() {
-    use jj_core::chain::{find_work, Chain, Config};
-    let ours = json!({ "network": "n", "strictBlockHeight": 3 });
+    use jj_core::chain::{Chain, Config, MIN_FEE};
+    use jj_core::wallet::{account_from_seed, transfer_tx_};
+    let limited = |n: i64| json!({ "network": "n", "feeHeight": 1, "params": [{ "height": 3, "values": { "blockMaxTxs": n } }] });
+    let ours = limited(1);
     assert_eq!(compare(&ours, &ours.clone(), 10), Verdict::Same);
-    let (mut z, mut theirs) = (Chain::new_(Config::from_rules(&ours, 1)), Chain::new_(Config::from_rules(&json!({ "network": "n" }), 1)));
-    for height in 1..=4 {
-        // a field that the hash does not cover: the strict form forbids it from height 3 on, and their rules never do
-        let mut b = theirs.decode_(&"0".repeat(88), 50, 0);
-        find_work(&mut b, None, 1, 0, u64::MAX).unwrap();
-        let mut loose = b.clone();
-        loose["note"] = json!("x");
-        assert_eq!(theirs.add_block(&loose, i64::MAX), Ok(()), "their own node takes it at {height}");
-        if height < 3 { assert_eq!(z.add_block(&loose, i64::MAX), Ok(()), "{height}"); }
-        else {
-            assert_eq!(z.add_block(&loose, i64::MAX), Err("format"), "{height}");
-            assert_eq!(z.add_block(&b, i64::MAX), Ok(()), "the same block in the strict form, {height}");
-        }
+    let (mut z, mut theirs) = (Chain::new_(Config::from_rules(&ours, 1)), Chain::new_(Config::from_rules(&limited(1000), 1)));
+    let a = account_from_seed([1; 32]);
+    for height in 1..=3 {
+        // two payments in each block from the second on: from height 3 on our rules have room for one, and theirs for a thousand
+        for s in 0..if height == 1 { 0 } else { 2 } { assert_eq!(theirs.add_tx(&transfer_tx_(&a, &"0".repeat(88), 1, MIN_FEE, (height - 2) * 2 + s, None)), None); }
+        let b = theirs.decode_(&a.address, 50, 0);
+        assert_eq!(theirs.add_block(&b, i64::MAX), Ok(()), "their own node takes it at {height}");
+        assert_eq!(z.add_block(&b, i64::MAX), if height < 3 { Ok(()) } else { Err("too-large") }, "{height}");
     }
+    let b = z.decode_(&a.address, 50, 0);
+    assert_eq!(z.add_block(&b, i64::MAX), Ok(()), "our chain goes on with a block of ours");
 }
 
 /// (rules with a change from height 200, the same rules without it)
@@ -169,7 +168,7 @@ fn a_future_only_difference_keeps_the_peer_and_shows_a_warning() {
     // the same key planned for two different heights: both sides have something the other lacks
     assert_eq!(compare(&with("transferHeight", json!(300)), &with("transferHeight", json!(200)), TIP), Verdict::Future { theirs: Some(200), ours: Some(300) });
     // the lowest future height counts; unset (0, null) and empty schedules are no difference
-    let mut two = with("transferHeight", json!(400)); two["timeHeight"] = json!(250);
+    let mut two = with("transferHeight", json!(400)); two["scoreHeight"] = json!(250);
     assert_eq!(compare(&named(), &two, TIP), Verdict::Future { theirs: Some(250), ours: None });
     for k in [with("transferHeight", json!(0)), with("transferHeight", Value::Null), with("params", json!([]))] { assert_eq!(compare(&named(), &k, TIP), Verdict::Same, "{k}"); }
     // the lines in the log and /status: logged once per peer, shown as long as it lasts
@@ -223,6 +222,6 @@ fn a_past_height_difference_drops_at_once() {
     assert!(drops(&named(), &with("params", json!([{ "height": 50, "values": { "blockMaxTxs": 500 } }])), TIP));
     assert!(drops(&named(), &with("proberSchedule", json!([{ "height": 50, "probers": ["a"] }])), TIP));
     // a past difference is not hidden by a future one
-    let mut k = with("feeHeight", json!(50)); k["timeHeight"] = json!(200);
+    let mut k = with("feeHeight", json!(50)); k["scoreHeight"] = json!(200);
     assert!(drops(&named(), &k, TIP));
 }

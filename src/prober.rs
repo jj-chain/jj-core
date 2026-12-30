@@ -83,7 +83,7 @@ fn side_by_side<T: Send>(n: usize, workers: usize, one: impl Fn(usize) -> T + Sy
     all.into_iter().map(|x| x.1).collect()
 }
 const TEXT: Keep = Keep::One(200);
-const STATUS: Keep = Keep::Of(&[("adres", TEXT), ("yukseklik", TEXT), ("agSaati", TEXT), ("sonZaman", TEXT), ("kural", Keep::Of(&[("timedHeight", TEXT), ("blockTime", TEXT), ("proberRecordHeight", TEXT), ("network", TEXT)]))]);
+const STATUS: Keep = Keep::Of(&[("adres", TEXT), ("yukseklik", TEXT), ("agSaati", TEXT), ("sonZaman", TEXT), ("kural", Keep::Of(&[("blockTime", TEXT), ("proberRecordHeight", TEXT), ("network", TEXT)]))]);
 /// what a node says to something that was handed to it
 const DONE: Keep = Keep::Of(&[("tamam", TEXT), ("sonuc", TEXT), ("hata", TEXT)]);
 const ENVELOPE: Keep = Keep::Of(&[("icerik", TEXT)]);
@@ -119,13 +119,13 @@ const LOOK: f64 = 5.0;
 
 /// Why a node is not up to date
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Late { NoAnswer, NoUse, NoLook, NoName, NameUnknown, Broke, Cut, NoBlock, NoTime, Untimed, Below, OtherIdentity, OtherNetwork, Old(i64) }
+enum Late { NoAnswer, NoUse, NoLook, NoName, NameUnknown, Broke, Cut, NoBlock, NoTime, Below, OtherIdentity, OtherNetwork, Old(i64) }
 impl std::fmt::Display for Late {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Late::NoAnswer => write!(f, "it does not answer"), Late::NoUse => write!(f, "it gives no answer that can be used"), Late::NoLook => write!(f, "the prober itself could not look up its name"), Late::NoName => write!(f, "there is no such name"), Late::NameUnknown => write!(f, "its name led nowhere"),
             Late::Broke => write!(f, "the program itself broke while it asked it"), Late::Cut => write!(f, "its answer is cut (too long, too slow, or too many open brackets or digits)"), Late::NoBlock => write!(f, "it has no block yet"), Late::NoTime => write!(f, "it does not say how old its newest block is"),
-            Late::Untimed => write!(f, "it is below the height from which blocks have a time"), Late::Below => write!(f, "its height or the next number at it is below what was seen before"),
+            Late::Below => write!(f, "its height or the next number at it is below what was seen before"),
             Late::OtherIdentity => write!(f, "it does not give the identity as which it is measured"), Late::OtherNetwork => write!(f, "its rules name another network than the one that this run is on"),
             Late::Old(m) => write!(f, "its newest block is {} minutes old", m),
         }
@@ -133,14 +133,13 @@ impl std::fmt::Display for Late {
 }
 impl From<No> for Late { fn from(e: No) -> Late { match e { No::Silent => Late::NoAnswer, No::Bad => Late::NoUse, No::Cut => Late::Cut, No::Here => Late::NoLook, No::NoName => Late::NoName, No::Unknown => Late::NameUnknown } } }
 /// Is a node up to date by its own word (`/status`)? Its newest block is not older than `OLD` block times by its own clock. No answer is no yes, and neither is one
-/// that leaves out the time of the block, on a network whose blocks carry one
+/// that leaves out the time of the block
 fn up_to_date(status: Option<&Value>) -> Result<(), Late> {
     let Some(d) = status else { return Err(Late::NoAnswer) };
     let Some(height) = crate::chain::height_of(d) else { return Err(Late::NoUse) };
     if height == 0 { return Err(Late::NoBlock); }
     if !d["kural"].is_object() { return Err(Late::NoTime); }
-    let timed = d["kural"]["timedHeight"].as_i64().unwrap_or(0);
-    let (Some(now), Some(tip)) = (d["agSaati"].as_i64(), d["sonZaman"].as_i64()) else { return if timed == 0 { Ok(()) } else if height < timed { Err(Late::Untimed) } else { Err(Late::NoTime) } };
+    let (Some(now), Some(tip)) = (d["agSaati"].as_i64(), d["sonZaman"].as_i64()) else { return Err(Late::NoTime) };
     let age = now.saturating_sub(tip);
     if age as f64 > OLD * d["kural"]["blockTime"].as_f64().filter(|x| *x > 0.0).unwrap_or(crate::chain::BLOCK_TIME) { Err(Late::Old(age / 60_000)) } else { Ok(()) }
 }
@@ -755,7 +754,7 @@ mod tests {
     fn identity() -> String { format!("302a300506032b6570032100{:064x}", NUMBER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)) }
     impl Said {
         fn status(&self, address: &str) -> Value {
-            json!({ "adres": if self.changes { identity() } else { self.names.clone().unwrap_or(address.into()) }, "yukseklik": self.height - 1, "agSaati": NOW, "sonZaman": self.age.map(|a| NOW - a * 60_000), "kural": { "blockTime": 60_000, "timedHeight": 1, "network": self.network, "proberRecordHeight": self.from } })
+            json!({ "adres": if self.changes { identity() } else { self.names.clone().unwrap_or(address.into()) }, "yukseklik": self.height - 1, "agSaati": NOW, "sonZaman": self.age.map(|a| NOW - a * 60_000), "kural": { "blockTime": 60_000, "network": self.network, "proberRecordHeight": self.from } })
         }
     }
     /// the stamps that were made, by what they are made over, and when they were ready
@@ -903,11 +902,11 @@ mod tests {
 
     #[test]
     fn a_node_is_up_to_date_by_its_own_word() {
-        let s = |height: i64, tip: Value, block: Value| up_to_date(Some(&json!({ "yukseklik": height, "agSaati": 10_000_000, "sonZaman": tip, "kural": { "blockTime": block, "timedHeight": 5 } })));
+        let s = |height: i64, tip: Value, block: Value| up_to_date(Some(&json!({ "yukseklik": height, "agSaati": 10_000_000, "sonZaman": tip, "kural": { "blockTime": block } })));
         assert_eq!((s(5, json!(10_000_000 - 300_000), json!(10_000)), s(5, json!(10_000_000 - 300_001), json!(10_000))), (Ok(()), Err(Late::Old(5))));
         assert_eq!((s(5, json!(8_300_000), json!(null)), s(5, json!(8_100_000), json!(null))), (Ok(()), Err(Late::Old(31))), "a block a minute without the rule");
-        assert_eq!((s(5, json!(null), json!(10_000)), s(4, json!(null), json!(10_000)), s(0, json!(null), json!(10_000)), s(5, json!(11_000_000), json!(10_000))), (Err(Late::NoTime), Err(Late::Untimed), Err(Late::NoBlock), Ok(())));
-        assert_eq!(up_to_date(Some(&json!({ "yukseklik": 5 }))), Err(Late::NoTime), "one that says no rules has not said that its blocks have no time");
+        assert_eq!((s(5, json!(null), json!(10_000)), s(0, json!(null), json!(10_000)), s(5, json!(11_000_000), json!(10_000))), (Err(Late::NoTime), Err(Late::NoBlock), Ok(())));
+        assert_eq!(up_to_date(Some(&json!({ "yukseklik": 5 }))), Err(Late::NoTime), "one that says no rules");
         assert_eq!((up_to_date(None), up_to_date(Some(&Value::Null))), (Err(Late::NoAnswer), Err(Late::NoUse)));
     }
     /// The network stands still, and the own node says so. Another one says that it goes on: it judges nobody and gets nothing
@@ -1045,7 +1044,7 @@ mod tests {
         assert!(l.len() == 1 && l[0].contains("no node of --nodes gives a /status that can be used"), "{l:?}");
     }
     fn chain_for(k: &Account) -> crate::chain::Chain {
-        let c = crate::chain::Config::from_rules(&json!({ "network": "box", "networkSigHeight": 1, "timedHeight": 1, "blockTime": 1, "initialWork": 16, "strictBlockHeight": 1, "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "probers": [k.address] }), 1);
+        let c = crate::chain::Config::from_rules(&json!({ "network": "box", "networkSigHeight": 1, "blockTime": 1, "initialWork": 16, "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "probers": [k.address] }), 1);
         c.check_params().unwrap();
         crate::chain::Chain::new_(c)
     }

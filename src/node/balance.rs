@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn with_finality_v2_a_recovery_final_does_not_count() {
         let mut d = test_node(mpsc::channel().0);
-        let rules = json!({ "stateDepth": 7, "finalityV2Height": 3, "strictBlockHeight": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) },
+        let rules = json!({ "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) },
             "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
         d.z = Chain::new_(Config::from_rules(&rules, 1));
         let (a, members): (Identity, Vec<Identity>) = (Identity::new_(), (0..4).map(|_| Identity::new_()).collect());

@@ -13,14 +13,14 @@ const SPARE: usize = 300;
 
 /// what the totals need of one block
 #[derive(Clone, Default)]
-struct Part { hash: String, height: i64, time: Option<i64>, work: Option<i64>, miner: String, txs: usize, kinds: Vec<(String, i64)>, fee: i64, burned: i64, printed: i64,
+struct Part { hash: String, height: i64, time: i64, work: i64, miner: String, txs: usize, kinds: Vec<(String, i64)>, fee: i64, burned: i64, printed: i64,
     /// what this block paid to the address that found it
     paid: i64 }
 impl Part {
     /// `b`: None if the contents cannot be read back; then only what the header says counts
     fn of(z: &Chain, hash: &str, b: Option<&Value>) -> Part {
         let head = &z.blocks[hash];
-        let mut p = Part { hash: hash.to_string(), height: head.height_field, time: head.time_(), work: head.work(), ..Part::default() };
+        let mut p = Part { hash: hash.to_string(), height: head.height_field, time: head.time, work: head.work, ..Part::default() };
         let Some(b) = b else { return p };
         p.miner = b["kazan"].as_str().unwrap_or("").to_string();
         p.paid = full(b["odeme"].get(&p.miner)).unwrap_or(0);
@@ -53,12 +53,10 @@ impl Totals {
         for (k, n) in &p.kinds { let x = self.kinds.entry(k.clone()).or_insert(0); *x += sign * n; if *x == 0 { self.kinds.remove(k); } }
         self.fee += sign * p.fee; self.burned += sign * p.burned; self.printed += sign * p.printed; self.blocks += sign;
         if !p.miner.is_empty() { let x = self.miners.entry(p.miner.clone()).or_insert(0); *x += sign; if *x == 0 { self.miners.remove(&p.miner); self.earned.remove(&p.miner); } else { *self.earned.entry(p.miner.clone()).or_insert(0) += sign * p.paid; } }
-        if let Some(t) = p.time {
-            let g = t.div_euclid(DAY);
-            let d = self.days.entry(g).or_insert([0; 4]);
-            for (x, n) in d.iter_mut().zip([1, p.count(&["para", "isim", "devir"]), p.count(&["deneme", crate::probes::KIND]), p.count(&["isim"])]) { *x += sign * n; }
-            if d[0] == 0 { self.days.remove(&g); }
-        }
+        let g = p.time.div_euclid(DAY);
+        let d = self.days.entry(g).or_insert([0; 4]);
+        for (x, n) in d.iter_mut().zip([1, p.count(&["para", "isim", "devir"]), p.count(&["deneme", crate::probes::KIND]), p.count(&["isim"])]) { *x += sign * n; }
+        if d[0] == 0 { self.days.remove(&g); }
     }
     /// Moves the totals to the chain's tip. `b`: a block that was just taken, so that it need not be read again if it is the tip.
     pub fn follow(&mut self, z: &Chain, b: Option<&Value>) {
@@ -97,7 +95,7 @@ impl Totals {
         let short = |a: &str| write_address(a).map(|j| if j.chars().count() > 20 { format!("{}…{}", j.chars().take(10).collect::<String>(), j.chars().skip(j.chars().count() - 6).collect::<String>()) } else { j }).unwrap_or_default();
         let last = || self.recent.iter().rev();
         let last_miners: HashSet<&str> = last().take(RECENT).map(|p| p.miner.as_str()).filter(|m| !m.is_empty()).collect();
-        let times: Vec<i64> = last().filter_map(|p| p.time).take(101).collect();
+        let times: Vec<i64> = last().map(|p| p.time).take(101).collect();
         let last_blocks: Vec<Value> = last().take(15).map(|p| json!({ "yukseklik": p.height, "zaman": p.time, "kazan": short(&p.miner), "islem": p.txs, "is": p.work })).collect();
         let last_day = self.days.keys().next_back().copied().unwrap_or(0);
         let days: Vec<Value> = (0..14).rev().map(|k| { let g = last_day - k; let v = self.days.get(&g).copied().unwrap_or([0; 4]); json!({ "gun": g * DAY, "blok": v[0], "islem": v[1], "deneme": v[2], "isim": v[3] }) }).collect();

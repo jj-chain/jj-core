@@ -97,7 +97,7 @@ mod tests {
         /// a node whose chain has one block, `age` ms old, before and after it read the file
         fn node(&self, age: i64) -> Node {
             let mut d = test_node(mpsc::channel().0);
-            d.z = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1, "initialWork": 1 }), 1));
+            d.z = Chain::new_(Config::from_rules(&json!({ "initialWork": 1 }), 1));
             let (mut b, work) = d.z.candidate(&d.reward, 200, local_time() - age);
             find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
             d.z.add_block(&b, i64::MAX).unwrap();

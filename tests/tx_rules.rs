@@ -93,8 +93,9 @@ fn malformed_amounts_and_fees_rejected() {
         assert_eq!(apply_tx(&mut d, &no_amount, &config), Some("amount"));
         // the boundary is exactly 2^53 - 1: that value is a well-formed amount (it then fails on balance, not on format)
         assert_eq!(apply_tx(&mut d, &para(&a, &b.address, json!(SAFE), json!(MIN_FEE), 0), &config), Some("balance"));
-        // an integer written as 100000000.0 is still the integer 100000000 (signature covers the written text)
-        assert_eq!(apply_tx(&mut d, &para(&a, &b.address, json!(UNIT as f64), json!(MIN_FEE), 0), &config), None);
+        // written as 100000000.0 it is no amount; as 100000000 it is
+        assert_eq!(apply_tx(&mut d, &para(&a, &b.address, json!(UNIT as f64), json!(MIN_FEE), 0), &config), Some("amount"));
+        assert_eq!(apply_tx(&mut d, &para(&a, &b.address, json!(UNIT), json!(MIN_FEE), 0), &config), None);
         assert_eq!(d.balance[&b.address], UNIT);
     }
 }
@@ -320,8 +321,7 @@ fn honest_candidate_takes_at_most_limit_txs() {
 
 // ---------------------------------------------------------------- block limits (TEST-PLAN 0, #3; issue #3)
 // Threat: a miner (or a peer relaying a mined block) makes every node verify an arbitrarily large block (Bitcoin block
-// weight, Monero block weight). From `blockLimitHeight` on a block holds at most 1000 txs and 1 MB of encoded JSON.
-// Without the rule the behaviour is unchanged (the running chain keeps verifying exactly as before).
+// weight, Monero block weight). A block holds at most 1000 txs and 1 MB of encoded JSON.
 fn funded_transfers(z: &mut Chain, n: usize) -> (Account, Vec<Value>) {
     let (a, b) = (acct(1), acct(2));
     mine(z, &a.address, vec![]);
@@ -330,20 +330,20 @@ fn funded_transfers(z: &mut Chain, n: usize) -> (Account, Vec<Value>) {
 }
 
 #[test]
-fn oversized_block_is_rejected_from_block_limit_height() {
+fn oversized_block_is_rejected() {
     let m = acct(3);
-    let mut z = chain(json!({ "blockLimitHeight": 1 }));
+    let mut z = chain(json!({}));
     let (_, txs) = funded_transfers(&mut z, 3000);
     let tip = z.tip.clone();
     let big = block_on(&z, &tip, &m.address, txs);
-    assert_eq!(z.add_block(&big, i64::MAX), Err("too-large"), "a block with 3000 txs must be rejected once the block limit is active");
+    assert_eq!(z.add_block(&big, i64::MAX), Err("too-large"), "a block with 3000 txs");
     assert_eq!(z.tip, tip, "the tip does not move");
 }
 
 #[test]
 fn block_limit_boundaries_1000_txs() {
     let m = acct(3);
-    let mut z = chain(json!({ "blockLimitHeight": 1 }));
+    let mut z = chain(json!({}));
     let (_, txs) = funded_transfers(&mut z, 1001);
     let tip = z.tip.clone();
     let over = block_on(&z, &tip, &m.address, txs.clone());
@@ -357,7 +357,7 @@ fn block_limit_boundaries_1000_txs() {
 fn block_limit_boundaries_1_mb() {
     // before the fee rule a tx has no size limit: one tx with a large extra field makes the block itself too large
     let (a, b, m) = (acct(1), acct(2), acct(3));
-    let mut z = Chain::new_(old(json!({ "blockLimitHeight": 1 })));
+    let mut z = Chain::new_(old(json!({})));
     mine(&mut z, &a.address, vec![]);
     let big_tx = |pad: usize| {
         let mut t = transfer_tx_(&a, &b.address, 1, 0, 0, None);
@@ -373,27 +373,4 @@ fn block_limit_boundaries_1_mb() {
     assert_eq!(z.add_block(&over, i64::MAX), Err("too-large"), "a block over 1 MB is rejected");
     let under = block_on(&z, &tip, &m.address, vec![big_tx(jj_core::chain::BLOCK_BYTES / 2)]);
     assert_eq!(z.add_block(&under, i64::MAX), Ok(()), "a block under 1 MB with a large (pre-fee-rule) tx is still accepted");
-}
-
-#[test]
-fn without_block_limit_height_large_blocks_are_accepted_as_before() {
-    let m = acct(3);
-    let mut z = chain(json!({}));
-    let (_, txs) = funded_transfers(&mut z, 3000);
-    let tip = z.tip.clone();
-    let big = block_on(&z, &tip, &m.address, txs);
-    assert_eq!(z.add_block(&big, i64::MAX), Ok(()), "no rule, no limit: blocks of the running chain verify exactly as before");
-}
-
-#[test]
-fn block_limit_starts_exactly_at_its_height() {
-    let m = acct(3);
-    let mut z = chain(json!({ "blockLimitHeight": 3 }));
-    let (_, txs) = funded_transfers(&mut z, 2002);       // block 1 mined by funded_transfers
-    let tip = z.tip.clone();
-    let at2 = block_on(&z, &tip, &m.address, txs[..1001].to_vec());
-    assert_eq!(z.add_block(&at2, i64::MAX), Ok(()), "height 2 is below blockLimitHeight 3: 1001 txs still allowed");
-    let tip = z.tip.clone();
-    let at3 = block_on(&z, &tip, &m.address, txs[1001..2002].to_vec());
-    assert_eq!(z.add_block(&at3, i64::MAX), Err("too-large"), "from height 3 on the limit applies");
 }

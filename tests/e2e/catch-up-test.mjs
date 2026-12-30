@@ -23,7 +23,7 @@ const line = net.createServer((a) => {
   const b = net.connect(MINER, '127.0.0.1');
   for (const [from, to] of [[a, b], [b, a]]) { from.on('data', (d) => setTimeout(() => { if (!to.destroyed) to.write(d); }, DELAY)); from.on('end', () => setTimeout(() => to.end(), DELAY)); from.on('error', () => to.destroy()); }
 }).listen(LINE, '127.0.0.1');
-const rules = JSON.stringify({ network: 'catch-up-test', networkSigHeight: 1, difficulty: 8, timedHeight: 1, blockTime: 150, window: 20, initialWork: 1000, feeHeight: 1, strictBlockHeight: 1 });
+const rules = JSON.stringify({ network: 'catch-up-test', networkSigHeight: 1, difficulty: 8, blockTime: 150, window: 20, initialWork: 1000, feeHeight: 1 });
 const run = new Map();
 const start = (port, extra) => { const d = join(temp, 'n' + port); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'rules.json'), rules); const p = spawn(EXE, ['node', '--port', String(port), '--name', 'n' + port, '--data', d, ...extra]); p.log = ''; p.stdout.on('data', (x) => { p.log += x; }); p.stderr.on('data', (x) => { p.log += x; }); p.gone = new Promise((r) => p.on('exit', r)); run.set(port, p); };
 const stop = async (port) => { run.get(port).kill(); await run.get(port).gone; };

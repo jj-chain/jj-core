@@ -147,8 +147,6 @@ What the log says:
 With one own node nobody contradicts it. Every 20 rounds, and when 5 of them wait, the log says `the next number in the chain is N, and M rounds wait`. Compare N now and then with `mined` in
 `/probe-list/<address>` of a node elsewhere.
 
-On a network that gets block times at a later height (`timedHeight`), a node below that height does not count as up to date. A prober there waits until the height is reached.
-
 ## Compact records (`proberRecordHeight`)
 
 From that height on a prober writes one record per round with the results for all its nodes, instead of one transaction per node and kind. A round in which nothing was measured has none. The same results give the same

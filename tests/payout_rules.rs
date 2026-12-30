@@ -394,9 +394,7 @@ fn next_time_rule() {
     assert_eq!(b["zaman"], json!(T0 + 1));
     seal(&mut b);
     assert_eq!(z.add_block(&b, T0), Ok(()));
-    // an untimed parent gives no lower bound
-    let mut u = Chain::new_(old(json!({ "timedHeight": 2, "initialWork": 4 })));
-    mine(&mut u, &m, vec![]);
-    let t = u.tip.clone();
-    assert_eq!(u.next_time(&t, 7), 7);
+    // the root has no time: no lower bound
+    let u = Chain::new_(old(json!({ "initialWork": 4 })));
+    assert_eq!(u.next_time(&u.root, 7), 7);
 }

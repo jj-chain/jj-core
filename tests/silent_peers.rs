@@ -363,7 +363,8 @@ fn an_invented_chain_does_not_keep_a_node_from_the_honest_one() {
     until("the honest node opens", 60, || height(&honest) == Some(40));
     let (mut below, mut chain) = ("0".repeat(64), std::collections::HashMap::new());
     for i in 1..=5000 {
-        let mut b = json!({ "yukseklik": i, "onceki": below, "kazan": "x", "zorluk": 8, "txler": [], "odeme": {}, "nonce": 0 });
+        // of the right form: any other is refused at once, and the node has its turn with the honest peer much earlier
+        let mut b = json!({ "yukseklik": i, "onceki": below, "kazan": "x", "zorluk": 0, "txler": [], "odeme": {}, "nonce": 0, "zaman": i, "is": 8 });
         below = jj_core::chain::block_hash(&b);
         b["hash"] = below.clone().into();
         chain.insert(below.clone(), b.to_string());

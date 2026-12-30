@@ -31,9 +31,9 @@ unsafe impl Send for World {}
 impl World {
     fn mine(&mut self, txs: Vec<Value>) -> i64 {
         for t in &txs { assert_eq!(self.z.add_tx(t), None, "{t}"); }
-        let (mut b, _) = self.z.candidate(&self.miner, 200, 0);
+        let (mut b, work) = self.z.candidate(&self.miner, 200, 0);
         assert_eq!(b["txler"].as_array().unwrap().len(), txs.len(), "every transaction is in the block");
-        find_work(&mut b, None, self.z.config.difficulty, 0, u64::MAX).expect("pow");
+        find_work(&mut b, work, self.z.config.difficulty, 0, u64::MAX).expect("pow");
         self.z.add_block(&b, i64::MAX).expect("the block is accepted");
         self.height()
     }
@@ -135,7 +135,8 @@ impl Setup {
         k["network"] = json!(NET);
         std::fs::write(dir.join("k.json"), k.to_string()).unwrap();
         let me: Vec<Account> = (0..2).map(|n| account(&seed(&words, ""), n)).collect();
-        let rules = json!({ "network": NET, "networkSigHeight": 1, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
+        // (with a window of 2 the required work never changes, however fast the blocks come)
+        let rules = json!({ "network": NET, "networkSigHeight": 1, "window": 2, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
         let z = Chain::new_(Config::from_rules(&rules, 1));
         let w = Arc::new(Mutex::new(World { z, rules, miner: me[0].address.clone(), waiting: Vec::new(), given: 0, mines: false, oldest: 0, shift: 0, mute: None, next: None, tip_asked: false, later: Vec::new(), crowd: 0, echo: false, shut: false, below: false, odd: "", asks: Vec::new(), rounds: 0, then: None }));
         let l = TcpListener::bind("127.0.0.1:0").unwrap();

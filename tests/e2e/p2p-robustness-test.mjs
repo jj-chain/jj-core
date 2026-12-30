@@ -112,7 +112,7 @@ function sentinel(port) { const x = { hits: 0 }; x.srv = http.createServer((q, r
 const closeServer = (srv) => new Promise((r) => { try { srv.close(() => r()); } catch { r(); } setTimeout(r, 500); });
 
 // a valid chain made in this process, blocks spaced exactly 1 s
-const RULES = { network: 'robust-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 };
+const RULES = { network: 'robust-1', networkSigHeight: 1, feeHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 };
 function makeChain(n, miner, payee, startTime) {
   let clock = startTime;
   const rc = new ReferenceChain({ difficulty: 8, ...RULES, now: () => clock }), blocks = [];
@@ -175,7 +175,8 @@ try {
   }
   const idle = raw(N1, [], { timeout: 20000 });                                              // sends nothing
   const stalled = raw(N1, 'POST /peer HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n{"kimden":', { timeout: 20000 });     // body never completed
-  const LIMITS = [['/mail', 600 * 1024], ['/file', 9 * 1024 * 1024], ['/site', 9 * 1024 * 1024], ['/peer', 256 * 1024], ['/envelope', 256 * 1024], ['/block', 256 * 1024], ['/mailbox-of', 256 * 1024]];
+  // a block: `blockMaxBytes` of the rules (1,000,000 if they do not say it) and 4,096 bytes for what stands around the transactions
+  const LIMITS = [['/mail', 600 * 1024], ['/file', 9 * 1024 * 1024], ['/site', 9 * 1024 * 1024], ['/peer', 256 * 1024], ['/envelope', 256 * 1024], ['/block', 1_000_000 + 4096], ['/mailbox-of', 256 * 1024]];
   for (const [path, limit] of LIMITS) {
     const at = await raw(N1, request('POST', path, padded(limit)), { timeout: 30000 });
     const over = await raw(N1, headOnly('POST', path, limit + 1));

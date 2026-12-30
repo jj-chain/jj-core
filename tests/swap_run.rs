@@ -21,7 +21,7 @@ const NIM: u64 = 100_000;
 struct Node { z: RefCell<Chain>, now: Cell<i64>, hides: Cell<i64> }
 impl Node {
     fn new() -> Node {
-        let r = json!({ "network": "jj-x", "networkSigHeight": 1, "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 });
+        let r = json!({ "network": "jj-x", "networkSigHeight": 1, "initialWork": 2, "feeHeight": 1, "swapHeight": 1 });
         Node { z: RefCell::new(Chain::new_(Config::from_rules(&r, 1))), now: Cell::new(1_800_000_000_000), hides: Cell::new(0) }
     }
     fn block(&self, miner: &str) {

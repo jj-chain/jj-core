@@ -36,8 +36,8 @@ unsafe impl Send for World {}
 impl World {
     fn mine(&mut self, n: usize) {
         for _ in 0..n {
-            let (mut b, _) = self.z.candidate(&self.miner, 200, now());
-            find_work(&mut b, None, self.z.config.difficulty, 0, u64::MAX).expect("pow");
+            let (mut b, work) = self.z.candidate(&self.miner, 200, now());
+            find_work(&mut b, work, self.z.config.difficulty, 0, u64::MAX).expect("pow");
             self.z.add_block(&b, i64::MAX).expect("the block is accepted");
             self.blocks.push(b);
         }
@@ -133,7 +133,8 @@ impl Setup {
     /// account 0 has the rewards of the first blocks
     fn new() -> Setup {
         let (dir, me) = keystore("w", Some(NET));
-        let rules = json!({ "network": NET, "networkSigHeight": 1, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "stateDepth": DEPTH });
+        // (with a window of 2 the required work never changes, however fast the blocks come)
+        let rules = json!({ "network": NET, "networkSigHeight": 1, "window": 2, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "stateDepth": DEPTH });
         let mut w = World { z: Chain::new_(Config::from_rules(&rules, 1)), rules, blocks: Vec::new(), miner: me[0].address.clone(), holds: false, silent: false, given: 0, asks: Vec::new(), says: None, hides: false, last: 0, last_tx: Value::Null, mute: "", lie: None, over: 0, clears: false, then: None };
         w.mine(FUNDED);
         w.miner = account_from_seed([99; 32]).address;

@@ -1,9 +1,9 @@
 // Numbers in other spellings: JSON writes one value in several ways (5, 5.0, 5e0). What a node accepts must mean the same to every node that
-// reads it again, and from strictBlockHeight on a block has plain integers only (docs/SPECIFICATION.md 2.1, 3.5).
+// reads it again, and a block has plain integers only (docs/SPECIFICATION.md 2.1, 3.5).
 // Run: cargo test --release --test number_forms
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{apply_tx, find_work, payouts_sorted, plain_numbers, sha, tx_fee, work_ok, Chain, Config, State, MIN_FEE, UNIT};
+use jj_core::chain::{apply_tx, find_work, payouts_sorted, plain_numbers, tx_fee, Chain, Config, State, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Map, Value};
 
@@ -17,24 +17,17 @@ fn spelled(a: &Account, t: &Value, field: &str, text: &str) -> Value {
     a.signed(unsigned(t).into_iter().map(|(k, x)| if k == field { (k, v.clone()) } else { (k, x) }).collect())
 }
 fn pay(a: &Account, to: &str, amount: i64, seq: i64) -> Value { a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(to)), ("miktar", json!(amount)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]) }
-/// a reward binding whose stamp arrives as `9007199252738332e0`: a double near 2^53 that has the work for this key
-fn bind() -> Value {
-    let a = acct(7);
-    let f = || vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", json!(a.address)), ("sira", json!(0)), ("damga", read("9007199252738332e0"))];
-    let body: Map<String, Value> = f().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    assert!(work_ok(&sha(&Value::Object(body).to_string()), 20));
-    a.signed(f())
-}
 /// the next block of `z`; `change` edits it before the proof of work
 fn block(z: &Chain, txs: Vec<Value>, change: impl FnOnce(&mut Value)) -> Value {
     let h = z.height_at(&z.tip) + 1;
     let fees = txs.iter().map(tx_fee).sum();
     let pay: Map<String, Value> = payouts_sorted(z.state(), &z.config, h, &acct(1).address, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
     let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": acct(1).address, "zorluk": 1, "txler": txs, "odeme": pay, "nonce": 0 });
-    let work = z.timed(h).then(|| z.next_work(&z.tip) as i64);
-    if let Some(w) = work { b["zaman"] = json!(1_700_000_000_000i64 + h * 60_000); b["is"] = json!(w); }
+    let work = z.next_work(&z.tip) as i64;
+    b["zaman"] = json!(1_700_000_000_000i64 + h * 60_000);
+    b["is"] = json!(work);
     change(&mut b);
-    find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+    find_work(&mut b, Some(work), 1, 0, u64::MAX).unwrap();
     b
 }
 /// xorshift64*
@@ -81,56 +74,43 @@ fn a_number_that_was_read_is_written_the_same_way_for_ever() {
         }
     }
 }
-/// A block with a number in another spelling, below the strict form: one node builds it, the other one reads it from its text
 #[test]
-fn a_block_means_the_same_to_the_node_that_made_it_and_to_the_one_that_reads_it() {
-    let rules = json!({ "feeHeight": 1 });
-    let (mut one, mut two) = (chain(rules.clone()), chain(rules));
-    let b = block(&one, vec![bind()], |_| {});
-    assert_eq!(one.add_block(&b, i64::MAX), Ok(()));
-    assert_eq!(two.add_block(&read(&b.to_string()), i64::MAX), Ok(()));
-    assert_eq!(one.tip, two.tip);
-}
-#[test]
-fn the_strict_form_takes_plain_integers_only() {
-    let rules = |strict: i64| json!({ "timedHeight": 1, "initialWork": 2, "strictBlockHeight": strict });
+fn a_block_takes_plain_integers_only() {
     let a = acct(1);
-    let start = |strict: i64| { let mut z = chain(rules(strict)); let b = block(&z, vec![], |_| {}); z.add_block(&b, i64::MAX).unwrap(); z };
+    let start = || { let mut z = chain(json!({ "initialWork": 2 })); let b = block(&z, vec![], |_| {}); z.add_block(&b, i64::MAX).unwrap(); z };
     let t = pay(&a, &acct(2).address, 5, 0);
-    let in_tx = |field: &str, text: &str| block(&start(3), vec![spelled(&a, &t, field, text)], |_| {});
+    let in_tx = |field: &str, text: &str| block(&start(), vec![spelled(&a, &t, field, text)], |_| {});
     let float = |b: &mut Value, k: &str| b[k] = json!(b[k].as_i64().unwrap() as f64);
     let cases: Vec<(&str, Value)> = vec![
-        ("height", block(&start(3), vec![], |b| float(b, "yukseklik"))), ("time", block(&start(3), vec![], |b| float(b, "zaman"))), ("work", block(&start(3), vec![], |b| float(b, "is"))),
-        ("a payout", block(&start(3), vec![], |b| for (_, v) in b["odeme"].as_object_mut().unwrap() { *v = json!(v.as_i64().unwrap() as f64); })),
+        ("height", block(&start(), vec![], |b| float(b, "yukseklik"))), ("time", block(&start(), vec![], |b| float(b, "zaman"))), ("work", block(&start(), vec![], |b| float(b, "is"))),
+        ("a payout", block(&start(), vec![], |b| for (_, v) in b["odeme"].as_object_mut().unwrap() { *v = json!(v.as_i64().unwrap() as f64); })),
         ("amount 5.0", in_tx("miktar", "5.0")), ("amount 5e0", in_tx("miktar", "5e0")), ("fee", in_tx("ucret", "1e5")), ("sequence -0", in_tx("sira", "-0")),
         // a field that nothing reads, below feeHeight: nested, not a whole number, or beyond 2^53 - 1
-        ("nested", block(&start(3), vec![a.signed([unsigned(&t), vec![("not", json!({ "x": [1, { "y": 1.5 }] }))]].concat())], |_| {})),
-        ("2^53", block(&start(3), vec![a.signed([unsigned(&t), vec![("not", json!(9_007_199_254_740_992i64))]].concat())], |_| {})),
-        ("2^64 - 1", block(&start(3), vec![a.signed([unsigned(&t), vec![("not", json!(u64::MAX))]].concat())], |_| {})),
-        ("2^64", block(&start(3), vec![a.signed([unsigned(&t), vec![("not", read("18446744073709551616"))]].concat())], |_| {})),
-        ("-2^63", block(&start(3), vec![a.signed([unsigned(&t), vec![("not", json!(i64::MIN))]].concat())], |_| {})),
+        ("nested", block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!({ "x": [1, { "y": 1.5 }] }))]].concat())], |_| {})),
+        ("2^53", block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!(9_007_199_254_740_992i64))]].concat())], |_| {})),
+        ("2^64 - 1", block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!(u64::MAX))]].concat())], |_| {})),
+        ("2^64", block(&start(), vec![a.signed([unsigned(&t), vec![("not", read("18446744073709551616"))]].concat())], |_| {})),
+        ("-2^63", block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!(i64::MIN))]].concat())], |_| {})),
     ];
     for (what, b) in cases {
-        assert_eq!(start(3).add_block(&b, i64::MAX), Ok(()), "{}: below the strict form", what);
-        assert_eq!(start(2).add_block(&b, i64::MAX), Err("format"), "{}: at its height", what);
+        assert_eq!(start().add_block(&b, i64::MAX), Err(if what == "height" { "height" } else { "format" }), "{}", what);
     }
-    let edge = block(&start(2), vec![a.signed([unsigned(&t), vec![("not", json!([9_007_199_254_740_991i64, -9_007_199_254_740_991i64, 0]))]].concat())], |_| {});
-    assert_eq!(start(2).add_block(&edge, i64::MAX), Ok(()), "the largest and the smallest integer");
+    let edge = block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!([9_007_199_254_740_991i64, -9_007_199_254_740_991i64, 0]))]].concat())], |_| {});
+    assert_eq!(start().add_block(&edge, i64::MAX), Ok(()), "the largest and the smallest integer");
     // the nonce has the same range; its spelling would otherwise give one RandomX proof several hashes
     for n in [json!(9_007_199_254_740_992u64), json!(1.0), json!(-1)] {
-        let mut b = block(&start(2), vec![], |_| {});
+        let mut b = block(&start(), vec![], |_| {});
         b["nonce"] = n;
         b["hash"] = json!(jj_core::chain::block_hash(&b));
-        assert_eq!(start(2).add_block(&b, i64::MAX), Err("format"));
+        assert_eq!(start().add_block(&b, i64::MAX), Err("format"));
     }
 }
-/// Without any height: such a transaction neither waits nor gets into a block that this node builds
+/// Such a transaction neither waits nor gets into a block that this node builds
 #[test]
 fn the_queue_and_the_block_builder_take_plain_integers_only() {
     let a = acct(1);
     let mut z = chain(json!({}));
     for _ in 0..2 { let b = block(&z, vec![], |_| {}); z.add_block(&b, i64::MAX).unwrap(); }
-    let fork = z.tip.clone();
     let t = pay(&a, &acct(2).address, UNIT, 0);
     for text in ["100000000.0", "1e8"] {
         let t = spelled(&a, &t, "miktar", text);
@@ -141,16 +121,4 @@ fn the_queue_and_the_block_builder_take_plain_integers_only() {
         assert_eq!(z.candidate(&a.address, 100, 0).0["txler"], json!([]));
         z.pending.clear();
     }
-    // a branch that had one in a block is left: it does not come back to the queue, the plain one does
-    let b = block(&z, vec![spelled(&a, &t, "miktar", "1e8")], |_| {});
-    z.add_block(&b, i64::MAX).unwrap();
-    let plain = pay(&acct(1), &acct(3).address, 7, 1);
-    let b = block(&z, vec![plain.clone()], |_| {});
-    z.add_block(&b, i64::MAX).unwrap();
-    let mut other = chain(json!({}));
-    for h in z.path_(&fork).iter().rev() { other.add_block(&z.block(h).unwrap(), i64::MAX).unwrap(); }
-    for _ in 0..3 { let mut b = block(&other, vec![], |b| b["kazan"] = json!(acct(4).address)); let pay = b["odeme"].as_object().unwrap().values().next().unwrap().clone(); b["odeme"] = json!({ acct(4).address: pay }); find_work(&mut b, None, 1, 0, u64::MAX).unwrap(); other.add_block(&b, i64::MAX).unwrap(); z.add_block(&b, i64::MAX).unwrap(); }
-    assert_eq!(z.tip, other.tip);
-    assert_eq!(z.pending, vec![plain]);
-    assert_eq!(z.candidate(&a.address, 100, 0).0["txler"], json!([]), "its sequence number is not due yet");
 }

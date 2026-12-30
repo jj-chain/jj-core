@@ -42,7 +42,7 @@ mod tests {
     #[test]
     fn one_lock_and_the_locks_of_an_address() {
         let mut d = test_node(mpsc::channel().0);
-        d.z = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 }), 1));
+        d.z = Chain::new_(Config::from_rules(&json!({ "initialWork": 2, "feeHeight": 1, "swapHeight": 1 }), 1));
         let (a, b) = (account_from_seed([1; 32]), account_from_seed([2; 32]));
         mine(&mut d, &a.address);
         let t = a.signed(vec![("tur", json!("takas-kilit")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ozet", json!("ab".repeat(32))), ("son", json!(100)), ("vakit", json!(5)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]);

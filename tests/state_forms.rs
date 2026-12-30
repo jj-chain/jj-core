@@ -78,7 +78,8 @@ enum Finality { Off, V1, V2 }
 fn rules(finality: Finality) -> Value {
     let h = |n: i64| ROOT + n;
     let p = |l: std::ops::Range<u8>| l.map(|n| acct(n).address.clone()).collect::<Vec<_>>();
-    let mut r = json!({ "stateDepth": DEPTH, "probers": p(1..3), "blockLimitHeight": h(5), "transferHeight": h(10), "scoreHeight": h(20), "strictBlockHeight": h(30), "feeHeight": h(40),
+    // the time of a block decides how heavy the ones after it are
+    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "initialWork": 16, "window": 10, "probers": p(1..3), "transferHeight": h(10), "scoreHeight": h(20), "feeHeight": h(40),
         "proberSetHeight": h(60), "proberSchedule": [{ "height": h(90), "probers": p(1..4) }, { "height": h(170), "probers": p(2..5) }, { "height": h(230), "probers": p(1..5) }, { "height": h(330), "probers": p(1..4) }],
         "nameCommitHeight": h(80), "proberRecordHeight": h(110),
         "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 12, "nameGraceBlocks": 1441, "nameCommitsPerSender": 3, "proberNodeIdle": 15, "proberNodeIdleRounds": 4, "finalityEpochBlocks": DEPTH + 2,
@@ -86,9 +87,8 @@ fn rules(finality: Finality) -> Value {
     match finality {
         Finality::Off => {}
         Finality::V1 => {
-            // a network with a name has these three from its first block; the time of a block decides here how heavy the ones after it are
-            for k in ["timedHeight", "strictBlockHeight", "feeHeight"] { r[k] = 1.into(); }
-            (r["blockTime"], r["initialWork"], r["window"]) = (1000.into(), 16.into(), 10.into());
+            // a network with a name has the fee rule from its first block
+            r["feeHeight"] = 1.into();
             r["network"] = "two-1".into(); r["networkSigHeight"] = h(50).into(); r["finalityMembers"] = json!(p(20..24));
         }
         Finality::V2 => { r["finalityV2Height"] = h(130).into(); r["finalityV2Start"] = json!({ "height": h(125), "hash": "0".repeat(64) }); r["bondHeight"] = h(140).into(); }
@@ -248,12 +248,10 @@ impl History {
         let mut b = json!({ "yukseklik": d.height, "onceki": parent, "kazan": miner, "zorluk": weight, "txler": txs, "odeme": pay, "nonce": 0 });
         let l = self.records(z, parent);
         if !l.is_empty() { b[fin::RECORDS_FIELD] = Value::Array(l); }
-        let work = z.timed(d.height).then(|| z.next_work(parent) as i64);
-        if let Some(i) = work {
-            b["zaman"] = json!(z.next_time(parent, 0) + 1500 - 150 * weight + self.dice.below(50) as i64);
-            b["is"] = json!(i);
-        }
-        find_work(&mut b, work, weight, 0, u64::MAX).unwrap();
+        let work = z.next_work(parent) as i64;
+        b["zaman"] = json!(z.next_time(parent, 0) + 1500 - 150 * weight + self.dice.below(50) as i64);
+        b["is"] = json!(work);
+        find_work(&mut b, Some(work), 1, 0, u64::MAX).unwrap();
         b
     }
     /// Gives the block to the chain and to the second opinion, and compares.

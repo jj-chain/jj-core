@@ -17,7 +17,7 @@ export const WORK_SHARE = { mesaj: 2000, site: 1500, mail: 1000, isim: 500 };   
 export const HALVING = 2_102_400, TAIL_REWARD = UNIT / 2, SCORE_THRESHOLD = 0.6;
 export const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/, NAME_YEAR = 525_600;
 export const MIN_FEE = 100_000, TX_SIZE = 700, BIND_BITS = 20, MESSAGE_BITS = 18, MAIL_BITS = 19, MAILBOX_BITS = 18;
-export const BLOCK_TIME = 60_000, WINDOW = 20, AHEAD_LIMIT = 2 * 3600_000, AHEAD_NARROW = 180_000;
+export const BLOCK_TIME = 60_000, WINDOW = 20, AHEAD_LIMIT = 180_000;
 
 // one-shot hash (Node 21.7+) is faster than createHash; the result is identical
 const sha = oneShotHash ? (s) => oneShotHash('sha256', s) : (s) => createHash('sha256').update(s).digest('hex');
@@ -128,7 +128,7 @@ export const finalitySig = (w, blockHashHex) => ({ adres: w.address, imza: edSig
 // ---------------------------------------------------------------- work stamps and proof of work
 export const stampOk = (text, stamp, bits) => Number.isSafeInteger(stamp) && stamp >= 0 && workOk(sha(text + '|' + stamp), bits);
 export function findStamp(text, bits) { for (let n = 0; ; n++) if (workOk(sha(text + '|' + n), bits)) return n; }
-// block hash: `zaman` and `is` only exist under the timed rule; undefined keys drop out of the JSON
+// block hash: every block has `zaman` and `is`
 export const blockHash = (b) => sha(JSON.stringify({ y: b.yukseklik, o: b.onceki, k: b.kazan, n: b.nonce, z: b.zorluk, t: b.txler.map((x) => x.imza), d: b.odeme, s: b.zaman, i: b.is }));
 export const workOk = (h, difficultyBits) => { let bits = 0; for (const c of h) { const v = parseInt(c, 16); if (v === 0) { bits += 4; continue; } bits += Math.clz32(v) - 28; break; } return bits >= difficultyBits; };
 const TWO_256 = 1n << 256n;
@@ -215,17 +215,16 @@ export class ReferenceChain {
   }
   state() { return this.states.get(this.tip); }
   now() { return this.config.now ? this.config.now() : Date.now(); }
-  timed(height) { return !!this.config.timedHeight && height >= this.config.timedHeight; }
   // expected work for a block on top of `prev`: total work of the last window intervals scaled to their duration
   nextWork(prev) {
     const initial = this.config.initialWork ?? 2 ** this.config.difficulty, target = this.config.blockTime ?? BLOCK_TIME, N = this.config.window ?? WINDOW, l = [];
-    for (let x = prev; x !== this.root && l.length <= N; x = this.blocks.get(x).onceki) { const b = this.blocks.get(x); if (b.zaman === undefined) break; l.push(b); }
+    for (let x = prev; x !== this.root && l.length <= N; x = this.blocks.get(x).onceki) l.push(this.blocks.get(x));
     if (l.length < 4) return initial;
     const n = l.length - 1, span = Math.max(n * target / 4, Math.min(n * target * 4, l[0].zaman - l[n].zaman));
     let sum = 0; for (let i = 0; i < n; i++) sum += l[i].is;
     return Math.max(16, Math.round(sum * target / span));
   }
-  nextTime(prev) { const p = this.blocks.get(prev); return Math.max(this.now(), p && p.zaman !== undefined ? p.zaman + 1 : 0); }
+  nextTime(prev) { const p = this.blocks.get(prev); return Math.max(this.now(), p ? p.zaman + 1 : 0); }
   path(h) { const out = []; for (let x = h; x !== this.root; x = this.blocks.get(x).onceki) out.push(x); return out; }
   addTx(t) {
     if (this.queueTip !== this.tip || this.queueLen !== this.pending.length) { this.queueState = copyState(this.state()); this.queueState.height = this.heights.get(this.tip) + 1; this.pending = this.pending.filter((x) => !applyTx(this.queueState, x, this.config)); this.queueTip = this.tip; this.queueLen = this.pending.length; }
@@ -236,25 +235,19 @@ export class ReferenceChain {
     for (const t of this.pending) { if (chosen.length >= maxTx) break; if (!applyTx(s, t, this.config)) { chosen.push(t); fees += txFee(t); } }
     const height = this.heights.get(this.tip) + 1;
     const payouts = computePayouts(this.state(), height, miner, fees);
-    const b = { yukseklik: height, onceki: this.tip, kazan: miner, zorluk: this.config.difficulty, txler: chosen, odeme: payouts, nonce: 0 };
-    if (this.timed(height)) { b.zaman = this.nextTime(this.tip); b.is = this.nextWork(this.tip); }
-    for (;;) { const h = blockHash(b); if (b.is !== undefined ? workEnough(h, b.is) : workOk(h, b.zorluk)) { b.hash = h; return b; } b.nonce++; }
+    const b = { yukseklik: height, onceki: this.tip, kazan: miner, zorluk: this.config.difficulty, txler: chosen, odeme: payouts, nonce: 0, zaman: this.nextTime(this.tip), is: this.nextWork(this.tip) };
+    for (;;) { const h = blockHash(b); if (workEnough(h, b.is)) { b.hash = h; return b; } b.nonce++; }
   }
   accept(b) {
     if (this.blocks.has(b.hash)) return 'exists';
     if (blockHash(b) !== b.hash) return 'hash';
-    const timed = this.timed(b.yukseklik);
-    if (!timed) { if (b.zaman !== undefined || b.is !== undefined) return 'rules'; if (b.zorluk < this.config.difficulty || !workOk(b.hash, b.zorluk)) return 'bad-pow'; }
+    if (![b.zorluk, b.zaman, b.is].every(Number.isSafeInteger)) return 'format';
     const before = this.states.get(b.onceki); if (!before) return 'unknown-parent';
     if (b.yukseklik !== this.heights.get(b.onceki) + 1) return 'height';
-    if (timed) {
-      if (!Number.isSafeInteger(b.zaman) || !Number.isSafeInteger(b.is)) return 'rules';
-      const parent = this.blocks.get(b.onceki);
-      if (parent && parent.zaman !== undefined && b.zaman <= parent.zaman) return 'time-behind';
-      const ahead = this.config.timeHeight && b.yukseklik >= this.config.timeHeight ? (this.config.aheadLimit ?? AHEAD_NARROW) : AHEAD_LIMIT;
-      if (b.zaman > this.now() + ahead) return 'time-ahead';
-      if (b.is !== this.nextWork(b.onceki) || !workEnough(b.hash, b.is)) return 'bad-pow';
-    }
+    const parent = this.blocks.get(b.onceki);
+    if (parent && b.zaman <= parent.zaman) return 'time-behind';
+    if (b.zaman > this.now() + (this.config.futureLimit ?? AHEAD_LIMIT)) return 'time-ahead';
+    if (b.is !== this.nextWork(b.onceki) || !workEnough(b.hash, b.is)) return 'bad-pow';
     const s = copyState(before); s.height = b.yukseklik; let fees = 0;
     for (const t of b.txler) { const r = applyTx(s, t, this.config); if (r) return 'tx-' + r; fees += txFee(t); }
     const correct = computePayouts(before, b.yukseklik, b.kazan, fees), sorted = (o) => JSON.stringify(Object.entries(o).sort(([x], [y]) => (x < y ? -1 : 1)));
@@ -262,7 +255,7 @@ export class ReferenceChain {
     let minted = 0;
     for (const [a, m] of Object.entries(correct)) { s.balance[a] = (s.balance[a] || 0) + m; minted += m; }
     s.supply += minted - fees;
-    this.blocks.set(b.hash, b); this.states.set(b.hash, s); this.heights.set(b.hash, b.yukseklik); this.stateOrder.push([b.yukseklik, b.hash]); this.totalWork.set(b.hash, this.totalWork.get(b.onceki) + (timed ? b.is : 2 ** b.zorluk));
+    this.blocks.set(b.hash, b); this.states.set(b.hash, s); this.heights.set(b.hash, b.yukseklik); this.stateOrder.push([b.yukseklik, b.hash]); this.totalWork.set(b.hash, this.totalWork.get(b.onceki) + b.is);
     if (this.totalWork.get(b.hash) > this.totalWork.get(this.tip) && this.isLocked(b.hash)) this.switchTip(b.hash);
     this.prune();
     return null;

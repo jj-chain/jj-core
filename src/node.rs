@@ -1034,7 +1034,7 @@ impl Node {
     fn block_time(&self) -> f64 { self.z.config.block_time.unwrap_or(crate::chain::BLOCK_TIME) }
     /// The time since our newest block, or without a chain since the listed start of the network, in ms. None: nothing is known of it
     fn tip_age(&self) -> Option<i64> {
-        let t = self.z.blocks.get(&self.z.tip).and_then(|x| x.time_()).or(self.start_time.filter(|_| self.height() == 0))?;
+        let t = self.z.blocks.get(&self.z.tip).map(|x| x.time).or(self.start_time.filter(|_| self.height() == 0))?;
         Some(self.now_().saturating_sub(t))
     }
     /// Does mining wait for a peer? A node that was off for long, or is new, does not know how far the network is. A block of its own made then could leave it alone
@@ -1115,7 +1115,7 @@ impl Node {
     fn check_start(&mut self) -> Option<String> {
         use crate::finality::BlockTree;
         let first = self.z.ancestor_at(&self.z.tip, 1).filter(|_| self.height() > 0)?;
-        let (listed, own) = (self.start_time?, self.z.blocks.get(&first).and_then(|b| b.time_()));
+        let (listed, own) = (self.start_time?, self.z.blocks.get(&first).map(|b| b.time));
         if own == Some(listed) { return None; }
         self.start_time = None;
         Some(format!("START TIME DIFFERS: the list of this program says that the first block of this network was made at {}, and block 1 of this node says {}. Either the list is wrong, or this node is not on the chain of this network: compare block 1 with another node. The listed time is not used", listed, own.map_or("no time".into(), |t| t.to_string())))
@@ -1199,7 +1199,7 @@ impl Node {
                 Some("unknown-parent".into())
             }
             // A clock that is a little behind refuses a good block for a while. That explains the limit once more, and no block that is dated years ahead
-            Err("time-ahead") if fetched && crate::chain::full(b.get("zaman")).map_or(true, |z| z > self.now_().saturating_add(self.z.ahead_limit(height_of(b).unwrap_or(0)).saturating_mul(2))) => Some("time-far-ahead".into()),
+            Err("time-ahead") if fetched && crate::chain::full(b.get("zaman")).map_or(true, |z| z > self.now_().saturating_add(self.z.ahead_limit().saturating_mul(2))) => Some("time-far-ahead".into()),
             Err(n) => Some(n.to_string()),
         }
     }
@@ -1350,7 +1350,7 @@ impl Node {
         // the marker knows a height before the first vote
         if self.finality_on {
             let block_time = self.z.config.block_time.unwrap_or(crate::chain::BLOCK_TIME).max(1000.0);
-            let recent = self.z.blocks.get(&self.z.tip).and_then(|b| b.time_()).map_or(true, |t| (self.now_() - t) as f64 <= 10.0 * block_time);
+            let recent = self.z.blocks.get(&self.z.tip).map(|b| b.time).map_or(true, |t| (self.now_() - t) as f64 <= 10.0 * block_time);
             let e = fin::Rules::at(&self.z.config, self.height()).epoch_blocks;
             let at = self.vote_log.at_tip(self.height(), recent, e);
             self.catching_up = at == AtTip::CatchingUp;
@@ -1721,7 +1721,7 @@ impl Node {
     /// Whether mail or a message from `time_` may leave its file: expired after `life` ms by this computer's clock and by the newest block's time too.
     /// A clock that is far ahead hides records, but must not delete them. Without a block time nothing may go.
     fn expired_for_good(&self, time_: i64, life: i64) -> bool {
-        self.z.blocks.get(&self.z.tip).and_then(|b| b.time_()).unwrap_or(0).min(local_time()).saturating_sub(time_) >= life
+        self.z.blocks.get(&self.z.tip).map(|b| b.time).unwrap_or(0).min(local_time()).saturating_sub(time_) >= life
     }
     /// Reads the message envelopes (`zarflar.jsonl`) back from disk and drops the expired ones from the file (`expired_for_good`).
     fn load_envelopes(&mut self) {
@@ -1912,9 +1912,9 @@ impl Node {
     fn metrics(&self) -> Value {
         let (d, height) = (self.z.state(), self.height());
         let chain_ = self.totals.borrow_mut().json(&self.z);
-        let required = if self.z.timed(height + 1) { self.z.next_work(&self.z.tip) } else { 2f64.powi(self.difficulty as i32) };
+        let required = self.z.next_work(&self.z.tip);
         let duration = self.rules.get("blockTime").and_then(|v| v.as_f64()).filter(|x| *x > 0.0).unwrap_or(60_000.0);
-        let live = json!({ "yukseklik": height, "kesin": self.z.finalized_height, "sonZaman": self.z.blocks.get(&self.z.tip).and_then(|b| b.time_()), "agSaati": self.now_(), "blockTime": duration as i64,
+        let live = json!({ "yukseklik": height, "kesin": self.z.finalized_height, "sonZaman": self.z.blocks.get(&self.z.tip).map(|b| b.time), "agSaati": self.now_(), "blockTime": duration as i64,
             "arz": d.supply, "hesap": d.balance.values().filter(|m| **m > 0).count(), "isim": d.names.values().filter(|k| name_taken(k, &self.z.config, height)).count(), "site": self.sites.len(),
             "duranMesaj": self.envelope_count(), "duranMail": self.mail_count(), "postaKutusu": self.mailboxes.len(), "disIsim": self.binds.len(), "bekleyenIslem": self.z.pending.len(),
             "kilitUyesi": self.members(&self.z.tip).len(), "bilinenEs": self.peers.lock().unwrap().len(), "gerekenIs": required as i64, "kazmaGucu": required / (duration / 1000.0),
@@ -1926,7 +1926,7 @@ impl Node {
     fn network_status(&self) -> Value {
         let (d, height) = (self.z.state(), self.height());
         let valid: Vec<(&str, i64)> = d.names.iter().filter(|(_, k)| name_taken(k, &self.z.config, height)).map(|(i, k)| (i, k.expiry)).collect();
-        json!({ "yukseklik": height, "kesin": self.z.finalized_height, "sonZaman": self.z.blocks.get(&self.z.tip).and_then(|b| b.time_()), "agSaati": self.now_(), "blockTime": self.rules.get("blockTime").filter(|v| v.as_f64().unwrap_or(0.0) != 0.0),
+        json!({ "yukseklik": height, "kesin": self.z.finalized_height, "sonZaman": self.z.blocks.get(&self.z.tip).map(|b| b.time), "agSaati": self.now_(), "blockTime": self.rules.get("blockTime").filter(|v| v.as_f64().unwrap_or(0.0) != 0.0),
             "dugum": self.members(&self.z.tip).len(), "isimSayisi": valid.len(), "sonIsim": valid.iter().max_by_key(|(_, b)| *b).map(|(i, _)| i), "siteSayisi": self.sites.len(), "zarf": self.envelope_count(), "mail": self.mail_count() })
     }
 
@@ -2066,13 +2066,13 @@ impl Node {
             (_, "/status") => {
                 let d = self.z.state();
                 let score: Map<String, Value> = crate::chain::all_scores(d, &self.z.config).into_iter().map(|(work, m)| (work, Value::Object(m.into_iter().map(|(a, p)| (a, json!(p))).collect()))).collect();
-                let required = if self.z.timed(height_ + 1) { self.z.next_work(&self.z.tip) } else { 2f64.powi(self.difficulty as i32) };
+                let required = self.z.next_work(&self.z.tip);
                 let final_reward = self.z.finality_tip.as_ref().and_then(|k| self.z.states.get(k)).map(|k| k.balance.get(&self.reward).copied().unwrap_or(0));
                 let mut st = json!({ "ad": self.name, "tur": "rust", "adres": self.identity.address, "tepe": self.z.tip, "yukseklik": height_, "kazdigi": self.mined, "arz": d.supply, "bakiye": d.balance.json(), "puan": score,
                     "zarf": self.envelope_count(), "kutu": 0, "bekleyen": self.z.pending.len(), "kilit": self.finality_on, "kilitYuksekligi": self.z.finalized_height, "uye": self.members(&self.z.tip).contains(&self.identity.address),
                     "odul": self.reward, "odulAdres": write_address(&self.reward), "bag": d.reward_address.get(&self.identity.address), "kilitEnAz": self.finality_min, "kapi": self.port + 10, "isimSayisi": d.names.len(),
                     "siteSayisi": self.sites.len(), "siteIstek": self.site_request, "mailSayisi": self.mail_count(), "adresKutu": self.mailboxes.len(), "kesinOdul": final_reward, "kural": self.rules,
-                    "gerekenIs": required as i64, "sonZaman": self.z.blocks.get(&self.z.tip).and_then(|b| b.time_()), "agSaati": self.now_(), "saatFarki": self.clock.diff,
+                    "gerekenIs": required as i64, "sonZaman": self.z.blocks.get(&self.z.tip).map(|b| b.time), "agSaati": self.now_(), "saatFarki": self.clock.diff,
                     "bagSayisi": self.binds.len(), "kopru": self.bridge_on, "p2p": crate::p2p::context().map(|c| c.status()), "rulesHash": crate::rules::hash(&self.rules), "esSayisi": self.peers.lock().unwrap().len(), "trafik": { "giden": OUTGOING.load(Ordering::Relaxed), "gelen": INCOMING.load(Ordering::Relaxed) } });
                 if self.z.config.finality_v2_height.is_some() { st["finalityV2"] = self.v2_status(); }          // without the key /status is unchanged
                 let warnings: Vec<String> = self.peer_warnings.iter().cloned().chain(self.rule_notes.lock().unwrap().lines()).chain(self.final_claims.lines(local_time())).collect();
@@ -2549,19 +2549,14 @@ const BODY: usize = 256 * 1024;
 /// The largest body of a `POST /block` (`push_limit`), set when the node has its rules. A larger valid block still arrives: the node fetches it when
 /// it sees the peer's tip.
 static BLOCK_BODY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(BODY);
-/// Follows `blockMaxBytes`, the largest value in force at any height from `blockLimitHeight` on, plus room for what stands around the block in the
-/// request. Never below 256 KB, and never above 9 MB, the limit for files (one request in the encrypted transport may have 10 MB). Without
-/// `blockLimitHeight` the rules know no largest block, and it stays at 256 KB.
+/// Follows `blockMaxBytes`, the largest value in force at any height, plus room for what stands around the block in the request. Never below
+/// 256 KB, and never above 9 MB, the limit for files (one request in the encrypted transport may have 10 MB).
 fn push_limit(config: &Config) -> usize {
-    let Some(from) = config.block_limit_height else { return BODY };
-    let most = config.params.iter().map(|(h, _)| *h).filter(|h| *h > from).chain(std::iter::once(from)).map(|h| config.param("blockMaxBytes", h)).max().unwrap_or(0);
+    let most = config.params.iter().map(|(h, _)| *h).chain(std::iter::once(0)).map(|h| config.param("blockMaxBytes", h)).max().unwrap_or(0);
     (most.max(0) as usize).saturating_add(4096).clamp(BODY, 9 * 1024 * 1024)
 }
-/// The largest block that is fetched for this height. Where the rules know none, 9 MB, like the limit for a pushed one
-fn largest_block(config: &Config, height: i64) -> usize {
-    if config.block_limit_height.map_or(true, |h| height < h) { return 9 * 1024 * 1024; }
-    config.param("blockMaxBytes", height).max(0) as usize
-}
+/// The largest block that is fetched for this height
+fn largest_block(config: &Config, height: i64) -> usize { config.param("blockMaxBytes", height).max(0) as usize }
 /// What the log says about a pushed block over the limit: at most one line in 10 minutes, with the number of those in between
 #[derive(Default)]
 struct BigBlocks { said: Option<Instant>, silent: u64 }
@@ -2820,11 +2815,11 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
             Start::Verified(k) => { rules = k; save = true; source = "from a peer, --rules-hash matches"; }
             Start::Create => {
                 save = true; source = "new chain, from the options";
-                rules = json!({ "timedHeight": 1, "blockTime": (o["block-time"].parse::<f64>().unwrap_or(60.0) * 1000.0).round() as i64, "window": 20, "difficulty": number("difficulty", 16), "initialWork": 2f64.powi(number("difficulty", 16) as i32) as i64, "scoreHeight": 1 });
+                rules = json!({ "blockTime": (o["block-time"].parse::<f64>().unwrap_or(60.0) * 1000.0).round() as i64, "window": 20, "difficulty": number("difficulty", 16), "initialWork": 2f64.powi(number("difficulty", 16) as i32) as i64, "scoreHeight": 1 });
                 if number("fee-height", 0) != 0 { rules["feeHeight"] = number("fee-height", 0).into(); }
                 rules["p2pEncryption"] = "require".into();          // a network created by this binary never falls back to plain node-to-node HTTP (p2p.rs)
-                // the name is written into the new chain's rules (below: the root is bound to it), and the forms of blocks and transactions that a network has from its first block on
-                rules["network"] = wanted_network.clone().into(); rules["networkSigHeight"] = 1.into(); rules["strictBlockHeight"] = 1.into();
+                // the name is written into the new chain's rules (below: the root is bound to it), and the forms of transactions that a network has from its first block on
+                rules["network"] = wanted_network.clone().into(); rules["networkSigHeight"] = 1.into();
                 if rules["feeHeight"].is_null() { rules["feeHeight"] = 1.into(); }
                 // RandomX rule on a new chain (for test chains): --randomx-height N [--randomx-version 1|2] [--randomx-epoch] [--randomx-lag] [--randomx-initial-work]
                 if number("finality-v2-height", 0) != 0 { rules["finalityV2Height"] = number("finality-v2-height", 0).into(); }
@@ -3485,8 +3480,10 @@ mod tests {
     }
 
     // ---- a node without a data directory, peers or a run loop: requests are handed to it directly
+    /// with a window of 2 the required work never changes, however fast the blocks come: every block weighs the same
+    pub(super) fn test_rules() -> Value { json!({ "window": 2 }) }
     pub(super) fn test_node(main_: mpsc::Sender<Event>) -> Node {
-        let rules = json!({});
+        let rules = test_rules();
         Node { z: Chain::new_(Config::from_rules(&rules, 1)), name: "t".into(), self_addr: "http://127.0.0.1:1".into(), port: 1, peers: Default::default(), candidates: Default::default(), rules, difficulty: 1, data: None,
             peer_set: Arc::new(Mutex::new(PeerSet::new(PeerSettings::default(), Default::default()))), tip_seen: (String::new(), Instant::now()), stall_warn_ms: 600_000, peer_warnings: Vec::new(), rule_notes: Default::default(), final_claims: crate::final_claims::Claims::new(120_000), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(),
             finality_on: true, finality_min: 3, identity: Identity::new_(), reward: "0".repeat(88), faucet: false, sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock: ClockGuard::new(0), clock_offset: 0, mined: 0,
@@ -3512,20 +3509,16 @@ mod tests {
         let mut d = test_node(mpsc::channel().0);
         d.start_time = Some(5);
         assert_eq!((d.check_start(), d.start_time), (None, Some(5)), "there is no block to compare with");
-        for timed in [true, false] {
-            let mut d = test_node(mpsc::channel().0);
-            d.z.config.timed_height = timed.then_some(1);
-            for _ in 0..2 { let b = mine(&d, "a"); assert_eq!(d.block_arrived(&b, None, false), None); std::thread::sleep(Duration::from_millis(5)); }
-            let first = d.z.blocks.get(&d.z.parent(&d.z.tip).unwrap()).unwrap().time_();
-            assert_eq!(first.is_some(), timed);
-            if timed { d.start_time = first; assert_eq!((d.check_start(), d.start_time), (None, first)); }
-            let wrong = first.unwrap_or(5) + 1;
-            d.start_time = Some(wrong);
-            let line = d.check_start().unwrap();
-            assert!(line.starts_with("START TIME DIFFERS") && line.contains(&wrong.to_string()) && line.contains(&first.map_or("no time".into(), |t| t.to_string())), "{line}");
-            assert!(line.contains("or this node is not on the chain"), "it cannot know which: {line}");
-            assert_eq!((d.start_time, d.check_start()), (None, None));
-        }
+        let mut d = test_node(mpsc::channel().0);
+        for _ in 0..2 { let b = mine(&d, "a"); assert_eq!(d.block_arrived(&b, None, false), None); std::thread::sleep(Duration::from_millis(5)); }
+        let first = d.z.blocks[&d.z.parent(&d.z.tip).unwrap()].time;
+        d.start_time = Some(first);
+        assert_eq!((d.check_start(), d.start_time), (None, Some(first)));
+        d.start_time = Some(first + 1);
+        let line = d.check_start().unwrap();
+        assert!(line.starts_with("START TIME DIFFERS") && line.contains(&(first + 1).to_string()) && line.contains(&first.to_string()), "{line}");
+        assert!(line.contains("or this node is not on the chain"), "it cannot know which: {line}");
+        assert_eq!((d.start_time, d.check_start()), (None, None));
     }
     /// A node without a chain follows no chain that is higher than its network can be by now
     #[test]
@@ -3541,10 +3534,10 @@ mod tests {
             d.start_time = start;
             assert_eq!((of(&mut d, last).as_str(), of(&mut d, last + 2).as_str()), ("hash", "height"), "{start:?}");
         }
-        // with a chain whose blocks have no time it stays as it was
-        d.start_time = Some(d.now_());
+        // with a chain the time of its newest block counts, and no longer the start
+        d.start_time = Some(d.now_() - DAY);
         let b = mine(&d, "a");
-        assert_eq!((d.block_arrived(&b, None, false), of(&mut d, 1003).as_str()), (None, "hash"));
+        assert_eq!((d.block_arrived(&b, None, false), of(&mut d, 1001).as_str(), of(&mut d, 1003).as_str()), (None, "hash", "height"));
     }
     /// Mining waits on an old chain until a peer names a block of it
     #[test]
@@ -3553,7 +3546,7 @@ mod tests {
         assert_eq!((is_old(500 * 60_000, T), is_old(500 * 60_000 + 1, T), is_old(-1, T), ceiling(0, Some(0), T)), (false, true, false, 2 * 500));
         let node = |start: Option<i64>| {
             let mut d = test_node(mpsc::channel().0);
-            (d.z.config.block_time, d.z.config.timed_height, d.start_time) = (Some(T), Some(1), start.map(|t| d.now_() - t * 60_000));
+            (d.z.config.block_time, d.start_time) = (Some(T), start.map(|t| d.now_() - t * 60_000));
             d.peers.lock().unwrap().push("http://a:1".into());
             d.held.arm();
             d
@@ -3643,7 +3636,7 @@ mod tests {
     #[test]
     fn mining_waits_until_the_peers_agree() {
         let block = |d: &mut Node, ago: i64| { let t = d.now_() - ago * 60_000; let (mut b, work) = d.z.candidate("a", 200, t); find_work(&mut b, work, 1, 0, u64::MAX).unwrap(); d.z.add_block(&b, i64::MAX).unwrap(); d.z.tip.clone() };
-        let node = |peers: &[&str]| { let mut d = test_node(mpsc::channel().0); (d.z.config.block_time, d.z.config.timed_height) = (Some(60_000.0), Some(1)); d.self_addr = "http://own:1".into(); d.held.arm(); *d.peers.lock().unwrap() = peers.iter().map(|p| format!("http://{p}:1")).collect(); let tip = block(&mut d, 900); (d, tip) };
+        let node = |peers: &[&str]| { let mut d = test_node(mpsc::channel().0); d.z.config.block_time = Some(60_000.0); d.self_addr = "http://own:1".into(); d.held.arm(); *d.peers.lock().unwrap() = peers.iter().map(|p| format!("http://{p}:1")).collect(); let tip = block(&mut d, 900); (d, tip) };
         let says = |d: &mut Node, p: &str, tip: &str| d.tip_named(format!("http://{p}:1"), Some(tip.into()), Instant::now());
         // the node itself in its own --peers: neither its word counts nor its silence
         let (mut d, tip) = node(&["OWN", "a"]);
@@ -3990,8 +3983,8 @@ mod tests {
     #[test]
     fn a_block_from_far_ahead_is_told_from_a_clock_that_is_behind() {
         let mut d = test_node(mpsc::channel().0);
-        d.z = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1 }), 1));
-        let limit = d.z.ahead_limit(1);
+        d.z = Chain::new_(Config::from_rules(&json!({ "initialWork": 2, "feeHeight": 1 }), 1));
+        let limit = d.z.ahead_limit();
         let mut says = |ahead: i64, fetched: bool| {
             let (mut b, work) = d.z.candidate(&"a".repeat(88), 200, local_time() + ahead);
             find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
@@ -4065,19 +4058,16 @@ mod tests {
     fn the_limit_for_pushed_blocks_follows_the_rules() {
         let of = |k: Value| push_limit(&Config::from_rules(&k, 1));
         let params = |l: &[(i64, i64)]| json!(l.iter().map(|(h, v)| json!({ "height": h, "values": { "blockMaxBytes": v } })).collect::<Vec<_>>());
-        assert_eq!(of(json!({})), BODY, "no largest block in the rules");
-        assert_eq!(of(json!({ "params": params(&[(0, 5_000_000)]) })), BODY, "a value without blockLimitHeight is not in force");
-        assert_eq!(of(json!({ "blockLimitHeight": 5 })), 1_004_096, "the default");
-        assert_eq!(of(json!({ "blockLimitHeight": 5, "params": params(&[(0, 10_000)]) })), BODY, "never below 256 KB");
-        assert_eq!(of(json!({ "blockLimitHeight": 50, "params": params(&[(0, 3_000_000), (40, 2_000_000), (60, 2_500_000)]) })), 2_504_096, "what was before blockLimitHeight does not count, what comes later does");
-        assert_eq!(of(json!({ "blockLimitHeight": 1, "params": params(&[(9, 100_000_000)]) })), 9 * 1024 * 1024);
+        assert_eq!(of(json!({})), 1_004_096, "the default");
+        assert_eq!(of(json!({ "params": params(&[(0, 10_000)]) })), BODY, "never below 256 KB");
+        assert_eq!(of(json!({ "params": params(&[(0, 3_000_000), (40, 2_000_000), (60, 2_500_000)]) })), 3_004_096, "the largest at any height");
+        assert_eq!(of(json!({ "params": params(&[(9, 100_000_000)]) })), 9 * 1024 * 1024);
         let fetched = |k: Value, h| largest_block(&Config::from_rules(&k, 1), h);
-        let k = json!({ "blockLimitHeight": 50, "params": params(&[(0, 3_000_000), (60, 2_500_000)]) });
-        assert_eq!([49, 50, 60].map(|h| fetched(k.clone(), h)), [9 * 1024 * 1024, 3_000_000, 2_500_000]);
-        assert_eq!(fetched(json!({}), 5), 9 * 1024 * 1024);
+        let k = json!({ "params": params(&[(50, 3_000_000), (60, 2_500_000)]) });
+        assert_eq!([49, 50, 60].map(|h| fetched(k.clone(), h)), [1_000_000, 3_000_000, 2_500_000]);
         // the largest block of the rules fits into the request that carries it
         let text = json!({ "blok": "b".repeat(1_000_000), "kimden": format!("http://{}:65535", "n".repeat(253)) }).to_string();
-        BLOCK_BODY.store(of(json!({ "blockLimitHeight": 1 })), Ordering::Relaxed);
+        BLOCK_BODY.store(of(json!({})), Ordering::Relaxed);
         for port in ["main", "public"] {
             assert_eq!(http(port, "POST", "/block", &[("Host", "127.0.0.1:7801")], &text).2, 1, "{port}: reaches the node");
             assert_eq!(http(port, "POST", "/block", &[("Host", "127.0.0.1:7801")], &" ".repeat(1_004_097)).2, 0, "{port}: one byte too many");
@@ -4101,18 +4091,21 @@ mod tests {
         for s in 1..600 { assert_eq!(b.note(300_000, BODY, t + Duration::from_secs(s)), None); }
         assert!(b.note(400_000, BODY, t + Duration::from_secs(600)).unwrap().contains("(599 more since the last line)"));
     }
-    /// The height and the work of a block are read as validation reads them, also in another spelling (valid below strictBlockHeight)
+    /// The height and the work of a block are read as validation reads them: a number in another spelling is none, so it costs no RandomX computation
+    /// and passes no limit
     #[test]
-    fn a_height_in_another_spelling_meets_the_same_limits() {
+    fn a_height_in_another_spelling_is_none() {
         let mut d = test_node(mpsc::channel().0);
-        let rules = json!({ "timedHeight": 1, "initialWork": 1, "randomxHeight": 1, "randomxInitialWork": 1 });
+        let rules = json!({ "network": "n", "feeHeight": 1, "initialWork": 1, "randomxHeight": 1, "randomxInitialWork": 1 });
         d.z = Chain::new_(Config::from_rules(&rules, 1));
         let (b, _) = d.z.candidate(&d.reward, 10, local_time());
-        let with = |h: Value, i: Value| { let mut b = b.clone(); b["yukseklik"] = h; b["is"] = i; b["hash"] = json!("a".repeat(64)); b };
-        for b in [with(json!(1), json!(1)), with(json!(1.0), json!(1)), with(json!(1), json!(1.0))] { assert!(d.rx_needed(&b), "{b}: its proof of work costs a RandomX computation"); }
-        for h in [json!(9_000_000), json!(9_000_000.0)] { assert_eq!(d.block_arrived_inner(&with(h, json!(1)), None, false, false, false).as_deref(), Some("height"), "above any plausible height"); }
-        // the same as without the limit only for a block that the chain looks at
-        assert_ne!(d.block_arrived_inner(&with(json!(1.0), json!(1)), None, false, false, false).as_deref(), Some("height"));
+        let with = |h: Value, i: Value| { let mut b = b.clone(); b["yukseklik"] = h; b["is"] = i; b["hash"] = json!(crate::chain::block_hash(&b)); b };
+        assert!(d.rx_needed(&with(json!(1), json!(1))), "its proof of work costs a RandomX computation");
+        let mut says = |b: &Value| (d.rx_needed(b), d.block_arrived_inner(b, None, false, false, false));
+        for h in [json!(1.0), json!(9_000_000.0)] { assert_eq!(says(&with(h, json!(1))), (false, Some("height".into()))); }
+        assert_eq!(says(&with(json!(1), json!(1.0))), (false, Some("format".into())));
+        assert_eq!(says(&with(json!(9_000_000), json!(1))).1.as_deref(), Some("height"), "above any plausible height");
+        assert_eq!(d.z.rx_checks.get(), 0);
     }
     pub(super) fn post(d: &mut Node, path_: &str, body: Value) -> Value { serde_json::from_slice(&d.request("POST", path_, body.to_string().as_bytes()).body).unwrap() }
 
@@ -4449,7 +4442,7 @@ mod tests {
     /// the chain a node without peers has after a restart
     fn reloaded(dir: &PathBuf) -> Chain {
         crate::chain_file::check(&dir.join("zincir.jsonl")).unwrap();
-        let mut z = Chain::new_(Config::from_rules(&json!({}), 1));
+        let mut z = Chain::new_(Config::from_rules(&test_rules(), 1));
         for l in std::fs::read_to_string(dir.join("zincir.jsonl")).unwrap().lines() { let _ = z.add_block(&serde_json::from_str(l).unwrap(), local_time()); }
         z
     }
@@ -4479,7 +4472,7 @@ mod tests {
     fn h(b: &Value) -> &str { b["hash"].as_str().unwrap() }
     /// what a deep resync brings: the chain `new`, which leaves ours after `fork` blocks, verified in a chain of its own and written to the next chain file
     fn found(dir: &PathBuf, new: &[Value], fork: usize) -> resync_run::Found {
-        let mut y = Chain::new_(Config::from_rules(&json!({}), 1));
+        let mut y = Chain::new_(Config::from_rules(&test_rules(), 1));
         let mut file = resync_run::NewChain::create(&dir.join("zincir.jsonl")).unwrap();
         for b in new { y.add_block(b, i64::MAX).unwrap(); file.add(b).unwrap(); }
         let branch = crate::chain::Branch { blocks: new[fork..].to_vec(), states: new[fork..].iter().map(|b| (h(b).to_string(), y.states[h(b)].clone())).collect() };
@@ -4635,18 +4628,20 @@ mod tests {
             let miner = value["kazan"].as_str().unwrap_or("").to_string();
             let txs = value["txler"].as_array().unwrap();
             printed += value["odeme"].as_object().map(|o| o.values().filter_map(|v| full(Some(v))).sum::<i64>() as f64).unwrap_or(0.0);
-            let g = b.time_().map(|z| z.div_euclid(86_400_000));
-            if let Some(g) = g { day.entry(g).or_insert([0; 4])[0] += 1; }
-            if let Some(z) = b.time_() { if times.len() <= 100 { times.push(z); } }
+            let g = b.time.div_euclid(86_400_000);
+            day.entry(g).or_insert([0; 4])[0] += 1;
+            if times.len() <= 100 { times.push(b.time); }
             for t in txs {
                 let tr = t["tur"].as_str().unwrap_or("?");
                 *kind.entry(tr.to_string()).or_insert(0) += 1;
                 if tr == "para" || tr == "devir" || tr == "isim-niyet" { fee += full(t.get("ucret")).unwrap_or(0); }
                 if tr == "isim" { burned += t["isim"].as_str().filter(|i| !i.is_empty()).map(crate::chain::name_price).unwrap_or(0); }
-                if let Some(g) = g { let k = day.entry(g).or_insert([0; 4]); if tr == "deneme" { k[2] += 1; } else if tr == "para" || tr == "isim" || tr == "devir" { k[1] += 1; } if tr == "isim" { k[3] += 1; } }
+                let k = day.entry(g).or_insert([0; 4]);
+                if tr == "deneme" { k[2] += 1; } else if tr == "para" || tr == "isim" || tr == "devir" { k[1] += 1; }
+                if tr == "isim" { k[3] += 1; }
             }
             if !miner.is_empty() { if seq < 1000 { last_miners.insert(miner.clone()); } miners.insert(miner.clone()); }
-            if seq < 15 { last_blocks.push(json!({ "yukseklik": b.height_field, "zaman": b.time_(), "kazan": short(&miner), "islem": txs.len(), "is": b.work() })); }
+            if seq < 15 { last_blocks.push(json!({ "yukseklik": b.height_field, "zaman": b.time, "kazan": short(&miner), "islem": txs.len(), "is": b.work })); }
         }
         let last_day = day.keys().next_back().copied().unwrap_or(0);
         let days: Vec<Value> = (0..14).rev().map(|k| { let g = last_day - k; let v = day.get(&g).copied().unwrap_or([0; 4]); json!({ "gun": g * 86_400_000, "blok": v[0], "islem": v[1], "deneme": v[2], "isim": v[3] }) }).collect();
@@ -4659,7 +4654,7 @@ mod tests {
     #[test]
     fn the_totals_are_the_count_over_all_blocks_whatever_way_the_tip_took() {
         let who: Vec<crate::wallet::Account> = (1..5).map(|n| wallet::account_from_seed([n; 32])).collect();
-        let rules = json!({ "timedHeight": 1, "initialWork": 16, "blockTime": 600_000, "probers": [who[0].address], "transferHeight": 1 });
+        let rules = json!({ "initialWork": 16, "blockTime": 600_000, "probers": [who[0].address], "transferHeight": 1 });
         let mut z = Chain::new_(Config::from_rules(&rules, 1));
         let (mut t, mut seen, mut names) = (totals::Totals::default(), 0, 0);
         assert_eq!(t.json(&z), metrics_from_scratch(&z));
@@ -4667,7 +4662,7 @@ mod tests {
             let mut at = parent;
             for i in 0..n {
                 let m = &who[(i / 7 + n) % 4];
-                let (s, height, time) = (z.states[&at].clone(), z.height_at(&at) + 1, z.blocks.get(&at).and_then(|b| b.time_()).unwrap_or(1_760_000_000_000) + 600_000 + slow);
+                let (s, height, time) = (z.states[&at].clone(), z.height_at(&at) + 1, z.blocks.get(&at).map_or(1_760_000_000_000, |b| b.time) + 600_000 + slow);
                 let mut txs = vec![];
                 let (p, seq) = (&who[0], |a: &crate::wallet::Account, k: i64| s.seq.get(&a.address).copied().unwrap_or(0) + k);
                 if i % 3 == 0 { txs.push(p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(m.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq(p, 0)))])); }

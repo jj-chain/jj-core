@@ -62,7 +62,7 @@ fn setup_with(min_fee: i64, accounts: u32, balances: impl FnOnce(&[String]) -> B
     Identity::from_file(&dir.join("identity.json")).unwrap();
     let addresses: Vec<String> = (0..accounts).map(|i| account(&seed(&words, ""), i).address).collect();
     let (owner, balances) = (addresses[0].clone(), balances(&addresses));
-    let rules = json!({ "feeHeight": 1, "minFee": min_fee, "transferHeight": 1, "nameCommitHeight": 1, "strictBlockHeight": 1, "finalityV2Height": 1, "bondHeight": 1 });
+    let rules = json!({ "feeHeight": 1, "minFee": min_fee, "transferHeight": 1, "nameCommitHeight": 1, "finalityV2Height": 1, "bondHeight": 1 });
     let (listener, txs) = (TcpListener::bind("127.0.0.1:0").unwrap(), Arc::new(Mutex::new(Vec::new())));
     let node = format!("http://{}", listener.local_addr().unwrap());
     let paths: Arc<Mutex<Vec<String>>> = Default::default();
@@ -509,7 +509,7 @@ fn turning(own: Option<&str>, first: Option<&'static str>, then: Option<&'static
     let s = setup_with(MIN_FEE, 1, move |_| {
         let asked = AtomicUsize::new(0);
         Box::new(move |p| (p == "/rules").then(|| {
-            let mut r = json!({ "feeHeight": 1, "minFee": MIN_FEE, "transferHeight": 1, "nameCommitHeight": 1, "strictBlockHeight": 1 });
+            let mut r = json!({ "feeHeight": 1, "minFee": MIN_FEE, "transferHeight": 1, "nameCommitHeight": 1 });
             if let Some(n) = if asked.fetch_add(1, Ordering::SeqCst) == 0 { first } else { then } { r["network"] = json!(n); }
             (200, r)
         }))
