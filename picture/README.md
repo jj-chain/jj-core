@@ -19,9 +19,12 @@ along the web to the next colour; the desktop is not shown in between.
 - The room of messages keeps the texts that were read, received and sent, in its memory until it is left (while the messages stay open: until they are closed), and then wipes them. The same goes for a message or
   a mail that was sent, once it has gone. Wiped are the texts that the program holds itself (with the job, with what waits, in the list, in the question before closing) and the fields they stood in: other letters are written over the whole place of a field, which has its full size from the beginning, also before a window goes.
   Not reached is what Windows copies for itself and gives back as it is: a copy of a line that is typed into a field with many lines or shown there, what was marked and deleted in a
-  field (kept to be able to undo it), and the copies made while a text is drawn, as every message in a conversation is. Of a line typed into a field with many lines the whole was found
+  field (kept to be able to undo it), and the copies made while a text is drawn, as every message in a conversation is: in a small program that draws as the picture does, texts of up to 70 letters left none, and those of 80 and more nearly always the whole from the ninth letter on, until about 60 other pictures were drawn. Of a line typed into a field with many lines the whole was found
   there in 11 or 12 of 12 tries for most lengths, after the field had been wiped. These copies stay in the memory of this process until it is used again. That the room is left does not end them, the end of the program does; to read
-  them somebody has to read the memory of this process while it runs. A text that was not sent
+  them somebody has to read the memory of this process while it runs. A message that is clicked is copied (`clipboard.h`). A process of its own
+  puts it on the clipboard, since Windows would keep the copy in the memory of the picture; it gets the text through a pipe that nobody else has. When the messages close, or the program does, the clipboard is emptied if that message still
+  stands there. Windows is asked to keep it out of the history of the clipboard and off other devices, with the three marks that Microsoft names for that ("Clipboard Formats"); what the history does with them was not tried. Not reached are a program that reads the clipboard meanwhile, and where its user has pasted it.
+  The message stays on the clipboard when the picture is ended by force or crashes, and when another program holds the clipboard in the tenth of a second in which the picture closes. What is copied in a field with Ctrl+C or Ctrl+X is copied by Windows' own field, in the memory of the picture: without the marks, and it is not taken off. A text that was not sent
   belongs to the conversation it was written in; it waits there, also while another room is open, until the room is closed. Nothing of them is written to the disk; what is kept
   there is only which envelopes were read. Who wrote a message is told by the full address; one whose signature does not hold stands in no conversation (`messages.h`).
 - Before anything is sent the full terms are shown and the amount (or the name) has to be typed again (`confirm.h`, `swaps.h`). What is signed is what was shown.
@@ -98,6 +101,7 @@ on a runner (`CI=true`) or, for the picture, on a desktop of its own. Without `-
 
 - `--demo`: a show without a node. The events and the numbers are made up. It takes no value.
 - `--ag <port>`: the port of the node on this computer that the picture listens to. Without it, `jjnet picture` and `jj.exe` use the network chosen last, or port 7801 if none was chosen. `--ag 0` means no node.
+- `--to-clipboard`: only the program itself uses it (`clipboard.h`). From anybody else it ends with code 2.
 - `--izle-adres <address>`: takes a JJ address, which begins with `jj1`. The picture shows the blocks that another computer mines for this address. It only reads and asks for no key.
   It needs a running node, because it reads the blocks from the node on this computer. The address is remembered for its network. `--izle-adres` without an address, as the last word of the command, stops the watching.
 
@@ -115,18 +119,19 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `live.h` | what moves: rewards, transactions, sparks |
 | `data.h` | JSON reader, requests to the node, threads |
 | `node.h` | reads the node, log of the program |
-| `window.h` | the window on the desktop, zoom, menu |
+| `window.h` | the window on the desktop, zoom, menu. The next start finds it where the user has put it, also with its middle past the edge of the screen; if nothing of it could be seen there, or the screen is another one by then, it comes to the middle |
 | `wallet.h` | starts `jjnet`, turns its lines into Turkish |
+| `clipboard.h` | puts a text on the clipboard, and takes a copied message off it when the messages close |
 | `unseen.h` | characters that a text to be signed or sent may not hold; the wallet program reads the same list |
 | `jobs.h` | the jobs of each colour, unread marks, fee question, mining |
 | `gateway.h` | requests of sites to the wallet, warnings of the node |
 | `records.h` | real records at the tips |
-| `passage.h`, `room.h` | going into a colour, the room, choosing a network |
+| `passage.h`, `room.h` | going into a colour, the room, choosing a network. A room can go into the taskbar (Windows+M, Windows+D, or its button there): its curtain goes with it, and notices are given meanwhile |
 | `messages.h`, `conversation.h` | messages as the wallet program gives them · the room of messages: people, and the conversation with one of them |
 | `talk.h` | those messages in the room: until when they are open, the button that ends it, and what is wiped when it ends |
 | `session.h` | messages that stay open for a while: the process of the wallet program that goes on without the password, its lines, and the one way it ends |
 | `edges.h` | from room to room: the edges, the way over the seam, the text that waits |
-| `news.h` | notices of Windows: one way for all of them, one at a time; one waits as long as our room is in front or the computer is locked, and ten minutes at most while a film fills the screen or Windows says that it is busy; behind another program a room holds none back, unless that window stays above all others (one that covers the whole curtain was not measured); one that nobody saw is given again (on Server 2022 the earlier try stayed in the list of Windows beside it in 2 of 7 rounds); the title is JJ, the text one short sentence that says what has happened. Windows says "shown" within 50 ms, also while a notice of another program still stands there and ours waits behind it (6 of 6 on Server 2022 and 2025): it does not mean that ours can be seen |
+| `news.h` | notices of Windows: one way for all of them, one at a time; one waits as long as our room is in front or the computer is locked, and ten minutes at most while a film fills the screen or Windows says that it is busy; behind another program a room holds none back, unless that window stays above all others (one that covers the whole curtain was not measured); a room that was left with Windows+M or Windows+D is in the taskbar and holds none back: the notice came at the first try (once each on Server 2022 and on Server 2025, 30.12.2026); one that nobody saw is given again (on Server 2022 the earlier try stayed in the list of Windows beside it in 2 of 7 rounds); the title is JJ, the text one short sentence that says what has happened. Windows says "shown" within 50 ms, also while a notice of another program still stands there and ours waits behind it (6 of 6 on Server 2022 and 2025): it does not mean that ours can be seen |
 | `notices.h` | news of another room inside a room: card and light; JJ and names that come in |
 | `panels.h` | look and parts of the small windows |
 | `wallet_window.h` | making a wallet, the 24 words |

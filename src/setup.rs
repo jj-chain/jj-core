@@ -363,6 +363,21 @@ fn has_browser() -> bool {
     let set = |k: &str| std::env::var_os(k).map_or(false, |v| !v.is_empty());
     !set("SSH_CONNECTION") && (cfg!(any(windows, target_os = "macos")) || set("DISPLAY") || set("WAYLAND_DISPLAY"))
 }
+/// `JJ_NO_BROWSER`, set and not empty: as with `--no-open`, wherever the setup is started from
+pub fn no_browser(set: Option<&std::ffi::OsStr>) -> bool { set.map_or(false, |v| !v.is_empty()) }
+fn told_no_browser() -> bool { no_browser(std::env::var_os("JJ_NO_BROWSER").as_deref()) }
+/// Does `jjnet setup` with these options ask in the terminal? Otherwise on its page.
+pub fn in_terminal(a: &[String], no_browser: bool, has_browser: bool) -> bool {
+    let has = |x: &str| a.iter().any(|y| y == x);
+    has("--terminal") || !(has("--no-open") || no_browser || has_browser)
+}
+/// Says where the page is, and opens it with `start` if `open` asks for that and `no_browser` does not forbid it. `jjnet setup` and the picture both come through here.
+pub fn show_address(address: &str, open: bool, no_browser: bool, out: &mut dyn Write, start: &mut dyn FnMut(&str) -> bool) {
+    let open = open && !no_browser;
+    let _ = writeln!(out, "JJ setup\n\n  {}\n", address);
+    let _ = writeln!(out, "{} It works once, on this computer only.\nCtrl+C cancels.\n", if open { "Your browser opens this address. If it does not, copy it into a browser." } else { "Open this address in a browser." });
+    if open && !start(address) { let _ = writeln!(out, "No browser could be started."); }
+}
 fn open_browser(url: &str) -> bool {
     use std::process::{Command, Stdio};
     // the full path: a program of this name next to ours is not started
@@ -375,11 +390,10 @@ fn open_browser(url: &str) -> bool {
 
 /// `jjnet setup [--terminal] [--no-open]`. Runs the node at the end, so it returns only when nothing was started.
 pub fn run(trust: &Trust, a: &[String]) {
-    let has = |x: &str| a.iter().any(|y| y == x);
-    let options = if has("--terminal") || !(has("--no-open") || has_browser()) {
+    let options = if in_terminal(a, told_no_browser(), has_browser()) {
         if !std::io::stdin().is_terminal() { eprintln!("jjnet setup asks questions and needs a terminal or a browser. To start a node without questions, see: jjnet help"); crate::own_console::exit(2); }
         terminal(trust, &mut std::io::stdin().lock(), &mut std::io::stdout(), &crate::node::read_rules)
-    } else { browser(trust, !has("--no-open")) };
+    } else { browser(trust, !a.iter().any(|x| x == "--no-open")) };
     match options { Some(o) => {
         note(&o);
         crate::node::run_with(o, trust)
@@ -403,9 +417,7 @@ fn browser(trust: &Trust, open: bool) -> Option<HashMap<String, String>> {
     let listener = match TcpListener::bind(("127.0.0.1", 0)) { Ok(l) => l, Err(e) => { eprintln!("The setup page cannot be opened: {}. Try: jjnet setup --terminal", e); return None; } };
     let page = Page::new(trust.clone(), listener.local_addr().ok()?.port(), crate::node::read_rules);
     let address = page.address();
-    println!("JJ setup\n\n  {}\n", address);
-    println!("{} It works once, on this computer only.\nCtrl+C cancels.\n", if open { "Your browser opens this address. If it does not, copy it into a browser." } else { "Open this address in a browser." });
-    if open && !open_browser(&address) { println!("No browser could be started."); }
+    show_address(&address, open, told_no_browser(), &mut std::io::stdout(), &mut open_browser);
     let (page, last) = (Arc::new(Mutex::new(page)), Arc::new(Mutex::new(Instant::now())));
     let (p2, l2) = (page.clone(), last.clone());
     // closed when the user closed it, 5 s after the page saw the node running, 2 minutes after the start, or after half an hour without a request

@@ -54,16 +54,16 @@ fn talker(rules: String, on: Arc<AtomicBool>) -> String {
 fn rules_of(node: &str) -> String { get_json(&format!("{node}/rules")).expect("the node's rules").to_string() }
 fn has(node: &str, peer: &str) -> bool { get_json(&format!("{node}/peers")).and_then(|l| l.as_array().cloned()).unwrap_or_default().iter().any(|p| p == peer) }
 fn announce(node: &str, url: &str) { jj_core::client::request("POST", &format!("{node}/peer"), Some(&json!({ "kimden": url }).to_string()), 10_000).expect("the node answers"); }
-/// Below the range from which the system gives out ports by itself, and another part of it for each process; the gateway takes the port ten above
+/// Below the range from which the system gives out ports by itself, and another part of it for each process, with room for all nodes of this file at once; the gateway takes the port ten above
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let base = 12_000 + (std::process::id() % 200) as u16 * 40;
-    for _ in 0..20 {
-        let i = NEXT.fetch_add(1, Ordering::SeqCst) % 20;
+    let base = 12_000 + (std::process::id() % 160) as u16 * 60;
+    for _ in 0..30 {
+        let i = NEXT.fetch_add(1, Ordering::SeqCst) % 30;
         let p = base + i % 10 + i / 10 * 20;
         if [p, p + 10].iter().all(|p| TcpListener::bind(("127.0.0.1", *p)).is_ok()) { return p; }
     }
-    panic!("no free port from {base} to {}", base + 39)
+    panic!("no free port from {base} to {}", base + 59)
 }
 struct Net { dir: PathBuf, nodes: Vec<Child> }
 impl Drop for Net {
@@ -440,4 +440,38 @@ fn a_large_newest_block_comes_over_a_slow_line() {
     let t = Instant::now();
     until("it has the chain", 240, || height(&node) == Some(8));
     println!("{:?}", t.elapsed());
+}
+
+/// Posts this in plain, with the address of a listener as its sender. A node that takes plain peers asks there for what is missing, one that requires encryption asks nobody
+fn asks_a_peer_only(name: &str, path: &str, record: Value, unasked: Value) {
+    let mut n = Net::new(name);
+    let owner = jj_core::wallet::account_from_seed([7; 32]).address;   // the prober of the network: it has room for a site without a balance
+    for (mode, asks) in [("off", true), ("require", false)] {
+        let node = n.start(mode, &["--discovery", "0", "--block-time", "1", "--mine", "0", "--prober", &owner, "--p2p-encryption", mode]);
+        until("the node opens", 60, || height(&node).is_some());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let sender = fake(move |mut s| { c.fetch_add(1, Ordering::SeqCst); let _ = write!(s, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"); });
+        let mut body = record.clone();
+        body["kimden"] = sender.into();
+        let (_, answer) = jj_core::client::request("POST", &format!("{node}{path}"), Some(&body.to_string()), 20_000).expect("the node answers");
+        assert_eq!(serde_json::from_slice::<Value>(&answer).unwrap(), unasked, "{mode}");
+        if asks { until("the sender is asked", 20, || calls.load(Ordering::SeqCst) > 0); } else {
+            std::thread::sleep(Duration::from_secs(5));
+            assert_eq!(calls.load(Ordering::SeqCst), 0, "{mode}: connections to the sender");
+        }
+    }
+}
+#[test]
+fn only_a_peer_is_asked_for_the_parent_of_a_pushed_block() {
+    let miner = jj_core::wallet::account_from_seed([8; 32]).address;
+    let mut block = json!({ "yukseklik": 3, "onceki": "ab".repeat(32), "kazan": miner, "zorluk": 0, "nonce": 1, "txler": [], "odeme": {}, "zaman": 1, "is": 16 });
+    block["hash"] = jj_core::chain::block_hash(&block).into();
+    asks_a_peer_only("push-block", "/block", json!({ "blok": block }), json!({ "sonuc": "unknown-parent" }));
+}
+#[test]
+fn only_a_peer_is_asked_for_the_files_of_a_site() {
+    let a = jj_core::wallet::account_from_seed([7; 32]);
+    let list = json!({ "tur": "site", "sahip": a.address, "surum": 1, "dosyalar": { "index.html": { "ozet": "ab".repeat(32), "boy": 10, "tur": "text/html" } } }).to_string();
+    asks_a_peer_only("push-site", "/site", json!({ "beyan": { "govde": list, "imza": a.sign_(list.as_bytes()) } }), json!({ "hata": "missing-file" }));
 }

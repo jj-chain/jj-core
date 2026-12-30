@@ -330,11 +330,17 @@ impl PinStore {
     /// the peer answered like an old node: why it is refused, and one that never spoke Noise is put on the refused list
     pub fn on_old_peer(&mut self, url: &str, now: i64) -> Action {
         let a = decide(Answer::OldPeer, if self.pinned(url, now) { PinState::Same } else { PinState::None });
-        if a == Action::Refuse("plain-peer") { self.refused_plain.insert(pin_key(url), now); }
+        if a == Action::Refuse("plain-peer") {
+            self.refused_plain.insert(pin_key(url), now);
+            if self.refused_plain.len() > crate::peers::REFUSED_PEERS {
+                if let Some(oldest) = self.refused_plain.iter().min_by_key(|(_, t)| **t).map(|(u, _)| u.clone()) { self.refused_plain.remove(&oldest); }
+            }
+        }
         a
     }
-    /// URLs refused as plain peers (the node drops them from its peer list)
-    pub fn refused_plain(&self) -> Vec<String> { self.refused_plain.keys().cloned().collect() }
+    /// URLs refused as plain peers since the last call (the node drops them from its peer list); at most REFUSED_PEERS, oldest out.
+    /// A peer that stays in the list is refused again at the next request, and is here again
+    pub fn take_refused_plain(&mut self) -> Vec<String> { self.refused_plain.drain().map(|(u, _)| u).collect() }
 }
 
 // ---------------------------------------------------------------- node context and the client side
