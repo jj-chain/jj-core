@@ -24,7 +24,7 @@
 //!        [--mining-thread n] (threads that mine, default 1; 0: only a miner at --stratum) [--mine-only-idle 1] (not while mouse or keyboard are in use; Windows only)
 //!        [--mine-low-priority 1] (a quarter of the speed while they are in use; Windows only) [--stratum 1|<port>] (work for a miner such as xmrig on 127.0.0.1, at port + 20 or this port; needs RandomX in the rules)
 //!        [--public-port <port>] [--public-ip <address>] (a second port for other nodes and readers, only the paths in `public_allowed`; default address 0.0.0.0)
-//!        [--eth-rpc url,...] [--polygon-rpc ...] [--base-rpc ...] [--kaia-rpc ...] [--sol-rpc ...] (name bridge: whom to ask on other networks; off without one)
+//!        [--eth-rpc url,...] [--base-rpc ...] (name bridge: whom to ask on other networks; off without one)
 //!        [--bind-renew s] (looks at bound names again, default 600) [--bind-fail-limit n] (failed looks in a row until one is suspended, default 6) [--bind-max-age days] (0: any)
 //!        [--randomx-height h] [--randomx-version 1|2] (a NEW test chain only)
 //!        [--join <name>] (join.rs: a network in the list built into the program: its rules hash and seeds; the first start needs a signed
@@ -620,6 +620,7 @@ enum Event {
     Unbind { name_: String, owner: String },
     /// name bridge: result of a periodic re-check that did not drop the bind. ok: the owner was read and matched · !ok: the network could not be read
     BindChecked { name_: String, owner: String, ok: bool },
+    BindUnsettled { name_: String, owner: String },
     /// name bridge: a signed tombstone whose signature is valid and (owner form) whose signer was verified as the name's current owner
     Tomb { log: Value, sender: Option<String>, response: mpsc::Sender<Result<(), &'static str>> },
     /// name bridge: a signed owner tombstone that could not be verified (network unreadable): kept pending, not applied, retried by the re-check thread
@@ -666,7 +667,7 @@ fn apply_bind(main_: &mpsc::Sender<Event>, bridge: &BridgeConfig, log: &Value, s
     let binding = match bind_decode(log) { Ok(b) => b, Err(n) => return error(n) };
     match check_owner(bridge, &binding.name_, &binding.signer) {
         Err("unreadable") => return j(503, json!({ "hata": "unreadable" })), Err(n) => return error(n),
-        Ok(Verdict::NoName) => return error("no-name"), Ok(Verdict::Expired) => return error("expired"), Ok(Verdict::NotOwner) => return error("not-owner"), Ok(Verdict::Owner) => {}
+        Ok(Verdict::NoName) => return error("no-name"), Ok(Verdict::Expired) => return error("expired"), Ok(Verdict::NotOwner) => return error("not-owner"), Ok(Verdict::Unsettled) => return error("unsettled"), Ok(Verdict::Owner) => {}
     }
     let (g, a) = mpsc::channel();
     if main_.send(Event::Bind { log: log.clone(), sender, response: g }).is_err() { return error("closed"); }
@@ -686,6 +687,7 @@ fn apply_unbind(main_: &mpsc::Sender<Event>, bridge: &BridgeConfig, log: &Value,
     if let Some(signer) = must_own {
         match check_owner(bridge, &t.name_, &signer) {
             Ok(Verdict::Owner) => {}
+            Ok(Verdict::Unsettled) => return error("unsettled"),
             Ok(_) => return error("not-owner"),
             Err("unreadable") => { let _ = main_.send(Event::TombPending { log: log.clone() }); return j(503, json!({ "hata": "unreadable", "bekliyor": true })); }
             Err(n) => return error(n),
@@ -2734,14 +2736,17 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let gateway_listener = TcpListener::bind(("127.0.0.1", port + 10)).map_err(|e| println!("{} {} {}: pages of the network do not open on this computer", clock_text(), name, port_trouble(port + 10, &e))).ok();
     let ready = Arc::new(AtomicBool::new(false));
     // name bridge: read endpoints of the other networks. Without any the bridge is off; the node asks nowhere.
-    // --eth-rpc: Ethereum (.eth names, UD names on Ethereum) · --polygon-rpc: Polygon (Unstoppable Domains names: .polygon, .crypto, .x ...)
-    // --base-rpc: Base (.base.eth) · --kaia-rpc: Kaia (.kaia) · --sol-rpc: Solana (.sol)
+    // --eth-rpc: Ethereum (.eth names) · --base-rpc: Base (.base.eth)
     // Each takes several endpoints, comma-separated (--eth-rpc https://a,https://b,https://c): every read goes to all of them and a result counts only
     // when more than half agree. With a single endpoint the node warns at startup (that endpoint alone decides).
     // --bind-fail-limit N (default 6): consecutive failed re-checks after which a binding is suspended · --bind-max-age D (days, default 0 = off; an age limit makes nodes disagree):
     // largest age of a new binding record · --bind-renew S (default 600): re-check interval in seconds
     let read_url = |name: &str| o.get(name).map(|u| endpoints(u)).unwrap_or_default();
-    let bridge = Arc::new(BridgeConfig { eth_rpc: read_url("eth-rpc"), polygon_rpc: read_url("polygon-rpc"), base_rpc: read_url("base-rpc"), kaia_rpc: read_url("kaia-rpc"), sol_rpc: read_url("sol-rpc") });
+    let bridge = Arc::new(BridgeConfig { eth_rpc: read_url("eth-rpc"), base_rpc: read_url("base-rpc") });
+    // options of earlier versions: a start with one of them still works
+    for (n, names) in [("sol-rpc", ".sol names"), ("kaia-rpc", ".kaia names"), ("polygon-rpc", "names of Unstoppable Domains")] {
+        if o.contains_key(n) { println!("NOTE name bridge: --{} is not used any more. {} are not in use: none can be bound, and none resolves.", n, names); }
+    }
     { let (main_, ready, rpc) = (main_.clone(), ready.clone(), bridge.clone()); std::thread::spawn(move || { for b in listener.incoming().flatten() { let (a, h, r) = (main_.clone(), ready.clone(), rpc.clone()); std::thread::spawn(move || connection(b, a, false, false, clock_offset, h, r)); } }); }
     if let Some(k) = gateway_listener { let (main_, ready) = (main_.clone(), ready.clone()); std::thread::spawn(move || { for b in k.incoming().flatten() { let (a, h) = (main_.clone(), ready.clone()); std::thread::spawn(move || connection(b, a, true, false, clock_offset, h, Arc::new(BridgeConfig::default()))); } }); }
     // public port: opened only if --public-port is given (--public-ip selects the interface; all if omitted). Limits are in public_enter, allowed endpoints in public_allowed.
@@ -3269,7 +3274,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     }
 
     // name bridge: owners of bound names are re-read periodically (--bind-renew, default 600 s; the first round runs a few seconds after startup).
-    //  - a definite answer that the signer no longer holds the name (other owner, address record changed, expired, gone): the bind is dropped (tombstone kept)
+    //  - a definite answer that the signer no longer holds the name (other owner, ended, gone): the bind is dropped (tombstone kept)
+    //  - the name has ended and only its holder can still renew it (bridge.rs, `Verdict::Unsettled`): the bind is suspended at once, and kept
     //  - the network could not be read, or the reply was malformed, or the endpoints disagree: the bind is kept but counted as a failure;
     //    after --bind-fail-limit (6) failures in a row it is suspended (not resolved, sends refused, record kept) until a read succeeds again
     //  - a bind read from the disk does not resolve until a check has read its owner; without a bridge that is never
@@ -3288,6 +3294,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 let (name_, owner) = (x["bag"]["isim"].as_str().unwrap_or("").to_string(), x["sahip"].as_str().unwrap_or("").to_string());
                 let _ = match check_owner(&rpc, &name_, &owner) {
                     Ok(Verdict::Owner) => main6.send(Event::BindChecked { name_, owner, ok: true }),
+                    Ok(Verdict::Unsettled) => main6.send(Event::BindUnsettled { name_, owner }),
                     Ok(_) => main6.send(Event::Unbind { name_, owner }),
                     Err(_) => main6.send(Event::BindChecked { name_, owner, ok: false }),
                 };
@@ -3380,6 +3387,14 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     None => None,
                 };
                 if let Some(n) = note { d.write_(&format!("name bind {} {}", name_, n)); }
+            }
+            Ok(Event::BindUnsettled { name_, owner }) => {
+                let limit = d.bind_fail_limit.max(1);
+                if let Some(b) = d.binds.get_mut(&name_).filter(|b| b.owner == owner) {
+                    let was = b.failures >= limit;
+                    b.failures = b.failures.max(limit);
+                    if !was { d.write_(&format!("name bind {} suspended (the name has ended and is not renewed yet)", name_)); }
+                }
             }
             Ok(Event::MiningJob { reward, response }) => { let _ = response.send(if !reward.is_empty() { d.mining_job(&reward) } else if d.mining && !miners::waiting() { let own = d.reward.clone(); d.mining_job(&own) } else { Err("Mining is off".into()) }); }
             Ok(Event::TipNamed(peer, tip, at)) => d.tip_named(peer, tip, at),

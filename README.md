@@ -38,7 +38,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/messages.rs` | Messages between accounts: the sender's copy, where it lies, and what a reader takes for true. |
 | `src/hidden_input.rs` | Turns the terminal echo off while a secret is typed. |
 | `src/services.rs` | Sites, mailboxes, files, work stamps. |
-| `src/bridge.rs` | Reads names on other networks (ENS, Base, Kaia, Unstoppable Domains, Solana Name Service) that their owners bound to JJ. |
+| `src/bridge.rs` | Reads names on other networks (ENS and Basenames) that their owners bound to JJ. |
 | `src/prober.rs` | Probes nodes for the services they claim to provide and writes the results to the chain. |
 | `src/setup.rs`, `assets/setup` | First run: the setup page on 127.0.0.1 and the same questions in the terminal. |
 | `src/own_console.rs` | Started by double-click on Windows: keeps the window open after an error until a key is pressed. |
@@ -218,9 +218,9 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   | `http://127.0.0.1:<port>/metrics` | The numbers of the network: chain, use, the last 14 days, the latest blocks. For programs: `/metrics.json`. Both are on the public port too. |
   | `http://<name>.jj.localhost:<port+10>/` | A published site, at an address of its own. |
   | `http://127.0.0.1:<port>/s/<name>/` | The same site for a browser or tool that does not know `.localhost` names. It runs in a sandbox there and cannot ask the wallet for anything. |
-  | `http://127.0.0.1:<port>/bridge` | Binds a name of another network (ENS, Base, Kaia, Unstoppable Domains, Solana) to a JJ address. The other wallet only signs a text. |
+  | `http://127.0.0.1:<port>/bridge` | Binds a name of another network (`.eth`, `.base.eth`) to a JJ address. The other wallet only signs a text. |
 
-  The name bridge is off, and the node asks no other network, until it is told whom to ask: `--eth-rpc`, `--polygon-rpc`, `--base-rpc`, `--kaia-rpc`, `--sol-rpc`, each with one or more endpoints
+  The name bridge is off, and the node asks no other network, until it is told whom to ask: `--eth-rpc` for `.eth`, `--base-rpc` for `.base.eth`, each with one or more endpoints
   separated by commas. More than half of them have to agree; a single one decides alone, and the node warns of that.
 - `--public-port <port>` opens the node to others: on this port it answers only what other nodes and readers need, everything else with 403. [`docs/JOINING.md`](docs/JOINING.md) and
   [`docs/TESTNET-JOIN.md`](docs/TESTNET-JOIN.md) say what to open and what not.

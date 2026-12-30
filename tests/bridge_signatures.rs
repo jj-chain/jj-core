@@ -1,12 +1,11 @@
 // Name-bridge signatures and the `bag` (reward address bind) transaction (TEST-PLAN.md section 3d "Bridge", FEATURES.md F015, F016,
 // F232-F243, F363). Fast, no network, public API only. Expected values are computed here independently from the specs
-// (EIP-191, EIP-137, BIP-173/BIP-350, RFC 8032 / Solana signMessage, draft-msporny-base58), not taken from other test suites.
+// (EIP-191, EIP-137, BIP-173/BIP-350, EIP-2), not taken from other test suites.
 // The live-ish flows (mock RPCs, owner change, re-read, persistence) are covered by tests/e2e/bridge-*.mjs and are not repeated here.
 // Run: cargo test --release --test bridge_signatures
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::SigningKey;
 use jj_core::bridge::{
-    b58_decode, b58_encode, bind_decode, bind_text, ens_namehash, eth_address, eth_message_hash, eth_signer, is_base_name, is_bridge_name,
-    is_eth_name, is_kaia_name, is_sol_name, is_ud_name, keccak, sol_address, sol_name_account, sol_sig_valid, sol_sign,
+    bind_decode, bind_text, ens_namehash, eth_address, eth_message_hash, eth_signer, is_base_name, is_bridge_name, is_closed_name, is_eth_name, keccak,
 };
 use jj_core::chain::{apply_tx, sha, work_ok, Config, State, BIND_BITS};
 use jj_core::services::{read_address, write_address};
@@ -165,104 +164,10 @@ fn eip191_high_s_rejected() {
     assert_eq!(bind_decode(&rec).err(), Some("sig"));
 }
 
-// ---------------------------------------------------------------- 2. Solana: ed25519 over the binding text, base58
-/// Solana signMessage: plain ed25519 (RFC 8032) over the message bytes; address = base58 of the 32-byte public key
-fn sol_key(n: u32) -> SigningKey { SigningKey::from_bytes(&bytes32(2000 + n)) }
-fn sol_addr(k: &SigningKey) -> String { b58_encode(&k.verifying_key().to_bytes()) }
-fn sol_sig(k: &SigningKey, message: &str) -> String { hex::encode(k.sign(message.as_bytes()).to_bytes()) }
-
-#[test]
-fn base58_spec_examples_and_round_trip() {
-    // examples written in the base58 specification draft (draft-msporny-base58, IETF)
-    assert_eq!(b58_encode(b"Hello World!"), "2NEpo7TZRRrLZSi2U");
-    assert_eq!(b58_encode(&[0x00, 0x00, 0x28, 0x7f, 0xb4, 0xcd]), "11233QC4");
-    assert_eq!(b58_decode("11233QC4").as_deref(), Some(&[0x00, 0x00, 0x28, 0x7f, 0xb4, 0xcd][..]));
-    // leading zero bytes become leading '1's, one each
-    assert_eq!(b58_encode(&[0u8; 32]), "1".repeat(32));
-    assert_eq!(b58_decode(&"1".repeat(32)), Some(vec![0u8; 32]));
-    // round trip on many 32-byte values, including ones with leading zero bytes and all-0xff
-    let mut samples: Vec<Vec<u8>> = (0..200).map(|i| bytes32(3000 + i).to_vec()).collect();
-    for z in 1..5 { let mut v = bytes32(z).to_vec(); for b in v.iter_mut().take(z as usize) { *b = 0; } samples.push(v); }
-    samples.push(vec![0xff; 32]);
-    samples.push(vec![]);
-    for v in samples {
-        let s = b58_encode(&v);
-        assert!(s.bytes().all(|c| c.is_ascii_alphanumeric() && !b"0OIl".contains(&c)), "alphabet: {}", s);
-        if !v.is_empty() { assert_eq!(b58_decode(&s), Some(v.clone()), "round trip of {}", hex::encode(&v)); }
-    }
-    // characters outside the alphabet and empty input
-    for bad in ["", "0", "O", "I", "l", "abc0", "+", " 1", "2NEpo7TZRRrLZSi2U!"] { assert_eq!(b58_decode(bad), None, "{:?}", bad); }
-}
-
-#[test]
-fn sol_address_and_signature_match_rfc8032_ed25519() {
-    for n in 0..5 {
-        let k = sol_key(n);
-        let seed = hex::encode(bytes32(2000 + n));
-        assert_eq!(sol_address(&seed).as_deref(), Some(sol_addr(&k).as_str()));
-        let text = bind_text("alice.sol", &jj1_of(n), T);
-        // JJ's helper signs exactly like ed25519 over the text bytes (ed25519 is deterministic)
-        assert_eq!(sol_sign(&seed, &text).as_deref(), Some(sol_sig(&k, &text).as_str()));
-        assert!(sol_sig_valid(&sol_addr(&k), &text, &sol_sig(&k, &text)));
-        assert!(sol_sig_valid(&sol_addr(&k), &text, &format!("0x{}", sol_sig(&k, &text))), "0x prefix accepted");
-    }
-}
-
-#[test]
-fn sol_wrong_signer_message_or_signature_rejected() {
-    let (a, b) = (sol_key(1), sol_key(2));
-    let text = bind_text("alice.sol", &jj1_of(1), T);
-    let sig = sol_sig(&a, &text);
-    assert!(!sol_sig_valid(&sol_addr(&b), &text, &sig), "signature by A checked against B");
-    assert!(!sol_sig_valid(&sol_addr(&a), &bind_text("alice.sol", &jj1_of(1), T + 1), &sig), "other text");
-    let mut bytes = hex::decode(&sig).unwrap();
-    bytes[10] ^= 1;
-    assert!(!sol_sig_valid(&sol_addr(&a), &text, &hex::encode(&bytes)), "flipped bit");
-    assert!(!sol_sig_valid(&sol_addr(&a), &text, &sig[..126]), "63 bytes");
-    assert!(!sol_sig_valid(&sol_addr(&a), &text, ""), "empty");
-    assert!(!sol_sig_valid("not-base58-0OIl", &text, &sig), "address not base58");
-    assert!(!sol_sig_valid(&b58_encode(&[7u8; 31]), &text, &sig), "address of 31 bytes");
-    // s + L (the same signature with a non-reduced scalar) must not be a second valid signature
-    const L: [u8; 32] = [0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10];
-    let raw = hex::decode(&sig).unwrap();
-    let (mut out, mut carry) = (raw.clone(), 0u16);
-    for i in 0..32 { let t = raw[32 + i] as u16 + L[i] as u16 + carry; out[32 + i] = t as u8; carry = t >> 8; }
-    assert!(!sol_sig_valid(&sol_addr(&a), &text, &hex::encode(&out)), "s + L");
-}
-
-#[test]
-// was a known defect (#16), fixed by #31
-fn sol_small_order_key_rejected() {
-    let mut identity = [0u8; 32];
-    identity[0] = 1;
-    let mut forged = [0u8; 64];
-    forged[0] = 1;
-    let text = bind_text("burned.sol", &jj1_of(9), T);
-    assert!(!sol_sig_valid(&b58_encode(&identity), &text, &hex::encode(forged)));
-    let rec = json!({ "isim": "burned.sol", "adres": jj1_of(9), "zaman": T, "imza": hex::encode(forged), "imzalayan": b58_encode(&identity) });
-    assert_eq!(bind_decode(&rec).err(), Some("sig"));
-}
-
-#[test]
-fn sns_name_account_is_off_curve_and_name_specific() {
-    // a program derived address must decode to 32 bytes and must NOT be a valid ed25519 point
-    let mut seen = std::collections::BTreeSet::new();
-    for name in ["alice.sol", "bob.sol", "a.sol", "x-y.sol"] {
-        let acc = sol_name_account(name).expect("account");
-        let raw: [u8; 32] = b58_decode(&acc).expect("base58").try_into().expect("32 bytes");
-        assert!(ed25519_dalek::VerifyingKey::from_bytes(&raw).is_err(), "{} account {} is on the curve", name, acc);
-        assert!(seen.insert(acc), "two names share an account");
-    }
-    assert_eq!(sol_name_account("alice.eth"), None, "not a .sol name");
-}
-
-// ---------------------------------------------------------------- 3. binding record: no reuse for another name, address or time
+// ---------------------------------------------------------------- 2. binding record: no reuse for another name, address or time
 fn eth_record(sk: &SecretKey, name: &str, jj1: &str, time_: i64) -> Value {
     let (rs, rid) = eth_sign_raw(sk, &bind_text(name, jj1, time_));
     json!({ "isim": name, "adres": jj1, "zaman": time_, "imza": sig_hex(&rs, 27 + rid) })
-}
-fn sol_record(k: &SigningKey, name: &str, jj1: &str, time_: i64) -> Value {
-    json!({ "isim": name, "adres": jj1, "zaman": time_, "imza": sol_sig(k, &bind_text(name, jj1, time_)), "imzalayan": sol_addr(k) })
 }
 fn with(rec: &Value, field: &str, v: Value) -> Value { let mut r = rec.clone(); r[field] = v; r }
 
@@ -273,15 +178,12 @@ fn bind_text_is_the_fixed_protocol_text() {
 
 #[test]
 fn bind_record_decodes_signer_and_address() {
-    for name in ["alice.eth", "alice.base.eth", "alice.kaia", "alice.crypto", "alice.polygon"] {
+    for name in ["alice.eth", "alice.base.eth"] {
         let sk = eth_key(7);
         let jj1 = jj1_of(7);
         let b = bind_decode(&eth_record(&sk, name, &jj1, T)).expect("valid record");
         assert_eq!((b.name_.as_str(), b.address.clone(), b.time_, b.signer.clone()), (name, read_address(&jj1).unwrap(), T, eth_addr_of(&sk)));
     }
-    let k = sol_key(7);
-    let b = bind_decode(&sol_record(&k, "alice.sol", &jj1_of(7), T)).expect("valid .sol record");
-    assert_eq!((b.signer, b.address, b.time_), (sol_addr(&k), read_address(&jj1_of(7)).unwrap(), T));
 }
 
 /// Ethereum names: the record decoder cannot say "bad signature" (any 65 bytes recover SOME key); the protection is that a moved
@@ -296,7 +198,6 @@ fn eth_bind_record_cannot_be_moved_to_other_name_address_or_time() {
     let moved = [
         with(&rec, "isim", json!("alice2.eth")),             // another name of the same owner
         with(&rec, "isim", json!("alice.base.eth")),          // same label, other network
-        with(&rec, "isim", json!("alice.kaia")),
         with(&rec, "adres", json!(jj1_of(80))),               // another JJ address
         with(&rec, "zaman", json!(T + 1)),                    // later time (would replace the owner's newer record)
         with(&rec, "zaman", json!(T - 1)),
@@ -307,32 +208,12 @@ fn eth_bind_record_cannot_be_moved_to_other_name_address_or_time() {
 }
 
 #[test]
-fn sol_bind_record_cannot_be_moved_to_other_name_address_time_or_signer() {
-    let k = sol_key(8);
-    let rec = sol_record(&k, "alice.sol", &jj1_of(8), T);
-    assert!(bind_decode(&rec).is_ok());
-    let moved = [
-        with(&rec, "isim", json!("alice2.sol")),
-        with(&rec, "adres", json!(jj1_of(81))),
-        with(&rec, "zaman", json!(T + 1)),
-        with(&rec, "imzalayan", json!(sol_addr(&sol_key(9)))),
-    ];
-    for m in moved { assert_eq!(bind_decode(&m).err(), Some("sig"), "{}", m); }
-    let mut no_signer = rec.clone();
-    no_signer.as_object_mut().unwrap().remove("imzalayan");
-    assert_eq!(bind_decode(&no_signer).err(), Some("sig"), "a .sol record needs imzalayan");
-    // an Ethereum signature on a .sol name is not accepted (no recovery path for .sol)
-    let eth_on_sol = eth_record(&eth_key(8), "alice.sol", &jj1_of(8), T);
-    assert_eq!(bind_decode(&eth_on_sol).err(), Some("sig"));
-}
-
-#[test]
 fn bind_record_field_rules() {
     let sk = eth_key(10);
     let jj1 = jj1_of(10);
     let rec = eth_record(&sk, "alice.eth", &jj1, T);
     // name must be a bridge name (JJ's own .jj names and unknown forms are not bridged)
-    for bad in [json!("alice.jj"), json!("Alice.eth"), json!("eth"), json!("alice..eth"), json!("alice.eth."), json!("alice.klay"), json!(1), Value::Null] {
+    for bad in [json!("alice.jj"), json!("Alice.eth"), json!("eth"), json!("alice..eth"), json!("a..alice.eth"), json!("alice.eth."), json!("alice.klay"), json!(1), Value::Null] {
         assert_eq!(bind_decode(&with(&rec, "isim", bad.clone())).err(), Some("name"), "isim {}", bad);
     }
     // address must be a valid jj1 address (the 88-hex on-chain form is not accepted in a record)
@@ -371,7 +252,7 @@ fn bind_record_has_no_age_limit_at_decode_time() {
     assert_eq!(bind_decode(&with(&rec, "zaman", json!(T as f64))).unwrap().signer, eth_addr_of(&sk));
 }
 
-// ---------------------------------------------------------------- 4. ENS namehash (EIP-137)
+// ---------------------------------------------------------------- 3. ENS namehash (EIP-137)
 /// EIP-137 namehash, written from the EIP text: namehash('') = 32 zero bytes; namehash(label + '.' + rest) = keccak256(namehash(rest) + keccak256(label))
 fn namehash_spec(name: &str) -> [u8; 32] {
     if name.is_empty() { return [0u8; 32]; }
@@ -412,20 +293,20 @@ fn ens_namehash_empty_labels_never_reach_the_hash() {
 
 #[test]
 fn bridge_name_classification() {
-    // each name goes to exactly one reader
-    let one = |n: &str| [is_eth_name(n), is_base_name(n), is_kaia_name(n), is_sol_name(n), is_ud_name(n)].iter().filter(|x| **x).count();
-    for n in ["alice.eth", "a.b.eth", "alice.base.eth", "alice.kaia", "alice.sol", "alice.crypto", "alice.polygon", "a.b.wallet"] {
-        assert_eq!(one(n), 1, "{} must belong to exactly one network", n);
+    // each name goes to one reader, or to none and is known as not in use
+    let one = |n: &str| [is_eth_name(n), is_base_name(n), is_closed_name(n)].iter().filter(|x| **x).count();
+    for n in ["alice.eth", "a.b.eth", "alice.base.eth", "a.b.base.eth", "alice.kaia", "alice.sol", "a.b.sol", "alice.crypto", "alice.polygon", "a.b.wallet"] {
+        assert_eq!((one(n), is_closed_name(n), is_bridge_name(n)), (1, !["alice.eth", "alice.base.eth"].contains(&n), true), "{} must be of exactly one kind", n);
     }
-    for n in ["alice.jj", "alice.nim", "alice.near", "alice.klay", "alice.base", "alice.btc", "alice.ton", "alice.lens", "ALICE.eth", "al ice.eth", "alice_1.eth", "alice", "", "a.b.sol"] {
-        assert_eq!(one(n), 0, "{:?} must not be a bridge name", n);
+    for n in ["alice.jj", "alice.nim", "alice.near", "alice.klay", "alice.base", "alice.btc", "alice.ton", "alice.lens", "ALICE.eth", "al ice.eth", "alice_1.eth", "Alice.sol", "alice..sol", "alice", ""] {
+        assert_eq!((one(n), is_bridge_name(n)), (0, false), "{:?} must not be a bridge name", n);
     }
     assert!(!is_bridge_name(&format!("{}.eth", "a".repeat(97))), "over 100 characters");
     assert!(!is_bridge_name(&format!("{}.eth", "a".repeat(64))), "label over 63 characters");
     assert!(is_bridge_name(&format!("{}.eth", "a".repeat(63))));
 }
 
-// ---------------------------------------------------------------- 5. `bag` transaction (reward address bind) via chain::apply_tx
+// ---------------------------------------------------------------- 4. `bag` transaction (reward address bind) via chain::apply_tx
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 /// strict rules (feeHeight reached): field whitelist and work stamp
 fn strict() -> (State, Config) {
