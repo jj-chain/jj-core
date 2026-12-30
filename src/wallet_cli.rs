@@ -19,6 +19,7 @@
 //!          --fee-exact <JJ>: the same, but never raised. If the node asks for more, nothing is sent.
 //!          --second-payment: `send` and a gateway payment, although the same payment (recipient and amount) is in no block yet: one more.
 //!          --instead <id>: `send`, a new payment in the place of that kept one, which the node does not have: only one of the two can be paid.
+//!          --work-minutes <n>: `mail-send`, `msg-send` and a gateway mail may work so long for their stamp when the network is busy or the mail is large. Without it a minute.
 //!          --expect-network <name>: nothing is done unless the node and the keystore are of this network; UNNAMED stands for the chain without a name.
 //! Recipient: jj1... address, .jj name (alice or alice.jj) or another network's name bound to JJ (example.eth).
 //! SECRET RULE: the password and the words are never written on the command line; the password is asked (hidden in the terminal) or piped in.
@@ -29,7 +30,7 @@ use crate::offers::{Offer, Posted};
 use crate::deal::{Ask, Counterpart, Deal, Kept};
 use crate::swap_run::{self, Jj, Said, World};
 use crate::wallet::*;
-use crate::services::{is_address, read_address, write_address, base64_encode, mail_stamp_text, message_stamp_text, FILE_LIMIT, MAILBOX_BITS, MAIL_BITS, MESSAGE_BITS, SITE_FILE_COUNT, SITE_LIMIT};
+use crate::services::{is_address, read_address, write_address, base64_encode, mail_stamp_text, message_stamp_text, FILE_LIMIT, MAILBOX_BITS, MAIL_BITS, MESSAGE_BITS, size_bits, SITE_FILE_COUNT, SITE_LIMIT};
 use crate::chain::{full, name_price, min_name_deposit, replacement_fee, sha, signed_by_sender, tx_fee, Config, UNIT, MIN_FEE};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -38,6 +39,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod handed;
+mod stamp;
 pub(crate) use handed::CHANGED;
 mod names;
 mod net;
@@ -57,11 +59,22 @@ fn plain_reasons(mut v: Value) -> Value {
     v
 }
 fn send_to(url: &str, body: &Value) -> Option<Value> { crate::client::send_to(url, body).filter(|v| v.is_object()).map(plain_reasons) }
+/// A mail with its stamp. `work`: so long the stamp may take. What no node takes gets none: the larger a mail is, the more work it would be
+fn give_mail(node_: &str, tag: &str, envelope: &Value, work: std::time::Duration) -> Outcome<Value> {
+    let size = envelope["icerik"].as_str().map_or(0, str::len) / 2;
+    if size > MAIL_ENVELOPE_MAX { return Err(format!("the mail is too long: it has {} bytes with its subject and what belongs to it, and {} is the most. Nothing was sent.", size, MAIL_ENVELOPE_MAX)); }
+    stamp::with_stamp(&mail_stamp_text(tag, envelope), MAIL_BITS + size_bits(envelope), work, |stamp| {
+        let r = give_with_status(node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": stamp }));
+        let asks = match &r { Ok((400, v)) => stamp::named(v), _ => None };
+        (r.map(|(_, v)| v), asks)
+    }).map_err(|busy| busy.to_string())?
+}
 /// Hands over what must not go out twice. If the answer is lost nobody may say that nothing was sent
-fn give(node_: &str, path_: &str, body: &Value) -> Outcome<Value> {
+fn give(node_: &str, path_: &str, body: &Value) -> Outcome<Value> { give_with_status(node_, path_, body).map(|(_, v)| v) }
+fn give_with_status(node_: &str, path_: &str, body: &Value) -> Outcome<(u16, Value)> {
     match crate::client::hand_over(&format!("{}{}", node_, path_), body) {
         // an answer that does not say what became of a transaction (a node that still opens gives a reason only) is no yes
-        Ok((_, mut v)) if v.is_object() => { if path_ == "/tx" && v.get("sonuc").is_none() { v["sonuc"] = v.get("hata").cloned().unwrap_or(json!("")); } Ok(plain_reasons(v)) }
+        Ok((status, mut v)) if v.is_object() => { if path_ == "/tx" && v.get("sonuc").is_none() { v["sonuc"] = v.get("hata").cloned().unwrap_or(json!("")); } Ok((status, plain_reasons(v))) }
         Err(Lost::NotSent) => Err(format!("cannot reach node: {}", node_)),
         _ => Err(NOT_KNOWN.into()),
     }
@@ -793,6 +806,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     let command = remaining.first().cloned().unwrap_or_default();
     if as_data.expect(&command, pick.get("as").map(|x| x.as_str())) { input.quiet = true; }
     match pick.get("second-payment").map(|x| x.as_str()) { None | Some("1" | "true") => {} Some("0" | "false") => { pick.remove("second-payment"); } Some(_) => return Err("--second-payment is said or not said, and has no other value. Nothing was sent.".into()) }
+    let stamp_time = stamp::limit(&pick)?;
     if let Some(id) = pick.get_mut("instead") { id.make_ascii_lowercase(); }
     if let Some(id) = pick.get("instead") {
         if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("--instead needs the number of a kept payment (send-again shows them). Nothing was sent.".into()); }
@@ -1537,7 +1551,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let to = to.unwrap_or_else(|| RecipientBox { mailbox: public, caps: OWN_CAPS.map(String::from).to_vec() });
             // padding: always when the recipient announces "pad1"; otherwise off (older wallets cannot open it), --pad 1 turns it on
             let pads = to.pads() || PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on"));
-            let web = post::Web::new(&node_);
+            let web = post::Web::working(&node_, stamp_time);
             let sent = crate::messages::send(&web, &crate::messages::Signer::account(&h), &secret, &crate::messages::To { address: &recipient, mailbox: &to.mailbox, pads, permits: to.permits() }, &text, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, &web.refused.borrow())))?;
             if input.quiet { println!("{}", post::sent_data(&recipient, &sent, own.state)); return Ok(()); }
             say!("message sent -> {}", short(&recipient));
@@ -1592,8 +1606,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let padding = to.padding(Padding::mail(), PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on")));
             let envelope = write_mail_padded(&h, &to.mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
             let tag = to.mail_tag(today());
-            // work stamp: a short computation against spam
-            match give(&node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS) }))? { v if v["tamam"] == true => println!("mail delivered -> {}", short(&recipient)), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
+            // with a work stamp: a computation against spam, short unless the network is busy
+            match give_mail(&node_, &tag, &envelope, stamp_time)? { v if v["tamam"] == true => println!("mail delivered -> {}", short(&recipient)), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
         }
         "mail-read" => {
             let (t, h) = unlock(&mut input)?;
@@ -1652,8 +1666,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     let padding = to.padding(Padding::mail(), PADDING_DEFAULT_ON);
                     let envelope = write_mail_padded(&h, &to.mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
                     let tag = to.mail_tag(today());
-                    let stamp = prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS);
-                    match give(&node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": stamp }))? { v if v["tamam"] == true => json!({ "tamam": true, "alici": recipient }), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
+                    match give_mail(&node_, &tag, &envelope, stamp_time)? { v if v["tamam"] == true => json!({ "tamam": true, "alici": recipient }), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
                 }
                 "ode" => {                  // payment: recipient, amount and fee as the window showed them to the user
                     if pick.get("fee-exact").map_or(true, |f| f.trim().is_empty()) { return Err("a payment for a site needs the fee the user agreed to (fee-exact). Nothing was sent.".into()); }
@@ -1795,6 +1808,12 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_mail_that_no_node_takes_gets_no_stamp() {
+        let give = |bytes: usize| give_mail("http://127.0.0.1:9", "ab", &json!({ "icerik": "00".repeat(bytes) }), std::time::Duration::ZERO).unwrap_err();
+        assert!(give(MAIL_ENVELOPE_MAX + 1).starts_with("the mail is too long: it has 200001 bytes "));
+        assert!(give(MAIL_ENVELOPE_MAX).starts_with("THIS NEEDS LONGER WORK: "));
+    }
     #[test]
     fn what_is_said_about_a_site() {
         assert_eq!(site_live(false, 1, 2049, "http://a.jj/"), "Your site is live (1 file, 3 KB). Address: http://a.jj/");
