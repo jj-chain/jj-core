@@ -1,10 +1,10 @@
-// Node-to-node encryption test (DESIGN-GAPS 3d, core-notlar/NOISE-DESIGN.md; Rust nodes on this machine, ports 7781-7784, relays
-// 7786-7787, gateways 7791-7794, temporary folder; does not touch the live network).
-//   A  7781  mines
-//   B  7782  reaches A only through the recording relay 7786; its operator also names O as a peer, so A and R find O in B's /peers
-//   R  7783  --peers A
-//   O  7784  --p2p-encryption off: plain HTTP only, answers /p2p with 404, like a program that knows no encryption; reaches A through the
-//            recording relay 7787, and knows R
+// Node-to-node encryption test (DESIGN-GAPS 3d, core-notlar/NOISE-DESIGN.md; Rust nodes on this machine, free ports, temporary folder; does not
+// touch the live network).
+//   A  mines
+//   B  reaches A only through the recording relay RELAY_B; its operator also names O as a peer, so A and R find O in B's /peers
+//   R  --peers A
+//   O  --p2p-encryption off: plain HTTP only, answers /p2p with 404, like a program that knows no encryption; reaches A through the
+//      recording relay RELAY_O, and knows R
 // A, B and R have the mode that a network writes into its rules: require. Checks: they never take the plain node as a peer but
 // serve it as a client; the bytes between two of them are encrypted after the /p2p upgrade (only the plain client-style
 // /rules read, at first start and for the network check, is in clear), while the plain node's traffic is plain (control).
@@ -18,6 +18,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { joinArgs } from './lib/rules.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const NODE = join(ROOT, 'target', 'release', 'node' + (process.platform === 'win32' ? '.exe' : ''));
@@ -49,7 +50,7 @@ const relay = (port, target) => {
   srv.listen(port, '127.0.0.1'); servers.push(srv);
   return () => conns.map((r) => ({ c2s: Buffer.concat(r.c2s), s2c: Buffer.concat(r.s2c) }));
 };
-const [A, B, R, O, RELAY_B, RELAY_O] = [7781, 7782, 7783, 7784, 7786, 7787];
+const [A, B, R, O, RELAY_B, RELAY_O] = await freePorts(6);
 const PLAIN_MARKERS = ['"tepe"', '"yukseklik"', '"txler"', '"kimden"', 'HTTP/1.0', '"saat"'];
 
 try {

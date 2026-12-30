@@ -1,5 +1,5 @@
 // Test faucet (POST /pay) security: the node pays from the JJ it mined itself, so a web page must never be able to trigger it.
-// Rust nodes on this machine, ports 7680-7681, temporary folder; does not touch any live network.
+// Rust nodes on this machine, free ports, temporary folder; does not touch any live network.
 // Checked: the faucet is off unless the node runs with --faucet 1; when it is on, a cross-site POST from a browser
 // (text/plain, no preflight; the browser adds Origin and usually Referer) is refused and pays nothing; a tool without
 // those headers can still use it.
@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet, UNIT } from './lib/protocol.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const NODE = join(ROOT, 'target', 'release', 'node' + (process.platform === 'win32' ? '.exe' : ''));
@@ -43,7 +44,7 @@ const JSON_HEADERS = { 'content-type': 'application/json' };
 // what a page on another site can send without a preflight: a "simple" POST with a text/plain body
 const BROWSER_HEADERS = { 'content-type': 'text/plain;charset=UTF-8', origin: 'http://attacker.example', referer: 'http://attacker.example/page.html' };
 
-const [OFF, ON] = [7680, 7681];
+const [OFF, ON] = await freePorts(2);
 try {
   start(OFF, []);
   start(ON, ['--faucet', '1']);

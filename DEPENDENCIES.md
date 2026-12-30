@@ -1,7 +1,8 @@
 # Dependencies added on purpose
 
-Every dependency added to `Cargo.toml` for a design-gap change is listed here: name, exact version, license, why it is
-needed, and what is known about its review status. Versions are pinned in `Cargo.toml` (`=x.y.z`) and by `Cargo.lock`.
+The first sections describe some dependencies in detail: license, why each is needed and what it is used for, and for some what
+is known about their review status. The table at the end lists the other direct dependencies. All versions are in `Cargo.lock`;
+`snow` and `zeroize` are also pinned in `Cargo.toml` (`=x.y.z`).
 
 ## snow `=0.10.3`
 
@@ -46,9 +47,10 @@ needed, and what is known about its review status. Versions are pinned in `Cargo
 - **License:** MIT OR Apache-2.0.
 - **Repository:** https://github.com/rust-lang/libc.
 - **Why:** the wallet turns the terminal echo off while a password or the 24 words are typed, and restores it when a signal ends the
-  program. The standard library has no call for either.
-- **Used for:** `src/hidden_input.rs` only: `tcgetattr`, `tcsetattr`, `sigaction`, `signal`, `raise`. Tests also use it to open a
-  pseudo-terminal.
+  program. The standard library has no call for either. It also passes a pipe to the wallet's room process, which closes all
+  other descriptors that it was started with. On Linux, the prober tells a name that does not exist from a lookup that failed.
+- **Used for:** `src/hidden_input.rs`: `tcgetattr`, `tcsetattr`, `sigaction`, `sigemptyset`, `signal`, `raise`. `src/wallet_cli/session.rs`: `fcntl`, `close`.
+  `src/prober/ask.rs`: `gai_strerror`. Tests also use it to open a pseudo-terminal.
 - **Crates this brings into the build:** none. It was already in Cargo.lock through other crates. It is not pinned with `=`, because
   those crates share the same version.
 - **Review status:** declarations of the system's C library, maintained by the Rust project. We know of no formal audit.
@@ -57,7 +59,7 @@ needed, and what is known about its review status. Versions are pinned in `Cargo
 
 - **License:** Apache-2.0 OR MIT.
 - **Repository:** https://github.com/RustCrypto/utils (RustCrypto).
-- **Why:** wipes the wallet's password, the 24 words, the seed and derived keys from memory once they are not needed (`src/wallet.rs`, `src/wallet_cli.rs`). A plain
+- **Why:** wipes the wallet's password, the 24 words, the seed and derived keys from memory once they are not needed (`src/wallet.rs`, `src/wallet_cli.rs`, `src/wallet_cli/names.rs`, `src/wallet_cli/session.rs`, `src/strict.rs`, `src/swap_run.rs`). A plain
   write of zeros can be left out by the compiler.
 - **New in the build:** nothing. It was compiled already, as a dependency of `ed25519-dalek`, `x25519-dalek` and `aes-gcm`; the version is the one in `Cargo.lock`.
 - **What it does not do:** copies that the compiler, a library or the operating system (swap file, crash dump) made are not reached.
@@ -68,4 +70,27 @@ needed, and what is known about its review status. Versions are pinned in `Cargo
 - **Repository:** https://github.com/serde-rs/serde.
 - **Why:** `serde_json` keeps the last of two equal keys. `src/strict.rs` reads the same text through the same parser, but refuses a key that stands twice or is written with an escape: what a window
   showed must be what the wallet does.
+- **Also used in:** `src/prober/ask.rs` and `src/node/fetching.rs`, which read a long answer piece by piece.
 - **New in the build:** nothing. It is what `serde_json` is built on; the version is the one in `Cargo.lock`.
+
+## The other direct dependencies
+
+The versions are in `Cargo.lock`. Uses in tests are not listed. We make no claim about the review status of these crates.
+
+| Crate | License | Used in | For |
+|---|---|---|---|
+| `serde_json` | MIT OR Apache-2.0 | many files in `src/` | reads and writes JSON |
+| `sha2` | MIT OR Apache-2.0 | many files in `src/` | SHA-256 and SHA-512 |
+| `ed25519-dalek` | BSD-3-Clause | many files in `src/` | Ed25519 keys and signatures |
+| `hex` | MIT OR Apache-2.0 | many files in `src/` | bytes as hexadecimal text and back |
+| `sha3` | MIT OR Apache-2.0 | `src/bridge.rs` | Keccak-256, for the name bridge |
+| `secp256k1` | CC0-1.0 | `src/bridge.rs` | finds the signer of an Ethereum signature, for the name bridge |
+| `native-tls` | MIT OR Apache-2.0 | `src/bridge.rs` | TLS for requests to `https://` addresses |
+| `aes-gcm` | Apache-2.0 OR MIT | `src/wallet.rs` | AES-256-GCM, for the keystore and the envelopes |
+| `scrypt` | MIT OR Apache-2.0 | `src/wallet.rs` | makes the key of the keystore from the password |
+| `pbkdf2` | MIT OR Apache-2.0 | `src/wallet.rs` | makes the seed from the 24 words |
+| `hmac` | MIT OR Apache-2.0 | `src/verified.rs`, `src/wallet.rs` | key derivation in the wallet, and the keyed hash of `verified-chain.json` |
+| `hkdf` | MIT OR Apache-2.0 | `src/wallet.rs` | makes the key of an envelope |
+| `x25519-dalek` | BSD-3-Clause | `src/messages.rs`, `src/p2p.rs`, `src/prober.rs`, `src/wallet.rs`, `src/wallet_cli.rs`, `src/wallet_cli/post.rs`, `src/wallet_cli/session.rs` | X25519 keys, for mailboxes, envelopes and the transport between nodes |
+| `unicode-normalization` | (MIT OR Apache-2.0) AND Unicode-3.0 | `src/wallet.rs` | brings the password and the 24 words into one form before a key is made from them |
+| `cc` | MIT OR Apache-2.0 | `build.rs` | compiles RandomX and, on Windows, the desktop program |

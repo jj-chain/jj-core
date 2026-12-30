@@ -1,5 +1,5 @@
 // SITE SERVING test (NEAR web4-style on-chain sites; TEST-PLAN.md section 2 "NEAR web4", FEATURES F165-F174, F196, F198-F203, F211, F122).
-// One Rust node on this machine: port 7640, site gateway 7650 (port + 10). Temporary folder, test keys made here; never touches a live network.
+// One Rust node on this machine: a free port, its site gateway at port + 10. Temporary folder, test keys made here; never touches a live network.
 // Sites are published the way the wallet does it (signed file list + files, POST /file then /site), with test wallets from lib/protocol.mjs.
 // Checked:
 //   serving        content types (html, js, css, png, unknown), x-jj-hash / x-jj-version, single-page fallback, missing files, missing sites
@@ -20,11 +20,12 @@ import { createHash, randomBytes, sign as edSign } from 'node:crypto';
 import { wallet, transferTx, nameTx, nameTransferTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { fileType } from './lib/mailbox.mjs';
 import { writeAddress } from './lib/address.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
 const NODE = bin('node');
-const PORT = 7640, SP = PORT + 10, U = 'http://127.0.0.1:' + PORT;
+const [PORT] = await freePorts(1), SP = PORT + 10, U = 'http://127.0.0.1:' + PORT;
 const temp = mkdtempSync(join(tmpdir(), 'jj-site-serving-')), data = join(temp, 'data');
 let ok = 0, failed = 0, known = 0, proc = null;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };

@@ -1,10 +1,10 @@
-// Where a joining node gets its rules (src/rules.rs; Rust nodes on this machine, ports 7755-7758 and 7760, gateways 7765-7768 and 7770, temporary
-// folder; does not touch the live network). A (7755) makes the named network "rules-1". Then:
-//   J (7756)  joins it: with neither a rules file nor --rules-hash it must not start; with a wrong hash neither; with the hash from
+// Where a joining node gets its rules (src/rules.rs; Rust nodes on this machine, free ports, temporary
+// folder; does not touch the live network). A makes the named network "rules-1". Then:
+//   J  joins it: with neither a rules file nor --rules-hash it must not start; with a wrong hash neither; with the hash from
 //             A's /status it starts, writes exactly A's rules and follows A; started again it needs no option
-//   X (7757)  same network name (so its Noise handshake with the others works) but an altered rules.json
-//   V (7758)  has A's rules as a file and peers A and X: it must drop X and keep A
-//   W (7760)  has A's rules plus a change from a height H ahead: V keeps it with a warning until the tip reaches H, then drops it
+//   X  same network name (so its Noise handshake with the others works) but an altered rules.json
+//   V  has A's rules as a file and peers A and X: it must drop X and keep A
+//   W  has A's rules plus a change from a height H ahead: V keeps it with a warning until the tip reaches H, then drops it
 // Usage: node tests/e2e/rules-source-test.mjs   (needs target/release/node; build with cargo build --release)
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rulesHash } from './lib/rules.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const NODE = join(ROOT, 'target', 'release', 'node' + (process.platform === 'win32' ? '.exe' : ''));
@@ -33,7 +34,7 @@ const start = (port, options) => {
 const stop = async (port) => { procs.get(port)?.kill(); procs.delete(port); await sleep(700); };
 const ready = (port) => until(async () => !!(await get(u(port) + '/tip')), 30000);
 const exitOf = (p) => Promise.race([p.done, sleep(30000).then(() => 'still-running')]);
-const [A, J, X, V, W] = [7755, 7756, 7757, 7758, 7760];
+const [A, J, X, V, W] = await freePorts(5);
 
 try {
   start(A, ['--network', 'rules-1', '--block-time', '1']); check('A made the network', (await ready(A)) >= 0);

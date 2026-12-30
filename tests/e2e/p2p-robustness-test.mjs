@@ -1,6 +1,6 @@
 // Peer-to-peer robustness test (TEST-PLAN.md 3b, FEATURES.md "PR 4"; ideas from bitcoin/bitcoin test/functional/p2p_*.py, no code copied).
-// Rust nodes on this machine, ONLY ports 7740-7779 (nodes 7740-7749, their site gateways 7750-7759, public port 7761, probe counters 7762-7763
-// and 7773-7776, miner endpoint 7770, fake peers 7771, 7772 and 7777, standalone stratum 7778; 7779 is kept closed as the "dead" address). Temporary folder; no outside network.
+// Rust nodes on this machine, free ports; nobody listens at DEAD, the "dead" address.
+// Temporary folder; no outside network.
 //   1) internal port: every body limit at the limit and one byte over (F085/F132), header limit, broken JSON -> "broken" (F133),
 //      truncated / idle / garbage requests; remaining public-port GET/POST allow list (F136); mail and envelope limits and dedup (F223, F227)
 //   2) 503 {"hata":"opening"} while the node is still opening, /time answers meanwhile (F131)
@@ -28,6 +28,7 @@ import { siteManifest, deriveMailbox, mailboxManifest, envelopeDigest } from './
 import { writeAddress } from './lib/address.mjs';
 import { joinArgs } from './lib/rules.mjs';
 import { findStamps } from './lib/stamps.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -144,8 +145,7 @@ function stratumClient(port) {
 }
 const portOpen = (port) => new Promise((r) => { const s = net.connect(port, '127.0.0.1', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });
 
-const [N1, LOADING, P, H, S, V, E, A, LJ, R] = [7740, 7741, 7742, 7743, 7744, 7745, 7746, 7747, 7748, 7749];
-const [PUB, LIST1, LIST26, MINER_PORT, LIAR, MAL, SA, SB, SC, SD, SLOW, STRATUM_PORT, DEAD] = [7761, 7762, 7763, 7770, 7771, 7772, 7773, 7774, 7775, 7776, 7777, 7778, 7779];
+const [N1, LOADING, P, H, S, V, E, A, LJ, R, PUB, LIST1, LIST26, MINER_PORT, LIAR, MAL, SA, SB, SC, SD, SLOW, STRATUM_PORT, DEAD] = await freePorts(23);
 
 try {
   // ---------------------------------------------------------------- shared honest chain: H loads 500 blocks made here, then keeps mining

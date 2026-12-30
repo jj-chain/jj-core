@@ -3,16 +3,17 @@
 //   Start:  one prober, no block limits, names without commitments.
 //   Wave 1: blockLimitHeight and nameCommitHeight at H1. One node (C) does not get the file in time, and comes back later.
 //   Wave 2: proberSetHeight, proberRecordHeight and two more probers (proberSchedule) at H2.
-// Three nodes (ports 8230 to 8232), three real probers, the real wallet. A temporary folder; never touches a live network. Usage: node tests/e2e/activation-test.mjs
+// Three nodes on free ports, three real probers, the real wallet. A temporary folder; never touches a live network. Usage: node tests/e2e/activation-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
-const NODE = bin('node'), JJNET = bin('jjnet'), A = 8230, B = 8231, C = 8232, ALL = [A, B, C];
+const NODE = bin('node'), JJNET = bin('jjnet'), [A, B, C] = await freePorts(3), ALL = [A, B, C];
 const temp = mkdtempSync(join(tmpdir(), 'jj-activation-')), keystore = join(temp, 'wallet.json'), P = 'activation test\n', nodes = new Map(), others = [];
 let ok = 0, failed = 0, log = '';
 const check = (name, condition, detail = '') => { if (condition) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (detail ? '  -> ' + String(detail).slice(0, 600) : '')); } };

@@ -1,4 +1,4 @@
-// Finality v2 under partitions (ports 7743-7749): four member nodes A B C D (7743-7746) and three relay nodes X Y Z (7747-7749)
+// Finality v2 under partitions, on free ports: four member nodes A B C D and three relay nodes X Y Z
 // that do not mine and are not probed. Direct link A-B; X joins {A,B} and C, Y joins C and D, Z joins {A,B} and D. Every node runs
 // with --discovery 0, so its peer list stays exactly --peers (the first discovery round would otherwise copy the relays' peer
 // lists within a second and connect the members directly), and killing relays cuts the network:
@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
 import { pinFinalityStart } from './lib/finality-start.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -36,7 +37,7 @@ const until = async (condition, s) => { for (let i = 0; i < s * 4; i++) { if (aw
 
 const E = 40;
 let H = 0;                                        // finalityV2Height, set once the start block is known
-const [A, B, C, Dd, X, Y, Z] = [7743, 7744, 7745, 7746, 7747, 7748, 7749];
+const [A, B, C, Dd, X, Y, Z] = await freePorts(7);
 const MEMBERS = [A, B, C, Dd];
 const PEERS = { [A]: [B, X, Z], [B]: [A, X, Z], [C]: [X, Y], [Dd]: [Y, Z], [X]: [A, B, C], [Y]: [C, Dd], [Z]: [A, B, Dd] };
 const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address'], { encoding: 'utf8' }).stdout.trim();

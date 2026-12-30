@@ -12,6 +12,7 @@ import { newMnemonic, seed, account, writeKeystore, openKeystore, entropyFromMne
 import { ReferenceChain, UNIT } from './lib/protocol.mjs';
 import { deriveMailbox, verifyMailboxManifest, mailTag, messageTag, writeMail, openMail } from './lib/mailbox.mjs';
 import { writeAddress, readAddress } from './lib/address.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 // parts 2 and 3 run the node and the wallet from the ONE program (jjnet)
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
@@ -64,7 +65,7 @@ try {
   check('a Rust mailbox manifest verifies with the reference helper', mv.ok === true && mv.body.kutu === deriveMailbox(s1, 0).publicKey && mv.body.surum === 3);
 
   console.log('2) commands against a Rust node');
-  const P = 'test-password\n', D = 'http://127.0.0.1:7985';
+  const P = 'test-password\n', [PORT, MINER] = await freePorts(2), D = 'http://127.0.0.1:' + PORT;
   // "rust.json" is the wallet under test; "peer.json" is a second Rust wallet on the other side of transfers, messages and mail
   const rc = (keystore, ...a) => { const r = spawnSync(JJNET, [...a, '--keystore', join(temp, keystore), '--node', D], { input: P + P, encoding: 'utf8', timeout: 90000 }); return { code: r.status, output: (r.stdout || '') + (r.stderr || '') }; };
   const refused = (code) => [1, 2, 3].includes(code);          // a program that broke down or was killed (101, null) refused nothing
@@ -77,7 +78,7 @@ try {
   rc('peer.json', 'create', '--network', 'wallet-1'); const jjN = rc('peer.json', 'address').output.trim(), inN = rc('peer.json', 'address', '--internal', '1').output.trim();
   mkdirSync(join(temp, 'data'), { recursive: true });
   writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));      // a test chain with the name-transfer rule on
-  processes.push(spawn(JJNET, ['node', '--port', '7985', '--data', join(temp, 'data'), '--difficulty', '8', '--rate', '4000', '--reward', inR], { stdio: 'ignore' }));
+  processes.push(spawn(JJNET, ['node', '--port', String(PORT), '--data', join(temp, 'data'), '--difficulty', '8', '--rate', '4000', '--reward', inR], { stdio: 'ignore' }));
   await until(async () => (await get(D + '/status'))?.bakiye?.[inR] >= 12 * UNIT, 60000);
   const b1 = rc('rust.json', 'balance');
   check('balance shows (the mined JJ is at the Rust wallet\'s address)', b1.code === 0 && /account 0/.test(b1.output) && /JJ/.test(b1.output), b1.output.slice(0, 200));
@@ -157,8 +158,8 @@ try {
   check('name-transfer: the name moved to the peer wallet\'s address', nt.code === 0 && nts >= 0, nt.output.slice(-200));
   check('a name it no longer owns cannot be transferred', refused(rc('rust.json', 'name-transfer', 'rustwallet', jjR).code));
   // mine: a node starts inside the one program, the reward goes to the keystore's address
-  const miner = spawn(JJNET, ['mine', '--keystore', join(temp, 'restore-b.json'), '--port', '7986', '--network', 'wallet-2', '--block-time', '1', '--difficulty', '8', '--data', join(temp, 'mine-data')], { stdio: 'ignore' }); processes.push(miner);
-  const ms = await until(async () => { const d = await get('http://127.0.0.1:7986/status'); return d && writeAddress(d.odul) === expected && d.yukseklik >= 2 && d.bakiye[d.odul] > 0; }, 40000);
+  const miner = spawn(JJNET, ['mine', '--keystore', join(temp, 'restore-b.json'), '--port', String(MINER), '--network', 'wallet-2', '--block-time', '1', '--difficulty', '8', '--data', join(temp, 'mine-data')], { stdio: 'ignore' }); processes.push(miner);
+  const ms = await until(async () => { const d = await get(`http://127.0.0.1:${MINER}/status`); return d && writeAddress(d.odul) === expected && d.yukseklik >= 2 && d.bakiye[d.odul] > 0; }, 40000);
   check('mine: a node started inside the one program, blocks were mined to the keystore\'s address', ms >= 0);
   const help = spawnSync(JJNET, ['help'], { encoding: 'utf8' });
   check('one program: node, miner and wallet commands run from the same file', /jjnet node/.test(help.stdout) && /jjnet mine/.test(help.stdout) && /jjnet send/.test(help.stdout));
