@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 #[path = "common/net.rs"]
 mod net;
-use net::{root, seal, signed, signed_for, NET};
+use net::{root, seal, signed, NET};
 
 const E: i64 = 8;
 const BOND: i64 = UNIT;
@@ -42,15 +42,16 @@ struct Net {
     last_member: BTreeMap<String, i64>,
 }
 impl Net {
-    /// block 1: every voter gets a good probe (score 0.73); block 10: 2 JJ for each of them
+    /// blocks 1 to 3: a record with a good result for every voter (score 0.6355 then); block 10: 2 JJ for each of them
     fn new(r: &Value, voters: std::ops::Range<u8>) -> Net {
         let mut r = r.clone();
         r["firstMembers"] = voters.clone().map(|k| acct(k).address).collect::<Vec<_>>().into();
         let c = Config::from_rules(&r, 1);
         assert_eq!(c.check_params(), Ok(()));
         let mut n = Net { z: Chain::new_(c), voters: voters.map(acct).collect(), own: BTreeMap::new(), miner: acct(1), minted: 0, burned: 0, last_member: BTreeMap::new() };
-        for i in 0..n.voters.len() { let a = n.voters[i].address.clone(); n.probe(&a, true); }
-        for _ in 0..9 { n.block(); }                                     // 1..9: the miner collects rewards
+        let nodes: Vec<String> = n.voters.iter().map(|a| a.address.clone()).collect();
+        n.record_and_block(&nodes, true, net::TO_COUNT);
+        n.to(9);                                                         // 1..9: the miner collects rewards
         for i in 0..n.voters.len() { let a = n.voters[i].address.clone(); n.pay(&a, 2 * UNIT); }
         n.block();                                                        // 10 = bondHeight
         n
@@ -60,10 +61,10 @@ impl Net {
     fn balance(&self, a: &str) -> i64 { self.z.state().balance.get(a).copied().unwrap_or(0) }
     fn bond_of(&self, a: &str) -> Option<Bond> { self.z.state().bonds.get(a).cloned() }
     fn send(&mut self, t: &Value) { assert_eq!(self.z.add_tx(t), None, "{}", t); }
-    fn probe(&mut self, node: &str, ok: bool) {
-        let p = acct(9);
-        let t = signed_for(&self.z.config, &p, vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node)), ("is", json!("mesaj")), ("basari", json!(ok)), ("sira", json!(self.seq(&p.address)))]);
-        self.send(&t);
+    /// `n` blocks, each with one record of the prober that says the same about these nodes
+    fn record_and_block(&mut self, nodes: &[String], ok: bool, n: i64) {
+        let results: Vec<(&str, &'static str, bool)> = nodes.iter().map(|a| (a.as_str(), "mesaj", ok)).collect();
+        for _ in 0..n { let t = net::record(&self.z, &self.z.tip, &acct(9), &results); self.send(&t); self.block(); }
     }
     fn pay(&mut self, to: &str, amount: i64) { let t = transfer_tx_(&self.miner, to, amount, MIN_FEE, self.seq(&self.miner.address), &self.z.config.network); self.send(&t); }
     fn bond(&mut self, a: &Account) { let t = bond_tx(a, MIN_FEE, self.seq(&a.address), &self.z.config.network); self.send(&t); }
@@ -293,8 +294,7 @@ fn entry_needs_the_bond_and_the_score() {
     let mut n = Net::bonded(json!({}));
     let (bond_only, score_only, both) = (acct(110), acct(111), acct(112));
     for a in [&bond_only, &score_only, &both] { let x = a.address.clone(); n.pay(&x, 2 * UNIT); }
-    for a in [&score_only, &both] { let x = a.address.clone(); n.probe(&x, true); }
-    n.block();
+    n.record_and_block(&[score_only.address.clone(), both.address.clone()], true, net::TO_COUNT);
     n.bond(&bond_only);
     n.bond(&both);
     n.voters.extend([acct(110), acct(111), acct(112)]);
@@ -304,7 +304,7 @@ fn entry_needs_the_bond_and_the_score() {
     let s = n.set();
     assert!(s.contains(&both.address) && !s.contains(&bond_only.address) && !s.contains(&score_only.address) && s.len() == 5);
     // a bonded member that loses its score leaves as before and keeps its bond
-    for _ in 0..4 { n.probe(&both.address, false); }
+    n.record_and_block(&[both.address.clone()], false, 1);
     n.to(82);
     assert!(!n.set().contains(&both.address) && n.bond_of(&both.address).unwrap().until.is_none());
 }
@@ -430,7 +430,7 @@ fn a_full_vote_pool_does_not_crowd_out_evidence() {
     // from block 28 on the record budget is 16000 / 16 = 1000 bytes: two votes, or one kanit. Four votes wait with the evidence.
     for with_bonds in [true, false] {
         let mut r = rules(if with_bonds { json!({}) } else { json!({ "bondHeight": null }) }, json!({}));
-        r["params"].as_array_mut().unwrap().push(json!({ "height": 28, "values": { "blockMaxBytes": 16_000 } }));
+        r["params"].as_array_mut().unwrap().push(json!({ "height": 28, "values": { "blockMaxBytes": 16_000, "proberNodesMax": 1000 } }));
         let mut n = Net::new(&r, 100..104);
         if with_bonds { for k in 100..104 { n.bond(&acct(k)); } }
         n.to(27);

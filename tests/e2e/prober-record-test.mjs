@@ -1,7 +1,6 @@
-// Compact prober records (rules key proberRecordHeight) on two real nodes on free ports with the real prober, which runs across the
-// height H without being started again. It reaches the second node through a small proxy that answers some rounds wrongly, in a pattern
-// of its own. So the results that must stand in the chain for that node are known: every round once and in order. Only at H those may be missing
-// that the prober says it has given up.
+// The records of a prober on two real nodes on free ports with the real prober. It reaches the second node through a small proxy
+// that answers some rounds wrongly, in a pattern of its own. So the results that must stand in the chain for that node are known: every round once
+// and in order.
 // A temporary folder; never touches a live network. Usage: node tests/e2e/prober-record-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, request } from 'node:http';
@@ -9,12 +8,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { probeTx, wallet } from './lib/protocol.mjs';
 import { freePorts } from './lib/ports.mjs';
+import { sign, wallet } from './lib/protocol.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
-const NODE = bin('node'), JJNET = bin('jjnet'), H = 60, [A, B, PROXY] = await freePorts(3);
+const NODE = bin('node'), JJNET = bin('jjnet'), [A, B, PROXY] = await freePorts(3);
 const temp = mkdtempSync(join(tmpdir(), 'jj-prober-record-')), key = join(temp, 'deneyici.json'), processes = [];
 let ok = 0, failed = 0, log = '';
 const check = (name, condition, detail = '') => { if (condition) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (detail ? '  -> ' + detail : '')); } };
@@ -48,8 +47,8 @@ const proxy = createServer((q, a) => {
 
 try {
   const address = spawnSync(JJNET, ['prober', '--key', key, '--address'], { encoding: 'utf8' }).stdout.trim();
-  const rules = { network: 'prober-record-test', blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, probers: [address], proberSetHeight: 1, proberRecordHeight: H, minFee: 100000 };
-  // Only A mines: a reorg over H may take results with it, and then nobody could say which. Reorgs are tried in tests/prober_outbox.rs
+  const rules = { network: 'prober-record-test', blockTime: 1000, window: 20, initialWork: 3000, probers: [address], minFee: 100000 };
+  // Only A mines: reorgs are tried in tests/prober_outbox.rs
   for (const [port, peer] of [[A, B], [B, A]]) {
     const data = join(temp, 'd' + port);
     mkdirSync(data);
@@ -60,10 +59,10 @@ try {
   check('both nodes start with the rules', await until(async () => (await get(u(A) + '/status')) && (await get(u(B) + '/status')), 30), log.slice(-1500));
   const ids = [(await get(u(A) + '/status')).adres, (await get(u(B) + '/status')).adres];
   const before = await get(`${u(A)}/probe-list/${address}`);
-  check('below H the node asks for single results', before?.compact === false && before.mined === 0 && before.nodes.length === 0, JSON.stringify(before));
+  check('/probe-list of a prober without a record: an empty list', before?.mined === 0 && before.nodes?.length === 0, JSON.stringify(before));
   const prober = run(JJNET, ['prober', '--nodes', `${u(A)},${u(PROXY)}`, '--own', '1', '--key', key, '--interval', '2', '--mail-wait', '1']);
-  const reached = await until(async () => ((await get(u(A) + '/status'))?.yukseklik ?? 0) >= H + 60, 300);
-  check(`the chain goes on 60 blocks above H = ${H}`, reached);
+  const reached = await until(async () => ((await get(u(A) + '/status'))?.yukseklik ?? 0) >= 60, 300);
+  check('the chain goes on for 60 blocks', reached);
   prober.kill();
   check('the second entry is only measured', asked.length === 0 && log.includes('(--own 1); the other 1 are only measured'), asked.slice(0, 5).join(' '));
   // what waits in the queues enters a block: three more blocks, however long they take
@@ -71,14 +70,12 @@ try {
   await until(async () => ((await get(u(A) + '/status'))?.yukseklik ?? 0) >= stopped + 3, 60);
   const chain = await get(u(A) + '/chain') ?? [];
   const txs = chain.flatMap((b) => b.txler.filter((t) => t.gon === address).map((t) => ({ height: b.yukseklik, t })));
-  const single = txs.filter((x) => x.t.tur === 'deneme'), records = txs.filter((x) => x.t.tur === 'denemeler');
-  check(`below H only single results (${single.length}), from H on only records (${records.length})`, single.length > 0 && records.length > 3 && single.every((x) => x.height < H) && records.every((x) => x.height >= H) && single.length + records.length === txs.length);
-  check('at most one record per block', new Set(records.map((x) => x.height)).size === records.length);
+  check(`the prober writes records and nothing else (${txs.length})`, txs.length > 8 && txs.every((x) => x.t.tur === 'denemeler'));
+  check('at most one record per block', new Set(txs.map((x) => x.height)).size === txs.length);
 
-  // read the results of both forms, by PROTOCOL.md
+  // read the results, by PROTOCOL.md
   const list = [], results = [];
   for (const { t } of txs) {
-    if (t.tur === 'deneme') { results.push([t.dugum, t.is, t.basari]); continue; }
     const of = [];
     for (let i = 0; i < t.sonuc.length / 2; i++) of.push([list[i], parseInt(t.sonuc.slice(2 * i, 2 * i + 2), 16)]);
     for (let i = 0; i < t.yeni.length; i += 90) { list.push(t.yeni.slice(i, i + 88)); of.push([list.at(-1), parseInt(t.yeni.slice(i + 88, i + 90), 16)]); }
@@ -86,26 +83,18 @@ try {
   }
   const message = (id) => results.filter(([n, w]) => n === id && w === 'mesaj').map((x) => x[2]);
   const got = message(ids[1]), text = (l) => l.map((x) => (x ? '+' : '-')).join('');
-  // At H the prober gives up what is in no block, and says how many rounds that touches. The oldest of them can be in the chain in part: the last
-  // round below H is shorter than the one before it then, and may have both message results, or only the one of the first node.
-  // The last rounds may not be in the chain when the prober is stopped
-  const said = [...log.matchAll(/given up, because not in a block: (\d+) results of (\d+) rounds/g)], givenUp = Number(said[0]?.[2] ?? -1);
-  check(`the prober says once that it starts over at H (${said[0]?.[1]} results of ${givenUp} rounds given up)`, said.length === 1 && givenUp <= 4, JSON.stringify(said.map((x) => x[0])));
-  const below = single.filter((x) => x.t.dugum === ids[1] && x.t.is === 'mesaj').length;
-  const starts = single.flatMap((x, i) => (x.t.dugum === ids[0] && x.t.is === 'mesaj' ? [i] : [])), cut = single.length - starts.at(-1) < starts.at(-1) - starts.at(-2);
-  const missing = givenUp - (cut && below === starts.length ? 1 : 0), want = text(expected.slice(0, below).concat(expected.slice(below + missing)));
-  check(`every round once and in order, but for those given up (${below} below H, ${got.length - below} from H on, of ${expected.length} rounds)`, below > 4 && got.length - below > 4 && got.length >= want.length - 4 && text(got) === want.slice(0, got.length), `${text(got)} / ${text(expected)}`);
-  // its result is the first of a round: a round that was cut right after it has only this one
-  const more = message(ids[0]).length - got.length;
-  check('the first node has one message result for each of these rounds', more === 0 || (more === 1 && cut && givenUp > 0 && starts.length === below + 1), String(more));
+  // the last rounds may not be in the chain when the prober is stopped
+  check(`every round once and in order (${got.length} of ${expected.length} rounds)`, got.length > 8 && got.length >= expected.length - 4 && text(got) === text(expected).slice(0, got.length), `${text(got)} / ${text(expected)}`);
+  check('the first node has one message result for each of these rounds', message(ids[0]).length === got.length, String(message(ids[0]).length));
   check('the records name the two nodes by number', [...list].sort().join() === [...ids].sort().join(), JSON.stringify(list));
 
   const after = await get(`${u(A)}/probe-list/${address}`);
-  check('/probe-list: records, the same list, the next sequence number', after?.compact === true && after.nodes.join() === list.join() && after.mined + after.waiting >= txs.length, JSON.stringify(after));
-  const old = await (await fetch(u(A) + '/tx', { method: 'POST', body: JSON.stringify({ tx: probeTx(wallet(), ids[0], 'mesaj', true, 0, 'prober-record-test') }) })).json();
-  check('a single result is refused now', old.sonuc === 'kind', JSON.stringify(old));
+  check('/probe-list: the same list, the next sequence number', after?.nodes?.join() === list.join() && after.mined + after.waiting >= txs.length, JSON.stringify(after));
+  const w = wallet(), single = sign({ tur: 'deneme', gon: w.address, dugum: ids[0], is: 'mesaj', basari: true, sira: 0, ag: 'prober-record-test' }, w);
+  const old = await (await fetch(u(A) + '/tx', { method: 'POST', body: JSON.stringify({ tx: single }) })).json();
+  check('the form of jjnet 0.2, one transaction for each result, is refused', old.sonuc === 'kind', JSON.stringify(old));
   const metrics = await get(u(A) + '/metrics.json');
-  check('/metrics.json counts both forms as probe transactions', metrics?.denemeIslemi >= txs.length, JSON.stringify(metrics?.islemTurleri));
+  check('/metrics.json counts the records as probe transactions', metrics?.denemeIslemi >= txs.length, JSON.stringify(metrics?.islemTurleri));
   const same = await until(async () => { const [a, b] = await Promise.all([A, B].map((p) => get(u(p) + '/status'))); return a && b && a.tepe === b.tepe && JSON.stringify(a.puan) === JSON.stringify(b.puan) && a.puan.mesaj[ids[0]] > 0.6; }, 30);
   check('both nodes agree on tip and scores', same);
   check('no rejected block, no crash', !/MINED BLOCK REJECTED|panicked/.test(log), log.split('\n').filter((l) => /REJECTED|panicked/.test(l)).slice(0, 3).join(' | '));

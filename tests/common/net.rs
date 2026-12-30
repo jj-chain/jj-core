@@ -1,8 +1,9 @@
 // A small network for every test that needs a chain. Its rules are those of a network that this program makes. Only the numbers are small.
 // Use: `#[path = "common/net.rs"] mod net;`
 #![allow(dead_code)]
-use jj_core::chain::{find_work, payouts_sorted, root_hash, sha, tx_fee, work_ok, Chain, Config, BIND_BITS};
+use jj_core::chain::{find_work, payouts_sorted, root_hash, sha, tx_fee, work_ok, Chain, Config, State, BIND_BITS};
 use jj_core::finality::RECORDS_FIELD;
+use jj_core::probes::{self, Outcome, View};
 use jj_core::wallet::{add_network, Account};
 use serde_json::{json, Map, Value};
 
@@ -50,9 +51,28 @@ pub fn seal(b: &mut Value) {
 pub fn signed(a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(add_network(fields, NET)) }
 /// signs them for the network of these rules
 pub fn signed_for(c: &Config, a: &Account, fields: Vec<(&str, Value)>) -> Value { a.signed(add_network(fields, &c.network)) }
-/// what a prober says about a node
-pub fn probe(prober: &Account, node: &str, kind: &str, good: bool, seq: i64) -> Value {
-    signed(prober, vec![("tur", json!("deneme")), ("gon", json!(prober.address)), ("dugum", json!(node)), ("is", json!(kind)), ("basari", json!(good)), ("sira", json!(seq))])
+/// The record of a prober for the block after `parent`, as a node would have it written there. The results: node, kind of work, good or not
+pub fn record(z: &Chain, parent: &str, prober: &Account, results: &[(&str, &'static str, bool)]) -> Value {
+    record_in(&z.states[parent], &z.config, prober, results)
+}
+/// the same on a state, for the block above it
+pub fn record_in(d: &State, c: &Config, prober: &Account, results: &[(&str, &'static str, bool)]) -> Value {
+    let view = View { height: d.height + 1, mined: d.seq.get(&prober.address).copied().unwrap_or(0), waiting: 0, nodes_max: c.param("proberNodesMax", d.height + 1),
+        nodes: d.probe_lists.get(prober.address.as_str()).map(|l| l.nodes.iter().map(|x| x.node.to_string()).collect()).unwrap_or_default() };
+    let round: Vec<Outcome> = results.iter().map(|(node, work, success)| Outcome { address: node.to_string(), work, success: *success }).collect();
+    let (t, late, full) = probes::write(prober, &view, &round, view.mined, &c.network);
+    assert!(late.is_empty() && full.is_empty(), "all results fit into one record");
+    t.expect("a record")
+}
+/// So many good results bring a node that nobody knew from 0.5 to 0.6355, where it counts (THRESHOLD is 0.6). A prober can write one record into a block, so that is so many blocks
+pub const TO_COUNT: i64 = 3;
+/// the record that says of all these nodes that they pass messages on
+pub fn good(z: &Chain, parent: &str, prober: &Account, nodes: &[Account]) -> Value {
+    record(z, parent, prober, &nodes.iter().map(|a| (a.address.as_str(), "mesaj", true)).collect::<Vec<_>>())
+}
+/// what the prober writes into each of the first `TO_COUNT` blocks, on every branch, so that these nodes count from then on; nothing above
+pub fn first_records(z: &Chain, parent: &str, prober: &Account, nodes: &[Account]) -> Vec<Value> {
+    if z.height_at(parent) < TO_COUNT && !nodes.is_empty() { vec![good(z, parent, prober, nodes)] } else { vec![] }
 }
 /// the binding of a reward address, with its work stamp (about a million hashes)
 pub fn bind(a: &Account, reward: &str, seq: i64) -> Value { bind_with(a, reward, seq, stamp_of(a, reward, seq)) }

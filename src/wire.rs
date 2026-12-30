@@ -8,7 +8,7 @@
 //! See PROTOCOL.md for the same tables in prose.
 
 
-/// Record kinds: transaction kinds (`tur` field, inside signed transaction bodies: para, isim, isim-niyet, devir, bag, deneme, denemeler, uye-ol, uye-cik, takas-kilit, takas-al) and
+/// Record kinds: transaction kinds (`tur` field, inside signed transaction bodies: para, isim, isim-niyet, devir, bag, denemeler, uye-ol, uye-cik, takas-kilit, takas-al) and
 /// service record kinds (`t` field in hizmet.jsonl: site, kutu, bag, bag-sil, mail, and mail-gone: the identities of expired mail).
 pub const TX_KINDS: &[(&str, &str)] = &[
     ("para", "transfer"),
@@ -23,8 +23,7 @@ pub const TX_KINDS: &[(&str, &str)] = &[
     ("bag-sil", "remove a bind"),
     ("kutu", "mailbox announcement"),
     ("site", "site announcement"),
-    ("deneme", "probe result (written by a prober; below proberRecordHeight)"),
-    ("denemeler", "probe results of one round (written by a prober; from proberRecordHeight on)"),
+    ("denemeler", "probe results of one round (written by a prober)"),
 ];
 
 /// Finality v2 record kinds (`tur` field of the records in a block's `oylar` field).
@@ -33,7 +32,7 @@ pub const FINALITY_RECORD_KINDS: &[(&str, &str)] = &[
     ("kanit", "slashing evidence record (two signed votes of one member)"),
 ];
 
-/// Work kinds a prober reports in a probe transaction (`is` field of a `deneme` transaction).
+/// Work kinds a prober reports. In a record their results stand in the order of `probes::WORKS`.
 pub const PROBE_WORK_KINDS: &[(&str, &str)] = &[("site", "site"), ("mail", "mail"), ("mesaj", "message"), ("isim", "name lookup")];
 
 /// Texts and labels that are signed, hashed or used for key derivation. Changing one changes existing signatures,
@@ -88,7 +87,6 @@ pub const DATA_FIELDS: &[(&str, &str)] = &[
     ("bag", "bind (node identity to reward address)"),
     ("bagSayisi", "bind count"),
     ("bakiye", "balance"),
-    ("basari", "success"),
     ("basilan", "minted"),
     ("bekle", "wait (supervisor job)"),
     ("bekleyen", "pending"),

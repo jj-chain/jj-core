@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on, probe};
+use net::{block_on, first_records};
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn chain(m: &[Account]) -> Chain {
@@ -31,15 +31,16 @@ fn empty(like: &Chain) -> Chain { Chain::new_(like.config.clone()) }
 /// One side: its chain, every block with the branch state after it, and the votes cast there.
 struct Branch { z: Chain, blocks: Vec<Value>, states: Vec<BranchState>, log: Vec<Vote>, miner: u8 }
 impl Branch {
-    /// the common part: block 1 makes the members candidates, then `n` rounds with everyone voting
+    /// the common part: block 1, then `n` rounds with everyone voting. The records in the first blocks make the members candidates
     fn common(m: &[Account], n: usize) -> Branch {
         let mut z = chain(m);
-        let p = acct(9);
-        let txs: Vec<Value> = m.iter().enumerate().map(|(i, a)| probe(&p, &a.address, "mesaj", true, i as i64)).collect();
-        let b = block_on(&z, &z.root, &acct(1).address, txs);
+        let b = block_on(&z, &z.root, &acct(1).address, first_records(&z, &z.root, &acct(9), m));
         put(&mut z, &b).unwrap();
         let mut s = Branch { z, blocks: vec![b], states: vec![], log: vec![], miner: 1 };
-        s.rounds(n, m);
+        for _ in 0..n {
+            for t in first_records(&s.z, &s.z.tip, &acct(9), m) { assert_eq!(s.z.add_tx(&t), None); }
+            s.rounds(1, m);
+        }
         s
     }
     /// the same chain again, to go on differently (other miner, so other blocks)
@@ -230,7 +231,6 @@ fn a_final_is_settled_by_blocks_or_by_the_clock() {
     let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "firstMembers": m.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), "blockTime": 1000,
         "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
     let mut z = net::chain(r);
-    for (i, a) in m.iter().enumerate() { let t = probe(&acct(9), &a.address, "mesaj", true, i as i64); assert_eq!(z.add_tx(&t), None); }
     let t0 = 1_800_000_000_000i64;
     let mut log: Vec<Vote> = Vec::new();
     for n in 1..60 {
@@ -241,6 +241,7 @@ fn a_final_is_settled_by_blocks_or_by_the_clock() {
                 if let Some(link) = fin::honest_vote(&z.root, &own, &t, &j) { let v = Vote { voter: a.address.clone(), sig: a.sign_(link.text().as_bytes()), link }; log.push(v.clone()); let _ = z.add_vote(v); }
             }
         }
+        for t in first_records(&z, &z.tip, &acct(9), &m) { assert_eq!(z.add_tx(&t), None); }
         let b = z.decode_(&acct(1).address, 10, t0 + 1000 * n);
         z.add_block(&b, t0 + 1000 * n).unwrap();
     }

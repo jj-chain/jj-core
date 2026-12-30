@@ -1,8 +1,8 @@
 // Finality v2 wired into Chain (CONSENSUS-FIXES.md section 4, part 3): real blocks with proof of work on a small named network (tests/common/net.rs: every
 // block adds the same work, so "heavier" means "longer"). The start of a network with and without first members: first_members.rs.
 //
-// The rules name the four members as the first ones (`firstMembers`), and the prober (rules "probers") writes one successful `mesaj` probe for each in block 1, so
-// that they stay members from epoch 2 on: that gives score 0.7 * 0.9 + 0.1 = 0.73 >= 0.6 (no scoreHeight). E = 8, L = 16, K = 3, stateDepth = 7 (E > stateDepth, L >= E).
+// The rules name the four members as the first ones (`firstMembers`), and the prober (rules "probers") writes a record with a good result for each of them into each of
+// the first three blocks of every branch, so that they stay members from epoch 2 on: that gives score 0.6355 >= 0.6. E = 8, L = 16, K = 3, stateDepth = 7 (E > stateDepth, L >= E).
 //
 // Run: cargo test --release --test finality_v2_chain
 use jj_core::chain::{block_hash, Chain, Config};
@@ -31,9 +31,11 @@ fn chain(r: &Value) -> Chain {
     assert!(c.check_params().is_ok(), "{:?}", c.check_params());
     Chain::new_(c)
 }
-fn probe(seq: i64, node: &str) -> Value { net::probe(&prober(), node, "mesaj", true, seq) }
-/// a block on `parent` with `txs` and, if given, the records field; proof of work found
-fn block(z: &Chain, parent: &str, txs: Vec<Value>, records: Option<Vec<Value>>, who: &str) -> Value { net::block_with(z, parent, who, txs, records) }
+/// a block on `parent` with `txs` and, if given, the records field; proof of work found. The first three blocks have the prober's records about the members
+fn block(z: &Chain, parent: &str, txs: Vec<Value>, records: Option<Vec<Value>>, who: &str) -> Value {
+    let txs = if txs.is_empty() { net::first_records(z, parent, &prober(), &members()) } else { txs };
+    net::block_with(z, parent, who, txs, records)
+}
 fn hash_of(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
 fn add(z: &mut Chain, parent: &str, records: Option<Vec<Value>>) -> Result<String, &'static str> {
     add_by(z, parent, records, &miner())
@@ -48,16 +50,10 @@ fn vote(a: &Account, s: &Checkpoint, t: &Checkpoint) -> Vote {
     Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l }
 }
 fn votes(who: &[&Account], s: &Checkpoint, t: &Checkpoint) -> Vec<Value> { who.iter().map(|a| vote_record(&vote(a, s, t))).collect() }
-/// block 1 carries the probes that make the four members candidates; returns [b1, b2]
+/// the first two blocks
 fn base(z: &mut Chain) -> Vec<String> {
-    let m = members();
-    let txs: Vec<Value> = m.iter().enumerate().map(|(i, a)| probe(i as i64, &a.address)).collect();
     let root = z.root.clone();
-    let b1 = block(z, &root, txs, None, &miner());
-    z.add_block(&b1, i64::MAX).expect("b1");
-    let b2 = block(z, &hash_of(&b1), vec![], None, &miner());
-    z.add_block(&b2, i64::MAX).expect("b2");
-    vec![hash_of(&b1), hash_of(&b2)]
+    grow(z, &root, 2)
 }
 /// `n` empty blocks on `parent`
 fn grow(z: &mut Chain, parent: &str, n: usize) -> Vec<String> {
@@ -404,8 +400,9 @@ fn pool_and_candidate_blocks() {
     let tip = z.tip.clone();
     assert!(fin_of(&z, &tip).branch.is_justified(&t) && fin_of(&z, &tip).branch.excluded().contains(&r[3].address));
     assert!(z.pending_votes.is_empty() && z.pending_evidence.is_empty(), "included records leave the pools");
-    // byte budget: blockMaxBytes / 16; with the smallest allowed block (10 000 bytes) only one vote record fits (625 bytes)
-    let mut zb = chain(&rules(json!({ "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16, "blockMaxBytes": 10000 } }] })));
+    // byte budget: blockMaxBytes / 16; with the smallest allowed block (10 000 bytes) only one vote record fits (625 bytes). A quarter of the block must have room
+    // for the longest record of the prober, 2 bytes per node and 2,000 more
+    let mut zb = chain(&rules(json!({ "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16, "blockMaxBytes": 10000, "proberNodesMax": 250 } }] })));
     let b = base(&mut zb);
     let b3 = add(&mut zb, &b[1], None).unwrap();
     let (s, t) = (start(&zb), cp(&zb, &b3));
@@ -583,8 +580,13 @@ fn who_may_vote() {
     let mut z = chain(&rules(json!({})));
     let b = base(&mut z);
     let newcomer = acct(77);
-    let b3b = block(&z, &b[1], vec![probe(4, &newcomer.address)], None, &miner());
-    z.add_block(&b3b, i64::MAX).unwrap();
+    let mut tip = b[1].clone();
+    for _ in 0..net::TO_COUNT {
+        assert!(!z.v2_may_vote(&newcomer.address));
+        let x = block(&z, &tip, vec![net::good(&z, &tip, &prober(), &[acct(77)])], None, &miner());
+        z.add_block(&x, i64::MAX).unwrap();
+        tip = hash_of(&x);
+    }
     assert!(z.v2_may_vote(&members()[0].address));
     assert!(z.v2_may_vote(&newcomer.address), "a candidate: its vote is an activity record");
     assert!(!z.v2_may_vote(&acct(78).address));
@@ -609,8 +611,7 @@ fn without_first_members_the_first_sets_are_empty_and_the_reason_is_named() {
     };
     let (n, why) = reason(&z, &m[0]);
     assert!(n == 0 && !z.v2_may_vote(&m[0].address) && why.as_deref().unwrap().contains("has 0 members") && why.unwrap().contains("neither"));
-    let b3 = block(&z, &start, m.iter().enumerate().map(|(i, a)| probe(i as i64, &a.address)).collect(), None, &miner());
-    z.add_block(&b3, i64::MAX).unwrap();
+    add(&mut z, &start, None).unwrap();          // the third record: from here on they are candidates
     let mut own: Vec<Link> = vec![];
     let mut back = None;
     for _ in 4..60 {

@@ -71,8 +71,8 @@ async function apart() {
 async function together() {
   for (const p of ALL) { tool(program.get(p), `w${p}.json`, p, 'create', '--network', 'two-versions'); rewards.set(p, tool(program.get(p), `w${p}.json`, p, 'address', '--internal', '1').output.split(/\s+/).pop()); address.set(p, tool(program.get(p), `w${p}.json`, p, 'address').output.split(/\s+/).pop()); mkdirSync(data(p)); }
   const key = join(temp, 'prober.json'), prober = spawnSync(OLD, ['prober', '--key', key, '--address'], { encoding: 'utf8' }).stdout.trim();
-  const rules = { network: 'two-versions', p2pEncryption: 'require', blockTime: 1000, window: 20, initialWork: 4000, scoreHeight: 1, minFee: 100000,
-    proberSetHeight: 1, proberRecordHeight: 1, probers: [prober], firstMembers: ALL.map((p) => addresses(program.get(p), [data(p)])[0]) };
+  const rules = { network: 'two-versions', p2pEncryption: 'require', blockTime: 1000, window: 20, initialWork: 4000, minFee: 100000,
+    probers: [prober], firstMembers: ALL.map((p) => addresses(program.get(p), [data(p)])[0]) };
   for (const p of ALL) { writeFileSync(join(data(p), 'rules.json'), JSON.stringify(rules)); start(p); }
   check('old, new and old run together', await until(async () => (await Promise.all(ALL.map(status))).every(Boolean), 40), log.slice(-1500));
   const probe = (exe) => { const p = run(exe, ['prober', '--nodes', ALL.map(u).join(','), '--key', key, '--interval', '3', '--mail-wait', '1']); others.push(p); return p; };

@@ -182,13 +182,11 @@ fn candidates_and_supermajority() {
     let (a, bb, c, d) = (acct(1), acct(2), acct(3), acct(4));
     let mut st = State::empty();
     st.height = 10;
-    let m = st.score.get_mut("mesaj").unwrap();
-    m.insert(a.address.clone(), 0.6);
-    m.insert(bb.address.clone(), 0.95);
-    m.insert(c.address.clone(), 0.5999);
-    m.insert(d.address.clone(), 0.7);
-    st.score.get_mut("site").unwrap().insert(c.address.clone(), 1.0);   // other work kinds do not count
-    let cfg = Config::from_rules(&json!({}), 1);
+    let prober = acct(9);
+    for (work, who, p) in [("mesaj", &a, 0.6), ("mesaj", &bb, 0.95), ("mesaj", &c, 0.5999), ("mesaj", &d, 0.7), ("site", &c, 1.0)] {      // other work kinds do not count
+        st.prober_score.entry(work).or_default().entry(who.address.as_str()).or_default().insert(prober.address.as_str(), p);
+    }
+    let cfg = Config::from_rules(&json!({ "probers": [prober.address] }), 1);
     assert_eq!(candidates(&st, &cfg), set(&[&a, &bb, &d]), "score >= 0.6 of `mesaj`");
     // supermajority is strictly more than 2/3
     let six = set(&[&acct(10), &acct(11), &acct(12), &acct(13), &acct(14), &acct(15)]);

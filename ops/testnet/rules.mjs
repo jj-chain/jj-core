@@ -22,10 +22,7 @@ const RULES = (network, probers, firstMembers, initialWork) => ({
   difficulty: 16,                 // only written into blocks here, because every block has a time; in the file so that no node can have another one
   blockTime: 60000,               // 60 s, as there: finality epochs, name years and bonds are counted in blocks, so another value would test other times
   window: 20,                     // blocks the difficulty looks back, as there
-  scoreHeight: 1,                 // an untested node starts at 0.5, below the threshold of 0.6
-  probers,                        // the keys that may write scores
-  proberSetHeight: 1,             // one score column per prober; the middle one counts
-  proberRecordHeight: 1,          // one record per prober and round instead of one transaction per result: 0.1 MB a day instead of 2.4 at 5 nodes
+  probers,                        // the keys that may write scores; the middle score of all probers counts
   ...(firstMembers.length && { firstMembers }), // who makes blocks final in the first two epochs (a day); after that whoever has the scores
   minFee: 100000,                 // the least fee of a transaction: 0.001 JJ, as there
   randomxHeight: 1,               // RandomX from the first block

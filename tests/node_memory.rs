@@ -21,7 +21,7 @@ fn make(dir: &Path, blocks: i64, votes: bool) {
     let who: Vec<Account> = (1..=5).map(|i| key(&format!("member-{}", i))).collect();
     let mut nodes: Vec<String> = who.iter().map(|a| a.address.clone()).collect();
     nodes.sort();          // the order a record wants
-    let mut k = json!({ "network": "memory", "blockTime": 60_000, "window": 20, "initialWork": 16, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "probers": [p.address], "randomxHeight": blocks - 9, "randomxInitialWork": 1, "difficulty": 1 });
+    let mut k = json!({ "network": "memory", "blockTime": 60_000, "window": 20, "initialWork": 16, "probers": [p.address], "randomxHeight": blocks - 9, "randomxInitialWork": 1, "difficulty": 1 });
     if votes { k["firstMembers"] = json!(nodes); }
     let mut z = Chain::new_(Config::from_rules(&k, 1));
     let mut file = std::io::BufWriter::new(std::fs::File::create(dir.join("zincir.jsonl")).unwrap());

@@ -21,11 +21,10 @@ Read the rules of the network you use (`GET /rules`, or `kural` in `/status`) be
 |---|---|
 | Final blocks from the start, instead of after about two days and only as RECOVERY | `firstMembers` |
 | Bonds for finality members | `bondHeight` |
-| One score per prober, median of all probers | `proberSetHeight` |
 | Node-to-node encryption is mandatory | `p2pEncryption: "require"` |
 
 Every network has, from its first block and without a key: a time and an adjusted difficulty in every block, limits on transactions and bytes per block, blocks that hold only fields that their hash covers,
-a fee and the network's name in every transaction, names that are registered through a hidden commitment first, and finality v2 (votes, slashing evidence, RECOVERY marks, the halt rule).
+a fee and the network's name in every transaction, names that are registered through a hidden commitment first, one score per prober with the median of all probers, and finality v2 (votes, slashing evidence, RECOVERY marks, the halt rule).
 
 Finality v2 and bonds have only been active on test networks.
 
@@ -208,7 +207,7 @@ Probers test whether nodes relay messages, store mail, serve sites and answer na
 chain cannot show that a result is wrong: it is the prober's word. The message score decides who is a candidate for finality. The
 scores also decide who shares the half of the block reward that does not go to the miner.
 
-With three probers and `proberSetHeight`, the effective score is the middle one of three:
+Each prober has a score of its own for each node. With three probers the middle one of three counts:
 
 | Dishonest probers (of 3) | What they can do |
 |---|---|
@@ -216,10 +215,10 @@ With three probers and `proberSetHeight`, the effective score is the middle one 
 | 2 | Decide every score: bring their own identities in, push others out (at the pace of the change limit), direct the service share of the rewards, or leave too few members and so stop finality. |
 | 3 | The same, and nobody is left to contradict them in public. |
 
-- From `proberRecordHeight` on, a prober's scores for a node it has not tested for a week (and 50 of its own records) are deleted; it then counts as 0.5, "not good
+- A prober's scores for a node it has not tested for a week (and 50 of its own records) are deleted; it then counts as 0.5, "not good
   enough". Leaving a node out is so a slow way to do what a failed result does within five rounds, and nothing more: it cannot lift a node over the threshold or touch another prober's scores.
-  Probers that are silent delete nothing: whoever takes two of three offline freezes the scores, as before, and pushes nobody out.
-- Without `proberSetHeight` there is one shared score, and **any single prober can do what the second row says.**
+  Probers that are silent delete nothing: whoever takes two of three offline freezes the scores and pushes nobody out.
+- **With one prober, or with two of which one is dishonest,** the middle score protects nobody: one alone decides everything, and of two the lower score counts, so the dishonest one can push everybody out.
 - With bonds, a dishonest majority of probers cannot bring in an identity without a bond. It can still keep everyone else out. If it
   has enough bonded identities of its own, they can become the whole set. Bonds make this cost something, and make contradicting votes
   punishable. They do not make it impossible.

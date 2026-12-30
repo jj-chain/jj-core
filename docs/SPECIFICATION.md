@@ -277,8 +277,7 @@ A transaction is a JSON object. `tur` is its kind, `gon` the sender (2.6), `sira
 | `isim-niyet` | `ozet` commitment hash, `depozito` deposit, `ucret` | always | yes | commitment to a name |
 | `devir` | `isim` name, `al` new owner, `ucret` | always | yes | gives a name away |
 | `bag` | `odul` address, `damga` stamp | always | none | the sender's shares of rewards go to `odul` |
-| `deneme` | `dugum` node, `is` work kind, `basari` true or false | always, below `proberRecordHeight` | none | one test result |
-| `denemeler` | 7.4 | `proberRecordHeight` | none | the test results of one round |
+| `denemeler` | 7.4 | always | none | the test results of one round |
 | `uye-ol`, `uye-cik` | `ucret` | `bondHeight` | yes | bond, unbond (11) |
 | `takas-kilit` | `al` recipient, `miktar` amount, `ozet` hash, `son` end height, `vakit` end time, `ucret` | `swapHeight` | yes | locks coins for a swap (5.6) |
 | `takas-al` | `kilit` id of the lock, `acar` secret (or absent), `ucret` | `swapHeight` | yes, out of the lock | takes the coins, or gives them back (5.6) |
@@ -289,7 +288,7 @@ A transaction is a JSON object. `tur` is its kind, `gon` the sender (2.6), `sira
 
 In this order, with h the height of the block. `denemeler` has checks of its own (7.4).
 
-1. It is an object (`sig`). From `proberRecordHeight` on `deneme` is invalid (`kind`).
+1. It is an object (`sig`).
 2. The kind is one of 5.1 that exists at h (`kind`). It has no other fields than `tur`, `gon`, `sira`, `imza`, those of 5.1 and `ag` (`format`). Its
    compact form with `imza` has at most 700 UTF-16 code units (`format`).
 3. `ag` is there and is exactly the network's name (`network`).
@@ -431,28 +430,24 @@ Probers are the addresses that the rules allow to write results: the entry of `p
 ### 7.1 One result
 
 A result is: prober, node, work kind (`mesaj`, `site`, `mail`, `isim`), good or failed. It moves one score p, a double: `p = p * 0.9 + x`, with x = 0.1 for good and 0.0 for failed: one multiplication, then
-one addition. A score that does not exist starts at 0.5 from `scoreHeight` on and at 0.7 below it, before its first result is applied.
+one addition. A score that does not exist starts at 0.5 before its first result is applied. So three good results in a row bring a new one over 0.6 (7.2).
 
 ### 7.2 Effective score
 
-- **Below `proberSetHeight`** there is one score per work kind and node, for all probers together. It is the effective score.
-- **From `proberSetHeight` on** there is one per work kind, node and prober. The effective score of a node is the lower median over the n probers allowed at h: their values sorted, the one at index
-  floor((n - 1) / 2), counted from 0, with the start value (0.5) for a prober that has none. A node for which no allowed prober has a value has no effective score.
+There is one score per work kind, node and prober. The effective score of a node is the lower median over the n probers allowed at h: their values sorted, the one at index
+floor((n - 1) / 2), counted from 0, with the start value (0.5) for a prober that has none. A node for which no allowed prober has a value has no effective score.
 
 A node counts with an effective score of at least 0.6 (the nearest double): for a share of the reward (8), and with `mesaj` as a candidate for finality (10.3, 15).
 
 ### 7.3 Probers that come and go
 
-At the first height of `proberSetHeight`, before the transactions, every allowed prober gets the old single score of each node as its own, and the single scores are gone. If no prober is allowed at that height, the old
-scores are lost. Later a prober that is allowed at h and was not at h - 1 gets, also before the transactions, the effective score of the state before for every work kind and node that has one. (This does not change any effective score at h.)
+A prober that is allowed at h and was not at h - 1 gets, before the transactions, the effective score of the state before for every work kind and node that has one. (This does not change any effective score at h.)
 
-At the end of every block from `proberSetHeight` on, the scores and the list (7.4) of probers that are not allowed at h are removed. One that comes back starts with an empty list.
+At the end of every block the scores and the list (7.4) of probers that are not allowed at h are removed. One that comes back starts with an empty list.
 
 ### 7.4 Records
 
-**`deneme`** (below `proberRecordHeight`): the sender is allowed (`unauthorized`), `is` is a work kind (`work`), `dugum` is an address and `basari` a boolean (`format`).
-
-**`denemeler`** (from `proberRecordHeight` on):
+A prober writes the results of a round as one transaction, `denemeler`:
 
 ```json
 {"tur":"denemeler","gon":"<prober>","liste":"<32 hex>","sonuc":"<2 hex per node>","yeni":"<90 hex per new node>","sira":17,"ag":"<network>","imza":"<128 hex>"}
@@ -488,7 +483,7 @@ last record with a result for it, of any kind. After the results of a record at 
 
 The other nodes move up and keep their order. Only the prober's own record does this, and only to its own scores.
 
-A prober can have scores for nodes that never came into its list: from single results, or copied when it joined. They count as last tested in its first record: with its first record for which
+A prober can have scores for nodes that never came into its list: those it got when it joined (7.3). They count as last tested in its first record: with its first record for which
 h - first height >= `proberNodeIdle` and c - 1 >= `proberNodeIdleRounds`, all its scores for nodes that are not in its list (after the step above) are deleted. This happens once.
 
 A node for which no prober has a score any more has no entry in the state. If it is tested again, it starts at 0.5. **Vectors:** `scores.json`, `prober-records.json`, `chain-probers.json`.
@@ -542,11 +537,8 @@ parameter at height h is that of the entry with the largest height <= h that nam
 | `randomxLag` | integer | 64 | G in 4.3 |
 | `randomxInitialWork` | integer from 1 | 1000 | 4.4. Independent of D and `initialWork`: a RandomX hash costs far more than a SHA-256 |
 | `minFee` | integer, units | 100,000 | least fee |
-| `scoreHeight` | height | never | scores start at 0.5 instead of 0.7 |
 | `probers` | list of addresses with the prefix of 2.6; another text is refused, here and in `proberSchedule` | empty | 7 |
 | `proberSchedule` | list | empty | 7 |
-| `proberSetHeight` | height | never | one score per prober, median |
-| `proberRecordHeight` | height | never | `denemeler` instead of `deneme` |
 | `firstMembers` | list of different addresses with the prefix of 2.6, at least as many as `finalityMinMembers` | empty | the members of the first two epochs (10.3). Without it no block becomes final before the snapshot of a later epoch has members |
 | `bondHeight` | height | never | bonds |
 | `swapHeight` | height | never | locked swaps (5.6; read the note there first) |
@@ -555,7 +547,7 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 An address in `probers` and `proberSchedule` has the full form of 2.6, prefix included.
 
-**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height`, `finalityV2Start` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
+**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height`, `finalityV2Start`, `scoreHeight`, `proberSetHeight`, `proberRecordHeight` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
 What they switched on holds here from the first block.
 
 Not consensus, but known keys: `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused.
@@ -573,9 +565,8 @@ A rules file is refused, at any height and not only at the present one, unless:
 - with `firstMembers`: no address stands in it twice, and it has at least as many as every `finalityMinMembers` that applies at height 0 or comes with an entry at a height of at most 2E. An empty list is refused, unless that is 0;
 - with `bondHeight`: at `bondHeight` and at every later entry `bondUnbondBlocks` >= 4 * `finalityEpochBlocks` and `bondGraceEpochs` <= `bondGraceMax`;
 - with `swapHeight`: `network` has at most 32 UTF-16 code units, so that a claim with the longest secret fits into a transaction; at `swapHeight` and at every later entry `swapMinBlocks` <= `swapMaxBlocks` and `swapMin` >= minFee;
-- with `proberSetHeight`: `scoreHeight` <= `proberSetHeight`;
-- with `proberRecordHeight`: `proberSetHeight` <= `proberRecordHeight`; and, at that height and at every later change of `params` or of `proberSchedule`: number of different probers
-  * (2 * `proberNodesMax` + 2000) <= floor(`blockMaxBytes` / 4).
+- at height 0 and at the height of every entry of `params` and of `proberSchedule`: number of different probers * (2 * `proberNodesMax` + 2000) <= floor(`blockMaxBytes` / 4), so that the records of all probers have
+  room in a quarter of a block.
 
 **Vectors:** `rules.json`.
 
@@ -739,9 +730,9 @@ Values that `params` can change from a height on (9.1). All are integers. Reason
 | `nameDepositBps` | 1000 | 0 to 10000 | 1/10000 of the price | block 1 | 5.4 |
 | `nameCommitsPerSender` | 20 | 1 to 1000 | commitments | block 1 | 5.4 |
 | `nameGraceBlocks` | 10080 | 0 to 1000000 | blocks | block 1 | 5.4 |
-| `proberNodesMax` | 5000 | 1 to 20000 | nodes | `proberRecordHeight` | 7.4 |
-| `proberNodeIdle` | 10080 | 1 to 1000000 | blocks | `proberRecordHeight` | 7.4 |
-| `proberNodeIdleRounds` | 50 | 2 to 100000 | records | `proberRecordHeight` | 7.4 |
+| `proberNodesMax` | 5000 | 1 to 20000 | nodes | block 1 | 7.4 |
+| `proberNodeIdle` | 10080 | 1 to 1000000 | blocks | block 1 | 7.4 |
+| `proberNodeIdleRounds` | 50 | 2 to 100000 | records | block 1 | 7.4 |
 | `finalityEpochBlocks` | 720 | 2 to 1000000 | blocks | block 1 | 10 (E) |
 | `finalityCheckpointEvery` | 1 | 1 to 1 | blocks | block 1 | every block is a checkpoint |
 | `finalityInactivityBlocks` | 1440 | 2 to 1000000 | blocks | block 1 | 10.3 (L) |

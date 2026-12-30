@@ -6,7 +6,6 @@
 //
 // Every key is a throwaway key: its seed is sha256("JJ TEST SEED " + name), public by design. Nothing comes from an existing chain.
 use jj_core::bond::{Bond, BondRules, Bonds};
-use jj_core::pmap::PMap;
 use jj_core::chain::{self, apply_tx, block_hash, find_work, name_commit_hash, name_free_at, name_price, name_taken, payouts_sorted, reward, rx_blob, rx_enough, scores, sha, sig_valid, tx_fee, Chain, Config, Name, State, MIN_FEE, PARAMS, UNIT};
 use jj_core::finality::{self as fin, BlockTree, Checkpoint, Evidence, Link, MemberSet, Rules, Vote};
 use jj_core::{probes, services};
@@ -42,7 +41,6 @@ fn on_vectors(rules: Value) -> Value { merged(json!({ "network": NET }), rules) 
 // ---------------------------------------------------------------- transactions
 fn tx(a: &Account, kind: &str, rest: Vec<(&str, Value)>) -> Value { let mut f = vec![("tur", json!(kind)), ("gon", json!(a.address))]; f.extend(rest); a.signed(add_network(f, NET)) }
 fn pay(a: &Account, to: &str, amount: i64, fee: i64, seq: i64) -> Value { tx(a, "para", vec![("al", json!(to)), ("miktar", json!(amount)), ("ucret", json!(fee)), ("sira", json!(seq))]) }
-fn probe(a: &Account, node: &str, work: &str, good: bool, seq: i64) -> Value { tx(a, "deneme", vec![("dugum", json!(node)), ("is", json!(work)), ("basari", json!(good)), ("sira", json!(seq))]) }
 fn bond(a: &Account, kind: &str, seq: i64) -> Value { tx(a, kind, vec![("sira", json!(seq)), ("ucret", json!(MIN_FEE))]) }
 fn lock(a: &Account, to: &str, amount: i64, secret: &[u8], end: i64, time: i64, seq: i64) -> Value {
     tx(a, "takas-kilit", vec![("al", json!(to)), ("miktar", json!(amount)), ("ozet", json!(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(secret)))), ("son", json!(end)), ("vakit", json!(time)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))])
@@ -69,6 +67,20 @@ fn register(a: &Account, name: &str, seq: i64, salt: Option<&str>) -> Value { le
 fn record(a: &Account, list: &[String], numbered: &str, new: &[(String, u8)], seq: i64) -> Value {
     tx(a, "denemeler", vec![("liste", json!(probes::list_digest(list.iter()))), ("sonuc", json!(numbered)), ("yeni", json!(new.iter().map(|(n, b)| format!("{}{:02x}", n, b)).collect::<String>())), ("sira", json!(seq))])
 }
+/// The record of a prober for the block above the state `d`: these results, on its list as it is there. One result for a node and a kind
+fn told(d: &State, a: &Account, results: &[(&str, &str, bool)]) -> Value {
+    let list: Vec<String> = d.probe_lists.get(a.address.as_str()).map_or(vec![], |l| l.nodes.iter().map(|x| x.node.to_string()).collect());
+    let mut bytes: BTreeMap<&str, u8> = BTreeMap::new();
+    for (node, work, good) in results { *bytes.entry(node).or_default() |= if *good { 2 } else { 1 } << (6 - 2 * probes::WORKS.iter().position(|w| w == work).unwrap()); }
+    let mut numbered: Vec<u8> = list.iter().map(|n| bytes.remove(n.as_str()).unwrap_or(0)).collect();
+    while numbered.last() == Some(&0) { numbered.pop(); }
+    let new: Vec<(String, u8)> = bytes.into_iter().map(|(n, b)| (n.to_string(), b)).collect();
+    record(a, &list, &hex::encode(numbered), &new, d.seq.get(&a.address).copied().unwrap_or(0))
+}
+/// the same: all of these pass messages on
+fn told_good(d: &State, a: &Account, nodes: &[&Account]) -> Value { told(d, a, &nodes.iter().map(|n| (n.address.as_str(), "mesaj", true)).collect::<Vec<_>>()) }
+/// the first form of a result, one transaction for each: jjnet 0.2 has it
+fn single(a: &Account, seq: i64) -> Value { tx(a, "deneme", vec![("dugum", json!(node(1))), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq))]) }
 fn unsigned(t: &Value) -> Vec<(&str, Value)> { t.as_object().unwrap().iter().filter(|(k, _)| *k != "imza").map(|(k, v)| (k.as_str(), v.clone())).collect() }
 fn signed_text(t: &Value) -> String { Value::Object(unsigned(t).into_iter().map(|(k, v)| (k.to_string(), v)).collect()).to_string() }
 /// the same transaction with one field changed or added (None: removed), signed again
@@ -81,7 +93,6 @@ fn changed(a: &Account, t: &Value, field: &str, v: Option<Value>) -> Value {
 
 const SALT: &str = "000102030405060708090a0b0c0d0e0f";
 const SALT_2: &str = "ffffffffffffffffffffffffffffffff";
-fn all_on() -> Value { json!({ "network": NET, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1 }) }
 fn vote(a: &Account, root: &str, s: &Checkpoint, t: &Checkpoint) -> Vote { let l = Link::new(root, s.clone(), t.clone()); Vote { voter: a.address.clone(), sig: a.sign_(l.text().as_bytes()), link: l } }
 
 fn transactions() -> Value {
@@ -98,7 +109,6 @@ fn transactions() -> Value {
         ("takas-kilit", lock(&a, &b, 250_000_000, &[7; 32], 1500, 1_700_000_600_000, 8)),
         ("takas-al", take(&key("bob"), &lock(&a, &b, 250_000_000, &[7; 32], 1500, 1_700_000_600_000, 8), Some(&[7; 32]), MIN_FEE, 0)),
         ("takas-al that gives back", take(&key("bob"), &lock(&a, &b, 250_000_000, &[7; 32], 1500, 1_700_000_600_000, 8), None, MIN_FEE, 0)),
-        ("deneme", probe(&p, &a.address, "mesaj", true, 0)),
         ("denemeler", record(&p, &[node(1), node(2)], "0092", &[], 1)),
         ("denemeler with new nodes", { let mut n = [(node(3), 0x92u8), (node(4), 0x40)]; n.sort(); record(&p, &[], "", &n, 0) }),
     ];
@@ -127,7 +137,7 @@ fn tx_checks() -> Value {
         assert_eq!(r, want, "{}", what);
         cases.push(json!({ "what": what, "rules": rules, "height": height, "before": before, "tx": t, "result": r }));
     };
-    let on = all_on();
+    let on = on_vectors(json!({}));
     let p0 = pay(&a, &b.address, UNIT, MIN_FEE, 0);
     let sum = |amount: i64, fee: i64| pay(&a, &b.address, amount, fee, 0);
     case("a payment", &on, 1, &[], &p0, None);
@@ -171,16 +181,11 @@ fn tx_checks() -> Value {
     case("a reward binding to something that is not an address", &on, 1, &[], &changed(&a, &bound, "odul", Some(json!("x"))), Some("reward"));
     // probers
     let p = key("prober-1");
-    let single = json!({ "scoreHeight": 1, "probers": [p.address] });
-    let result = probe(&p, &node(1), "mesaj", true, 0);
-    case("a result", &single, 1, &[], &result, None);
-    case("a result from a key that is no prober", &single, 1, &[], &probe(&a, &node(1), "mesaj", true, 0), Some("unauthorized"));
-    case("a result of an unknown work kind", &single, 1, &[], &probe(&p, &node(1), "dns", true, 0), Some("work"));
-    case("a result that is not true or false", &single, 1, &[], &changed(&p, &result, "basari", Some(json!(1))), Some("format"));
-    let rec = merged(all_on(), json!({ "probers": [p.address] }));
+    let rec = merged(on.clone(), json!({ "probers": [p.address] }));
     let first = record(&p, &[], "", &[(node(1), 0x92)], 0);
     case("a record", &rec, 1, &[], &first, None);
-    case("a single result from proberRecordHeight on", &rec, 1, &[], &result, Some("kind"));
+    case("a record of a key that is no prober", &rec, 1, &[], &record(&a, &[], "", &[(node(1), 0x92)], 0), Some("unauthorized"));
+    case("the form of jjnet 0.2, one transaction for each result", &rec, 1, &[], &single(&p, 0), Some("kind"));
     case("a second record in the same block", &rec, 1, &[&first], &record(&p, &[node(1)], "80", &[], 1), Some("probe-twice"));
     case("a record for another list", &rec, 1, &[], &record(&p, &[node(2)], "80", &[], 0), Some("probe-list"));
     case("a record without a result", &rec, 1, &[], &record(&p, &[], "", &[], 0), Some("format"));
@@ -325,7 +330,7 @@ fn names() -> Value {
     let price: Vec<Value> = ["a", "jj", "abc", "abcd", "abcde", "a-long-name"].iter().map(|n| json!({ "name": n, "price": name_price(n), "leastDepositAt1000Bps": chain::min_name_deposit(name_price(n), 1000), "leastDepositAt3Bps": chain::min_name_deposit(name_price(n), 3) })).collect();
     let commits: Vec<Value> = ["alice", "bob"].iter().map(|n| json!({ "text": format!("JJ isim|jj|{}|{}", SALT, addr(n)), "hash": name_commit_hash("jj", SALT, &addr(n)) })).collect();
     for c in &commits { assert_eq!(json!(sha(c["text"].as_str().unwrap())), c["hash"]); }
-    let c = config(&all_on(), 1);
+    let c = config(&on_vectors(json!({})), 1);
     let k = |expiry: i64, reg: i64, prev_end: i64| Name { owner: addr("alice"), expiry, reg, prev_end };
     // 10080 blocks of grace
     let taken: Vec<Value> = [(1000, 1000), (1000, 1001), (1000, 11_080), (1000, 11_081)].iter().map(|(e, h)| json!({ "expiry": e, "height": h, "taken": name_taken(&k(*e, -1, -1), &c, *h) })).collect();
@@ -336,36 +341,36 @@ fn names() -> Value {
 // ---------------------------------------------------------------- scores and payouts
 fn score_updates() -> Value {
     let p = key("prober-1");
-    let run = |start: &str, rules: Value, results: &[bool]| {
-        let c = config(&on_vectors(merged(rules, json!({ "probers": [p.address] }))), 1);
+    let run = |start: &str, results: &[bool]| {
+        let c = config(&on_vectors(json!({ "probers": [p.address] })), 1);
         let mut d = State::empty();
-        d.height = 1;
-        let steps: Vec<Value> = results.iter().enumerate().map(|(i, good)| { assert_eq!(apply_tx(&mut d, &probe(&p, &node(1), "mesaj", *good, i as i64), &c), None); json!([good, bits(d.score["mesaj"][&node(1)])]) }).collect();
+        let steps: Vec<Value> = results.iter().enumerate().map(|(i, good)| { d.height = i as i64 + 1; let t = told(&d, &p, &[(&node(1), "mesaj", *good)]); assert_eq!(apply_tx(&mut d, &t, &c), None); json!([good, bits(scores(&d, &c, "mesaj")[&node(1)])]) }).collect();
         json!({ "start": start, "goodAndScoreAfter": steps })
     };
     let r = [true, true, true, true, false, false, true, false, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false, false, false];
     // the lower median, and a prober that has not reported the node
     let all = ["prober-1", "prober-2", "prober-3"];
     let median: Vec<Value> = [(vec![0.9, 0.2, 0.7], 3), (vec![0.9, 0.2], 3), (vec![0.9], 3), (vec![0.9, 0.2], 2), (vec![0.9], 2), (vec![0.9], 1)].into_iter().map(|(values, allowed)| {
-        let c = config(&on_vectors(json!({ "scoreHeight": 1, "proberSetHeight": 1, "probers": all[..allowed].iter().map(|n| addr(n)).collect::<Vec<_>>() })), 1);
+        let c = config(&on_vectors(json!({ "probers": all[..allowed].iter().map(|n| addr(n)).collect::<Vec<_>>() })), 1);
         let mut d = State::empty();
         d.height = 1;
         for (i, v) in values.iter().enumerate() { d.prober_score.entry("mesaj").or_default().entry(node(1)).or_default().insert(addr(all[i]), *v); }
         json!({ "allowedProbers": allowed, "values": values.iter().map(|v| bits(*v)).collect::<Vec<_>>(), "effective": bits(scores(&d, &c, "mesaj")[&node(1)]) })
     }).collect();
-    json!({ "about": "Scores as the 64 bits of the double, sign first.", "updates": [run("0.7 (below scoreHeight)", json!({}), &r[..8]), run("0.5 (from scoreHeight on)", json!({ "scoreHeight": 1 }), &r)], "threshold": bits(chain::THRESHOLD), "median": median })
+    json!({ "about": "Scores as the 64 bits of the double, sign first.", "updates": [run("0.5", &r)], "threshold": bits(chain::THRESHOLD), "median": median })
 }
 fn payouts() -> Value {
-    let c = config(&on_vectors(json!({ "scoreHeight": 1 })), 1);
+    let p = addr("prober-1");
+    let c = config(&on_vectors(json!({ "probers": [p] })), 1);
     let case = |what: &str, height: i64, fees: i64, miner: &str, rows: &[(&str, &[f64])], bound: &[(usize, &str)]| {
         let mut d = State::empty();
         d.height = height - 1;
-        for (w, l) in rows { for (i, p) in l.iter().enumerate() { d.score.get_mut(*w).unwrap().insert(node(i), *p); } }
+        for (w, l) in rows { for (i, p) in l.iter().enumerate() { d.prober_score.entry(*w).or_default().entry(node(i)).or_default().insert(addr("prober-1"), *p); } }
         for (i, a) in bound { d.reward_address.insert(node(*i), addr(a)); }
         let paid = payouts_sorted(&d, &c, height, &addr(miner), fees);
         assert_eq!(paid.iter().map(|x| x.1).sum::<i64>(), reward(height) as i64 + fees);
-        let of = |m: &PMap<str, f64>| m.iter().map(|(a, p)| (a.to_string(), json!(bits(*p)))).collect::<Map<_, _>>();
-        json!({ "what": what, "height": height, "fees": fees, "miner": addr(miner), "scores": d.score.iter().filter(|(_, m)| !m.is_empty()).map(|(w, m)| (w.to_string(), json!(of(m)))).collect::<Map<_, _>>(),
+        let of = |m: &BTreeMap<String, f64>| m.iter().map(|(a, p)| (a.to_string(), json!(bits(*p)))).collect::<Map<_, _>>();
+        json!({ "what": what, "height": height, "fees": fees, "miner": addr(miner), "scores": chain::all_scores(&d, &c).iter().filter(|(_, m)| !m.is_empty()).map(|(w, m)| (w.to_string(), json!(of(m)))).collect::<Map<_, _>>(),
             "rewardAddresses": d.reward_address.json(), "odeme": paid.into_iter().map(|(a, m)| (a, json!(m))).collect::<Map<_, _>>() })
     };
     // scores as they come from updates, so that their sum depends on its order
@@ -591,33 +596,40 @@ fn dump(z: &Chain, hash: &str) -> Value {
 fn chain_basic() -> Value {
     let p = key("prober-1");
     let (m, a, b) = (key("miner"), key("alice"), key("bob"));
-    let mut n = Net::new(json!({ "probers": [p.address], "blockTime": 60_000, "window": 4, "initialWork": 4, "scoreHeight": 7 }), 2);
+    let mut n = Net::new(json!({ "probers": [p.address], "blockTime": 60_000, "window": 4, "initialWork": 4 }), 2);
     n.refused("format", "a block without its time", vec![], None, |b| { b.as_object_mut().unwrap().remove("zaman"); });
     n.refused("format", "`zorluk` is no integer", vec![], None, |b| b["zorluk"] = json!(2.5));
     let first = n.make(&n.tip(), "miner", vec![], None, |b| b["zorluk"] = json!(0));
     assert_eq!(n.give(&first, None, "`zorluk` is an integer and nothing else is asked of it: the proof of work is about `is`"), "ok");
     n.time += 60_000;
-    n.block("miner", vec![probe(&p, &node(1), "mesaj", true, 0), probe(&p, &node(1), "site", false, 1), probe(&p, &node(2), "mesaj", true, 2), pay(&m, &node(9), 1, MIN_FEE, 0)], None);
+    let known = [node(1), node(2), a.address.clone()];
+    let round = |n: &Net, parent: &str| told(&n.z.states[parent], &p, &[(&known[0], "mesaj", true), (&known[0], "site", false), (&known[1], "mesaj", true), (&known[2], "mesaj", true)]);
+    let record = round(&n, &n.tip());
+    n.block("miner", vec![record, pay(&m, &node(9), 1, MIN_FEE, 0)], None);
     let fork = n.tip();
-    n.noted("miner", vec![pay(&m, &a.address, 3 * UNIT, MIN_FEE, 1)], None, "the scores of block 2 take part in the reward from here on");
+    let record = round(&n, &fork);
+    n.block("miner", vec![record.clone(), pay(&m, &a.address, 3 * UNIT, MIN_FEE, 1)], None);
     // two more blocks at height 3 with the same work: one with a larger hash and one with a smaller one
     let ours = n.tip();
-    let tied = |n: &Net, smaller: bool| (0..).map(|ms| n.make(&fork, "other-miner", vec![], None, |b| b["zaman"] = json!(b["zaman"].as_i64().unwrap() + ms))).find(|b| (b["hash"].as_str().unwrap() < ours.as_str()) == smaller).unwrap();
+    let tied = |n: &Net, smaller: bool| (0..).map(|ms| n.make(&fork, "other-miner", vec![record.clone()], None, |b| b["zaman"] = json!(b["zaman"].as_i64().unwrap() + ms))).find(|b| (b["hash"].as_str().unwrap() < ours.as_str()) == smaller).unwrap();
     let (tie, less) = (tied(&n, false), tied(&n, true));
     assert_eq!(n.give(&tie, None, "a second block at height 3 with the same work and a larger hash: the tip stays"), "ok");
     assert_eq!(n.z.tip, ours);
     assert_eq!(n.give(&less, None, "a third block at height 3 with the same work and a smaller hash: it becomes the tip, although it came last"), "ok");
     assert_eq!(n.z.tip, less["hash"].as_str().unwrap());
-    let next = n.make(tie["hash"].as_str().unwrap(), "other-miner", vec![pay(&m, &a.address, 4 * UNIT, MIN_FEE, 1)], None, |_| {});
-    assert_eq!(n.give(&next, None, "this branch has more work now: it has the tip"), "ok");
+    let record = round(&n, tie["hash"].as_str().unwrap());
+    let next = n.make(tie["hash"].as_str().unwrap(), "other-miner", vec![record, pay(&m, &a.address, 4 * UNIT, MIN_FEE, 1)], None, |_| {});
+    assert_eq!(n.give(&next, None, "this branch has more work now: it has the tip. After the third good result a score is above 0.6"), "ok");
     assert_eq!(n.z.tip, next["hash"].as_str().unwrap());
     n.refused("payouts", "the miner takes one unit too much", vec![], None, |b| { let x = b["odeme"][addr("miner")].as_i64().unwrap(); b["odeme"][addr("miner")] = json!(x + 1); });
-    n.block("miner", vec![commit(&a, "alice", SALT, UNIT / 10, 0)], None);
+    n.noted("miner", vec![commit(&a, "alice", SALT, UNIT / 10, 0)], None, "the scores of block 4 take part in the reward from here on");
     n.refused("time-behind", "the time of the parent", vec![], None, |b| { b["zaman"] = json!(b["zaman"].as_i64().unwrap() - 60_000); });
     n.refused("bad-pow", "`is` is not the required work", vec![], None, |b| { b["is"] = json!(b["is"].as_i64().unwrap() + 1); });
     n.ahead(180_001, "more than 3 minutes ahead of the clock, for these rules have no futureLimit");
-    n.block("miner", vec![probe(&p, &node(3), "mesaj", true, 3), probe(&p, &a.address, "mesaj", true, 4)], None);
-    n.block("miner", vec![probe(&p, &node(4), "mesaj", true, 5), probe(&p, &node(3), "mesaj", false, 6)], None);
+    let record = told(n.z.state(), &p, &[(&node(3), "mesaj", true), (&node(1), "site", true), (&a.address, "mesaj", true)]);
+    n.block("miner", vec![record], None);
+    let record = told(n.z.state(), &p, &[(&node(4), "mail", true), (&node(3), "mesaj", false), (&node(2), "mesaj", false)]);
+    n.noted("miner", vec![record], None, "node 2 falls below 0.6: no share from the next block on");
     n.time += 400_000;
     n.block("miner", vec![], None);
     n.refused("tx-fee", "fee 0", vec![pay(&a, &b.address, 1, 0, 1)], None, |_| {});
@@ -632,7 +644,7 @@ fn chain_basic() -> Value {
 fn bind_like(a: &Account, seq: i64) -> Value { bind(a, &addr("carol"), seq) }
 fn chain_names() -> Value {
     let (m, a, b, c) = (key("miner"), key("alice"), key("bob"), key("carol"));
-    let mut n = Net::new(json!({ "blockTime": 60_000, "window": 20, "initialWork": 2, "scoreHeight": 1, "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 3 } }, { "height": 13, "values": { "blockMaxTxs": 1 } }] }), 1);
+    let mut n = Net::new(json!({ "blockTime": 60_000, "window": 20, "initialWork": 2, "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 3 } }, { "height": 13, "values": { "blockMaxTxs": 1 } }] }), 1);
     for _ in 0..3 { n.block("miner", vec![], None); }
     n.block("miner", vec![commit(&m, "before", SALT, UNIT / 10, 0)], None);
     n.block("miner", vec![pay(&m, &a.address, 5 * UNIT, MIN_FEE, 1), pay(&m, &b.address, 5 * UNIT, MIN_FEE, 2), pay(&m, &c.address, 5 * UNIT, MIN_FEE, 3), register(&m, "before", 4, Some(SALT))], None);
@@ -718,32 +730,28 @@ fn chain_swaps() -> Value {
 }
 fn chain_probers() -> Value {
     let (p, q, r) = (key("prober-1"), key("prober-2"), key("prober-3"));
-    let mut n = Net::new(json!({ "scoreHeight": 1, "proberSetHeight": 3, "proberRecordHeight": 5, "probers": [p.address, q.address], "proberSchedule": [{ "height": 8, "probers": [p.address, q.address, r.address] }, { "height": 12, "probers": [q.address, r.address] }],
+    let mut n = Net::new(json!({ "probers": [p.address, q.address], "proberSchedule": [{ "height": 8, "probers": [p.address, q.address, r.address] }, { "height": 12, "probers": [q.address, r.address] }],
         "params": [{ "height": 0, "values": { "proberNodeIdle": 2, "proberNodeIdleRounds": 2 } }] }), 1);
-    n.block("miner", vec![probe(&p, &node(1), "mesaj", true, 0), probe(&q, &node(1), "mesaj", true, 0), probe(&p, &node(2), "isim", true, 1)], None);
-    n.block("miner", vec![probe(&q, &node(1), "mesaj", true, 1), probe(&p, &node(1), "mesaj", true, 2)], None);
-    n.noted("miner", vec![probe(&p, &node(1), "mesaj", false, 3)], None, "proberSetHeight: every allowed prober starts with the single score, then the result moves only its own");
-    n.block("miner", vec![probe(&q, &node(3), "mail", true, 2)], None);
-    n.refused("tx-kind", "a single result from proberRecordHeight on", vec![probe(&p, &node(1), "mesaj", true, 4)], None, |_| {});
-    let new = |l: &[(usize, u8)]| { let mut v: Vec<(String, u8)> = l.iter().map(|(i, b)| (node(*i), *b)).collect(); v.sort(); v };
-    let first = new(&[(1, 0x92), (4, 0x80)]);
-    let mut list: Vec<String> = first.iter().map(|x| x.0.clone()).collect();
-    n.block("miner", vec![record(&p, &[], "", &first, 4), record(&q, &[], "", &new(&[(1, 0x80)]), 3)], None);
-    n.refused("tx-probe-list", "a record for the empty list", vec![record(&p, &[], "", &new(&[(5, 0x80)]), 5)], None, |_| {});
-    // prober-1 tests only node 1 from here on
-    let node_1 = |l: &[String]| format!("{}80", "00".repeat(l.iter().position(|x| *x == node(1)).unwrap()));
-    n.noted("miner", vec![record(&p, &list, &node_1(&list), &new(&[(5, 0x80)]), 5)], None, "a new node gets the next number");
-    list.push(node(5));
-    n.noted("miner", vec![record(&p, &list, &node_1(&list), &[], 6)], None, "prober-1 gives up node 4 (last result two blocks and two records ago), and its scores for nodes that never were in its list");
-    list.retain(|x| *x != node(4));
-    n.noted("miner", vec![record(&r, &[], "", &new(&[(1, 0x40)]), 0)], None, "prober-3 joins: before the transactions it gets the effective scores of the block before");
-    n.noted("miner", vec![record(&p, &list, &node_1(&list), &[], 7), record(&q, &[node(1)], "80", &[], 4)], None, "prober-1 gives up node 5");
-    n.block("miner", vec![], None);
-    n.block("miner", vec![record(&r, &[node(1)], "", &new(&[(6, 0xaa)]), 1)], None);
-    n.noted("miner", vec![], None, "prober-1 is not allowed any more: its list and scores are gone");
-    n.refused("tx-auth", "a record of a prober that left", vec![record(&p, &[], "", &new(&[(1, 0x80)]), 8)], None, |_| {});
-    n.block("miner", vec![], None);
-    n.file("Single results, one score per prober from height 3, records from height 5, probers that join and leave, nodes that are given up.")
+    let node: Vec<String> = (0..7).map(node).collect();
+    let good = |i: usize| (node[i].as_str(), "mesaj", true);
+    let next = |n: &mut Net, l: &[(&Account, &[(&str, &str, bool)])], note: &str| { let txs = l.iter().map(|(a, results)| told(n.z.state(), a, results)).collect(); n.noted("miner", txs, None, note); };
+    next(&mut n, &[(&p, &[good(1), (&node[1], "site", false), (&node[2], "isim", true)]), (&q, &[good(1)])], "each prober has its own score of a node; the lower median counts, and without a result it is 0.5");
+    next(&mut n, &[(&p, &[good(1)]), (&q, &[good(1)])], "");
+    n.refused("tx-kind", "the form of jjnet 0.2, one transaction for each result", vec![single(&p, 2)], None, |_| {});
+    n.refused("tx-probe-list", "a record for the empty list", vec![record(&p, &[], "", &[(node[5].clone(), 0x80)], 2)], None, |_| {});
+    next(&mut n, &[(&p, &[(&node[1], "mesaj", false)])], "prober-1 gives up node 2: its last result is two blocks and two records ago. Nobody else has a score for it");
+    next(&mut n, &[(&q, &[good(1), (&node[3], "mail", true)])], "a new node gets the next number");
+    next(&mut n, &[(&p, &[good(1), good(4)]), (&q, &[good(1)])], "");
+    next(&mut n, &[(&p, &[good(1), good(5)])], "");
+    next(&mut n, &[(&p, &[good(1)])], "prober-1 gives up node 4: the nodes behind it move up by one number");
+    next(&mut n, &[(&r, &[(&node[1], "mesaj", false)])], "prober-3 joins: before the transactions it gets the effective scores of the block before");
+    next(&mut n, &[(&p, &[good(1)]), (&q, &[good(1)])], "prober-1 gives up node 5, and prober-2 node 3: only prober-3 has scores for them now");
+    next(&mut n, &[(&r, &[(&node[6], "mesaj", true), (&node[6], "site", true), (&node[6], "mail", true), (&node[6], "isim", true)])], "");
+    next(&mut n, &[(&r, &[good(1)])], "the third record of prober-3, three blocks after its first: its scores for nodes that never were in its list are gone");
+    next(&mut n, &[], "prober-1 is not allowed any more: its list and scores are gone");
+    n.refused("tx-auth", "a record of a prober that left", vec![record(&p, &[], "", &[(node[1].clone(), 0x80)], 7)], None, |_| {});
+    next(&mut n, &[], "");
+    n.file("Records of the probers in blocks: one score per prober, probers that join and leave, nodes that are given up.")
 }
 fn chain_finality() -> Value {
     let who: Vec<Account> = (1..=6).map(|i| key(&format!("member-{}", i))).collect();
@@ -755,8 +763,10 @@ fn chain_finality() -> Value {
     fn own(n: &Net, a: &Account) -> Vote { let f = n.z.finality_v2_tip().unwrap(); vote(a, &n.z.root, &f.branch.highest_justified(), &f.branch.tip) }
     let of = |n: &Net, l: &[usize]| -> Vec<Value> { l.iter().map(|i| fin::vote_record(&own(n, &who[i - 1]))).collect() };
     let one = |v: Vote| Some(vec![fin::vote_record(&v)]);
-    // everybody but member-5 is scored in block 1; scoreHeight is not set, so one good result gives 0.73
-    n.noted("miner", [0, 1, 2, 3, 5].iter().enumerate().map(|(s, i)| probe(&p, &who[*i].address, "mesaj", true, s as i64)).collect(), None, "the root is final from the start, and the members of the epochs 0 and 1 are those that the rules name");
+    // three good results give 0.6355: everybody but member-5 has them in the blocks 1 to 3, member-5 in 2 to 4
+    let scored = |h: i64| -> Vec<&Account> { [0, 1, 2, 3, 5, 4].iter().filter(|i| if **i == 4 { (2..=4).contains(&h) } else { h <= 3 }).map(|i| &who[*i]).collect() };
+    let record = told_good(n.z.state(), &p, &scored(1));
+    n.noted("miner", vec![record], None, "the root is final from the start, and the members of the epochs 0 and 1 are those that the rules name");
     let good = own(&n, &who[0]);
     let (s, t) = (good.link.source.clone(), good.link.target.clone());
     n.refused("oy-root", "a vote for another network", vec![], one(vote(&who[0], &fake_hash(0), &s, &t)), |_| {});
@@ -787,9 +797,9 @@ fn chain_finality() -> Value {
         let mut l = match h { 2..=20 => vec![1, 2, 3, 4], 21..=24 => vec![1, 2, 3], 27..=35 => vec![], _ => vec![1, 2] };
         if h == 5 || (9..=26).contains(&h) || h >= 36 { l.push(5); }
         let (mut txs, mut records, mut note) = (Vec::new(), of(&n, &l), "");
+        if h <= 4 { txs.push(told_good(n.z.state(), &p, &scored(h))); }
         match h {
-            3 => txs = who.iter().enumerate().map(|(s, a)| pay(&m, &a.address, UNIT + UNIT / 10, MIN_FEE, s as i64)).collect(),
-            4 => txs.push(probe(&p, &who[4].address, "mesaj", true, 5)),
+            3 => txs.extend(who.iter().enumerate().map(|(s, a)| pay(&m, &a.address, UNIT + UNIT / 10, MIN_FEE, s as i64))),
             5 => { txs = [0, 1, 2, 3, 5].iter().map(|i| bond(&who[*i], "uye-ol", 0)).collect(); note = "bondHeight: five bonds; member-5 is a candidate now: its vote counts as activity, and it joins the set of epoch 2 at this snapshot"; }
             6 => { n.refused("tx-no-bond", "asked to leave without a bond", vec![bond(&who[4], "uye-cik", 0)], None, |_| {}); txs.push(bond(&who[4], "uye-ol", 0)); }
             8 => {
@@ -849,7 +859,8 @@ fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
     let mut cast: BTreeMap<usize, Vec<Vote>> = BTreeMap::new();
     let gift = |amount: i64, first: usize| who.iter().enumerate().map(|(s, a)| pay(&m, &a.address, amount, MIN_FEE, (first + s) as i64)).collect::<Vec<_>>();
     // scores for the first members and money for all, while the first members vote for every block
-    for txs in [who.iter().take(9).enumerate().map(|(s, a)| probe(&p, &a.address, "mesaj", true, s as i64)).collect(), vec![], gift(UNIT * 6 / 10, 0), vec![], gift(UNIT * 6 / 10, 12)] {
+    for (i, mut txs) in [vec![], vec![], gift(UNIT * 6 / 10, 0), vec![], gift(UNIT * 6 / 10, 12)].into_iter().enumerate() {
+        if i < 3 { txs.push(told_good(n.z.state(), &p, &who[..9].iter().collect::<Vec<_>>())); }
         let f = n.z.finality_v2_tip().unwrap().clone();
         let votes: Vec<Vote> = if f.branch.tip.height == 0 { vec![] } else { who.iter().take(9).map(|a| vote(a, &n.z.root, &f.branch.highest_justified(), &f.branch.tip)).collect() };
         for (i, v) in votes.iter().enumerate() { cast.entry(i).or_default().push(v.clone()); }
@@ -875,12 +886,13 @@ fn mixed(seed: u64, blocks: usize) -> (Value, BTreeMap<&'static str, usize>) {
             let i = d.below(who.len());
             let (a, seq) = (&who[i], |st: &State, a: &Account| st.seq.get(&a.address).copied().unwrap_or(0));
             let t = match d.below(8) {
-                0..=3 => probe(&p, &a.address, ["mesaj", "mesaj", "site", "mail"][d.below(4)], d.percent(62), seq(&st, &p)),
+                // a block takes one record: some neighbours at once
+                0..=3 => { let round: Vec<(&str, &str, bool)> = (0..1 + d.below(4)).map(|j| (who[(i + j) % 12].address.as_str(), ["mesaj", "mesaj", "site", "mail"][d.below(4)], d.percent(62))).collect(); told(&st, &p, &round) }
                 4 | 5 => bond(a, "uye-ol", seq(&st, a)),
                 6 => bond(a, "uye-cik", seq(&st, a)),
                 _ => pay(a, &who[d.below(12)].address, 1 + d.below(5000) as i64, MIN_FEE, seq(&st, a)),
             };
-            if apply_tx(&mut st, &t, &n.z.config).is_none() { *seen.entry(match t["tur"].as_str().unwrap() { "uye-ol" => "bond", "uye-cik" => "exit", "deneme" => "probe", _ => "payment" }).or_default() += 1; txs.push(t); }
+            if apply_tx(&mut st, &t, &n.z.config).is_none() { *seen.entry(match t["tur"].as_str().unwrap() { "uye-ol" => "bond", "uye-cik" => "exit", "denemeler" => "record", _ => "payment" }).or_default() += 1; txs.push(t); }
         }
         // votes: in stretches by almost all, by about half, or by nobody
         let mut records: Vec<Value> = Vec::new();
@@ -946,7 +958,8 @@ impl Voting {
         let p = key("prober-1");
         let mut n = Net::new(json!({ "probers": [p.address], "stateDepth": depth, "blockTime": 1, "initialWork": 16, "firstMembers": who[..members].iter().map(|a| a.address.as_str()).collect::<Vec<_>>(),
             "params": [{ "height": 0, "values": { "finalityEpochBlocks": epoch, "finalityInactivityBlocks": 4 * epoch, "finalitySpanEpochs": 2, "finalityActivityPerBlock": 2 } }] }), 2);
-        n.block("miner", who.iter().enumerate().map(|(s, a)| probe(&p, &a.address, "mesaj", true, s as i64)).collect(), None);
+        let first = told_good(n.z.state(), &p, &who.iter().collect::<Vec<_>>());
+        n.block("miner", vec![first], None);
         Voting { n, who }
     }
     /// the votes of some members for the block `at`, from the highest justified block of its chain
@@ -954,10 +967,11 @@ impl Voting {
         let f = self.n.z.finality_v2(at).unwrap();
         who.iter().map(|i| fin::vote_record(&vote(&self.who[i - 1], &self.n.z.root, &f.branch.highest_justified(), &f.branch.tip))).collect()
     }
-    /// a block on `parent` with the votes of these members for `parent`
+    /// A block on `parent` with the votes of these members for `parent`. The first three blocks of every branch have a record that calls all of them good
     fn on(&mut self, parent: &str, miner: &str, who: &[usize], want: &str, note: &str) -> String {
         let votes = if who.is_empty() { None } else { Some(self.votes(parent, who)) };
-        let b = self.n.make(parent, miner, vec![], votes, |_| {});
+        let txs = if self.n.z.height_at(parent) < 3 { vec![told_good(&self.n.z.states[parent], &key("prober-1"), &self.who.iter().collect::<Vec<_>>())] } else { vec![] };
+        let b = self.n.make(parent, miner, txs, votes, |_| {});
         assert_eq!(self.n.give(&b, None, note), want, "{}", note);
         self.n.time += 60_000;
         b["hash"].as_str().unwrap().into()
@@ -972,9 +986,10 @@ impl Voting {
 /// the names of the checks for records that chain-finality does not reach
 fn chain_records() -> Value {
     let mut v = Voting::new(4, 3, 5, 9);
+    for _ in 2..=4 { let tip = v.n.tip(); v.on(&tip, "miner", &[], "ok", ""); }       // the votes of the blocks 5 and 6 are in one epoch
     let (root, tip) = (v.n.z.root.clone(), v.n.tip());
     let (s, t) = { let f = v.n.z.finality_v2_tip().unwrap(); (f.branch.start.clone(), f.branch.tip.clone()) };
-    let other = Checkpoint::new(1, &fake_hash(1));
+    let other = Checkpoint::new(t.height, &fake_hash(1));
     let twice = |a: &Account, root: &str| Evidence { first: vote(a, root, &s, &t), second: vote(a, root, &s, &other) };
     let one = |e: &Evidence| Some(vec![fin::evidence_record(e)]);
     let third = v.votes(&tip, &[6, 7, 8]);
@@ -995,7 +1010,7 @@ fn chain_records() -> Value {
     v.n.refused("kanit-repeat", "evidence against the same identity again", vec![], one(&e), |_| {});
     let (mut refused, mut gone) = (false, false);
     let mut sets: BTreeMap<i64, MemberSet> = BTreeMap::new();
-    for h in 4..=55 {
+    for h in 7..=58 {
         let tip = v.n.tip();
         let f = v.n.z.finality_v2_tip().unwrap().clone();
         sets.extend(f.sets.sets.iter().map(|(e, m)| (*e, (**m).clone())));
@@ -1156,13 +1171,12 @@ fn rules_files() -> Value {
     const EMPTY: &str = "an empty file";
     let named = |v: Value| merged(json!({ "network": NET }), v);
     let swaps = |v: Value| merged(json!({ "swapHeight": 5 }), v);
-    let records = |extra: Value| merged(json!({ "scoreHeight": 1, "proberSetHeight": 5, "proberRecordHeight": 9 }), extra);
     let list: Vec<(&str, Value, bool)> = vec![
         (EMPTY, json!({}), false), ("a name", json!({}), true), ("no name", json!({ "network": null }), false), ("an empty name is none", json!({ "network": "" }), false),
-        ("an unknown key", json!({ "somethingElse": [1] }), false), ("an unknown key without a value", json!({ "somethingElse": null }), false), ("null counts as absent", json!({ "scoreHeight": null, "probers": null }), true), ("height 0 is never", json!({ "scoreHeight": 0 }), true),
+        ("an unknown key", json!({ "somethingElse": [1] }), false), ("an unknown key without a value", json!({ "somethingElse": null }), false), ("null counts as absent", json!({ "swapHeight": null, "probers": null }), true), ("height 0 is never", json!({ "swapHeight": 0 }), true),
         ("encryption between nodes", json!({ "p2pEncryption": "require" }), true), ("encryption only where the other node has it, as in jjnet 0.2", json!({ "p2pEncryption": "prefer" }), false),
-        ("a height as text", json!({ "scoreHeight": "5" }), false), ("a height with a point", json!({ "scoreHeight": 5.0 }), false), ("a negative height", json!({ "scoreHeight": -1 }), false),
-        ("the largest height, 2^53 - 1", json!({ "scoreHeight": 9_007_199_254_740_991i64 }), true), ("2^53", json!({ "scoreHeight": 9_007_199_254_740_992i64 }), false),
+        ("a height as text", json!({ "swapHeight": "5" }), false), ("a height with a point", json!({ "swapHeight": 5.0 }), false), ("a negative height", json!({ "swapHeight": -1 }), false),
+        ("the largest height, 2^53 - 1", json!({ "swapHeight": 9_007_199_254_740_991i64 }), true), ("2^53", json!({ "swapHeight": 9_007_199_254_740_992i64 }), false),
         ("difficulty 52", json!({ "difficulty": 52 }), true), ("difficulty 53", json!({ "difficulty": 53 }), false), ("window 0", json!({ "window": 0 }), false), ("blockTime 0", json!({ "blockTime": 0 }), false), ("initialWork 0", json!({ "initialWork": 0 }), false),
         ("randomxVersion 2", json!({ "randomxVersion": 2 }), true), ("randomxVersion 3", json!({ "randomxVersion": 3 }), false), ("a network name that is no text", json!({ "network": 5 }), false),
         ("probers", json!({ "probers": keys(&["prober-1", "prober-2"]) }), true), ("probers as text", json!({ "probers": addr("prober-1") }), false), ("a prober in capital digits", json!({ "probers": [addr("prober-1").to_uppercase()] }), false),
@@ -1193,9 +1207,8 @@ fn rules_files() -> Value {
         ("a key of jjnet 0.2: fees", json!({ "feeHeight": 1 }), false), ("a key of jjnet 0.2: the name of the network in transactions", json!({ "networkSigHeight": 1 }), false), ("a key of jjnet 0.2: name transfers", json!({ "transferHeight": 1 }), false),
         ("a key of jjnet 0.2: names with a commitment", json!({ "nameCommitHeight": 1 }), false), ("a key of jjnet 0.2: finality before v2", json!({ "finalityMin": 3 }), false), ("a key of jjnet 0.2: its members", json!({ "finalityMembers": [] }), false), ("a key of jjnet 0.2: the height of finality v2", json!({ "finalityV2Height": 1 }), false), ("a key of jjnet 0.2: its start checkpoint", json!({ "finalityV2Start": { "height": 5, "hash": hash } }), false),
         ("swapMin below minFee", swaps(json!({ "params": p(json!({ "swapMin": 99_999 })) })), false), ("swapMin below a higher minFee", swaps(json!({ "minFee": 100_000_001 })), false), ("the same numbers without swapHeight", json!({ "minFee": 100_000_001 }), true),
-        ("one score per prober before scores start at 0.5", json!({ "scoreHeight": 6, "proberSetHeight": 5 }), false), ("at the same height", json!({ "scoreHeight": 5, "proberSetHeight": 5 }), true),
-        ("records", records(json!({})), true), ("records before one score per prober", records(json!({ "proberSetHeight": 10 })), false), ("records of all probers in a quarter of a block", records(json!({ "probers": keys(&["prober-1", "prober-2"]), "params": p(json!({ "blockMaxBytes": 50_000 })) })), false),
-        ("the same with room for them", records(json!({ "probers": keys(&["prober-1", "prober-2"]), "params": p(json!({ "blockMaxBytes": 96_000 })) })), true),
+        ("no room for the records of all probers in a quarter of a block", json!({ "probers": keys(&["prober-1", "prober-2"]), "params": p(json!({ "blockMaxBytes": 50_000 })) }), false), ("the same with room for them", json!({ "probers": keys(&["prober-1", "prober-2"]), "params": p(json!({ "blockMaxBytes": 96_000 })) }), true),
+        ("a key of jjnet 0.2: the start of scores", json!({ "scoreHeight": 1 }), false), ("a key of jjnet 0.2: one score per prober", json!({ "proberSetHeight": 1 }), false), ("a key of jjnet 0.2: records", json!({ "proberRecordHeight": 1 }), false),
     ];
     let list = list.into_iter().map(|(what, rules, accepted)| (what, if what == EMPTY { rules } else { named(rules) }, accepted));
     json!({ "about": "Rules files. `accepted` false: a node with this file does not start. The message is the one of this program, not part of the rules.", "cases": list.map(|(what, rules, accepted)| {

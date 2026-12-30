@@ -21,12 +21,11 @@ fn chain() -> (Chain, Vec<String>, String) {
     let (p, m) = (acct(9), [acct(100), acct(101), acct(102)]);
     let r = json!({ "probers": [p.address], "stateDepth": 7, "firstMembers": m.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
     let mut z = net::chain(r);
-    let txs = m.iter().enumerate().map(|(i, a)| net::probe(&p, &a.address, "mesaj", true, i as i64)).collect();
     let votes = |z: &Chain, s: &str, t: &str| -> Vec<Value> { m.iter().map(|a| {
         let link = Link::new(&root(), Checkpoint::new(z.height_at(s), s), Checkpoint::new(z.height_at(t), t));
         vote_record(&Vote { voter: a.address.clone(), sig: a.sign_(link.text().as_bytes()), link })
     }).collect() };
-    let b1 = add(&mut z, &root(), txs, vec![], 1);
+    let b1 = add(&mut z, &root(), vec![], vec![], 1);
     let b2 = add(&mut z, &b1, vec![], vec![], 1);
     let b3 = add(&mut z, &b2, vec![], vec![], 1);
     let side = add(&mut z, &b2, vec![], vec![], 2);

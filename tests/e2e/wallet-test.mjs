@@ -77,7 +77,7 @@ try {
   check('the reference helper reads the keystore the Rust wallet created (same address)', !!refWords && account(seed(refWords), 0).address === readAddress(jjR));
   rc('peer.json', 'create', '--network', 'wallet-1'); const jjN = rc('peer.json', 'address').output.trim(), inN = rc('peer.json', 'address', '--internal', '1').output.trim();
   mkdirSync(join(temp, 'data'), { recursive: true });
-  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
+  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', blockTime: 1000, window: 20, initialWork: 256 }));
   processes.push(spawn(JJNET, ['node', '--port', String(PORT), '--data', join(temp, 'data'), '--difficulty', '8', '--rate', '4000', '--reward', inR], { stdio: 'ignore' }));
   await until(async () => (await get(D + '/status'))?.bakiye?.[inR] >= 12 * UNIT, 60000);
   const b1 = rc('rust.json', 'balance');

@@ -15,6 +15,11 @@ pub fn canonical(rules: &Value) -> String { rules.to_string() }
 pub fn hash(rules: &Value) -> String { sha(&canonical(rules)) }
 /// the name of the network. Every network has one; empty: these are no rules that this program follows (`Config::check_params`)
 pub fn network(rules: &Value) -> &str { rules.get("network").and_then(|v| v.as_str()).unwrap_or("") }
+/// `--prober` against rules that are there. Whose records count is a rule, the same for every node and every start, so an option cannot change it. Err: what to tell the operator
+pub fn agrees_on_prober(rules: &Value, option: Option<&String>) -> Result<(), String> {
+    let named = |p: &str| rules.get("probers").and_then(|l| l.as_array()).map_or(false, |l| l.iter().any(|x| x.as_str() == Some(p)));
+    match option { Some(p) if !named(p) => Err(format!("PROBER MISMATCH: the rules of this network do not name the prober {}. Whose records count is a rule; leave --prober out", p)), _ => Ok(()) }
+}
 
 /// What comparing a peer's rules with ours says at a tip
 #[derive(Debug, PartialEq)]

@@ -4,8 +4,8 @@
 // randomxHeight: the rule switch and the work schedule without hashing, and one nonce search with a few RandomX hashes (one 256 MB machine).
 // RandomX mining across the boundary is covered by src/bin/rx-chain-test.rs and tests/e2e/mining-test.mjs.
 // Run: cargo test --release --test rule_heights
-use jj_core::chain::{apply_tx, block_hash, find_work, payouts_sorted, rx_blob, rx_enough, tx_fee, Chain, Config, State};
-use jj_core::wallet::{account_from_seed, add_network, Account};
+use jj_core::chain::{block_hash, find_work, payouts_sorted, rx_blob, rx_enough, tx_fee, Chain, Config};
+use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Map, Value};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
@@ -16,12 +16,6 @@ const T0: i64 = 1_800_000_000_000;
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn config(mut rules: Value) -> Config { rules["network"] = json!(NET); Config::from_rules(&rules, DIFF) }
 fn chain(rules: Value) -> Chain { Chain::new_(config(rules)) }
-fn state_with(height: i64, funded: &[(&Account, i64)]) -> State {
-    let mut d = State::empty();
-    d.height = height;
-    for (a, m) in funded { d.balance.insert(a.address.clone(), *m); d.supply += m; }
-    d
-}
 /// An empty block on `parent`
 fn block_on(z: &Chain, parent: &str, miner: &str, time: i64) -> Value {
     let height = z.height_at(parent) + 1;
@@ -47,21 +41,6 @@ fn add(z: &mut Chain, time: i64, now: i64) -> Result<(), &'static str> {
     let tip = z.tip.clone();
     let b = block_on(z, &tip, &acct(9).address, time);
     z.add_block(&b, now)
-}
-
-// ---------------------------------------------------------------- scoreHeight: starting score of a newly probed node (0.7 -> 0.5)
-#[test]
-fn score_height_changes_first_probe_score() {
-    let (p, node) = (acct(1), acct(2));
-    let cfg = config(json!({ "scoreHeight": 10, "probers": [p.address] }));
-    let probe = p.signed(add_network(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node.address)), ("is", json!("site")), ("basari", json!(true)), ("sira", json!(0))], NET));
-    for (h, first) in [(9, 0.7f64), (10, 0.5f64)] {
-        let mut d = state_with(h, &[]);
-        assert_eq!(apply_tx(&mut d, &probe, &cfg), None);
-        let score = jj_core::chain::scores(&d, &cfg, "site")[&node.address];
-        assert!((score - (first * 0.9 + 0.1)).abs() < 1e-12, "height {h}: score {score}");
-    }
-    // consequence: before H one successful probe already crosses THRESHOLD (0.6): 0.73; from H it does not: 0.55
 }
 
 // ---------------------------------------------------------------- randomxHeight: rule switch and work schedule only (no RandomX hashing)
@@ -103,6 +82,6 @@ fn randomx_search_returns_the_first_good_nonce_and_its_try_count() {
 // ---------------------------------------------------------------- a height of 0 means "never", as in the JavaScript prototype
 #[test]
 fn zero_height_means_unset() {
-    let cfg = config(json!({ "scoreHeight": 0, "randomxHeight": 0 }));
-    assert_eq!((cfg.score_height, cfg.randomx_height), (None, None));
+    let cfg = config(json!({ "swapHeight": 0, "randomxHeight": 0 }));
+    assert_eq!((cfg.swap_height, cfg.randomx_height), (None, None));
 }

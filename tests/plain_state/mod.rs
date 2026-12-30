@@ -15,7 +15,6 @@ const SAFE: f64 = 9_007_199_254_740_991.0;
 pub struct Plain {
     pub balance: BTreeMap<String, i64>,
     pub seq: BTreeMap<String, i64>,
-    pub score: BTreeMap<String, BTreeMap<String, f64>>,
     pub supply: i64,
     pub reward_address: BTreeMap<String, String>,
     pub names: BTreeMap<String, Name>,
@@ -70,15 +69,6 @@ fn js_key(v: Option<&Value>) -> String {
         Some(x) => x.to_string(),
     }
 }
-fn js_valid(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().map(|x| x != 0.0 && !x.is_nan()).unwrap_or(false),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
-}
 fn is_address(s: &str) -> bool {
     s.len() == 88 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
@@ -105,41 +95,24 @@ fn allowed_fields(kind: &str, bond_on: bool) -> Option<&'static [&'static str]> 
         "isim-niyet" => &["tur", "gon", "ozet", "depozito", "sira", "ucret", "imza"],
         "uye-ol" | "uye-cik" if bond_on => &["tur", "gon", "sira", "ucret", "imza"],
         "para" => &["tur", "gon", "al", "miktar", "ucret", "sira", "imza"],
-        "deneme" => &["tur", "gon", "dugum", "is", "basari", "sira", "imza"],
         "bag" => &["tur", "gon", "odul", "sira", "damga", "imza"],
         "devir" => &["tur", "gon", "isim", "al", "ucret", "sira", "imza"],
         _ => return None,
     })
 }
-fn prober_columns(config: &Config, height: i64) -> bool { config.prober_set_height.map(|h| height >= h).unwrap_or(false) }
-fn start_score(config: &Config, height: i64) -> f64 { if config.score_height.map(|b| height >= b).unwrap_or(false) { 0.5 } else { 0.7 } }
 fn prober_set(config: &Config, height: i64) -> std::collections::BTreeSet<&str> { probers_at(config, height).iter().map(|s| s.as_str()).collect() }
-pub fn scores(d: &Plain, config: &Config, work: &str) -> BTreeMap<String, f64> {
-    if !prober_columns(config, d.height) { return d.score.get(work).cloned().unwrap_or_default(); }
-    median_scores(d, config, work, d.height)
-}
+pub fn scores(d: &Plain, config: &Config, work: &str) -> BTreeMap<String, f64> { median_scores(d, config, work, d.height) }
 fn median_scores(d: &Plain, config: &Config, work: &str, height: i64) -> BTreeMap<String, f64> {
-    let (probers, start) = (prober_set(config, height), start_score(config, height));
+    let probers = prober_set(config, height);
     d.prober_score.get(work).map(|m| m.iter().filter_map(|(node, columns)| {
         if !probers.iter().any(|q| columns.contains_key(*q)) { return None; }
-        let mut v: Vec<f64> = probers.iter().map(|q| columns.get(*q).copied().unwrap_or(start)).collect();
+        let mut v: Vec<f64> = probers.iter().map(|q| columns.get(*q).copied().unwrap_or(START_SCORE)).collect();
         v.sort_by(|a, b| a.total_cmp(b));
         Some((node.clone(), v[(v.len() - 1) / 2]))
     }).collect()).unwrap_or_default()
 }
 pub fn begin_block(d: &mut Plain, config: &Config) {
-    if !prober_columns(config, d.height) { return; }
     let now = prober_set(config, d.height);
-    if !prober_columns(config, d.height - 1) {
-        if now.is_empty() { return; }
-        for (work, m) in d.score.iter_mut() {
-            for (node, p) in std::mem::take(m) {
-                let columns = d.prober_score.entry(work.clone()).or_default().entry(node).or_default();
-                for q in &now { columns.insert(q.to_string(), p); }
-            }
-        }
-        return;
-    }
     let before = prober_set(config, d.height - 1);
     let joined: Vec<&str> = now.difference(&before).copied().collect();
     if joined.is_empty() { return; }
@@ -154,7 +127,6 @@ pub fn begin_block(d: &mut Plain, config: &Config) {
     }
 }
 pub fn end_block(d: &mut Plain, config: &Config) {
-    if !prober_columns(config, d.height) { return; }
     let probers = prober_set(config, d.height);
     for m in d.prober_score.values_mut() {
         m.retain(|_, columns| { columns.retain(|q, _| probers.contains(q.as_str())); !columns.is_empty() });
@@ -165,9 +137,7 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
     let t = match t.as_object() { Some(t) => t, None => return Some("sig") };
     let bonds = BondRules::at(config, d.height);
     let kind = text(t.get("tur"));
-    if probe_records(config, d.height) {
-        match kind { Some(probes::KIND) => return apply_record(d, t, config), Some("deneme") => return Some("kind"), _ => {} }
-    }
+    if kind == Some(probes::KIND) { return apply_record(d, t, config); }
     let permission = match kind.and_then(|k| allowed_fields(k, bonds.is_some())) { Some(i) => i, None => return Some("kind") };
     if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
     if text(t.get("ag")) != Some(&config.network) { return Some("network"); }
@@ -185,18 +155,6 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
             if *d.balance.get(&from_).unwrap_or(&0) < amount + fee { return Some("balance"); }
             *d.balance.entry(from_.clone()).or_insert(0) -= amount + fee;
             *d.balance.entry(js_key(t.get("al"))).or_insert(0) += amount;
-        }
-        Some("deneme") => {
-            if !probers_at(config, d.height).contains(&from_) { return Some("unauthorized"); }
-            let work = match text(t.get("is")) { Some(i) if d.score.contains_key(i) => i.to_string(), _ => return Some("work") };
-            if !text(t.get("dugum")).map(is_address).unwrap_or(false) || !t.get("basari").map(|v| v.is_boolean()).unwrap_or(false) { return Some("format"); }
-            let first_ = start_score(config, d.height);
-            let p = if prober_columns(config, d.height) {
-                d.prober_score.entry(work).or_default().entry(js_key(t.get("dugum"))).or_default().entry(from_.clone()).or_insert(first_)
-            } else {
-                d.score.get_mut(&work).unwrap().entry(js_key(t.get("dugum"))).or_insert(first_)
-            };
-            count_result(p, js_valid(t.get("basari")));
         }
         Some("bag") => {
             let reward = match text(t.get("odul")) { Some(o) if is_address(o) => o.to_string(), _ => return Some("reward") };
@@ -271,12 +229,11 @@ fn apply_record(d: &mut Plain, t: &Map<String, Value>, config: &Config) -> Optio
     let (nodes, record) = (Arc::make_mut(&mut list.nodes), list.records);
     for (i, _) in r.numbered.iter().enumerate().filter(|(_, b)| **b != 0) { (nodes[i].height, nodes[i].record) = (d.height, record); }
     nodes.extend(results[results.len() - r.new.len()..].iter().map(|(n, _)| probes::Seen { node: n.clone(), height: d.height, record }));
-    let first_ = start_score(config, d.height);
     for (w, work) in probes::WORKS.into_iter().enumerate() {
         for (node, good) in results.iter().filter_map(|(n, b)| probes::result(*b, w).map(|g| (n, g))) {
             let columns = d.prober_score.entry(work.to_string()).or_default();
             if !columns.contains_key(&**node) { columns.insert(node.to_string(), BTreeMap::new()); }
-            count_result(columns.get_mut(&**node).unwrap().entry(r.from.to_string()).or_insert(first_), good);
+            count_result(columns.get_mut(&**node).unwrap().entry(r.from.to_string()).or_insert(START_SCORE), good);
         }
     }
     let (idle, rounds) = (config.param("proberNodeIdle", d.height), config.param("proberNodeIdleRounds", d.height));
@@ -378,7 +335,7 @@ fn compute_payouts(d: &Plain, config: &Config, height_field: i64, miner: &str, f
 pub fn tx_name(r: &'static str) -> &'static str {
     match r {
         "sig" => "tx-sig", "kind" => "tx-kind", "format" => "tx-format", "seq" => "tx-seq", "amount" => "tx-amount", "recipient" => "tx-recipient", "fee" => "tx-fee", "balance" => "tx-balance",
-        "unauthorized" => "tx-auth", "work" => "tx-work", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-owner" => "tx-name-owner",
+        "unauthorized" => "tx-auth", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-owner" => "tx-name-owner",
         "name-commit" => "tx-name-commit", "commit-exists" => "tx-commit-exists", "too-many-commits" => "tx-too-many-commits", "deposit-low" => "tx-deposit-low",
         "probe-twice" => "tx-probe-twice", "probe-list" => "tx-probe-list", "probe-full" => "tx-probe-full",
         "bond-exists" => "tx-bond-exists", "bond-excluded" => "tx-bond-excluded", "no-bond" => "tx-no-bond", "bond-unbonding" => "tx-bond-unbonding",
@@ -394,7 +351,7 @@ impl Plain {
     /// a copy of a state in today's form
     pub fn of(d: &State) -> Plain {
         fn map<V: Clone>(m: &jj_core::pmap::PMap<str, V>) -> BTreeMap<String, V> { m.iter().map(|(k, v)| (k.to_string(), v.clone())).collect() }
-        Plain { balance: map(&d.balance), seq: map(&d.seq), score: d.score.iter().map(|(w, m)| (w.to_string(), map(m))).collect(), supply: d.supply, reward_address: map(&d.reward_address), names: map(&d.names),
+        Plain { balance: map(&d.balance), seq: map(&d.seq), supply: d.supply, reward_address: map(&d.reward_address), names: map(&d.names),
             height: d.height, prober_score: d.prober_score.iter().map(|(w, m)| (w.to_string(), m.iter().map(|(n, c)| (n.to_string(), map(c))).collect())).collect(), probe_lists: map(&d.probe_lists),
             commits: d.commits.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), bonds: PlainBonds(map(&d.bonds.0)), finality: d.finality.clone() }
     }
@@ -438,7 +395,6 @@ impl Plain {
         part((self.height, self.supply) == (d.height, d.supply), "height or supply")
             .or_else(|| part(same(&self.balance, &d.balance), "balance")).or_else(|| part(same(&self.seq, &d.seq), "seq"))
             .or_else(|| part(same(&self.reward_address, &d.reward_address), "reward_address")).or_else(|| part(same(&self.names, &d.names), "names"))
-            .or_else(|| part(scores(&self.score, &d.score), "score"))
             .or_else(|| part(self.prober_score.len() == d.prober_score.len() && self.prober_score.iter().zip(&d.prober_score).all(|((w, a), (v, b))| w == v && scores(a, b)), "prober_score"))
             .or_else(|| part(same(&self.probe_lists, &d.probe_lists), "probe_lists"))
             .or_else(|| part(self.commits.len() == d.commits.len() && self.commits.iter().eq(&d.commits), "commits")).or_else(|| part(same(&self.bonds.0, &d.bonds.0), "bonds"))

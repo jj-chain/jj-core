@@ -1031,7 +1031,6 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "üyelik teminatı zaten geri alınıyor", "the membership deposit is already being returned" },
   { "bu iş için yetki yok", "not allowed to do this" },
   { "ödül adresi geçersiz", "the reward address is not valid" },
-  { "iş türü geçersiz", "the kind of work is not valid" },
   { "iş damgası geçersiz; yeniden dene", "the work stamp is not valid; try again" },
   { "sitenin bazı dosyaları düğüme ulaşmadı; yeniden yayınla", "some files of the site did not reach the node; publish again" },
   { "bu boyda bir site için hesabında yeterli JJ durmuyor (her 8 MB için 1 JJ; geçerli bir isim ilk 1 JJ yerine geçer, bu JJ harcanmaz)", "this account does not hold enough JJ for a site of this size (1 JJ for every 8 MB; a valid name counts as the first 1 JJ; these JJ are not spent)" },

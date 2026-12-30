@@ -42,7 +42,7 @@ cannot be converted, because its blocks are signed and hashed in the old form. S
 If 0.3 finds a `rules.json` that it does not follow, it says `RULES INVALID` with the reason and ends with exit code 3. It writes nothing into the directory: put the old program back and the node goes on. The reasons so far:
 
 - The rules name no network (`these rules name no network ...`). `jjnet node --network <name> --block-time <seconds>` in an empty directory starts a network; one without a name cannot be started any more.
-- The rules have one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height` and `finalityV2Start` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`).
+- The rules have one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height`, `finalityV2Start`, `scoreHeight`, `proberSetHeight` and `proberRecordHeight` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`).
   Every network of 0.2 that has a name has some of them, so this is the sentence that its directory gets. Do not take the keys out of the file: the chain in the directory was made with them. In a new network what they switched on holds from the
   first block, without a key.
 - A key that this program does not know (`rules: unknown key ...`): a typing mistake, or a file for another program. 0.2 followed such a file and said nothing.
@@ -54,7 +54,8 @@ A data directory with a `kural.json` and no `rules.json` is not converted any mo
 
 **The wallet.** The wallet of 0.3 does nothing with a node of 0.2, and it does not open a keystore that names no network (one made before the networks had names): `OTHER NETWORK`. Such a keystore stays as it is, and 0.2 opens it.
 Only `mnemonic` works with it, in a terminal, so nobody needs the old program to read the 24 words. For a network of 0.3 make a new wallet with `create --network <name>`, with new words: the old ones would give the same keys on both networks.
-The scripts that you have must name the network too: `create` and `restore` without `--network` are refused. The node's option `--fee-height` is gone.
+The scripts that you have must name the network too: `create` and `restore` without `--network` are refused. The node's options `--fee-height`, `--score-height`, `--finality-v2-height` and `--finality-v2-start` are gone.
+`--prober` was a rule for one start only. Now it goes into the rules of a new network, and with rules that are there it is refused unless they name that prober: leave it out of a start script.
 
 Finish what is under way with the wallet of 0.2 before you put 0.3 in its place on a computer: open swaps, purchases of names (their deposit burns after about a day) and payments that are in no block yet. 0.3 cannot finish them, because their
 network is one of 0.2.
@@ -185,27 +186,11 @@ If the first one is not a node that you run or trust, change the order.
 On a prober machine of the server scripts: `setup.sh install` with the new program and its checksum, as the first time. It puts the new program and the new unit in place; nothing else runs there that would need a backup. The unit belongs to the program: with the old one `PROBE_OWN` has no effect, and its limit of 64 tasks is too low for a long list
 (`TasksMax` is 200 now). Whoever has a unit of his own changes both there.
 Then `sudo systemctl restart jj-testnet-prober.service`, and look at the first line of its log: `(--own N)` has to be the number that you mean.
-After the first round there has to be one line `<node> is measured as <identity>` for each entry of `--nodes`. An entry without it gets no results until it answers, and an old score of it stands still (with `proberRecordHeight` it goes after a week); the log names it (`it is not known who they are`).
+After the first round there has to be one line `<node> is measured as <identity>` for each entry of `--nodes`. An entry without it gets no results until it answers, and an old score of it goes after a week; the log names it (`it is not known who they are`).
 The way back is the same command with the old program and its checksum, and the restart. An older program starts with this unit too: it does not know `--own` and ignores it, and the first line of its log does not have it.
 
 Probers keep a new small file beside the key, `<key file>.state`: the next number and the identities of the entries ([`PROBERS.md`](PROBERS.md)). It holds no secret. Copy it together with the key, while the prober is stopped.
 If the prober does not start and names this file, the file is damaged or belongs to another key: put the right one back, or move it away; without it the prober takes the next number and the identities from the nodes anew.
-
-## Activating compact prober records
-
-`proberRecordHeight` H changes how probers write their results ([`PROBERS.md`](PROBERS.md), "Compact records"). The same results give the same scores as before. What changes: scores for nodes that a prober
-has not tested for a week are deleted, the first ones a week after H. Make sure before H that every prober tests every node that should stay a member. Nodes keep no new files. It needs `proberSetHeight` at or
-below H; on a chain that does not have it yet, both can get the same future height.
-
-1. **The release everywhere, with the old rules file.** Every node **and every prober machine**. An older node drops peers that announce the key only at H, but then it refuses the blocks
-   with records; an older prober program goes on with single results, which no block takes from H on.
-2. Check every known node's `/status` `version`, and ask each prober operator.
-3. **The rules file with H in the future,** at least two days of blocks ahead, as in "Every upgrade". Rehearse it with `verify-chain` on a copy of the chain. Restart the probers' nodes first, then the others.
-   The prober program itself needs no restart once it is the new release: it reads the rules from its node.
-4. **After H:** the first block with a `denemeler` transaction of every prober within one interval, and scores that go on as before. If a prober writes nothing, look at its log: `a round was refused`
-   names the reason, and `GET /probe-list/<its address>` on its node must show `compact: true`.
-
-At H a running prober starts over by itself: it gives up what is not in a block by H - 1, says so in one line with the count, and writes records from then on. If a reorg replaces block H - 1 after that, results around it can be lost; the prober itself sends none twice, and writes nothing until its node is at H again.
 
 ## Recovery drill
 

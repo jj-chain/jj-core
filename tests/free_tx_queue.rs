@@ -1,6 +1,6 @@
 // Pending-queue policy for fee-free records (issue #24, CONSENSUS-FIXES.md section 6). Relay policy only, not a consensus rule:
 // free `bag` binds are capped at FREE_PER_SENDER per sender and FREE_TOTAL in all (oldest leaves first), a paying tx replaces the
-// oldest free record when the queue is full, and probes (`deneme`) keep their old treatment.
+// oldest free record when the queue is full, and the probers' records (`denemeler`) keep their old treatment.
 // Run: cargo test --release --test free_tx_queue
 use jj_core::chain::{apply_tx, Chain, State, FREE_PER_SENDER, FREE_TOTAL, MIN_FEE};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
@@ -59,9 +59,10 @@ fn the_stamps_in_the_file() {
         assert_eq!(apply_tx(&mut d, &bag_stored(n, seq), &c), None, "tests/vectors/bind-stamps.json is of other binds than those of this test: make it again (see `stored`)");
     }
 }
-fn probe(a: &Account, seq: i64) -> Value {
-    net::probe(a, &acct(201).address, "mesaj", true, seq)
-}
+/// three probers, and a record of each for the next block (of one prober a block takes only one)
+fn probers() -> [Account; 3] { [acct(9), acct(10), acct(11)] }
+fn watched() -> Chain { chain(json!({ "probers": probers().map(|p| p.address) })) }
+fn records(z: &Chain) -> Vec<Value> { probers().iter().map(|p| net::good(z, &z.tip, p, &[acct(201)])).collect() }
 /// `fees`: how many times the least fee
 fn pay(a: &Account, fees: i64, seq: i64) -> Value { transfer_tx_(a, &acct(202).address, 1000, fees * MIN_FEE, seq, NET) }
 fn queued(z: &Chain, t: &Value) -> bool { z.pending.iter().any(|x| x["imza"] == t["imza"]) }
@@ -166,47 +167,45 @@ fn invalid_paying_tx_pushes_no_free_record_out() {
     assert!(binds.iter().all(|t| queued(&z, t)));
 }
 
-// ---------------------------------------------------------------- 4. probes keep their treatment
+// ---------------------------------------------------------------- 4. the probers' records keep their treatment
 #[test]
-fn probes_are_not_counted_and_never_evicted() {
-    let prober = acct(9);
+fn records_are_not_counted_and_never_evicted() {
     let a = acct(1);
-    let mut z = chain(json!({ "probers": [prober.address] }));
+    let mut z = watched();
     mine(&mut z, &a.address);
-    // probes are not free records: the per-sender free limit does not apply to them
-    let probes: Vec<Value> = (0..3).map(|s| probe(&prober, s)).collect();
-    for t in &probes { assert_eq!(z.admit_tx(t, 5, PER_SENDER), None); }
+    // they are not free records in the sense of the queue: its limits do not apply to them
+    let records = records(&z);
+    for t in &records { assert_eq!(z.admit_tx(t, 5, PER_SENDER), None); }
     let b0 = bag(&sender(0), 0);
     assert_eq!(z.admit_tx(&b0, 5, PER_SENDER), None);
     let p0 = pay(&a, 1, 0);
     assert_eq!(z.admit_tx(&p0, 5, PER_SENDER), None);
     assert_eq!(z.pending.len(), 5);
-    // full: a paying tx evicts the bind, not a probe
+    // full: a paying tx evicts the bind, not a record
     let p1 = pay(&a, 1, 1);
     assert_eq!(z.admit_tx(&p1, 5, PER_SENDER), None);
     assert!(!queued(&z, &b0));
-    assert!(probes.iter().all(|t| queued(&z, t)));
-    // full, no free record left: the old rule, probes still untouched
+    assert!(records.iter().all(|t| queued(&z, t)));
+    // full, no bind left: the old rule, the records still untouched
     let b = acct(2);
     mine(&mut z, &b.address);
     assert_eq!(z.admit_tx(&pay(&b, 1, 0), 5, PER_SENDER), Some("queue-full"), "must pay more than the cheapest paying tx");
     let q = pay(&b, 2, 0);
     assert_eq!(z.admit_tx(&q, 5, PER_SENDER), None);
     assert!(queued(&z, &q) && !queued(&z, &p1), "the cheapest paying tx left");
-    assert!(probes.iter().all(|t| queued(&z, t)));
+    assert!(records.iter().all(|t| queued(&z, t)));
 }
 
 #[test]
-fn queue_of_probes_only_stays_closed_to_free_and_cheap_txs() {
-    let prober = acct(9);
+fn queue_of_records_only_stays_closed_to_free_and_cheap_txs() {
     let a = acct(1);
-    let mut z = chain(json!({ "probers": [prober.address] }));
+    let mut z = watched();
     mine(&mut z, &a.address);
-    let probes: Vec<Value> = (0..3).map(|s| probe(&prober, s)).collect();
-    for t in &probes { assert_eq!(z.admit_tx(t, 3, PER_SENDER), None); }
+    let records = records(&z);
+    for t in &records { assert_eq!(z.admit_tx(t, 3, PER_SENDER), None); }
     assert_eq!(z.admit_tx(&bag(&sender(0), 0), 3, PER_SENDER), Some("queue-full"));
-    assert_eq!(z.admit_tx(&pay(&a, 100, 0), 3, PER_SENDER), Some("queue-full"), "probes are never evicted (unchanged)");
-    assert!(probes.iter().all(|t| queued(&z, t)));
+    assert_eq!(z.admit_tx(&pay(&a, 100, 0), 3, PER_SENDER), Some("queue-full"), "records are never evicted (unchanged)");
+    assert!(records.iter().all(|t| queued(&z, t)));
 }
 
 // ---------------------------------------------------------------- 5. paying txs: the old eviction order is unchanged

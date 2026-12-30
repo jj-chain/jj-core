@@ -80,9 +80,8 @@ fn rules(voters: Voters) -> Value {
     let e = if voters == Voters::None { 3 * DEPTH + 2 } else { DEPTH + 2 };
     let p = |l: std::ops::Range<u8>| l.map(|n| acct(n).address.clone()).collect::<Vec<_>>();
     // the time of a block decides how heavy the ones after it are
-    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "initialWork": 16, "window": 10, "probers": p(1..3), "scoreHeight": 20,
-        "proberSetHeight": 60, "proberSchedule": [{ "height": 90, "probers": p(1..4) }, { "height": 170, "probers": p(2..5) }, { "height": 230, "probers": p(1..5) }, { "height": 330, "probers": p(1..4) }],
-        "proberRecordHeight": 110,
+    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "initialWork": 16, "window": 10, "probers": p(1..3),
+        "proberSchedule": [{ "height": 90, "probers": p(1..4) }, { "height": 170, "probers": p(2..5) }, { "height": 230, "probers": p(1..5) }, { "height": 330, "probers": p(1..4) }],
         "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 12, "nameGraceBlocks": GRACE, "nameCommitsPerSender": 3, "proberNodeIdle": 15, "proberNodeIdleRounds": 4, "finalityEpochBlocks": e,
             "finalityInactivityBlocks": 2 * e, "finalitySpanEpochs": 2, "bondAmount": UNIT, "bondUnbondBlocks": 4 * e, "bondGraceEpochs": 1, "bondGraceMax": 3 } }, { "height": 200, "values": { "nameCommitMaxAge": 9, "bondSlashBps": 3000 } }] });
     if voters == Voters::Six { r["firstMembers"] = json!(p(20..26)); r["bondHeight"] = 140.into(); }
@@ -135,7 +134,6 @@ impl History {
         let fee = MIN_FEE + r.below(900) as i64;
         let net = Some(c.network.as_str()).filter(|_| !r.one_in(90));
         let sign = |k: &Account, mut f: Vec<(&str, Value)>| { if let Some(n) = net { f.push(("ag", json!(n))); } k.signed(f) };
-        let node = |r: &mut Dice| acct(if r.one_in(3) { 20 + r.below(10) as u8 } else { 20 + r.below(4) as u8 }).address.clone();          // 20..24 mostly: they become members
         let good = |r: &mut Dice, n: &str| !r.one_in(if (20..24).any(|k| acct(k).address == n) { 12 } else { 2 });
         match r.below(20) {
             0..=3 => {
@@ -143,19 +141,15 @@ impl History {
                 let amount = if r.one_in(25) { i64::pow(10, 12) } else { 1 + r.below(1_000_000) as i64 };
                 sign(&who, vec![("tur", json!("para")), ("gon", json!(who.address)), ("al", json!(to)), ("miktar", json!(amount)), ("ucret", json!(fee)), ("sira", json!(seq(&who)))])
             }
-            4..=9 if probe_records(c, d.height) => {
+            4..=9 => {
                 let p = acct(1 + r.below(4) as u8);
                 let nodes: Vec<String> = d.probe_lists.get(&p.address).map(|l| l.nodes.iter().map(|x| x.node.to_string()).collect()).unwrap_or_default();
                 let mut round = vec![];
                 // one prober looks at few nodes, so that the others leave its list
                 for n in 20..if p.address == acct(2).address && d.height % 120 > 50 { 25 } else { 32 } { for work in probes::WORKS { if !r.one_in(4) { let a = acct(n).address.clone(); let success = good(r, &a); round.push(Outcome { address: a, work, success }); } } }
-                let view = View { height: d.height, compact: true, mined: seq(&p), waiting: 0, nodes_max: 20, nodes };
-                probes::write(&p, &view, &round, seq(&p), net).0.unwrap()
-            }
-            4..=9 => {
-                let (p, n) = (acct(1 + r.below(4) as u8), node(r));
-                let ok = good(r, &n);
-                sign(&p, vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(n)), ("is", json!(probes::WORKS[r.below(4)])), ("basari", json!(ok)), ("sira", json!(seq(&p)))])
+                let view = View { height: d.height, mined: seq(&p), waiting: 0, nodes_max: 20, nodes };
+                // now and then for another network
+                probes::write(&p, &view, &round, seq(&p), net.unwrap_or("another")).0.unwrap()
             }
             10 if self.stamps > 0 && r.one_in(if net.is_some() { 6 } else { 60 }) => {
                 let k = if r.one_in(2) { acct(20 + r.below(4) as u8) } else { who };
@@ -378,7 +372,7 @@ fn histories(voters: Voters, seeds: std::ops::Range<u64>, blocks: i64, wanted: &
     let mut all: BTreeMap<String, usize> = BTreeMap::new();
     for s in seeds { for (k, n) in history(voters, 0x9E37_79B9 + s * 7_919, blocks) { let x = all.entry(k.clone()).or_default(); if k == "deepest reorg" { *x = n.max(*x); } else { *x += n; } } }
     println!("{all:?}");
-    let common = ["para", "deneme", "denemeler", "bag", "isim", "devir", "isim-niyet", "reorg", "branch attached", "restart", "scores deleted", "name taken over", "block refused", "refused balance", "refused name-commit", "refused name-owner", "refused network"];
+    let common = ["para", "denemeler", "bag", "isim", "devir", "isim-niyet", "reorg", "branch attached", "restart", "scores deleted", "name taken over", "block refused", "refused balance", "refused name-commit", "refused name-owner", "refused network"];
     let missing: HashSet<&str> = common.iter().chain(wanted).copied().filter(|k| !all.contains_key(*k)).collect();
     assert!(missing.is_empty(), "never happened: {missing:?}");
     assert!(all["deepest reorg"] >= DEPTH / 2, "{}", all["deepest reorg"]);

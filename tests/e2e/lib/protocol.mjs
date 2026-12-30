@@ -6,15 +6,14 @@
 // PROTOCOL BYTES ARE FROZEN. Everything that is signed, hashed or sent to the Rust node keeps the original
 // (Turkish) wire spelling: JSON keys and their order (tur, gon, al, miktar, ucret, sira, imza, odul, damga,
 // isim, yukseklik, onceki, kazan, nonce, zorluk, txler, odeme, zaman, is, ...), transaction kind values
-// ("para", "isim", "devir", "bag", "deneme"). Only JS identifiers and
+// ("para", "isim", "devir", "bag"). Only JS identifiers and
 // comments are English.
 //
 import { createHash, hash as oneShotHash, generateKeyPairSync, createPublicKey, randomBytes, sign as edSign, verify as edVerify } from 'node:crypto';
 
 // ---------------------------------------------------------------- constants
 export const UNIT = 100_000_000;                 // 1 JJ = 100,000,000 base units (8 decimals)
-export const WORK_SHARE = { mesaj: 2000, site: 1500, mail: 1000, isim: 500 };   // per ten-thousand; keys are protocol work kinds
-export const HALVING = 2_102_400, TAIL_REWARD = UNIT / 2, SCORE_THRESHOLD = 0.6;
+export const HALVING = 2_102_400, TAIL_REWARD = UNIT / 2;
 export const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/, NAME_YEAR = 525_600;
 export const MIN_FEE = 100_000, TX_SIZE = 700, BIND_BITS = 20, MESSAGE_BITS = 18, MAIL_BITS = 19, MAILBOX_BITS = 18;
 export const BLOCK_TIME = 60_000, WINDOW = 20, AHEAD_LIMIT = 180_000;
@@ -109,7 +108,6 @@ const txSigOk = (t, address) => {
 // ---------------------------------------------------------------- transaction builders (field order is protocol)
 // `network`: the name of the network, `ag` in the transaction. A transaction without it is none
 export const transferTx = (w, to, amount, fee, seq, network) => sign({ tur: 'para', gon: w.address, al: to, miktar: amount, ucret: fee, sira: seq, ag: network }, w);
-export const probeTx = (w, node, work, success, seq, network) => sign({ tur: 'deneme', gon: w.address, dugum: node, is: work, basari: success, sira: seq, ag: network }, w);
 export const namePrice = (name) => [500, 100, 20, 5, 1][Math.min(name.length, 5) - 1] * UNIT;     // 1 char 500 JJ ... 5+ chars 1 JJ
 export const nameTx = (w, name, seq, network) => sign({ tur: 'isim', gon: w.address, isim: name, sira: seq, ag: network }, w);
 export const nameTransferTx = (w, name, to, fee, seq, network) => sign({ tur: 'devir', gon: w.address, isim: name, al: to, ucret: fee, sira: seq, ag: network }, w);
@@ -145,12 +143,12 @@ export const workEnough = (h, expectedWork) => BigInt('0x' + h) * BigInt(expecte
 
 // ---------------------------------------------------------------- reference chain (rules)
 const COMMON_FIELDS = ['tur', 'gon', 'sira', 'ag', 'imza'];
-const ALLOWED_FIELDS = { para: ['al', 'miktar', 'ucret'], deneme: ['dugum', 'is', 'basari'], bag: ['odul', 'damga'], isim: ['isim'], devir: ['isim', 'al', 'ucret'] };
+const ALLOWED_FIELDS = { para: ['al', 'miktar', 'ucret'], bag: ['odul', 'damga'], isim: ['isim'], devir: ['isim', 'al', 'ucret'] };
 const ADDRESS_RE = /^[0-9a-f]{88}$/;
 
-// Internal state. Score keys are protocol work kinds; key order matters for payout order (and so the block hash).
-const emptyState = () => ({ balance: {}, seq: {}, score: { mesaj: {}, site: {}, mail: {}, isim: {} }, supply: 0, rewardAddress: {}, names: {}, height: 0 });
-const copyState = (s) => ({ balance: { ...s.balance }, seq: { ...s.seq }, supply: s.supply, rewardAddress: { ...s.rewardAddress }, names: { ...s.names }, height: s.height || 0, score: Object.fromEntries(Object.entries(s.score).map(([k, v]) => [k, { ...v }])) });
+// Internal state. There are no scores: this chain takes no records of probers, so the whole reward goes to the miner.
+const emptyState = () => ({ balance: {}, seq: {}, supply: 0, rewardAddress: {}, names: {}, height: 0 });
+const copyState = (s) => ({ balance: { ...s.balance }, seq: { ...s.seq }, supply: s.supply, rewardAddress: { ...s.rewardAddress }, names: { ...s.names }, height: s.height || 0 });
 
 // Applies tx `t` to state `s`; returns null on success or a reason code (English, same codes as the Rust core).
 export function applyTx(s, t, cfg) {
@@ -166,12 +164,6 @@ export function applyTx(s, t, cfg) {
     if (t.ucret < (cfg.minFee ?? MIN_FEE)) return 'fee';
     if ((s.balance[t.gon] || 0) < t.miktar + t.ucret) return 'balance';
     s.balance[t.gon] -= t.miktar + t.ucret; s.balance[t.al] = (s.balance[t.al] || 0) + t.miktar;
-  } else if (t.tur === 'deneme') {
-    if (!cfg.probers.includes(t.gon)) return 'unauthorized';
-    if (!(t.is in s.score)) return 'work';
-    if ((!ADDRESS_RE.test(t.dugum || '') || typeof t.basari !== 'boolean')) return 'format';
-    const p = s.score[t.is][t.dugum] ?? (cfg.scoreHeight && (s.height || 0) >= cfg.scoreHeight ? 0.5 : 0.7);
-    s.score[t.is][t.dugum] = p * 0.9 + (t.basari ? 0.1 : 0);
   } else if (t.tur === 'bag') {
     if (!/^[0-9a-f]{88}$/.test(t.odul || '')) return 'reward';
     if (!(Number.isSafeInteger(t.damga) && t.damga >= 0 && workOk(sha(body(t)), BIND_BITS))) return 'stamp';
@@ -194,19 +186,8 @@ export function applyTx(s, t, cfg) {
   s.seq[t.gon] = t.sira + 1;
   return null;
 }
-// Block payout list: everyone computes it the same way from the state. Insertion order is part of the block hash.
-export function computePayouts(s, height, miner, fees) {
-  const total = blockReward(height), out = {};
-  let paid = 0;
-  for (const [work, perTenThousand] of Object.entries(WORK_SHARE)) {
-    const eligible = Object.entries(s.score[work]).filter(([, p]) => p >= SCORE_THRESHOLD).sort(([a], [b]) => (a < b ? -1 : 1));
-    const scoreSum = eligible.reduce((acc, [, p]) => acc + p, 0), pool = Math.floor(total * perTenThousand / 10000);
-    if (!scoreSum) continue;
-    for (const [address, p] of eligible) { const m = Math.floor(pool * p / scoreSum), to = s.rewardAddress?.[address] || address; if (m) { out[to] = (out[to] || 0) + m; paid += m; } }
-  }
-  out[miner] = (out[miner] || 0) + (total - paid) + fees;
-  return out;
-}
+// The payout list of a block without scores: the reward and the fees, to the miner.
+export const computePayouts = (height, miner, fees) => ({ [miner]: blockReward(height) + fees });
 
 // In-memory reference chain (port of the prototype's `Dugum`). Used by suites to mine blocks locally, check
 // tx/block acceptance without a running node.
@@ -214,7 +195,7 @@ export function computePayouts(s, height, miner, fees) {
 // Blocks keep their protocol field names (yukseklik, onceki, kazan, zorluk, txler, odeme, nonce, zaman, is, hash).
 export class ReferenceChain {
   constructor(options) {
-    this.config = { difficulty: 10, probers: [], ...options };
+    this.config = { difficulty: 10, ...options };
     if (!this.config.network) throw new Error('a network has a name');
     const root = this.root = rootOf(this.config.network);
     this.blocks = new Map(); this.states = new Map([[root, emptyState()]]);
@@ -242,7 +223,7 @@ export class ReferenceChain {
     const s = copyState(this.state()), chosen = []; let fees = 0; s.height = this.heights.get(this.tip) + 1;
     for (const t of this.pending) { if (chosen.length >= maxTx) break; if (!applyTx(s, t, this.config)) { chosen.push(t); fees += txFee(t); } }
     const height = this.heights.get(this.tip) + 1;
-    const payouts = computePayouts(this.state(), height, miner, fees);
+    const payouts = computePayouts(height, miner, fees);
     const b = { yukseklik: height, onceki: this.tip, kazan: miner, zorluk: this.config.difficulty, txler: chosen, odeme: payouts, nonce: 0, zaman: this.nextTime(this.tip), is: this.nextWork(this.tip) };
     for (;;) { const h = blockHash(b); if (workEnough(h, b.is)) { b.hash = h; return b; } b.nonce++; }
   }
@@ -258,7 +239,7 @@ export class ReferenceChain {
     if (b.is !== this.nextWork(b.onceki) || !workEnough(b.hash, b.is)) return 'bad-pow';
     const s = copyState(before); s.height = b.yukseklik; let fees = 0;
     for (const t of b.txler) { const r = applyTx(s, t, this.config); if (r) return 'tx-' + r; fees += txFee(t); }
-    const correct = computePayouts(before, b.yukseklik, b.kazan, fees), sorted = (o) => JSON.stringify(Object.entries(o).sort(([x], [y]) => (x < y ? -1 : 1)));
+    const correct = computePayouts(b.yukseklik, b.kazan, fees), sorted = (o) => JSON.stringify(Object.entries(o).sort(([x], [y]) => (x < y ? -1 : 1)));
     if (sorted(correct) !== sorted(b.odeme)) return 'payouts';
     let minted = 0;
     for (const [a, m] of Object.entries(correct)) { s.balance[a] = (s.balance[a] || 0) + m; minted += m; }

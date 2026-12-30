@@ -1,5 +1,5 @@
 // Chain invariants, property style (TEST-PLAN.md section 3f), without new dependencies: a seeded xorshift PRNG drives ~200 blocks of
-// random transfers, commitments to names, registrations, name transfers and node probes (so blocks pay node shares too), with occasional competing forks
+// random transfers, commitments to names, registrations, name transfers and records of a prober (so blocks pay node shares too), with occasional competing forks
 // (some win and reorganize the chain, some have the same work, and then the smaller hash wins; fork blocks often spend the same sequence number differently = double spends).
 // Main-chain blocks are built by the honest builder (add_tx -> candidate -> add_block); fork blocks are built by hand from txs valid on
 // the fork. After every block, for that block's state and for the tip, from the block list alone (an independent replay):
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on, chain, seal, signed, NET};
+use net::{block_on, chain, seal, NET};
 
 const BLOCKS: usize = 200;
 const NAMES: [&str; 8] = ["alfa", "beta", "gama", "dlta", "echo1", "kilo", "lima2", "mike"];
@@ -123,7 +123,7 @@ fn check(z: &Chain, at: &str) -> Names {
                     assert!(o.owner == from && o.expiry >= height, "height {height}: name {name} transferred by a non-owner");
                     o.owner = t["al"].as_str().unwrap().to_string();
                 }
-                "deneme" => {}
+                "denemeler" => {}
                 other => panic!("unexpected tx kind {other}"),
             }
         }
@@ -168,10 +168,12 @@ fn offer_random_txs(z: &mut Chain, users: &[Account], outsiders: &[String], prob
                 transfer_tx(a, &name, &rng.pick(users).address, MIN_FEE, seq, NET)
             }
             _ => {
-                let node = rng.pick(users).address.clone();
-                let kind = rng.pick(&SHARE).0;
-                let ok = rng.chance(70);
-                signed(prober, vec![("tur", json!("deneme")), ("gon", json!(prober.address)), ("dugum", json!(node)), ("is", json!(kind)), ("basari", json!(ok)), ("sira", json!(next_seq(z, &prober.address)))])
+                // a round of the prober; a block takes one record of it, so while one waits there is no other
+                if z.pending.iter().any(|t| t["gon"] == prober.address) { continue; }
+                let mut results = Vec::new();
+                for a in users { for (kind, _) in SHARE { if rng.chance(50) { results.push((a.address.as_str(), kind, rng.chance(85))); } } }
+                if results.is_empty() { continue; }
+                net::record(z, &z.tip, prober, &results)
             }
         };
         if let Some(e) = z.add_tx(&tx) {
@@ -257,11 +259,11 @@ fn random_blocks_keep_all_invariants() {
     let path = z.path_(&z.tip);
     let kinds = |k: &str| path.iter().map(|h| txs_of(&z.block(h).unwrap()).iter().filter(|t| t["tur"] == k).count()).sum::<usize>();
     let shared = path.iter().filter(|h| z.block(*h).unwrap()["odeme"].as_object().unwrap().len() > 1).count();
-    eprintln!("blocks {}, stored states {}, reorgs {}, ties {} (queue rejections {}), {names:?}, para {}, isim-niyet {}, isim {}, devir {}, deneme {}, blocks paying nodes {}",
-        z.height_at(&z.tip), all.len(), seen.reorgs, seen.ties, seen.rejected, kinds("para"), kinds("isim-niyet"), kinds("isim"), kinds("devir"), kinds("deneme"), shared);
+    eprintln!("blocks {}, stored states {}, reorgs {}, ties {} (queue rejections {}), {names:?}, para {}, isim-niyet {}, isim {}, devir {}, denemeler {}, blocks paying nodes {}",
+        z.height_at(&z.tip), all.len(), seen.reorgs, seen.ties, seen.rejected, kinds("para"), kinds("isim-niyet"), kinds("isim"), kinds("devir"), kinds("denemeler"), shared);
     assert!(z.height_at(&z.tip) >= BLOCKS as i64);
     assert!(seen.reorgs >= 2 && seen.ties >= 1, "{} {}", seen.reorgs, seen.ties);
     assert!(names.registered >= 2 && names.renewed >= 1 && names.back >= 1 && names.burned >= 1, "{names:?}");
-    assert!(kinds("para") >= 50 && kinds("isim") >= 2 && kinds("devir") >= 1 && kinds("deneme") >= 5, "too few txs of some kind");
+    assert!(kinds("para") >= 50 && kinds("isim") >= 2 && kinds("devir") >= 1 && kinds("denemeler") >= 5, "too few txs of some kind");
     assert!(shared >= 10, "node shares were paid in only {shared} blocks");
 }

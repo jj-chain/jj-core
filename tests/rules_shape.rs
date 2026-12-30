@@ -8,7 +8,7 @@ fn address(c: char) -> String { format!("302a300506032b6570032100{}", c.to_strin
 /// every key with a value that is right
 fn whole() -> Value {
     json!({ "network": "n", "difficulty": 12, "futureLimit": 1000, "blockTime": 60000, "window": 20, "initialWork": 4096, "randomxHeight": 9, "randomxVersion": 2, "randomxEpoch": 2048, "randomxLag": 64, "randomxInitialWork": 10,
-        "minFee": 100000, "scoreHeight": 1, "probers": [address('a')], "proberSchedule": [{ "height": 5, "probers": [] }, { "height": 9, "probers": [address('b')] }], "proberSetHeight": 1, "proberRecordHeight": 1,
+        "minFee": 100000, "probers": [address('a')], "proberSchedule": [{ "height": 5, "probers": [] }, { "height": 9, "probers": [address('b')] }],
         "stateDepth": 300, "seeds": ["http://127.0.0.1:1"], "params": [], "p2pEncryption": "require", "bondHeight": 9, "firstMembers": [address('c'), address('d'), address('e')] })
 }
 #[test]
@@ -16,7 +16,7 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
     assert_eq!(refused(&whole()), None);
     let with = |k: &str, v: Value| { let mut r = whole(); r[k] = v; r };
     let heights: Vec<String> = whole().as_object().unwrap().keys().filter(|k| k.ends_with("Height")).cloned().collect();
-    assert_eq!(heights.len(), 5);
+    assert_eq!(heights.len(), 2);
     for k in &heights {
         for v in [json!("5000"), json!(5000.0), json!(-1), json!(true), json!([1])] { let e = refused(&with(k, v.clone())).unwrap_or_else(|| panic!("{} {}", k, v)); assert!(e.contains(&format!("{} must be an integer from 0", k)) && e.contains(&v.to_string()), "{}", e); }
     }
@@ -32,7 +32,7 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
         assert!(e.contains(k) && e.contains(want), "{}", e);
     }
     // null is absent, but not for a key that this program does not know: that is a typing mistake, or a rule that it would not follow
-    for k in whole().as_object().unwrap().keys().filter(|k| !["network", "scoreHeight", "proberSetHeight"].contains(&k.as_str())) { assert_eq!(refused(&with(k, Value::Null)), None, "{}", k); }
+    for k in whole().as_object().unwrap().keys().filter(|k| k.as_str() != "network") { assert_eq!(refused(&with(k, Value::Null)), None, "{}", k); }
     for (k, v) in [("somethingNew", json!({ "x": "y" })), ("somethingNew", Value::Null), ("TimedHeight", json!(1)), ("zamanliBoy", json!(1)), ("", json!(1))] {
         assert_eq!(refused(&with(k, v)), Some(format!("rules: unknown key '{k}': a typing mistake, or the file is for a newer program")));
     }
@@ -51,7 +51,7 @@ fn a_network_needs_a_name() {
 /// A key of jjnet 0.2 says that the file is of a network of that program. It is said before anything else that is wrong with the file, whatever the value is
 #[test]
 fn a_key_of_jjnet_0_2_is_refused_with_its_name() {
-    for k in ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start"] {
+    for k in ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start", "scoreHeight", "proberSetHeight", "proberRecordHeight"] {
         let says = Some(format!("these rules are of a network of jjnet 0.2 (they have {k}). This program does not open it; use jjnet 0.2 for that network"));
         for v in [json!(1), json!(0), Value::Null, json!(5000), json!("1"), json!(1.5)] {
             let mut r = whole();

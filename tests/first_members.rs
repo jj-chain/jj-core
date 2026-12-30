@@ -21,10 +21,8 @@ fn rules(first: Option<&[Account]>) -> Value {
     r
 }
 fn chain(first: Option<&[Account]>) -> Chain { net::chain(rules(first)) }
-fn probes(m: &[Account], first: i64) -> Vec<Value> {
-    let p = acct(9);
-    m.iter().zip(first..).map(|(a, i)| net::probe(&p, &a.address, "mesaj", true, i)).collect()
-}
+/// the prober's record for the block after `parent`: these nodes are good
+fn probed(z: &Chain, parent: &str, m: &[Account]) -> Vec<Value> { vec![net::good(z, parent, &acct(9), m)] }
 fn block(z: &Chain, parent: &str, txs: Vec<Value>, who: u8) -> Value {
     let (h, who) = (z.height_at(parent) + 1, acct(who).address);
     let fees: i64 = txs.iter().map(tx_fee).sum();
@@ -58,6 +56,13 @@ fn rounds(z: &mut Chain, n: usize, voters: &[Account], log: &mut Vec<Vote>, who:
         b
     }).collect()
 }
+/// the same, and each of the first three of these blocks has a record that calls the nodes in `scored` good: then they are candidates
+fn rounds_with_records(z: &mut Chain, scored: &[Account], n: usize, voters: &[Account], log: &mut Vec<Vote>, who: u8) {
+    for i in 0..n {
+        if i < net::TO_COUNT as usize && !scored.is_empty() { let t = net::good(z, &z.tip, &acct(9), scored); assert_eq!(z.add_tx(&t), None); }
+        rounds(z, 1, voters, log, who);
+    }
+}
 fn halt(z: &Chain) -> Option<ConflictCase> { match z.vote_choice() { Some(Err(c)) => Some(c.case), _ => None } }
 fn branch(z: &Chain) -> &fin::BranchState { &z.finality_v2_tip().unwrap().branch }
 /// the first final that came from votes
@@ -70,10 +75,10 @@ fn set(z: &Chain, h: i64) -> Vec<String> {
     z.finality_v2_tip().unwrap().epoch_set_for(z, &Checkpoint::new(h, &t), &fin::Rules::at(&z.config, h)).0.into_iter().collect()
 }
 fn sorted(mut l: Vec<String>) -> Vec<String> { l.sort(); l }
-/// a chain with these first members, whom block 1 makes candidates, then empty blocks up to height `n`
+/// a chain with these first members and `n` blocks. The records in the first three make the members candidates, so they stay
 fn begun(m: &[Account], n: usize) -> Chain {
     let mut z = chain(Some(m));
-    if n > 0 { let b = block(&z, &z.root, probes(m, 0), 1); add(&mut z, &b).unwrap(); grow(&mut z, n - 1, 1); }
+    for _ in 0..n { let b = block(&z, &z.tip, net::first_records(&z, &z.tip, &acct(9), m), 1); add(&mut z, &b).unwrap(); }
     z
 }
 fn blocks(z: &Chain) -> Vec<Value> { z.path_(&z.tip).iter().rev().map(|h| z.block(h).unwrap().into_owned()).collect() }
@@ -146,16 +151,14 @@ fn two_equal_branches_have_one_tip_whichever_came_first() {
 
 #[test]
 fn branches_have_the_same_sets_in_epochs_0_and_1_and_their_own_ones_from_epoch_2_on() {
-    // branch B probes four more nodes: their scores differ from A's, but epochs 0 and 1 use the first members on both
+    // on branch B four more nodes get scores: they differ from A's, but epochs 0 and 1 use the first members on both
     let m = group(8);
-    let mut a = begun(&m[..4], 2);
+    let mut a = begun(&m[..4], 3);
     let mut b = copy(&a);
-    grow(&mut a, 1, 1);
-    let x = block(&b, &b.tip, probes(&m[4..], 4), 2);
-    add(&mut b, &x).unwrap();
     let want = sorted(addresses(&m[..4]));
     let (mut la, mut lb) = (Vec::new(), Vec::new());
-    for _ in 4..1 + 3 * E { rounds(&mut a, 1, &m, &mut la, 1); rounds(&mut b, 1, &m, &mut lb, 2); }
+    rounds(&mut a, 3 * E as usize - 3, &m, &mut la, 1);
+    rounds_with_records(&mut b, &m[4..], 3 * E as usize - 3, &m, &mut lb, 2);
     for h in [1, E, 1 + E, 2 * E] { assert_eq!((set(&a, h), set(&b, h)), (want.clone(), want.clone()), "height {h}"); }
     assert!(set(&b, 1 + 2 * E).len() > 4 && set(&a, 1 + 2 * E).len() == 4, "epoch 2 uses each branch's own block at 1 + E");
     // the same four voted on both sides: two normal finals, and the evidence names them
@@ -168,12 +171,10 @@ fn branches_have_the_same_sets_in_epochs_0_and_1_and_their_own_ones_from_epoch_2
 #[test]
 fn the_first_members_stay_only_with_a_score() {
     let m = group(8);
-    // probed: the first four, the last four, nobody
+    // scored: the first four, the last four, nobody
     for (who, sizes) in [(&m[..4], [4, 4, 4, 4, 4]), (&m[4..], [4, 4, 4, 4, 4]), (&m[..0], [4, 4, 3, 2, 1])] {
         let mut z = chain(Some(&m[..4]));
-        let b = block(&z, &z.root, probes(who, 0), 1);
-        add(&mut z, &b).unwrap();
-        rounds(&mut z, 4 * E as usize, &m, &mut Vec::new(), 1);
+        rounds_with_records(&mut z, who, 1 + 4 * E as usize, &m, &mut Vec::new(), 1);
         let got: Vec<Vec<String>> = (0..5).map(|e| set(&z, 1 + e * E)).collect();
         assert_eq!((got.iter().map(|s| s.len()).collect::<Vec<_>>(), &got[1]), (sizes.to_vec(), &sorted(addresses(&m[..4]))), "{}", who.len());
         let named = |e: usize| got[e].iter().filter(|a| m[..4].iter().any(|x| x.address == **a)).count();
@@ -235,7 +236,7 @@ fn a_new_network_with_early_forks_does_not_halt() {
     let root = z.root.clone();
     assert_eq!(branch(&z).start, Checkpoint::new(0, &root));
     // three miners find block 1 at once, two of them block 2
-    let first: Vec<Value> = (1..4).map(|w| block(&z, &root, probes(&m, 0), w)).collect();
+    let first: Vec<Value> = (1..4).map(|w| block(&z, &root, probed(&z, &root, &m), w)).collect();
     for b in &first { add(&mut z, b).unwrap(); }
     for (b, w) in first[1..].iter().zip([2, 3]) { let x = block(&z, id(b), vec![], w); add(&mut z, &x).unwrap(); }
     assert!(halt(&z).is_none() && z.height_at(&z.tip) == 2);
@@ -247,14 +248,13 @@ fn a_new_network_with_early_forks_does_not_halt() {
 /// `n` blocks of a network without first members in which everyone votes: the set size of each epoch and the first voted final
 fn young(m: &[Account], n: usize, who: u8) -> (Chain, Vec<usize>, Vec<Vote>) {
     let mut z = chain(None);
-    let b = block(&z, &z.root, probes(m, 0), who);
-    add(&mut z, &b).unwrap();
     let (mut log, mut sizes) = (Vec::new(), Vec::new());
-    for _ in 1..n {
+    for _ in 0..n {
+        for t in net::first_records(&z, &z.tip, &acct(9), m) { assert_eq!(z.add_tx(&t), None); }
         rounds(&mut z, 1, m, &mut log, who);
         let h = z.height_at(&z.tip);
         let r = fin::Rules::at(&z.config, h);
-        if (h - 1) % E == 0 || h == 2 { sizes.push(z.finality_v2_tip().unwrap().epoch_set_for(&z, &Checkpoint::new(h, &z.tip), &r).len()); }
+        if h > 1 && (h - 1) % E == 0 || h == 2 { sizes.push(z.finality_v2_tip().unwrap().epoch_set_for(&z, &Checkpoint::new(h, &z.tip), &r).len()); }
     }
     (z, sizes, log)
 }

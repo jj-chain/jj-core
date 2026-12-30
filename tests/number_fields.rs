@@ -8,7 +8,6 @@ const FIELDS: [&str; 10] = ["yukseklik", "zaman", "is", "nonce", "zorluk", "mikt
 /// (file, field, how often, why this one is right)
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("src/probes.rs", "sira", 1, "a record has one spelling only"),
-    ("src/prober.rs", "sira", 1, "the answer of /seq, written by a node"),
     ("src/node.rs", "zaman", 8, "times of mail, messages and bindings"),
     ("src/node.rs", "is", 1, "the job of the node's own miner threads"),
     ("src/bridge.rs", "zaman", 2, "the time of a binding"),

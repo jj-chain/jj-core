@@ -2,7 +2,7 @@
 // every node is stopped, gets a rules.json with a future height, and starts again; then the chain goes over the height with real mining.
 //   Start:  one prober, and the commitment to a name locks half of its price.
 //   Wave 1: a tenth is enough from H1 on (`params`). One node (C) does not get the file in time, and comes back later.
-//   Wave 2: proberSetHeight, proberRecordHeight and two more probers (proberSchedule) at H2.
+//   Wave 2: two more probers (proberSchedule) at H2.
 // Three nodes on free ports, three real probers, the real wallet. A temporary folder; never touches a live network. Usage: node tests/e2e/activation-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -39,7 +39,7 @@ try {
   check('a wallet', wallet('create', '--network', 'activation-1').code === 0);
   reward = wallet('address', '--internal', '1').output.trim().split(/\s+/).pop();
   const keys = [1, 2, 3].map((i) => join(temp, `prober-${i}.json`)), probers = keys.map((k) => spawnSync(JJNET, ['prober', '--key', k, '--address'], { encoding: 'utf8' }).stdout.trim());
-  const rules = { network: 'activation-1', blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, minFee: 100000, probers: [probers[0]], params: [{ height: 0, values: { nameDepositBps: 5000 } }] };
+  const rules = { network: 'activation-1', blockTime: 1000, window: 20, initialWork: 3000, minFee: 100000, probers: [probers[0]], params: [{ height: 0, values: { nameDepositBps: 5000 } }] };
   for (const p of ALL) { mkdirSync(data(p)); writeFileSync(join(data(p), 'rules.json'), JSON.stringify(rules)); start(p); }
   const probe = (i) => others.push(run(JJNET, ['prober', '--nodes', ALL.map(u).join(','), '--key', keys[i], '--interval', '2', '--mail-wait', '1']));
   check('three nodes run with the old rules', await until(async () => (await Promise.all(ALL.map(status))).every(Boolean), 30), log.slice(-1500));
@@ -72,7 +72,7 @@ try {
 
   // wave 2: the new probers run before the height; nobody takes their results yet
   probe(1); probe(2);
-  const H2 = await height(A) + 45, wave2 = { proberSetHeight: H2, proberRecordHeight: H2, proberSchedule: [{ height: H2, probers }] };
+  const H2 = await height(A) + 45, wave2 = { proberSchedule: [{ height: H2, probers }] };
   for (const p of ALL) await upgrade(p, wave2);
   check('all three nodes have the second file and one chain', await until(async () => (await Promise.all(ALL.map(height))).every((h) => h > 0), 30) && await same(ALL, 60) && await height(A) < H2, `height ${await height(A)}, H2 ${H2}`);
   // no node may lose its score at the height
@@ -80,14 +80,10 @@ try {
   const over = await until(async () => { const s = await status(A); for (const i of ids) if (s && message(s, i) < 0.6) low.push([s.yukseklik, message(s, i)]); return (s?.yukseklik ?? 0) >= H2 + 25; }, 180);
   check(`the chain goes over H2 = ${H2} and 25 blocks further`, over && await same(ALL, 30), String(await height(A)));
   check('no node lost its score on the way', low.length === 0, JSON.stringify(low.slice(0, 5)));
-  // Three nodes mine, so the last blocks below H2 can be left for others while the tip is over it. Their single results are refused from there on, and the next number of the
-  // first prober at the node is lower than before: that is believed after 60 looks only (docs/PROBERS.md), longer than these 25 blocks take
-  const probes = () => txs(A, (t) => t.tur === 'deneme' || t.tur === 'denemeler'), after = (l) => l.filter((x) => x.height >= H2), crossed = () => (log.match(/the height for records is here; given up/g) ?? []).length;
-  await until(async () => crossed() >= 3 && new Set(after(await probes()).map((x) => x.t.gon)).size === 3, 150);
-  const results = await probes(), said = () => log.split('\n').filter((l) => /height for records|rounds wait: |looks the node/.test(l)).slice(-4).join(' | ');
-  check('below H2 only single results of the first prober', results.some((x) => x.height < H2) && results.filter((x) => x.height < H2).every((x) => x.t.tur === 'deneme' && x.t.gon === probers[0]));
-  check('from H2 on only records, of all three probers', after(results).every((x) => x.t.tur === 'denemeler') && new Set(after(results).map((x) => x.t.gon)).size === 3, JSON.stringify([...new Set(after(results).map((x) => x.t.tur + x.t.gon.slice(-6)))]) + ' ' + said());
-  check('each prober says once that it starts over there', crossed() === 3, said());
+  const read = () => txs(A, (t) => t.tur === 'denemeler'), by = (l) => new Set(l.map((x) => x.t.gon)), since = (l) => l.filter((x) => x.height >= H2);
+  await until(async () => by(since(await read())).size === 3, 60);
+  const records = await read(), below = records.filter((x) => x.height < H2), from = since(records);
+  check('below H2 only records of the first prober, from H2 on those of all three', [...by(below)].join() === probers[0] && by(from).size === 3, JSON.stringify([[...by(below)], [...by(from)]].map((l) => l.map((x) => x.slice(-6)))));
   const all = await Promise.all(ALL.map(status));
   check('all nodes on one chain with one version', await same(ALL, 30) && all.every((s) => s?.version === all[0]?.version), '');
   await stop(B); start(B);

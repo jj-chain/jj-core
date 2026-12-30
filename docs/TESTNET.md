@@ -312,7 +312,7 @@ a new RandomX key every 40 blocks; about 105 blocks and 1,680 transactions. Memo
 |---|---|---|
 | Memory, RandomX | 271 MB with one key, 540 MB from the second key on (block 2,113), 815 MB for a moment at each key change on a node that mines | always |
 | Memory, chain | a whole node on Linux with one RandomX key: 271 MB at 2,000 blocks, 288 MB at 100,000 (5 nodes), 307 MB at 20,000 with votes (`tests/node_memory.rs`). Block contents stay on disk | about 20 MB for each 100,000 blocks, plus the newest blocks, at most 64 MB |
-| Record of a prober | 349 bytes and 2 per node, one for each prober and round (`proberRecordHeight`, which `rules.mjs` sets) | about 0.1 MB a day at 900 s, 0.3 MB at 300 s |
+| Record of a prober | 349 bytes and 2 per node, one for each prober and round | about 0.1 MB a day at 900 s, 0.3 MB at 300 s |
 | Empty block | about 450 bytes | 0.6 MB a day |
 | Mining | 30 hashes per second and thread | one thread keeps one processor fully busy. Nothing in the node lowers its priority on Linux |
 | Processor without mining | about 5 % of one core at 20 times the block rate | small (estimate: 1 to 2 %) |

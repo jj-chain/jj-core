@@ -112,7 +112,7 @@ function sentinel(port) { const x = { hits: 0 }; x.srv = http.createServer((q, r
 const closeServer = (srv) => new Promise((r) => { try { srv.close(() => r()); } catch { r(); } setTimeout(r, 500); });
 
 // a valid chain made in this process, blocks spaced exactly 1 s
-const RULES = { network: 'robust-1', blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 };
+const RULES = { network: 'robust-1', blockTime: 1000, window: 20, initialWork: 256 };
 function makeChain(n, miner, payee, startTime) {
   let clock = startTime;
   const rc = new ReferenceChain({ difficulty: 8, ...RULES, now: () => clock }), blocks = [];

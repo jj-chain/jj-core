@@ -94,7 +94,7 @@ pub const PARAMS: &[(&str, i64, i64, i64)] = &[
     ("bondSlashRewardBps", 500, 0, 5000),
     ("bondGraceEpochs", 2, 0, 1000),
     ("bondGraceMax", 8, 0, 1000),
-    // Compact prober records (`probes` module; read only from proberRecordHeight on). proberNodesMax: nodes a prober can have numbers
+    // Prober records (`probes` module). proberNodesMax: nodes a prober can have numbers
     // for; a record may have 2 bytes for each and probes::ROOM more. proberNodeIdle, proberNodeIdleRounds: a
     // prober's scores for a node are deleted once it has had no result of that prober for that many blocks and that many of its records.
     ("proberNodesMax", 5000, 1, PROBER_NODES_MOST),
@@ -205,15 +205,9 @@ pub struct Config {
     /// prober list changes by height (`proberSchedule`: [{ height, probers }]); the last entry at or below a height wins,
     /// before the first entry `probers` applies
     pub prober_schedule: Vec<(i64, Vec<String>)>,
-    /// from this height on every prober has its own score column per (work kind, node) and the effective score is the median
-    /// over the columns of the probers allowed at the height (`proberSetHeight`; see `scores`)
-    pub prober_set_height: Option<i64>,
-    /// from this height on a prober writes one record per round (`denemeler`, see `probes`) and single results (`deneme`) are refused
-    pub prober_record_height: Option<i64>,
     pub block_time: Option<f64>,
     pub window: Option<usize>,
     pub initial_work: Option<f64>,
-    pub score_height: Option<i64>,
     pub min_fee: Option<i64>,
     pub future_limit: Option<i64>,
     pub randomx_height: Option<i64>,
@@ -267,7 +261,7 @@ fn params_of(k: &Value) -> (Vec<(i64, Map<String, Value>)>, Option<String>) {
 }
 /// The numbers of a rules file besides `params`: key, smallest and largest value. Heights: 0 is "never".
 const INTEGERS: &[(&str, i64, i64)] = &[
-    ("scoreHeight", 0, MAX), ("proberSetHeight", 0, MAX), ("proberRecordHeight", 0, MAX), ("bondHeight", 0, MAX), ("swapHeight", 0, MAX), ("randomxHeight", 0, MAX),
+    ("bondHeight", 0, MAX), ("swapHeight", 0, MAX), ("randomxHeight", 0, MAX),
     // above 52 no block could state the first required work, 2^difficulty
     ("difficulty", 0, 52), ("initialWork", 1, MAX), ("randomxInitialWork", 1, MAX), ("blockTime", 1, MAX), ("window", 1, 1_000_000), ("futureLimit", 0, MAX), ("minFee", 0, MAX),
     ("randomxVersion", 1, 2), ("randomxEpoch", 0, MAX), ("randomxLag", 0, MAX), ("stateDepth", 0, MAX),
@@ -275,9 +269,10 @@ const INTEGERS: &[(&str, i64, i64)] = &[
 const MAX: i64 = SAFE as i64;
 /// The other keys of a rules file
 const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "firstMembers"];
-/// Keys of jjnet 0.2: heights from which on a form of blocks or of transactions was over (there is one form now, from block 1 on), and what was said of
-/// finality, which came later there and had another kind before it
-const OLD_KEYS: &[&str] = &["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start"];
+/// Keys of jjnet 0.2: heights from which on a form of blocks, of transactions or of the probers' results was over (there is one form now, from block 1 on), and what was
+/// said of finality, which came later there and had another kind before it
+const OLD_KEYS: &[&str] = &["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start",
+    "scoreHeight", "proberSetHeight", "proberRecordHeight"];
 /// What is said of rules without a name for the network
 const NO_NAME: &str = "these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
 fn old_key(k: &Value) -> Option<String> {
@@ -339,7 +334,6 @@ impl Config {
             block_time: k.get("blockTime").and_then(|v| v.as_f64()),
             window: k.get("window").and_then(|v| v.as_u64()).map(|v| v as usize),
             initial_work: k.get("initialWork").and_then(|v| v.as_f64()),
-            score_height: height("scoreHeight"),
             min_fee: k.get("minFee").and_then(|v| v.as_i64()),
             future_limit: k.get("futureLimit").and_then(|v| v.as_i64()),
             randomx_height: height("randomxHeight"),
@@ -358,8 +352,6 @@ impl Config {
                 l.sort_by_key(|(h, _)| *h);
                 l
             },
-            prober_set_height: height("proberSetHeight"),
-            prober_record_height: height("proberRecordHeight"),
             first_members: k.get("firstMembers").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
             bond_height: height("bondHeight"),
             swap_height: height("swapHeight"),
@@ -433,20 +425,11 @@ impl Config {
                 if self.param("swapMin", h) < self.min_fee.unwrap_or(MIN_FEE) { return Err(format!("params: swapMin must be at least minFee (height {})", h)); }
             }
         }
-        // per-prober columns need a start value below THRESHOLD: before `scoreHeight` it is 0.7, and the probers that have not
-        // reported a node would alone count it as a member (see `scores`)
-        if let Some(p) = self.prober_set_height {
-            if !self.score_height.map(|s| s <= p).unwrap_or(false) { return Err(format!("proberSetHeight {} needs scoreHeight at or below it", p)); }
-        }
         // a record writes all its results into its prober's own columns, so the order of records in a block cannot change a score. Every
         // prober can write a full record into the same block, and block builders do not count bytes: together at most a quarter of a block
-        if let Some(r) = self.prober_record_height {
-            if !self.prober_set_height.map_or(false, |p| p <= r) { return Err(format!("proberRecordHeight {} needs proberSetHeight at or below it", r)); }
-            let changes = self.params.iter().map(|(h, _)| *h).chain(self.prober_schedule.iter().map(|(h, _)| *h));
-            for h in std::iter::once(r).chain(changes.filter(|h| *h > r)) {
-                let (bytes, block) = (prober_set(self, h).len() as i64 * probes::size_limit(self.param("proberNodesMax", h)), self.param("blockMaxBytes", h));
-                if bytes > block / 4 { return Err(format!("params: the records of all probers together ({} bytes: 2 x proberNodesMax + {} each) must fit into a quarter of blockMaxBytes {} (height {})", bytes, probes::ROOM, block, h)); }
-            }
+        for h in std::iter::once(0).chain(self.params.iter().map(|(h, _)| *h)).chain(self.prober_schedule.iter().map(|(h, _)| *h)) {
+            let (bytes, block) = (prober_set(self, h).len() as i64 * probes::size_limit(self.param("proberNodesMax", h)), self.param("blockMaxBytes", h));
+            if bytes > block / 4 { return Err(format!("params: the records of all probers together ({} bytes: 2 x proberNodesMax + {} each) must fit into a quarter of blockMaxBytes {} (height {})", bytes, probes::ROOM, block, h)); }
         }
         Ok(())
     }
@@ -508,17 +491,14 @@ pub struct Commit {
 pub struct State {
     pub balance: PMap<str, i64>,
     pub seq: PMap<str, i64>,
-    /// work kind -> node -> score
-    pub score: PMap<str, PMap<str, f64>>,
     pub supply: i64,
     pub reward_address: PMap<str, String>,
     pub names: PMap<str, Name>,
     pub height: i64,
-    /// from `proberSetHeight` on: one score column per prober, work kind -> node -> prober -> score. Each probe tx updates only the
-    /// column of its own prober. `score` then keeps only its work-kind keys (its values are moved here by `begin_block`).
+    /// one score column per prober: work kind -> node -> prober -> score. A record updates only the columns of its own prober.
     /// Never read directly: the effective score comes from `scores`.
     pub prober_score: PMap<str, PMap<str, PMap<str, f64>>>,
-    /// from `proberRecordHeight` on: per prober the nodes its records name by number
+    /// per prober the nodes its records name by number
     pub probe_lists: PMap<str, probes::ProbeList>,
     /// name commitments by (sender, hash); Supply = sum of balances + sum of locked deposits.
     /// Keyed by sender too: the hash covers the sender, so another sender's copy of a hash can never be revealed and must not block the owner's commitment.
@@ -536,11 +516,7 @@ pub struct State {
     pub finality: Option<Arc<fin::ChainFinality>>,
 }
 impl State {
-    pub fn empty() -> State {
-        let mut d = State::default();
-        for (work, _) in SHARE { d.score.insert(work, PMap::new()); }
-        d
-    }
+    pub fn empty() -> State { State::default() }
 }
 
 /// signed body of a tx: the `imza` field is removed, the remaining fields are written in the same order
@@ -584,24 +560,23 @@ fn allowed_fields(kind: &str, bond_on: bool, swap_on: bool) -> Option<&'static [
         "isim-niyet" => &["tur", "gon", "ozet", "depozito", "sira", "ucret", "imza"],
         "uye-ol" | "uye-cik" if bond_on => &["tur", "gon", "sira", "ucret", "imza"],
         "para" => &["tur", "gon", "al", "miktar", "ucret", "sira", "imza"],
-        "deneme" => &["tur", "gon", "dugum", "is", "basari", "sira", "imza"],
         "bag" => &["tur", "gon", "odul", "sira", "damga", "imza"],
         "devir" => &["tur", "gon", "isim", "al", "ucret", "sira", "imza"],
         _ => return None,
     })
 }
 /// fee that goes to the block's miner
-/// Fee-free system tx: node probes (deneme, denemeler) and reward address binding (bag)
-pub fn system_call(t: &Value) -> bool { matches!(text(t.get("tur")), Some("deneme") | Some(probes::KIND) | Some("bag")) }
-/// Free record: a fee-free system tx other than a node probe (today: `bag`, the reward address binding). Anyone can send these for nothing,
+/// Fee-free system tx: the records of the probers (denemeler) and reward address binding (bag)
+pub fn system_call(t: &Value) -> bool { matches!(text(t.get("tur")), Some(probes::KIND) | Some("bag")) }
+/// Free record: a fee-free system tx other than a record of a prober (today: `bag`, the reward address binding). Anyone can send these for nothing,
 /// so the pending queue (relay policy only, not a consensus rule) caps them: FREE_PER_SENDER per sender, FREE_TOTAL in all, oldest evicted first.
-/// Probes (`deneme`, `denemeler`) come only from configured probers and keep their old treatment (never evicted, not counted).
+/// Records (`denemeler`) come only from configured probers: never evicted, not counted.
 pub fn free_record(t: &Value) -> bool { text(t.get("tur")) == Some("bag") }
 /// Queue policy: at most this many free records per sender in the pending queue
 pub const FREE_PER_SENDER: usize = 2;
 /// Queue policy: at most this many free records in the whole pending queue (when full, the oldest one leaves for a new one)
 pub const FREE_TOTAL: usize = 500;
-/// At most this many system txs are moved to the front of a block: node probes must not starve when the network is busy, but must not fill the block either.
+/// At most this many system txs are moved to the front of a block: the probers' records must not starve when the network is busy, but must not fill the block either.
 pub const SYSTEM_DIR: usize = 20;
 /// Order in which the queue enters a block: higher fee first (the miner takes the fees; when the network is busy, paying more jumps the queue).
 /// Txs of the same sender keep their own order (so sequence numbers stay valid). The first SYSTEM_DIR system txs go to the very front.
@@ -651,65 +626,40 @@ fn most_spent(t: &Value, config: &Config, height: i64) -> i64 {
 pub fn probers_at(config: &Config, height: i64) -> &[String] {
     config.prober_schedule.iter().rev().find(|(h, _)| *h <= height).map(|(_, p)| p.as_slice()).unwrap_or(&config.probers)
 }
-fn prober_columns(config: &Config, height: i64) -> bool { config.prober_set_height.map(|h| height >= h).unwrap_or(false) }
-/// probers write compact records (`denemeler`) at this height, and no single results
-pub fn probe_records(config: &Config, height: i64) -> bool { config.prober_record_height.map(|h| height >= h).unwrap_or(false) }
-/// score of a node no prober has reported yet: 0.5 from `scoreHeight` on, 0.7 before
-fn start_score(config: &Config, height: i64) -> f64 { if config.score_height.map(|b| height >= b).unwrap_or(false) { 0.5 } else { 0.7 } }
+/// The score of a node that a prober has not reported yet. It is below THRESHOLD, so probers that say nothing cannot make a member (`scores`).
+pub const START_SCORE: f64 = 0.5;
 /// the probers allowed at a height, sorted, each once (a key listed twice in the rules still counts once)
 fn prober_set(config: &Config, height: i64) -> std::collections::BTreeSet<&str> { probers_at(config, height).iter().map(|s| s.as_str()).collect() }
 
 /// The effective score of every node for a work kind, at the state's own height. This is the ONLY reader of scores: membership
 /// (finality members, reward split) and every API that shows a score go through it.
-/// - Before `proberSetHeight`: the single score map, as before.
-/// - From `proberSetHeight` on: for each node with a column of at least one prober allowed at the height, the median over the
-///   columns of ALL allowed probers; a prober that has not reported the node counts with the start value. With an even count the
-///   lower of the two middle values is taken. So fewer than half of the allowed probers can neither lift a node whose other
-///   columns are below THRESHOLD over it, nor pull a node whose other columns are at or above THRESHOLD under it.
-///   This needs a start value below THRESHOLD: with the old start value 0.7 the silent probers alone would count a node as a
-///   member, so `check_params` refuses `proberSetHeight` below `scoreHeight`.
-///   A prober that joins through `proberSchedule` starts from the effective score, not the start value (`begin_block`).
-///   With one prober the median of one value is that value itself: the result is bit for bit the old score.
-pub fn scores(d: &State, config: &Config, work: &str) -> BTreeMap<String, f64> {
-    if !prober_columns(config, d.height) { return d.score.get(work).map(|m| m.iter().map(|(n, p)| (n.to_string(), *p)).collect()).unwrap_or_default(); }
-    median_scores(d, config, work, d.height)
-}
-/// the median rule of `scores`, with the prober set and start value of `height`
+/// For each node with a column of at least one prober allowed at the height it is the median over the columns of ALL allowed probers;
+/// a prober that has not reported the node counts with START_SCORE. With an even count the lower of the two middle values is taken.
+/// So fewer than half of the allowed probers can neither lift a node whose other columns are below THRESHOLD over it, nor pull a node
+/// whose other columns are at or above THRESHOLD under it.
+/// A prober that joins through `proberSchedule` starts from the effective score, not from START_SCORE (`begin_block`).
+pub fn scores(d: &State, config: &Config, work: &str) -> BTreeMap<String, f64> { median_scores(d, config, work, d.height) }
+/// the median rule of `scores`, with the prober set of `height`
 fn median_scores(d: &State, config: &Config, work: &str, height: i64) -> BTreeMap<String, f64> {
-    let (probers, start) = (prober_set(config, height), start_score(config, height));
+    let probers = prober_set(config, height);
     d.prober_score.get(work).map(|m| m.iter().filter_map(|(node, columns)| {
         if !probers.iter().any(|q| columns.contains_key(*q)) { return None; }
-        let mut v: Vec<f64> = probers.iter().map(|q| columns.get(*q).copied().unwrap_or(start)).collect();
+        let mut v: Vec<f64> = probers.iter().map(|q| columns.get(*q).copied().unwrap_or(START_SCORE)).collect();
         v.sort_by(|a, b| a.total_cmp(b));
         Some((node.to_string(), v[(v.len() - 1) / 2]))
     }).collect()).unwrap_or_default()
 }
 /// `scores` for every work kind (for APIs and state dumps)
 pub fn all_scores(d: &State, config: &Config) -> BTreeMap<String, BTreeMap<String, f64>> {
-    d.score.keys().map(|work| (work.to_string(), scores(d, config, work))).collect()
+    probes::WORKS.iter().map(|work| (work.to_string(), scores(d, config, work))).collect()
 }
 /// Start of a block, after `d.height` is set and before its txs: probers that join at this height get a column.
 /// A joining prober's column, for every (work kind, node) that has a column, is the EFFECTIVE score of the previous height (all
 /// computed from the state before any joiner is added, so the order of joiners does not matter). Adding copies of the lower median
 /// to a list keeps its lower median, so at a join block no effective score and no membership changes; the new prober then moves
 /// only its own column through its own reports. (A prober that leaves is dropped from the count and pruned by `end_block`.)
-/// The first block from `proberSetHeight` on is the same rule with every allowed prober joining: the effective score of the
-/// previous height is the old single score, which then leaves `score` (only its work-kind keys stay).
 pub fn begin_block(d: &mut State, config: &Config) {
-    if !prober_columns(config, d.height) { return; }
     let now = prober_set(config, d.height);
-    if !prober_columns(config, d.height - 1) {
-        if now.is_empty() { return; }
-        let old = d.score.clone();
-        for (work, m) in &old {
-            for (node, p) in m {
-                let columns = d.prober_score.entry(work).or_default().entry(node).or_default();
-                for q in &now { columns.insert(*q, *p); }
-            }
-            d.score.insert(work, PMap::new());
-        }
-        return;
-    }
     let before = prober_set(config, d.height - 1);
     let joined: Vec<&str> = now.difference(&before).copied().collect();
     if joined.is_empty() { return; }
@@ -723,14 +673,12 @@ pub fn begin_block(d: &mut State, config: &Config) {
         }
     }
 }
-/// End of a block (from `proberSetHeight` on): pruning. Columns of probers not allowed at this height are removed, and a node left
-/// without columns is removed. Both are invisible to `scores` at this height (it ignores such columns and such nodes); they keep the
-/// state from growing with every prober that ever existed (a prober that rejoins gets a fresh column from `begin_block`). Nodes are not pruned here otherwise: before `proberRecordHeight` every probed
-/// node stays in the state; growth is (nodes probed) x (work kinds) x (allowed probers), and only allowed probers add entries. From
-/// `proberRecordHeight` on a prober's own records take out the nodes it has given up (`apply_record`).
+/// End of a block: pruning. Columns of probers not allowed at this height are removed, and a node left without columns is removed. Both
+/// are invisible to `scores` at this height (it ignores such columns and such nodes); they keep the state from growing with every prober
+/// that ever existed (a prober that rejoins gets a fresh column from `begin_block`). The nodes that a prober has given up are taken out by
+/// its own records (`apply_record`).
 /// Deterministic: it depends only on the state, the height and the rules; every block has its own state, so a reorg replays it.
 pub fn end_block(d: &mut State, config: &Config) {
-    if !prober_columns(config, d.height) { return; }
     let probers = prober_set(config, d.height);
     let old = columns(d, |_, q| !probers.contains(q));
     drop_columns(d, &old);
@@ -774,9 +722,7 @@ pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static st
     let bonds = BondRules::at(config, d.height);
     let swaps = SwapRules::at(config, d.height);
     let kind = text(t.get("tur"));
-    if probe_records(config, d.height) {
-        match kind { Some(probes::KIND) => return apply_record(d, t, config), Some("deneme") => return Some("kind"), _ => {} }
-    }
+    if kind == Some(probes::KIND) { return apply_record(d, t, config); }
     let permission = match kind.and_then(|k| allowed_fields(k, bonds.is_some(), swaps.is_some())) { Some(i) => i, None => return Some("kind") };
     if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
     // Every tx carries the name of its network (field `ag`; the signature covers the whole body, so it covers this too). So a tx of one network cannot
@@ -796,19 +742,6 @@ pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static st
             if *d.balance.get(&from_).unwrap_or(&0) < amount + fee { return Some("balance"); }
             *d.balance.entry(from_.clone()).or_insert(0) -= amount + fee;
             *d.balance.entry(to).or_insert(0) += amount;
-        }
-        Some("deneme") => {
-            if !probers_at(config, d.height).contains(&from_) { return Some("unauthorized"); }
-            let work = match text(t.get("is")) { Some(i) if d.score.contains_key(i) => i.to_string(), _ => return Some("work") };
-            if !text(t.get("dugum")).map(is_address).unwrap_or(false) || !t.get("basari").map(|v| v.is_boolean()).unwrap_or(false) { return Some("format"); }
-            let first_ = start_score(config, d.height);
-            // the same update in both cases (same operations in the same order); from `proberSetHeight` on it goes to the prober's own column
-            let p = if prober_columns(config, d.height) {
-                d.prober_score.entry(work).or_default().entry(key(t.get("dugum"))).or_default().entry(from_.clone()).or_insert(first_)
-            } else {
-                d.score.get_mut(&work).unwrap().entry(key(t.get("dugum"))).or_insert(first_)
-            };
-            count_result(p, t["basari"] == true);
         }
         Some("bag") => {
             let reward = match text(t.get("odul")) { Some(o) if is_address(o) => o.to_string(), _ => return Some("reward") };
@@ -894,14 +827,13 @@ pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static st
     d.seq.insert(from_, seq + 1);
     None
 }
-/// One result in a score. Both forms of a prober's results go through here: the same operations in the same order, so the same results
-/// give the same bits.
+/// One result in a score. The operations and their order are part of the rules: a score is a double, and all nodes need the same bits.
 fn count_result(p: &mut f64, good: bool) { *p = *p * 0.9 + if good { 0.1 } else { 0.0 }; }
-/// A compact record: the same as single results of its prober, in this order: the numbered nodes by number, then the new ones; for each
+/// A record: the results of one round of one prober, in this order: the numbered nodes by number, then the new ones; for each
 /// node the kinds in the order of `probes::WORKS`. (Each result has a column of its own, so no other order would change a score.)
 /// The new nodes get the next numbers. Everything is checked before anything is written.
 /// Last, the nodes this prober has given up lose its scores of all kinds and their number (`ProbeList::give_up`). For `scores` it is then a
-/// prober that never reported them: the start value, or no score at all once no allowed prober has one. Only a prober's own record does
+/// prober that never reported them: START_SCORE, or no score at all once no allowed prober has one. Only a prober's own record does
 /// this, so a silent prober deletes nothing and a block without records costs nothing.
 fn apply_record(d: &mut State, t: &Map<String, Value>, config: &Config) -> Option<&'static str> {
     let nodes_max = config.param("proberNodesMax", d.height);
@@ -921,10 +853,9 @@ fn apply_record(d: &mut State, t: &Map<String, Value>, config: &Config) -> Optio
     let (nodes, record) = (Arc::make_mut(&mut list.nodes), list.records);
     for (i, _) in r.numbered.iter().enumerate().filter(|(_, b)| **b != 0) { (nodes[i].height, nodes[i].record) = (d.height, record); }
     nodes.extend(results[results.len() - r.new.len()..].iter().map(|(n, _)| probes::Seen { node: n.clone(), height: d.height, record }));
-    let first_ = start_score(config, d.height);
     for (w, work) in probes::WORKS.into_iter().enumerate() {
         for (node, good) in results.iter().filter_map(|(n, b)| probes::result(*b, w).map(|g| (n, g))) {
-            count_result(d.prober_score.entry(work).or_default().entry(node.clone()).or_default().entry(from.clone()).or_insert(first_), good);
+            count_result(d.prober_score.entry(work).or_default().entry(node.clone()).or_default().entry(from.clone()).or_insert(START_SCORE), good);
         }
     }
     let (idle, rounds) = (config.param("proberNodeIdle", d.height), config.param("proberNodeIdleRounds", d.height));
@@ -1096,7 +1027,7 @@ pub fn rx_enough(value: &[u8; 32], work: i64) -> bool {
 fn tx_name(r: &'static str) -> &'static str {
     match r {
         "sig" => "tx-sig", "kind" => "tx-kind", "format" => "tx-format", "seq" => "tx-seq", "amount" => "tx-amount", "recipient" => "tx-recipient", "fee" => "tx-fee", "balance" => "tx-balance",
-        "unauthorized" => "tx-auth", "work" => "tx-work", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-owner" => "tx-name-owner",
+        "unauthorized" => "tx-auth", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-owner" => "tx-name-owner",
         "name-commit" => "tx-name-commit", "commit-exists" => "tx-commit-exists", "too-many-commits" => "tx-too-many-commits", "deposit-low" => "tx-deposit-low",
         "probe-twice" => "tx-probe-twice", "probe-list" => "tx-probe-list", "probe-full" => "tx-probe-full",
         "bond-exists" => "tx-bond-exists", "bond-excluded" => "tx-bond-excluded", "no-bond" => "tx-no-bond", "bond-unbonding" => "tx-bond-unbonding",
@@ -1747,14 +1678,12 @@ impl Chain {
         });
         self.queue = Some((self.tip.clone(), self.pending.len(), d));
     }
-    /// What a prober needs to know for its next record: the form the next block takes, its sequence number, what of it waits in the
-    /// queue, and its nodes by number.
+    /// What a prober needs to know for its next record: its sequence number, what of it waits in the queue, and its nodes by number.
     pub fn probe_view(&mut self, address: &str) -> probes::View {
         self.check_queue();
         let d = &self.queue.as_ref().unwrap().2;
         probes::View {
             height: d.height,
-            compact: probe_records(&self.config, d.height),
             mined: self.state().seq.get(address).copied().unwrap_or(0),
             waiting: self.pending.iter().filter(|t| text(t.get("gon")) == Some(address)).count() as i64,
             nodes_max: self.config.param("proberNodesMax", d.height),
@@ -1762,7 +1691,7 @@ impl Chain {
         }
     }
     /// Makes room when the queue is full: removes and returns the tx with the lowest fee. Only a sender's LAST tx can be removed
-    /// (removing one from the middle would break the sequence numbers of the rest). Fee-free system txs (deneme, bag) are never removed here
+    /// (removing one from the middle would break the sequence numbers of the rest). Fee-free system txs (denemeler, bag) are never removed here
     /// (free `bag` records leave only through `admit_tx`'s free-record policy).
     pub fn remove_cheapest(&mut self) -> Option<Value> {
         let mut last_: BTreeMap<String, usize> = BTreeMap::new();
@@ -1788,7 +1717,7 @@ impl Chain {
     /// - "replace-terms", "replace-fee", "replace-balance": a tx of this sender with this sequence number waits already and `t` cannot take
     ///   its place (`replace_tx`). A replacement adds nothing to the queue, so the limits above do not apply to it.
     /// - any `apply_tx` error (validity is checked before anyone is pushed out)
-    /// Probes (`deneme`) are neither counted nor evicted. A compact record (`denemeler`) is a whole round of a prober: it is taken even when
+    /// Records of probers (`denemeler`) are neither counted nor evicted. A record is a whole round of a prober: it is taken even when
     /// the queue is full. That cannot fill a queue, because only the probers of the rules can send one and one per prober can wait.
     pub fn admit_tx(&mut self, t: &Value, limit: usize, per_sender: usize) -> Option<&'static str> {
         if probes::is_record(t) { return self.add_tx(t); }

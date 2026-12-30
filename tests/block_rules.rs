@@ -8,6 +8,8 @@ use jj_core::headers::Id;
 use jj_core::chain::{block_hash, payouts_sorted, tx_fee, work_enough, work_enough_bytes, work_ok, Block, Chain, Config, State, FUTURE_LIMIT, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
 use serde_json::{json, Map, Value};
+#[path = "common/net.rs"]
+mod net;
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
 const DIFF: i64 = 1;
@@ -486,8 +488,7 @@ fn malformed_blocks_rejected() {
     let (a, p, node, m, other) = (acct(1), acct(2), acct(3), acct(9), acct(4));
     let mut z = chain(json!({ "probers": [p.address] }));
     mine(&mut z, &a, vec![], None);
-    let probe = p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(0)), ("ag", json!(NET))]);
-    mine(&mut z, &a, vec![probe], None);
+    for _ in 0..net::TO_COUNT { let t = net::good(&z, &z.tip, &p, &[acct(3)]); mine(&mut z, &a, vec![t], None); }
     let tip = z.tip.clone();
     let good = block_on(&z, &tip, &m.address, vec![], None);
     // the node now earns the message pool: two payees, the node first, the miner last
@@ -537,7 +538,7 @@ fn malformed_blocks_rejected() {
         let bad = edited(&good, DIFF, |b| { b.insert("txler".into(), json!([t.clone()])); });
         assert_eq!(add(&mut z, &bad), Err("tx-sig"), "tx {t}");
     }
-    assert_eq!(z.height_at(&z.tip), 2, "none of them was added");
+    assert_eq!(z.tip, tip, "none of them was added");
 
     // payout ORDER is not a rule: the same payouts written in reverse order are valid (a different block id, same content)
     let reversed = edited(&good, DIFF, |b| {

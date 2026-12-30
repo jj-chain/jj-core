@@ -393,7 +393,6 @@ static const Ceviri RET_KODU[] = {
     {"bond-unbonding", "üyelik teminatı zaten geri alınıyor"},
     {"unauthorized", "bu iş için yetki yok"},
     {"reward", "ödül adresi geçersiz"},
-    {"work", "iş türü geçersiz"},
     {"stamp", "iş damgası geçersiz; yeniden dene"},
     {"missing-file", "sitenin bazı dosyaları düğüme ulaşmadı; yeniden yayınla"},
     {"no-quota",

@@ -255,7 +255,7 @@ def all_trials():
         return address
     mine, other, miner = wallet('mine', KEYSTORE), wallet('other', t.work / 'other.json'), wallet('miner', t.work / 'miner.json')
     t.language_of_the_program()
-    rules = json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256, scoreHeight=1,
+    rules = json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256,
                             swapHeight=1, p2pEncryption='require'))
     folder = t.work / 'peer'  # not in the JJ folder: the picture would list it
     folder.mkdir()

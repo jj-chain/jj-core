@@ -5,7 +5,7 @@
 //! Usage: node --port 7803 --data <dir> --peers http://127.0.0.1:7801,... [--name name] [--reward <address>] [--mine 0] [--difficulty 16] [--rate 3000]
 //!        [--network <name>] (with --block-time: the name of a NEW chain, written into its rules; otherwise the node starts only if its rules have this name)
 //!        [--address http://host:port] (where other nodes reach this one, default http://127.0.0.1:<port>; the main port also takes requests under this host name)
-//!        [--faucet 1] (test faucet POST /pay, off by default) [--finality 0] [--block-time s] [--prober address] [--score-height h] [--clock-offset ms]
+//!        [--faucet 1] (test faucet POST /pay, off by default) [--finality 0] [--block-time s] [--prober address] (the prober of a new network, written into its rules) [--clock-offset ms]
 //!        [--clock-max-correction s] (largest clock correction taken from peers, default 600; beyond it the node stops producing blocks)
 //!        --difficulty: for a new chain, which gets it written into its rules, and for rules without the key `difficulty`
 //!        [--allow-deep-reorg] (lifts the depth rule, see README; off by default, an operator decision only)
@@ -2539,10 +2539,12 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     }
     let (common_peers, candidates): (Peers, Arc<Mutex<Vec<_>>>) = (Arc::new(Mutex::new(peer_set.all())), Default::default());
     let peer_set = Arc::new(Mutex::new(peer_set));
+    if let Some(p) = o.get("prober").filter(|p| !is_address(p)) { refuse(format!("{} --prober {}: not a JJ address (a character is wrong or missing). Nothing was changed", name, p)); }
     // rules that this program refuses stop the start before anything is written: a folder of jjnet 0.2 stays as it is, for jjnet 0.2. So does an option that it refuses ("prefer" was one of 0.2)
     if let Err(e) = crate::p2p::resolve_mode(o.get("p2p-encryption").map(|s| s.as_str()), &json!({})) { refuse(format!("{} P2P ENCRYPTION SETTING INVALID: {}. Nothing was changed", name, e)); }
     if let Some(k) = data.as_ref().and_then(|v| std::fs::read_to_string(v.join("rules.json")).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(|k| k.is_object()) {
         if let Err(e) = Config::from_rules(&k, number("difficulty", 16)).check_params() { refuse(format!("{} RULES INVALID: {}. Nothing was changed", name, e)); }
+        if let Err(e) = crate::rules::agrees_on_prober(&k, o.get("prober")) { refuse(format!("{} {}. Nothing was changed", name, e)); }
     }
     if let Some(v) = &data { std::fs::create_dir_all(v.join("dosya")).expect("cannot create data directory"); }
     let new_identity = data.as_ref().map_or(false, |v| !v.join("kimlik.json").exists());
@@ -2654,10 +2656,11 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
             Start::Verified(k) => { rules = k; save = true; source = "from a peer, --rules-hash matches"; }
             Start::Create => {
                 save = true; source = "new chain, from the options";
-                rules = json!({ "blockTime": (o["block-time"].parse::<f64>().unwrap_or(60.0) * 1000.0).round() as i64, "window": 20, "difficulty": number("difficulty", 16), "initialWork": 2f64.powi(number("difficulty", 16) as i32) as i64, "scoreHeight": 1 });
+                rules = json!({ "blockTime": (o["block-time"].parse::<f64>().unwrap_or(60.0) * 1000.0).round() as i64, "window": 20, "difficulty": number("difficulty", 16), "initialWork": 2f64.powi(number("difficulty", 16) as i32) as i64});
                 rules["p2pEncryption"] = "require".into();          // a network created by this binary never falls back to plain node-to-node HTTP (p2p.rs)
                 // the name is written into the new chain's rules (below: the root is bound to it)
                 rules["network"] = wanted_network.clone().into();
+                if let Some(p) = o.get("prober") { rules["probers"] = json!([p]); }
                 // who begins the finality of the new network (`--print-address` prints the address of a node before there is a chain)
                 if let Some(l) = o.get("first-members") { rules["firstMembers"] = l.split(',').map(str::trim).collect::<Vec<_>>().into(); }
                 // small finality values for test chains: --finality-epoch-blocks E --finality-inactivity-blocks L --finality-span-epochs K
@@ -2678,6 +2681,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         }
         // rules that this program refuses are not written: the next start would find them and refuse as well
         if let Err(e) = Config::from_rules(&rules, number("difficulty", 16)).check_params() { println!("{} {} RULES INVALID: {}", clock_text(), name, e); crate::own_console::exit(3); }
+        if let Err(e) = crate::rules::agrees_on_prober(&rules, o.get("prober")) { refuse(format!("{} {}", name, e)); }
         // a known network: its first start needs a signed checkpoint or the explicit option; nothing is written before that is settled
         let empty = chain_file.as_ref().and_then(|d| std::fs::metadata(d).ok()).map_or(true, |m| m.len() == 0);
         entry = match crate::join::entry(trust, &crate::join::Given { rules: &rules, file: checkpoint_file.as_deref(), from_genesis: o.get(crate::join::FROM_GENESIS).map_or(false, |k| k != "0"), record: record.as_ref(), chain_exists: !empty && !foreign, now_ms: local_time() }) { Ok(e) => e, Err(e) => refuse(format!("{} {}", name, e)) };
@@ -2688,10 +2692,8 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let rules_network = rules.get("network").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if let Some(a) = &wanted_network { if *a != rules_network { println!("{} {} NETWORK MISMATCH: requested '{}', rules say '{}' (wrong data dir or wrong peer; node not starting)", clock_text(), name, a, rules_network); crate::own_console::exit(3); } }
     let difficulty = match Config::start_difficulty(&rules, o.contains_key("difficulty").then(|| number("difficulty", 16))) { Ok(d) => d, Err(e) => refuse(format!("{} DIFFICULTY MISMATCH: {}; leave --difficulty out", name, e)) };
-    let mut config = Config::from_rules(&rules, difficulty);
+    let config = Config::from_rules(&rules, difficulty);
     BLOCK_BODY.store(push_limit(&config), Ordering::Relaxed);
-    if let Some(d) = o.get("prober") { config.probers.insert(0, d.clone()); }
-    if number("score-height", 0) != 0 { config.score_height = Some(number("score-height", 0)); }
     if let Err(e) = config.check_params() { println!("{} {} RULES INVALID: {}", clock_text(), name, e); crate::own_console::exit(3); }
 
     // wallet gateway key: renewed at each start and written to the data dir. Only the wallet window on this computer reads it; sites cannot.
@@ -3879,23 +3881,22 @@ mod tests {
         use crate::probes::{self, Outcome, View};
         let mut d = test_node(mpsc::channel().0);
         let p = crate::wallet::account_from_seed([7; 32]);
-        let rules = json!({ "network": "n", "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 2, "probers": [p.address] });
+        let rules = json!({ "network": "n", "probers": [p.address] });
         d.z = Chain::new_(Config::from_rules(&rules, 1));
         d.rules = rules;
         let path_ = format!("/probe-list/{}", p.address);
         assert!(public_allowed("GET", &path_) && !public_allowed("GET", "/live") && !public_allowed("POST", "/mine") && !public_allowed("POST", "/miner") && !public_allowed("POST", "/stop"), "the live page's data stays on this computer");
         let view = |d: &mut Node| View::from_json(&serde_json::from_slice(&d.request("GET", &path_, b"").body).unwrap()).unwrap();
         let mine = |d: &mut Node| { let (mut b, work) = d.z.candidate(&d.reward, 200, local_time()); find_work(&mut b, work, 1, 0, u64::MAX).unwrap(); d.z.add_block(&b, i64::MAX).unwrap(); };
-        assert_eq!(view(&mut d), View { height: 1, compact: false, mined: 0, waiting: 0, nodes_max: 5000, nodes: vec![] });
+        assert_eq!(view(&mut d), View { height: 1, mined: 0, waiting: 0, nodes_max: 5000, nodes: vec![] });
         mine(&mut d);
         let round = [Outcome { address: d.identity.address.clone(), work: "mesaj", success: true }];
         let v = view(&mut d);
-        assert!(v.compact);
-        let tx = probes::write(&p, &v, &round, v.mined, Some("n")).0.unwrap();
+        let tx = probes::write(&p, &v, &round, v.mined, "n").0.unwrap();
         assert_eq!(post(&mut d, "/tx", json!({ "tx": tx })), json!({ "sonuc": null }));
         assert_eq!((view(&mut d).mined, view(&mut d).waiting), (0, 1));
         mine(&mut d);
-        assert_eq!(view(&mut d), View { height: 3, compact: true, mined: 1, waiting: 0, nodes_max: 5000, nodes: vec![d.identity.address.clone()] });
+        assert_eq!(view(&mut d), View { height: 3, mined: 1, waiting: 0, nodes_max: 5000, nodes: vec![d.identity.address.clone()] });
         assert_eq!(d.metrics()["denemeIslemi"], 1);
         // the live page: the blocks this node found, and what a peer says about its height
         let own = |d: &Node| (d.live()["mined"].clone(), d.live()["best"].clone(), d.live()["answering"].clone());
@@ -4357,7 +4358,7 @@ mod tests {
                 if tr == "para" || tr == "devir" || tr == "isim-niyet" { fee += full(t.get("ucret")).unwrap_or(0); }
                 if tr == "isim" { burned += t["isim"].as_str().filter(|i| !i.is_empty()).map(crate::chain::name_price).unwrap_or(0); }
                 let k = day.entry(g).or_insert([0; 4]);
-                if tr == "deneme" { k[2] += 1; } else if tr == "para" || tr == "isim" || tr == "devir" { k[1] += 1; }
+                if tr == "denemeler" { k[2] += 1; } else if tr == "para" || tr == "isim" || tr == "devir" { k[1] += 1; }
                 if tr == "isim" { k[3] += 1; }
             }
             if !miner.is_empty() { if seq < 1000 { last_miners.insert(miner.clone()); } miners.insert(miner.clone()); }
@@ -4367,7 +4368,7 @@ mod tests {
         let days: Vec<Value> = (0..14).rev().map(|k| { let g = last_day - k; let v = day.get(&g).copied().unwrap_or([0; 4]); json!({ "gun": g * 86_400_000, "blok": v[0], "islem": v[1], "deneme": v[2], "isim": v[3] }) }).collect();
         let interval = if times.len() >= 2 { (times[0] - times[times.len() - 1]) as f64 / (times.len() - 1) as f64 } else { 0.0 };
         json!({ "islemTurleri": kind, "gercekIslem": kind.get("para").copied().unwrap_or(0) + kind.get("isim").copied().unwrap_or(0) + kind.get("devir").copied().unwrap_or(0),
-            "denemeIslemi": kind.get("deneme").copied().unwrap_or(0), "toplamUcret": fee, "yakilan": burned, "basilan": printed as i64 - fee,
+            "denemeIslemi": kind.get("denemeler").copied().unwrap_or(0), "toplamUcret": fee, "yakilan": burned, "basilan": printed as i64 - fee,
             "kazanAdres": miners.len(), "kazanAdresSon1000": last_miners.len(), "gunler": days, "sonBloklar": last_blocks, "blokAraligi": interval as i64 })
     }
     /// The running totals against that count: while the chain grows over days, over reorgs of 1 to 1400 blocks, with payments, names, probes and several miners
@@ -4386,7 +4387,12 @@ mod tests {
                 let (s, height, time) = (z.states[&at].clone(), z.height_at(&at) + 1, z.blocks.get(&at).map_or(1_760_000_000_000, |b| b.time) + 600_000 + slow);
                 let mut txs = vec![];
                 let (p, seq) = (&who[0], |a: &crate::wallet::Account, k: i64| s.seq.get(&a.address).copied().unwrap_or(0) + k);
-                if i % 3 == 0 { txs.push(p.signed(wallet::add_network(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(m.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq(p, 0)))], &z.config.network))); }
+                if i % 3 == 0 {
+                    let nodes = s.probe_lists.get(&p.address).map_or(vec![], |l| l.nodes.iter().map(|x| x.node.to_string()).collect());
+                    let view = crate::probes::View { height, mined: seq(p, 0), waiting: 0, nodes_max: 5000, nodes };
+                    let round = [crate::probes::Outcome { address: m.address.clone(), work: "mesaj", success: true }];
+                    txs.push(crate::probes::write(p, &view, &round, view.mined, &z.config.network).0.unwrap());
+                }
                 let a = &who[1];
                 if i % 5 == 0 && s.balance.get(&a.address).copied().unwrap_or(0) > 40 * UNIT {
                     txs.push(wallet::transfer_tx_(a, &p.address, 1000 + i as i64, MIN_FEE, seq(a, 0), &z.config.network));

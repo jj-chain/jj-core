@@ -25,16 +25,14 @@ fn chain(m: &[Account]) -> Chain {
 fn id(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
 fn block(z: &Chain, txs: Vec<Value>, who: u8) -> Value { net::block_on(z, &z.tip, &acct(who).address, txs) }
 fn add(z: &mut Chain, b: &Value) { z.add_block(b, i64::MAX).unwrap(); }
-/// block 1 (the members become candidates), an empty one, then `n` rounds with everyone voting
+/// two blocks, then `n` rounds with everyone voting. The records in the first blocks make the members candidates
 fn common(m: &[Account], n: usize, log: &mut Vec<Vote>) -> Chain {
-    let p = acct(9);
-    let txs = m.iter().enumerate().map(|(i, a)| net::probe(&p, &a.address, "mesaj", true, i as i64)).collect();
     let mut z = chain(m);
-    let b1 = block(&z, txs, 1);
-    add(&mut z, &b1);
-    let b2 = block(&z, vec![], 1);
-    add(&mut z, &b2);
-    rounds(&mut z, n, m, log, 1);
+    for _ in 0..2 { let b = block(&z, net::first_records(&z, &z.tip, &acct(9), m), 1); add(&mut z, &b); }
+    for _ in 0..n {
+        for t in net::first_records(&z, &z.tip, &acct(9), m) { assert_eq!(z.add_tx(&t), None); }
+        rounds(&mut z, 1, m, log, 1);
+    }
     z
 }
 fn rounds(z: &mut Chain, n: usize, voters: &[Account], log: &mut Vec<Vote>, who: u8) {

@@ -4,7 +4,7 @@
 use jj_core::rules::{canonical, compare, hash, load, may_admit, Given, Notes, Start, Verdict};
 use serde_json::{json, Value};
 
-fn named() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "test-1", "scoreHeight": 1 }) }
+fn named() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "test-1", "swapHeight": 1 }) }
 /// the rules of a network of jjnet 0.2 without a name
 fn unnamed() -> Value { json!({ "blockTime": 60000 }) }
 fn peers() -> Vec<String> { vec!["http://a:1".into(), "http://b:1".into()] }
@@ -108,7 +108,7 @@ fn a_peer_serving_altered_rules_is_dropped() {
     let ours = named();
     assert_eq!(compare(&ours, &named(), TIP), Verdict::Same);
     // keys without a height are in force always, malformed ones too
-    for (key, value) in [("blockTime", json!(2000)), ("p2pEncryption", json!("off")), ("extra", json!(1)), ("probers", json!(["x"])), ("scoreHeight", json!("200")), ("params", json!([{ "values": {} }])), ("params", json!(7))] {
+    for (key, value) in [("blockTime", json!(2000)), ("p2pEncryption", json!("off")), ("extra", json!(1)), ("probers", json!(["x"])), ("swapHeight", json!("200")), ("params", json!([{ "values": {} }])), ("params", json!(7))] {
         let k = with(key, value);
         assert!(drops(&ours, &k, TIP), "{k}");
         let Verdict::Drop(why) = compare(&ours, &k, TIP) else { unreachable!() };

@@ -29,7 +29,7 @@ agree on to talk to each other, without effect on which blocks are valid).
 
 ## Record kinds
 
-Transaction kinds (`tur`, inside signed transactions: `para`, `isim`, `isim-niyet`, `devir`, `bag`, `deneme`, `denemeler`, `uye-ol`, `uye-cik`, `takas-kilit`, `takas-al`) and service record kinds
+Transaction kinds (`tur`, inside signed transactions: `para`, `isim`, `isim-niyet`, `devir`, `bag`, `denemeler`, `uye-ol`, `uye-cik`, `takas-kilit`, `takas-al`) and service record kinds
 (`t` in `hizmet.jsonl`: `site`, `kutu`, `bag`, `bag-sil`, `mail`, `mail-gone`).
 
 | Name | Meaning |
@@ -46,8 +46,7 @@ Transaction kinds (`tur`, inside signed transactions: `para`, `isim`, `isim-niye
 | `bag-sil` | remove a bind |
 | `kutu` | mailbox announcement |
 | `site` | site announcement |
-| `deneme` | probe result (written by a prober; below `proberRecordHeight`) |
-| `denemeler` | probe results of one round (written by a prober; from `proberRecordHeight` on) |
+| `denemeler` | probe results of one round (written by a prober) |
 
 ## Finality records
 
@@ -109,9 +108,7 @@ From `bondHeight` on finality members put up a bond. Consensus: `uye-ol`, `uye-c
 
 ## Prober records
 
-Consensus: scores, single results (`deneme`), compact records (`denemeler`) and the nodes a prober has given up are in the [specification](docs/SPECIFICATION.md), section 7.
-
-There is no transition at `proberRecordHeight`: single results that wait in a queue at that point can enter no block any more. The prober gives them up and goes on with records; it does not go back to single results in the same run.
+Consensus: scores, records (`denemeler`) and the nodes a prober has given up are in the [specification](docs/SPECIFICATION.md), section 7.
 
 **Limits.** With the default of 5000 nodes a record has at most 12,000 bytes: 5000 numbered nodes (10,349 bytes), or about 129 new ones. A prober that starts
 with more new nodes needs several blocks for its first round. The lists hold at most `proberNodesMax` entries per allowed prober.
@@ -124,7 +121,6 @@ because a second one cannot enter the same block. A node reads `POST /tx` bodies
 | Field | Meaning |
 |---|---|
 | `height` | height of the next block; everything below is for that block |
-| `compact` | it takes records (true) or single results (false) |
 | `mined` | the prober's next sequence number in the chain |
 | `waiting` | how many of its transactions wait in this node's queue |
 | `nodesMax` | `proberNodesMax` |
@@ -140,8 +136,8 @@ An entry of `--nodes` has one identity, also after a restart: the first `adres` 
 as failed, if an own node is up to date. Two entries with one identity are one node and have one result. Every answer has a time and a size. What was cut is not measured, and neither is `mesaj` of a node whose store is `full`. A kind that goes on being cut or `full` while the own node in use can be measured counts as failed.
 A run of the program has one network, that of the first own node that it can use.
 
-A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`
-and the rules. A record for a wrong list is refused by the chain. What a wrong word of an own node can still do is in [`docs/PROBERS.md`](docs/PROBERS.md), "Its own nodes".
+A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes).
+A record for a wrong list is refused by the chain. What a wrong word of an own node can still do is in [`docs/PROBERS.md`](docs/PROBERS.md), "Its own nodes".
 
 ## Signed, hashed and derivation texts
 
@@ -498,7 +494,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 
 | Name | In a block | In a transaction | Elsewhere |
 |---|---|---|---|
-| `is` | required work | work kind of a `deneme` | a job of the wallet gateway |
+| `is` | required work | | a job of the wallet gateway |
 | `odul` | | reward address of a `bag` | an amount |
 | `isim` | | a kind, the field with the name, and a work kind | a name |
 | `bag` | | a kind | the binding of a name of another network |
@@ -533,7 +529,6 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `bag` | bind (node identity to reward address) |
 | `bagSayisi` | bind count |
 | `bakiye` | balance |
-| `basari` | success |
 | `basilan` | minted |
 | `bekle` | wait (supervisor job) |
 | `bekleyen` | pending |
@@ -1289,9 +1284,9 @@ How a schedule is read and which ones are refused: [specification](docs/SPECIFIC
 | `nameDepositBps` | 1000 | basis points of the name price | 0 to 10000 | block 1 | 10%: a day of ambush costs a tenth of the price (about 36 times the price per year); more would reveal the price class, less would make ambushes cheap. |
 | `nameCommitsPerSender` | 20 | open commitments | 1 to 1000 | block 1 | Bounds cheap commitment piling by one sender. |
 | `nameGraceBlocks` | 10080 | blocks | 0 to 1000000 | block 1 | About a week after expiry in which the name still resolves and only its owner can renew it. |
-| `proberNodesMax` | 5000 | nodes in the list of one prober | 1 to 20000 | `proberRecordHeight` | Far above what the payout list of a block has room for; it bounds the state, and with it the size of a record (2 bytes per node and 2000 more). |
-| `proberNodeIdle` | 10080 | blocks | 1 to 1000000 | `proberRecordHeight` | About a week without a result of a prober, after which that prober's scores for the node are deleted. In normal operation this is the limit that decides: a week is 672 rounds at 900 s, 2016 at 300 s. |
-| `proberNodeIdleRounds` | 50 | records of the prober | 2 to 100000 | `proberRecordHeight` | The time must have passed in the prober's own work too. It decides after a silence: a prober that returns after weeks needs 50 records (12.5 hours at 900 s, 4 at 300 s) before anything goes. More than the 39 records that a first round with a full list of new nodes takes (5000 nodes, about 129 in a record). Not 1, or the first record after a silence would delete. |
+| `proberNodesMax` | 5000 | nodes in the list of one prober | 1 to 20000 | block 1 | Far above what the payout list of a block has room for; it bounds the state, and with it the size of a record (2 bytes per node and 2000 more). |
+| `proberNodeIdle` | 10080 | blocks | 1 to 1000000 | block 1 | About a week without a result of a prober, after which that prober's scores for the node are deleted. In normal operation this is the limit that decides: a week is 672 rounds at 900 s, 2016 at 300 s. |
+| `proberNodeIdleRounds` | 50 | records of the prober | 2 to 100000 | block 1 | The time must have passed in the prober's own work too. It decides after a silence: a prober that returns after weeks needs 50 records (12.5 hours at 900 s, 4 at 300 s) before anything goes. More than the 39 records that a first round with a full list of new nodes takes (5000 nodes, about 129 in a record). Not 1, or the first record after a silence would delete. |
 
 The schedule must keep every `nameGraceBlocks` above every `nameCommitMaxAge` (the default and every entry). Whether a name was free at a commitment's height is answered from the current record alone (its registration height and the end of the previous ownership). That is correct only if a reveal window can never contain a whole earlier ownership. For example, a `nameCommitMaxAge` of 1,000,000 from some height on, together with a grace of 10,080 blocks for an earlier ownership, would allow that: a registration lasts at least 525,600 blocks and its grace, which is less than a window of 1,000,000 blocks, so the answer could be wrong. Such a schedule is refused at start.
 

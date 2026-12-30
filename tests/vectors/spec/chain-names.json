@@ -1,6 +1,6 @@
 {
 "about": "Names with commitments, the block limits and a parameter change.",
-"rules": {"network":"vectors","blockTime":60000,"window":20,"initialWork":2,"scoreHeight":1,"params":[{"height":0,"values":{"nameCommitMinAge":1,"nameCommitMaxAge":3}},{"height":13,"values":{"blockMaxTxs":1}}]},
+"rules": {"network":"vectors","blockTime":60000,"window":20,"initialWork":2,"params":[{"height":0,"values":{"nameCommitMinAge":1,"nameCommitMaxAge":3}},{"height":13,"values":{"blockMaxTxs":1}}]},
 "difficulty": 1,
 "root": "e98efd7d00214d4c328ac1badd8d5f4df73b3e7b1361dede87c01d6fb3ccd4c3",
 "steps": [

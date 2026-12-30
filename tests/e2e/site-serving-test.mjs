@@ -79,7 +79,7 @@ try {
   const wA = wallet(), wB = wallet(), wC = wallet(), nobody = wallet();
   const jjA = writeAddress(wA.address), jjB = writeAddress(wB.address), jjC = writeAddress(wC.address), jjNobody = writeAddress(nobody.address);
   mkdirSync(data, { recursive: true });
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'sites-1', blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'sites-1', blockTime: 1000, window: 20, initialWork: 256 }));
   proc = spawn(NODE, ['--port', String(PORT), '--name', 'sites', '--data', data, '--difficulty', '8', '--rate', '4000', '--reward', wA.address, '--file-hold', '3', '--cleanup-interval', '1'], { stdio: 'ignore' });
   await until(async () => !!(await get('/tip')), 60000);
   await until(async () => (await balance(wA)) >= 30 * UNIT, 120000);
@@ -110,7 +110,7 @@ try {
   const HA = `alpha1.jj.localhost:${SP}`, HB = `beta22.jj.localhost:${SP}`;
   const KEY = readFileSync(join(data, 'kapi-anahtari.txt'), 'utf8').trim(), SEED = JSON.parse(readFileSync(join(data, 'kimlik.json'), 'utf8')).gizli.slice(32);
   const aBodies = new Set(Object.values(A).map((b) => b.toString('latin1')));
-  const leaks = (r) => r.text.includes(SECRET_B) || r.text.includes(MARK_B) || r.text.includes(KEY) || r.text.includes(SEED) || r.text.includes('"gizli"') || r.text.includes('"onceki"') || r.text.includes('scoreHeight');
+  const leaks = (r) => r.text.includes(SECRET_B) || r.text.includes(MARK_B) || r.text.includes(KEY) || r.text.includes(SEED) || r.text.includes('"gizli"') || r.text.includes('"onceki"') || r.text.includes('initialWork');
   const isA = (r) => r.code === 200 && aBodies.has(r.buf.toString('latin1'));
 
   console.log('serving and content types');

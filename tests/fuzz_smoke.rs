@@ -357,7 +357,7 @@ fn apply_tx_never_applies_a_mutated_tx_and_keeps_supply() {
         name_reveal_tx(&a[0], "alpha", SALT, 0, NET),
         name_tx(&a[1], "beta", 0, NET),
         transfer_tx(&a[1], "beta", &a[2].address, MIN_FEE, 0, NET),
-        net::probe(prober, &a[1].address, "mesaj", true, 0),
+        net::record_in(&base, &plain, prober, &[(&a[1].address, "mesaj", true)]),
         net::bind(&a[2], &a[0].address, 0),
     ].into_iter().map(|t| (&plain, t)).collect();
     // a lock, and a claim of one that is there (the secret is 07 07 ...)
@@ -389,7 +389,7 @@ fn apply_tx_never_applies_a_mutated_tx_and_keeps_supply() {
     }
 }
 
-/// The same for the compact prober record: edits that break the signature never apply; edits that are signed again reach the checks behind
+/// The same for the record of a prober: edits that break the signature never apply; edits that are signed again reach the checks behind
 /// it, and what applies has the one exact form.
 #[test]
 fn a_changed_prober_record_applies_only_in_the_exact_form() {
@@ -397,7 +397,7 @@ fn a_changed_prober_record_applies_only_in_the_exact_form() {
     let mut r = Rng::new(0x5eed_0018);
     let (prober, mut n) = (acct(4), (1..=4u8).map(|i| acct(i).address).collect::<Vec<_>>());
     n.sort();
-    let cfg = Config { difficulty: 1, probers: vec![prober.address.clone()], score_height: Some(1), prober_set_height: Some(1), prober_record_height: Some(1), network: "fuzznet".into(), ..Default::default() };
+    let cfg = Config { difficulty: 1, probers: vec![prober.address.clone()], network: "fuzznet".into(), ..Default::default() };
     let mut base = State::empty();
     base.height = 10;
     base.probe_lists.insert(prober.address.clone(), probes::ProbeList { first: 9, last: 9, records: 1, only: false, nodes: std::sync::Arc::new(n[..2].iter().map(|x| probes::Seen { node: x.as_str().into(), height: 9, record: 1 }).collect()) });

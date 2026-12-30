@@ -72,15 +72,28 @@ fn the_program_knows_no_network_and_accepts_no_checkpoint() {
     assert!(code == 3 && out.contains("CHECKPOINT REFUSED") && out.contains("no checkpoint key built in"), "{out}");
 }
 
+/// A peer that gives these rules, and nothing else
+fn serves(rules: Value) -> String {
+    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", peer.local_addr().unwrap());
+    std::thread::spawn(move || for mut s in peer.incoming().flatten() {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
+        let v = if line.contains(" /rules ") { rules.to_string() } else { "{}".into() };
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
+    });
+    url
+}
+/// Everything in a folder, to see whether a start left it as it was
+fn all(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut l = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { l.push((p.clone(), None)); l.extend(all(&p)); } else { let b = std::fs::read(&p).unwrap(); l.push((p, Some(b))); } }
+    l.sort();
+    l
+}
 /// A folder of a network that this program does not open: the node says so and ends, and the folder stays as it is, byte for byte, for the program that can
 #[test]
 fn a_folder_with_rules_that_are_refused_is_not_touched() {
-    fn all(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-        let mut l = Vec::new();
-        for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { l.push((p.clone(), None)); l.extend(all(&p)); } else { let b = std::fs::read(&p).unwrap(); l.push((p, Some(b))); } }
-        l.sort();
-        l
-    }
     let d = Dir::new("old");
     let with = |k: &str, v: Value| { let mut r = rules(); r[k] = v; r };
     let old = "RULES INVALID: these rules are of a network of jjnet 0.2 (they have timedHeight). This program does not open it; use jjnet 0.2 for that network";
@@ -117,14 +130,7 @@ fn a_folder_with_rules_that_are_refused_is_not_touched() {
     assert!(code == 3 && out.contains("RULES MISSING") && !Path::new(&dir).join("rules.json").exists() && !Path::new(&dir).join("zincir.jsonl").exists(), "{out}");
     // rules without a name from a peer, by their hash: refused too, and not kept. The folder is not as before then (the node has made its key), so the node does not say that it is
     let r = json!({ "blockTime": 60000 });
-    let (hash, peer) = (jj_core::rules::hash(&r), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
-    let from = format!("http://{}", peer.local_addr().unwrap());
-    std::thread::spawn(move || for mut s in peer.incoming().flatten() {
-        let mut line = String::new();
-        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
-        let v = if line.contains(" /rules ") { r.to_string() } else { "{}".into() };
-        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
-    });
+    let (hash, from) = (jj_core::rules::hash(&r), serves(r));
     let (code, out) = jjnet(&["node", "--port", &free_port().to_string(), "--data", &dir, "--rules-hash", &hash, "--peers", &from], &d.0);
     assert!(code == 3 && out.contains(unnamed) && !out.contains("Nothing was changed") && !Path::new(&dir).join("rules.json").exists() && !Path::new(&dir).join("zincir.jsonl").exists(), "{out}");
     // a mode of jjnet 0.2, given as an option: before the folder is made, and before a peer is asked
@@ -541,6 +547,47 @@ fn the_explicit_option_starts_without_a_checkpoint() {
     }
 }
 /// The first start writes the node's key into the folder. If the start then ends, because another program has the port, the yes of its user still counts for the next one
+/// `--prober` names the prober of a new network. It goes into the rules, so a start without the option follows the same ones. Where rules are there already it has to
+/// agree with them: else one start of one node would judge records by a rule of its own
+#[test]
+fn the_prober_of_a_new_network_stands_in_its_rules() {
+    let d = Dir::new("prober");
+    let (dir, port) = (d.0.join("n"), free_port());
+    let (dir_text, port_text) = (dir.to_string_lossy().to_string(), port.to_string());
+    let [a, b] = [1, 2].map(|n| jj_core::wallet::account_from_seed([n; 32]).address);
+    let new = ["node", "--port", &port_text, "--data", &dir_text, "--network", "join-1", "--block-time", "1", "--discovery", "0", "--mine", "0"];
+    // the hash of the rules that a node with these options follows
+    let follows = |more: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
+        c.args(new).args(more).env("JJ_DATA", &d.0).env_remove("JJ_INPUT");
+        let n = Node::start(c, port, &d);
+        until("the node answers", 30, || n.get("/status").is_some());
+        n.get("/status").unwrap()["rulesHash"].as_str().unwrap().to_string()
+    };
+    // a wrong address: before there is a folder
+    let (code, out) = jjnet(&[&new[..], &["--prober", &a[1..]]].concat(), &d.0);
+    assert!(code == 3 && out.contains("not a JJ address") && !dir.exists(), "{code} {out}");
+    let with = follows(&["--prober", &a]);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("rules.json")).unwrap()).unwrap();
+    assert_eq!((&kept["probers"], jj_core::rules::hash(&kept)), (&json!([a]), with.clone()));
+    assert_eq!([follows(&[]), follows(&["--prober", &a])], [with.clone(), with], "without the option, and with it once more");
+    // another one is refused, and the folder stays byte for byte; so where the rules name nobody
+    let refused = |dir: &Path| {
+        let before = all(dir);
+        let (code, out) = jjnet(&["node", "--port", &port_text, "--data", &dir.to_string_lossy(), "--prober", &b], &d.0);
+        assert!(code == 3 && out.contains(&format!("PROBER MISMATCH: the rules of this network do not name the prober {b}")) && out.contains(". Nothing was changed"), "{code} {out}");
+        assert!(all(dir) == before, "something changed in {}", dir.display());
+    };
+    refused(&dir);
+    let other = d.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("rules.json"), rules().to_string()).unwrap();
+    refused(&other);
+    // rules that come from a peer by their hash: the same, and they are not kept
+    let third = d.0.join("third");
+    let (code, out) = jjnet(&["node", "--port", &port_text, "--data", &third.to_string_lossy(), "--rules-hash", &jj_core::rules::hash(&rules()), "--peers", &serves(rules()), "--prober", &b], &d.0);
+    assert!(code == 3 && out.contains("PROBER MISMATCH") && !third.join("rules.json").exists() && !third.join("zincir.jsonl").exists(), "{code} {out}");
+}
 #[test]
 fn a_yes_outlives_a_first_start_that_finds_its_port_taken() {
     let d = Dir::new("taken");
@@ -614,7 +661,7 @@ fn a_network_starts_only_without_the_keys_of_jjnet_0_2() {
     let _ = p.kill(); let _ = p.wait();
     assert!(runs, "the new network runs");
     let r: Value = serde_json::from_slice(&std::fs::read(made.join("rules.json")).unwrap()).unwrap();
-    const OLD: [&str; 12] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start"];
+    const OLD: [&str; 15] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start", "scoreHeight", "proberSetHeight", "proberRecordHeight"];
     for k in OLD { assert!(r.get(k).is_none(), "{k}"); }
     for k in OLD {
         let dir = d.0.join(k);
