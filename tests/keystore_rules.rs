@@ -32,7 +32,7 @@ fn with_cost(k: &Value, n: Value, r: Value, p: Value) -> Value {
 #[test]
 fn the_bound_is_what_write_keystore_writes() {
     let words = wallet::from_mnemonic(&[1u8; 32]).unwrap();
-    let k = write_keystore(&words, "pw", 1).expect("write");
+    let k = write_keystore(&words, "pw", 1, "tests").expect("write");
     assert_eq!((k["kdf"]["N"].as_u64(), k["kdf"]["r"].as_u64(), k["kdf"]["p"].as_u64()), (Some(KEYSTORE_SCRYPT_N), Some(KEYSTORE_SCRYPT_R), Some(KEYSTORE_SCRYPT_P)));
     assert_eq!((KEYSTORE_SCRYPT_N, KEYSTORE_SCRYPT_R, KEYSTORE_SCRYPT_P), (32768, 8, 1));
     // a keystore the wallet wrote still opens (at the bound itself)

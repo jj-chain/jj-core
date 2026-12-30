@@ -41,7 +41,7 @@ fn every_rules_key_and_error_name_is_in_the_specification() {
     // the keys that Config::from_rules reads
     let body = &chain[chain.find("pub fn from_rules").unwrap()..chain.find("fn v2_start").unwrap()];
     let keys: BTreeSet<String> = body.split("height(\"").skip(1).chain(body.split("k.get(\"").skip(1)).map(|x| x.split('"').next().unwrap().to_string()).collect();
-    assert!(keys.len() > 25, "{:?}", keys);
+    assert!(keys.len() > 10, "{:?}", keys);
     let missing: Vec<&String> = keys.iter().filter(|k| !names.contains(*k)).collect();
     assert!(missing.is_empty(), "rules keys that are not in the specification: {:?}", missing);
     // error names of transactions (as `tx_name` in chain.rs lists them), records and blocks

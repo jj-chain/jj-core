@@ -51,7 +51,7 @@ try {
   const refKeystore = join(temp, 'reference-keystore.json'); writeKeystore(refKeystore, w1, password);
   check('Rust opens a keystore written by the reference helper (non-ASCII password)', tool({ is: 'keystore-open', kasa: JSON.parse(readFileSync(refKeystore, 'utf8')), parola: password }).kelimeler === w1);
   check('a keystore does not open with the wrong password', tool({ is: 'keystore-open', kasa: JSON.parse(readFileSync(refKeystore, 'utf8')), parola: password + 'x' }).hata === 'wrong password');
-  const rk = tool({ is: 'keystore-write', kelimeler: w2, parola: password }), rkFile = join(temp, 'rust-keystore.json'); writeFileSync(rkFile, JSON.stringify(rk, null, 2));
+  const rk = tool({ is: 'keystore-write', kelimeler: w2, parola: password, ag: 'wallet-1' }), rkFile = join(temp, 'rust-keystore.json'); writeFileSync(rkFile, JSON.stringify(rk, null, 2));
   check('the reference helper opens a keystore written by Rust; the addresses match', openKeystore(rkFile, password) === w2 && JSON.stringify(rk.adresler) === JSON.stringify([0, 1, 2, 3, 4].map((i) => account(s2, i).address)));
   const refText = 'reference to rust: äßéñåø "quote" \\ backslash';
   const zRef = writeMail(account(s1, 0), deriveMailbox(s2, 0).publicKey, { subject: 'reference subject', text: refText }), ra = tool({ is: 'mail-open', kelimeler: w2, zarf: zRef });
@@ -77,7 +77,7 @@ try {
   check('the reference helper reads the keystore the Rust wallet created (same address)', !!refWords && account(seed(refWords), 0).address === readAddress(jjR));
   rc('peer.json', 'create', '--network', 'wallet-1'); const jjN = rc('peer.json', 'address').output.trim(), inN = rc('peer.json', 'address', '--internal', '1').output.trim();
   mkdirSync(join(temp, 'data'), { recursive: true });
-  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', networkSigHeight: 1, feeHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));      // a test chain with the name-transfer rule on
+  writeFileSync(join(temp, 'data', 'rules.json'), JSON.stringify({ network: 'wallet-1', blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
   processes.push(spawn(JJNET, ['node', '--port', String(PORT), '--data', join(temp, 'data'), '--difficulty', '8', '--rate', '4000', '--reward', inR], { stdio: 'ignore' }));
   await until(async () => (await get(D + '/status'))?.bakiye?.[inR] >= 12 * UNIT, 60000);
   const b1 = rc('rust.json', 'balance');
@@ -131,24 +131,24 @@ try {
   const loosely = (x) => sheet((n) => x[n].padEnd(12)), titled = (x) => 'my backup words:\n' + x.join(' ') + '\n';
   // The program's own sentences contain words of the list too ("hidden on screen"). They are read off with another phrase, and the phrase of this test has none of them
   const own = new Set(), v = newMnemonic().split(' ');
-  for (const [i, text] of [v.join(' '), loosely(v), titled(v)].entries()) { const f = join(temp, `words-other-${i}.txt`); writeFileSync(f, text); for (const x of wordsIn(rc(`restore-other-${i}.json`, 'restore', '--file', f).output)) own.add(x); }
+  for (const [i, text] of [v.join(' '), loosely(v), titled(v)].entries()) { const f = join(temp, `words-other-${i}.txt`); writeFileSync(f, text); for (const x of wordsIn(rc(`restore-other-${i}.json`, 'restore', '--network', 'wallet-1', '--file', f).output)) own.add(x); }
   for (const x of wordsIn(rc('restore-other-0.json', 'mnemonic').output)) own.add(x);
   let kw = newMnemonic(); while (kw.split(' ').some((x) => own.has(x))) kw = newMnemonic();
   const expected = writeAddress(account(seed(kw), 0).address), w = kw.split(' ');
   const layouts = { a: w.map((x, i) => `${i + 1}. ${x}`).join('\n'), b: w.join(' ') + '\n', c: '\n' + sheet((n) => `${String(n + 1).padStart(2)}. ${w[n].padEnd(12)}`) + '\n' };
   let restored = 0; const ro = [];
-  for (const [name, text] of Object.entries(layouts)) { const f = join(temp, 'words-' + name + '.txt'); writeFileSync(f, text); const r = rc(`restore-${name}.json`, 'restore', '--file', f); ro.push(r.output); if (r.code === 0 && rc(`restore-${name}.json`, 'address').output.trim() === expected) restored++; }
+  for (const [name, text] of Object.entries(layouts)) { const f = join(temp, 'words-' + name + '.txt'); writeFileSync(f, text); const r = rc(`restore-${name}.json`, 'restore', '--network', 'wallet-1', '--file', f); ro.push(r.output); if (r.code === 0 && rc(`restore-${name}.json`, 'address').output.trim() === expected) restored++; }
   check('restore: numbered, plain and four-column word files give the same address (3/3), with a word to compare it; the words were not printed', restored === 3 && ro.every((c) => /Compare it with your address/.test(c)) && ro.every((c) => leaked(c, w) === 0), `${restored}/3 restored, words printed: ${ro.map((c) => leaked(c, w))}`);
   for (const [name, text, says] of [['columns', loosely(w), /the order of the words in the file is not plain/], ['title', titled(w), /line 1 of the file holds something/]]) {
-    const f = join(temp, `words-${name}.txt`); writeFileSync(f, text); const x = rc(`restore-${name}.json`, 'restore', '--file', f);
+    const f = join(temp, `words-${name}.txt`); writeFileSync(f, text); const x = rc(`restore-${name}.json`, 'restore', '--network', 'wallet-1', '--file', f);
     check(`restore: a file is refused for its ${name}, and nothing is guessed; the words were not printed`, refused(x.code) && says.test(x.output) && leaked(x.output, w) === 0 && refused(rc(`restore-${name}.json`, 'address').code), `code ${x.code}, words printed: ${leaked(x.output, w)}`);
   }
   const wide = join(temp, 'words-wide.txt'); writeFileSync(wide, Buffer.concat([Buffer.from([255, 254]), Buffer.from(w.join(' '), 'utf16le')]));
-  const rw = rc('restore-wide.json', 'restore', '--file', wide);
+  const rw = rc('restore-wide.json', 'restore', '--network', 'wallet-1', '--file', wide);
   check('restore: a file that is no UTF-8 text is called that, not missing', refused(rw.code) && /ERROR: the file is not plain text in UTF-8/.test(rw.output) && refused(rc('restore-wide.json', 'address').code), `code ${rw.code}`);
   const brokenFile = join(temp, 'words-broken.txt'); writeFileSync(brokenFile, brokenWords(kw));
-  check('no keystore is made from a missing or broken word file', refused(rc('restore-broken.json', 'restore', '--file', brokenFile).code) && refused(rc('restore-broken.json', 'address').code));
-  const kr1 = rc('restore-k1.json', 'restore', '--file', join(temp, 'words-b.txt'), '--compare', join(temp, 'rust.json')), kr2 = rc('restore-k2.json', 'restore', '--file', join(temp, 'words-b.txt'), '--compare', join(temp, 'restore-b.json'));
+  check('no keystore is made from a missing or broken word file', refused(rc('restore-broken.json', 'restore', '--network', 'wallet-1', '--file', brokenFile).code) && refused(rc('restore-broken.json', 'address').code));
+  const kr1 = rc('restore-k1.json', 'restore', '--network', 'wallet-1', '--file', join(temp, 'words-b.txt'), '--compare', join(temp, 'rust.json')), kr2 = rc('restore-k2.json', 'restore', '--network', 'wallet-1', '--file', join(temp, 'words-b.txt'), '--compare', join(temp, 'restore-b.json'));
   check('comparing with an old keystore: no keystore from another wallet\'s words, one from the same wallet\'s words', refused(kr1.code) && /do not give the address in the old keystore/.test(kr1.output) && kr2.code === 0 && /same wallet/.test(kr2.output), (kr1.output + kr2.output).slice(0, 240));
   const mn = rc('restore-b.json', 'mnemonic');
   check('the mnemonic command does not run from a pipe and does not print the words', refused(mn.code) && leaked(mn.output, w) === 0, mn.output.slice(0, 160));

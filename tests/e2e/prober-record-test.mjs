@@ -48,7 +48,7 @@ const proxy = createServer((q, a) => {
 
 try {
   const address = spawnSync(JJNET, ['prober', '--key', key, '--address'], { encoding: 'utf8' }).stdout.trim();
-  const rules = { network: 'prober-record-test', networkSigHeight: 1, blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, probers: [address], proberSetHeight: 1, proberRecordHeight: H, feeHeight: 1, minFee: 100000 };
+  const rules = { network: 'prober-record-test', blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, probers: [address], proberSetHeight: 1, proberRecordHeight: H, minFee: 100000 };
   // Only A mines: a reorg over H may take results with it, and then nobody could say which. Reorgs are tried in tests/prober_outbox.rs
   for (const [port, peer] of [[A, B], [B, A]]) {
     const data = join(temp, 'd' + port);

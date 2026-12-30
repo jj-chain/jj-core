@@ -3,7 +3,7 @@
 // byte 1 picks the template (the 3 chain blocks and a valid next block). Invariants for any accepted block: height = parent + 1,
 // the stored block is the one given, its state keeps supply == sum of balances with no negative balance.
 #![no_main]
-use jj_core::chain::{block_hash, find_work, payouts_sorted, tx_fee, Chain, Config, UNIT};
+use jj_core::chain::{block_hash, find_work, payouts_sorted, tx_fee, Chain, Config, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_};
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Map, Value};
@@ -12,7 +12,8 @@ use std::sync::OnceLock;
 mod common;
 
 const NOW: i64 = 1_800_000_000_000;
-fn config() -> Config { Config { difficulty: 0, ..Default::default() } }
+const NET: &str = "fuzz";
+fn config() -> Config { Config { difficulty: 0, network: NET.into(), ..Default::default() } }
 fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
     let height = z.height_at(parent) + 1;
     let fees: i64 = txs.iter().map(tx_fee).sum();
@@ -31,14 +32,14 @@ fn templates() -> &'static Vec<Value> {
         let mut z = Chain::new_(config());
         let mut out = Vec::new();
         for h in 0..3 {
-            let txs = if h == 1 { vec![transfer_tx_(&miner, &other.address, UNIT, 0, 0, None)] } else { vec![] };
+            let txs = if h == 1 { vec![transfer_tx_(&miner, &other.address, UNIT, MIN_FEE, 0, NET)] } else { vec![] };
             let tip = z.tip.clone();
             let b = block_on(&z, &tip, &miner.address, txs);
             z.add_block(&b, NOW).expect("template block");
             out.push(b);
         }
         let tip = z.tip.clone();
-        out.push(block_on(&z, &tip, &other.address, vec![transfer_tx_(&other, &miner.address, UNIT / 2, 0, 0, None)]));
+        out.push(block_on(&z, &tip, &other.address, vec![transfer_tx_(&other, &miner.address, UNIT / 2, MIN_FEE, 0, NET)]));
         out
     })
 }

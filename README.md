@@ -249,7 +249,7 @@ them, the wallet says so first.
 
 `create --network <name>` (and `restore --network <name>`) makes a keystore for one network only. With a node of any other network the wallet
 refuses it before it asks for the password. A keystore without a network is one of jjnet 0.2; with a node of this
-program the wallet refuses it with `OTHER NETWORK`. Make a new one from its words with `restore --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
+program the wallet refuses it with `OTHER NETWORK`. Only `mnemonic` shows its words, in a terminal. Make a new one with `create --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
 A program that calls the wallet can add `--expect-network <name>`: then nothing is done if the node or the
 keystore is of another network. The wallet asks the node for its network once per run, and signs with the name in the keystore.
 

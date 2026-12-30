@@ -3,20 +3,20 @@
 // Run: cargo test --release --test number_forms
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{apply_tx, find_work, payouts_sorted, plain_numbers, tx_fee, Chain, Config, State, MIN_FEE, UNIT};
+use jj_core::chain::{find_work, payouts_sorted, plain_numbers, signed_by_sender, tx_fee, Chain, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Map, Value};
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn read(s: &str) -> Value { serde_json::from_str(s).unwrap_or_else(|e| panic!("{}: {}", s, e)) }
-fn chain(rules: Value) -> Chain { Chain::new_(net::old(rules)) }
+fn chain(rules: Value) -> Chain { net::chain(rules) }
 fn unsigned(t: &Value) -> Vec<(&str, Value)> { t.as_object().unwrap().iter().filter(|(k, _)| *k != "imza").map(|(k, v)| (k.as_str(), v.clone())).collect() }
 /// a transaction as it arrives: one number in the spelling `text`, signed over what a node reads
 fn spelled(a: &Account, t: &Value, field: &str, text: &str) -> Value {
     let v = read(text);
     a.signed(unsigned(t).into_iter().map(|(k, x)| if k == field { (k, v.clone()) } else { (k, x) }).collect())
 }
-fn pay(a: &Account, to: &str, amount: i64, seq: i64) -> Value { a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(to)), ("miktar", json!(amount)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]) }
+fn pay(a: &Account, to: &str, amount: i64, seq: i64) -> Value { net::signed(a, vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(to)), ("miktar", json!(amount)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]) }
 /// the next block of `z`; `change` edits it before the proof of work
 fn block(z: &Chain, txs: Vec<Value>, change: impl FnOnce(&mut Value)) -> Value {
     let h = z.height_at(&z.tip) + 1;
@@ -62,15 +62,12 @@ fn a_number_that_was_read_is_written_the_same_way_for_ever() {
         assert_eq!(one.as_f64().map(f64::to_bits), two.as_f64().map(f64::to_bits), "{}", s);
     }
     // the same inside a signed body: the signature still holds for the next reader
-    let (a, c) = (acct(7), Config::from_rules(&json!({}), 1));
+    let a = acct(7);
     for s in l.iter().step_by(400) {
         if serde_json::from_str::<Value>(s).is_err() { continue; }
         let t = a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!("x")), ("miktar", json!(1)), ("ucret", json!(0)), ("sira", json!(0)), ("not", read(s))]);
         for t in [t.clone(), read(&t.to_string()), read(&read(&t.to_string()).to_string())] {
-            let mut d = State::empty();
-            d.height = 1;
-            d.balance.insert(a.address.clone(), 1);
-            assert_eq!(apply_tx(&mut d, &t, &c), None, "{}", s);
+            assert!(signed_by_sender(&t), "{}", s);
         }
     }
 }
@@ -85,7 +82,7 @@ fn a_block_takes_plain_integers_only() {
         ("height", block(&start(), vec![], |b| float(b, "yukseklik"))), ("time", block(&start(), vec![], |b| float(b, "zaman"))), ("work", block(&start(), vec![], |b| float(b, "is"))),
         ("a payout", block(&start(), vec![], |b| for (_, v) in b["odeme"].as_object_mut().unwrap() { *v = json!(v.as_i64().unwrap() as f64); })),
         ("amount 5.0", in_tx("miktar", "5.0")), ("amount 5e0", in_tx("miktar", "5e0")), ("fee", in_tx("ucret", "1e5")), ("sequence -0", in_tx("sira", "-0")),
-        // a field that nothing reads, below feeHeight: nested, not a whole number, or beyond 2^53 - 1
+        // a field that does not belong there: nested, not a whole number, or beyond 2^53 - 1. It is seen before the transaction itself is looked at
         ("nested", block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!({ "x": [1, { "y": 1.5 }] }))]].concat())], |_| {})),
         ("2^53", block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!(9_007_199_254_740_992i64))]].concat())], |_| {})),
         ("2^64 - 1", block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!(u64::MAX))]].concat())], |_| {})),
@@ -96,7 +93,7 @@ fn a_block_takes_plain_integers_only() {
         assert_eq!(start().add_block(&b, i64::MAX), Err(if what == "height" { "height" } else { "format" }), "{}", what);
     }
     let edge = block(&start(), vec![a.signed([unsigned(&t), vec![("not", json!([9_007_199_254_740_991i64, -9_007_199_254_740_991i64, 0]))]].concat())], |_| {});
-    assert_eq!(start().add_block(&edge, i64::MAX), Ok(()), "the largest and the smallest integer");
+    assert_eq!(start().add_block(&edge, i64::MAX), Err("tx-format"), "the largest and the smallest integer: the form of the block is right, only the transaction has a field too many");
     // the nonce has the same range; its spelling would otherwise give one RandomX proof several hashes
     for n in [json!(9_007_199_254_740_992u64), json!(1.0), json!(-1)] {
         let mut b = block(&start(), vec![], |_| {});

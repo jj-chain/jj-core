@@ -5,7 +5,7 @@
 //! Usage: node --port 7803 --data <dir> --peers http://127.0.0.1:7801,... [--name name] [--reward <address>] [--mine 0] [--difficulty 16] [--rate 3000]
 //!        [--network <name>] (with --block-time: the name of a NEW chain, written into its rules; otherwise the node starts only if its rules have this name)
 //!        [--address http://host:port] (where other nodes reach this one, default http://127.0.0.1:<port>; the main port also takes requests under this host name)
-//!        [--faucet 1] (test faucet POST /pay, off by default) [--finality 0] [--finality-min n] [--block-time s] [--fee-height h] [--prober address] [--score-height h] [--clock-offset ms]
+//!        [--faucet 1] (test faucet POST /pay, off by default) [--finality 0] [--finality-min n] [--block-time s] [--prober address] [--score-height h] [--clock-offset ms]
 //!        [--clock-max-correction s] (largest clock correction taken from peers, default 600; beyond it the node stops producing blocks)
 //!        --difficulty: for a new chain, which gets it written into its rules, and for rules without the key `difficulty`
 //!        [--allow-deep-reorg] (finality v2: lifts the depth rule, see README; off by default, an operator decision only)
@@ -947,7 +947,7 @@ impl Node {
         crate::peers::announce(&mut self.candidates.lock().unwrap(), crate::peers::Announced { url: u.to_string(), by: self.request_from.map_or(String::new(), |ip| crate::peers::group_of_ip(&ip, 0)) });
     }
     fn strict(&self) -> bool {
-        self.rules.get("feeHeight").and_then(|v| v.as_i64()).filter(|&b| b != 0).map(|b| self.height() + 1 >= b).unwrap_or(false)
+        true
     }
     fn seq(&self, address: &str) -> i64 {
         self.z.state().seq.get(address).copied().unwrap_or(0) + self.z.pending.iter().filter(|t| t["gon"].as_str() == Some(address)).count() as i64
@@ -1537,11 +1537,9 @@ impl Node {
         if self.reward == me || self.z.state().reward_address.get(&me) == Some(&self.reward) || self.z.pending.iter().any(|t| t["tur"] == "bag" && t["gon"].as_str() == Some(&me)) { return; }
         // the network name BEFORE the stamp: the stamp must be the last field of the body
         let mut fields = vec![("tur", json!("bag")), ("gon", json!(me)), ("odul", json!(self.reward)), ("sira", json!(self.seq(&me))), ("ag", json!(self.z.config.network))];
-        if self.rules.get("feeHeight").and_then(|v| v.as_i64()).unwrap_or(0) != 0 {       // when the rule is active it requires a work stamp
-            let pre = { let mut m: Map<String, Value> = fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(); m.insert("damga".into(), json!(0)); let s = Value::Object(m).to_string(); s[..s.len() - 2].to_string() };
-            let stamp = (0u64..).find(|n| work_ok(&sha(&format!("{}{}}}", pre, n)), BIND_BITS as i64)).unwrap();
-            fields.push(("damga", json!(stamp)));
-        }
+        let pre = { let mut m: Map<String, Value> = fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(); m.insert("damga".into(), json!(0)); let s = Value::Object(m).to_string(); s[..s.len() - 2].to_string() };
+        let stamp = (0u64..).find(|n| work_ok(&sha(&format!("{}{}}}", pre, n)), BIND_BITS as i64)).unwrap();
+        fields.push(("damga", json!(stamp)));
         let tx = self.signed_tx(fields);
         if self.z.add_tx(&tx).is_none() { self.broadcast("/tx", json!({ "tx": tx }), None); self.write_("reward bind sent"); }
     }
@@ -2176,7 +2174,7 @@ impl Node {
             }
             (true, "/pay") => {          // faucet for testing: the node sends from the JJ it mined itself. Off unless the node runs with --faucet 1.
                 if !self.faucet { return j(403, json!({ "hata": "closed" })); }
-                let fee = match full(b.get("ucret")).filter(|&u| u != 0) { Some(u) => u, None if self.rules.get("feeHeight").and_then(|v| v.as_i64()).unwrap_or(0) != 0 => self.rules.get("minFee").and_then(|v| v.as_i64()).unwrap_or(MIN_FEE), None => 0 };
+                let fee = match full(b.get("ucret")).filter(|&u| u != 0) { Some(u) => u, None => self.rules.get("minFee").and_then(|v| v.as_i64()).unwrap_or(MIN_FEE) };
                 let tx = self.signed_tx(vec![("tur", json!("para")), ("gon", json!(self.identity.address)), ("al", b["al"].clone()), ("miktar", full(b.get("miktar")).map_or(b["miktar"].clone(), Value::from)), ("ucret", json!(fee)), ("sira", json!(self.seq(&self.identity.address)))]);
                 let r = self.z.add_tx(&tx);
                 if r.is_none() { self.broadcast("/tx", json!({ "tx": tx }), None); }
@@ -2816,11 +2814,9 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
             Start::Create => {
                 save = true; source = "new chain, from the options";
                 rules = json!({ "blockTime": (o["block-time"].parse::<f64>().unwrap_or(60.0) * 1000.0).round() as i64, "window": 20, "difficulty": number("difficulty", 16), "initialWork": 2f64.powi(number("difficulty", 16) as i32) as i64, "scoreHeight": 1 });
-                if number("fee-height", 0) != 0 { rules["feeHeight"] = number("fee-height", 0).into(); }
                 rules["p2pEncryption"] = "require".into();          // a network created by this binary never falls back to plain node-to-node HTTP (p2p.rs)
-                // the name is written into the new chain's rules (below: the root is bound to it), and the forms of transactions that a network has from its first block on
-                rules["network"] = wanted_network.clone().into(); rules["networkSigHeight"] = 1.into();
-                if rules["feeHeight"].is_null() { rules["feeHeight"] = 1.into(); }
+                // the name is written into the new chain's rules (below: the root is bound to it)
+                rules["network"] = wanted_network.clone().into();
                 // RandomX rule on a new chain (for test chains): --randomx-height N [--randomx-version 1|2] [--randomx-epoch] [--randomx-lag] [--randomx-initial-work]
                 if number("finality-v2-height", 0) != 0 { rules["finalityV2Height"] = number("finality-v2-height", 0).into(); }
                 // small finality v2 values for test chains: --finality-epoch-blocks E --finality-inactivity-blocks L --finality-span-epochs K
@@ -3983,7 +3979,7 @@ mod tests {
     #[test]
     fn a_block_from_far_ahead_is_told_from_a_clock_that_is_behind() {
         let mut d = test_node(mpsc::channel().0);
-        d.z = Chain::new_(Config::from_rules(&json!({ "initialWork": 2, "feeHeight": 1 }), 1));
+        d.z = Chain::new_(Config::from_rules(&json!({ "initialWork": 2 }), 1));
         let limit = d.z.ahead_limit();
         let mut says = |ahead: i64, fetched: bool| {
             let (mut b, work) = d.z.candidate(&"a".repeat(88), 200, local_time() + ahead);
@@ -4096,7 +4092,7 @@ mod tests {
     #[test]
     fn a_height_in_another_spelling_is_none() {
         let mut d = test_node(mpsc::channel().0);
-        let rules = json!({ "network": "n", "feeHeight": 1, "initialWork": 1, "randomxHeight": 1, "randomxInitialWork": 1 });
+        let rules = json!({ "network": "n", "initialWork": 1, "randomxHeight": 1, "randomxInitialWork": 1 });
         d.z = Chain::new_(Config::from_rules(&rules, 1));
         let (b, _) = d.z.candidate(&d.reward, 10, local_time());
         let with = |h: Value, i: Value| { let mut b = b.clone(); b["yukseklik"] = h; b["is"] = i; b["hash"] = json!(crate::chain::block_hash(&b)); b };
@@ -4131,7 +4127,7 @@ mod tests {
         use crate::probes::{self, Outcome, View};
         let mut d = test_node(mpsc::channel().0);
         let p = crate::wallet::account_from_seed([7; 32]);
-        let rules = json!({ "network": "n", "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 2, "probers": [p.address] });
+        let rules = json!({ "network": "n", "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 2, "probers": [p.address] });
         d.z = Chain::new_(Config::from_rules(&rules, 1));
         d.rules = rules;
         let path_ = format!("/probe-list/{}", p.address);
@@ -4294,12 +4290,18 @@ mod tests {
     const TAG: &str = "0123456789abcdef01234567";
     fn mail(i: u32) -> Value { json!({ "icerik": format!("{:08x}", i) }) }
     fn mail_time(d: &Node) -> i64 { d.mails[TAG][0].time_ }
+    /// hands this in with the stamp that belongs to it
+    fn post_stamped(d: &mut Node, path_: &str, mut body: Value) -> Value {
+        let (text, bits) = if path_ == "/mail" { (mail_stamp_text(TAG, &body["zarf"]), MAIL_BITS) } else { (message_stamp_text(TAG, &body["zarf"]), MESSAGE_BITS) };
+        body["damga"] = crate::wallet::prepare_stamp(&text, bits).into();
+        post(d, path_, body)
+    }
     #[test]
     fn mail_dated_in_the_future_gets_the_time_it_arrived() {
         for ahead in [5.0 * 60_000.0, 366.0 * 86_400_000.0, 1e300] {
             let (mut d, before) = (test_node(mpsc::channel().0), local_time());
             let body = json!({ "etiket": TAG, "zarf": mail(1), "zaman": before as f64 + ahead, "kimden": "http://127.0.0.1:9" });
-            assert_eq!(post(&mut d, "/mail", body)["tamam"], true, "a sender's clock that is ahead does not lose the mail");
+            assert_eq!(post_stamped(&mut d, "/mail", body)["tamam"], true, "a sender's clock that is ahead does not lose the mail");
             assert!((before..=local_time()).contains(&mail_time(&d)), "{} ms ahead: stored as {}", ahead, mail_time(&d));
         }
     }
@@ -4308,8 +4310,6 @@ mod tests {
         type Text = fn(&str, &Value) -> String;
         for (path_, old, text, bits) in [("/mail", "mail", mail_stamp_text as Text, MAIL_BITS), ("/envelope", "zarf", message_stamp_text as Text, MESSAGE_BITS)] {
             let mut d = test_node(mpsc::channel().0);
-            d.rules = json!({ "feeHeight": 1 });
-            assert!(d.strict());
             let z = json!({ "gecici": format!("{}{}", SPKI_X, "ab".repeat(32)), "iv": "01".repeat(12), "etiket": "02".repeat(16), "icerik": "abcd" });
             let mut send = |z: &Value, stamp: u64| post(&mut d, path_, json!({ "etiket": TAG, "zarf": z, "damga": stamp }));
             // the first form, over the content alone, counts for nothing
@@ -4340,7 +4340,6 @@ mod tests {
     #[test]
     fn stored_mail_with_the_first_stamp_stays_readable() {
         let mut d = test_node(mpsc::channel().0);
-        d.rules = json!({ "feeHeight": 1 });
         let z = json!({ "gecici": format!("{}{}", SPKI_X, "ab".repeat(32)), "iv": "01".repeat(12), "etiket": "02".repeat(16), "icerik": "abcd" });
         let stamp = crate::wallet::prepare_stamp(&format!("mail|{}|{}", TAG, sha("abcd")), MAIL_BITS);
         d.load_services(&format!("{}\n", json!({ "t": "mail", "e": TAG, "zarf": z, "zaman": local_time() - 1000, "d": stamp })));
@@ -4352,7 +4351,7 @@ mod tests {
     fn mail_and_messages_dated_before_all_time_are_expired() {
         for path_ in ["/mail", "/envelope"] {
             let mut d = test_node(mpsc::channel().0);
-            let r = post(&mut d, path_, json!({ "etiket": TAG, "zarf": mail(1), "zaman": -1e300, "kimden": "http://127.0.0.1:9" }));
+            let r = post_stamped(&mut d, path_, json!({ "etiket": TAG, "zarf": mail(1), "zaman": -1e300, "kimden": "http://127.0.0.1:9" }));
             assert_eq!(r["hata"], "expired", "{}", path_);
             assert_eq!(d.mail_count() + d.envelope_count(), 0);
         }
@@ -4361,7 +4360,7 @@ mod tests {
     #[test]
     fn a_running_node_drops_expired_mail_and_messages() {
         let mut d = test_node(mpsc::channel().0);
-        for path_ in ["/mail", "/envelope"] { assert_eq!(post(&mut d, path_, json!({ "etiket": TAG, "zarf": mail(1) }))["tamam"], true); }
+        for path_ in ["/mail", "/envelope"] { assert_eq!(post_stamped(&mut d, path_, json!({ "etiket": TAG, "zarf": mail(1) }))["tamam"], true); }
         let (of_mail, of_message) = (mail_time(&d), d.envelopes[TAG][0].time_);
         d.drop_expired(of_message + WEEK - 1);
         assert_eq!((d.mail_count(), d.envelope_count(), d.mail_bytes), (1, 1, 8));
@@ -4370,7 +4369,7 @@ mod tests {
         assert_eq!(d.request("GET", &format!("/envelope/{TAG}"), b"").body, b"[]");
         // a peer that still has it does not bring it back
         let old = json!({ "etiket": TAG, "zarf": mail(2), "zaman": local_time() - WEEK, "kimden": "http://127.0.0.1:9" });
-        assert_eq!(post(&mut d, "/envelope", old)["hata"], "expired");
+        assert_eq!(post_stamped(&mut d, "/envelope", old)["hata"], "expired");
         d.drop_expired(of_mail + MONTH);
         assert_eq!((d.mail_count(), d.mail_bytes), (0, 0));
     }
@@ -4379,8 +4378,8 @@ mod tests {
     fn copies_with_different_times_stay_the_same_mail() {
         let (mut a, mut b) = (test_node(mpsc::channel().0), test_node(mpsc::channel().0));
         let earlier = local_time() - 86_400_000;
-        assert_eq!(post(&mut a, "/mail", json!({ "etiket": TAG, "zarf": mail(1), "zaman": local_time() + 3_600_000, "kimden": "http://127.0.0.1:9" }))["tamam"], true);
-        assert_eq!(post(&mut b, "/mail", json!({ "etiket": TAG, "zarf": mail(1), "zaman": earlier, "kimden": "http://127.0.0.1:9" }))["tamam"], true);
+        assert_eq!(post_stamped(&mut a, "/mail", json!({ "etiket": TAG, "zarf": mail(1), "zaman": local_time() + 3_600_000, "kimden": "http://127.0.0.1:9" }))["tamam"], true);
+        assert_eq!(post_stamped(&mut b, "/mail", json!({ "etiket": TAG, "zarf": mail(1), "zaman": earlier, "kimden": "http://127.0.0.1:9" }))["tamam"], true);
         assert_eq!(mail_time(&b), earlier, "a time in the past is kept, so the month does not start again at every node");
         assert_eq!(a.mail_ids("mail"), b.mail_ids("mail"));
         // the copy a hands out is not stored again by b
@@ -4410,7 +4409,7 @@ mod tests {
         let mut d = load();
         assert_eq!((d.mail_count(), d.mail_bytes), (0, 0));
         // and a peer that still has it under a later time does not bring it back
-        post(&mut d, "/mail", json!({ "etiket": TAG, "zarf": mail(1), "zaman": local_time(), "kimden": "http://127.0.0.1:9" }));
+        post_stamped(&mut d, "/mail", json!({ "etiket": TAG, "zarf": mail(1), "zaman": local_time(), "kimden": "http://127.0.0.1:9" }));
         assert_eq!(d.mail_count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4654,7 +4653,7 @@ mod tests {
     #[test]
     fn the_totals_are_the_count_over_all_blocks_whatever_way_the_tip_took() {
         let who: Vec<crate::wallet::Account> = (1..5).map(|n| wallet::account_from_seed([n; 32])).collect();
-        let rules = json!({ "initialWork": 16, "blockTime": 600_000, "probers": [who[0].address], "transferHeight": 1 });
+        let rules = json!({ "initialWork": 16, "blockTime": 600_000, "probers": [who[0].address] });
         let mut z = Chain::new_(Config::from_rules(&rules, 1));
         let (mut t, mut seen, mut names) = (totals::Totals::default(), 0, 0);
         assert_eq!(t.json(&z), metrics_from_scratch(&z));
@@ -4665,12 +4664,20 @@ mod tests {
                 let (s, height, time) = (z.states[&at].clone(), z.height_at(&at) + 1, z.blocks.get(&at).map_or(1_760_000_000_000, |b| b.time) + 600_000 + slow);
                 let mut txs = vec![];
                 let (p, seq) = (&who[0], |a: &crate::wallet::Account, k: i64| s.seq.get(&a.address).copied().unwrap_or(0) + k);
-                if i % 3 == 0 { txs.push(p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(m.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq(p, 0)))])); }
+                if i % 3 == 0 { txs.push(p.signed(wallet::add_network(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(m.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq(p, 0)))], &z.config.network))); }
                 let a = &who[1];
                 if i % 5 == 0 && s.balance.get(&a.address).copied().unwrap_or(0) > 40 * UNIT {
-                    txs.push(a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(p.address)), ("miktar", json!(1000 + i)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq(a, 0)))]));
-                    names += 1;
-                    if i % 2 == 0 { txs.push(a.signed(vec![("tur", json!("isim")), ("gon", json!(a.address)), ("isim", json!(format!("somelongname{}", names))), ("sira", json!(seq(a, 1)))])); }
+                    txs.push(wallet::transfer_tx_(a, &p.address, 1000 + i as i64, MIN_FEE, seq(a, 0), &z.config.network));
+                    // a name takes two steps: the commitment, and five blocks later on the same branch the name itself
+                    let salt = "ab".repeat(16);
+                    let named = |n: usize| { let name = format!("somelongname{}", n); let hash = crate::chain::name_commit_hash(&name, &salt, &a.address); (name, hash) };
+                    if i % 2 == 0 {
+                        names += 1;
+                        let (name, hash) = named(names);
+                        txs.push(a.signed(wallet::add_network(vec![("tur", json!("isim-niyet")), ("gon", json!(a.address)), ("ozet", json!(hash)), ("depozito", json!(crate::chain::name_price(&name))), ("ucret", json!(MIN_FEE)), ("sira", json!(seq(a, 1)))], &z.config.network)));
+                    } else if s.commits.contains_key(&(a.address.clone(), named(names).1)) {
+                        txs.push(a.signed(wallet::add_network(vec![("tur", json!("isim")), ("gon", json!(a.address)), ("isim", json!(named(names).0)), ("sira", json!(seq(a, 1))), ("tuz", json!(salt))], &z.config.network)));
+                    }
                 }
                 let fees: i64 = txs.iter().map(crate::chain::tx_fee).sum();
                 let pay: Map<String, Value> = crate::chain::payouts_sorted(&s, &z.config, height, &m.address, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();

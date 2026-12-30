@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 const DAY: i64 = 86_400_000;
 /// 2026-12-15
 const NOW: i64 = 20_802 * DAY;
-fn rules() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "join-1", "feeHeight": 1 }) }
+fn rules() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "join-1" }) }
 fn cp(height: i64, digit: &str, date: &str) -> Checkpoint { checkpoint("join-1", &rules(), height, &digit.repeat(64), date) }
 fn first(r: &Value) -> Given<'_> { Given { rules: r, file: None, from_genesis: false, record: None, chain_exists: false, now_ms: NOW } }
 fn pinned(e: Entry) -> Option<(i64, char)> { e.pin.map(|p| (p.height, p.hash.chars().next().unwrap())) }
@@ -248,7 +248,7 @@ const EVEN: i64 = 1000;
 const SLOW: i64 = 10_000;
 fn chain(v2: bool) -> Chain {
     let r = if v2 { json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024, "finalityV2Height": 1, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] }) } else { json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024 }) };
-    Chain::new_(net::old(r))
+    net::chain(r)
 }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 /// `n` blocks on the tip, each `gap` ms after the one before

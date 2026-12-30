@@ -521,7 +521,6 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
     hata = D(L"HATA: Düğümün hangi ağda olduğu kesinleşmedi. Hiçbir şey gönderilmedi; birazdan yeniden dene.");
     return false;
   }
-  auto sifir = [&](const char* a) { return jsonTam(jsonAlan(k, 0, a)) == 0; };
   o.komut = kalan[0];
   const std::wstring hesap = hesapSoz(o.yer.hesap);
   auto resimce = [&](const std::string& yazilan) -> std::string { // found by the picture itself
@@ -575,7 +574,7 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
     }
     const std::string a = alici(kalan[1]);
     if (a.empty()) return false;
-    o.ucretBirim = sifir("feeHeight") ? 0 : enAz;
+    o.ucretBirim = enAz;
     kalan[1] = a;
     kalan[2] = miktarYaz(o.birim, '.');
     o.adres = genis(a);
@@ -607,10 +606,6 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
         hata = L"HATA: " + o.buyuk + D(L" diye kayıtlı bir isim yok.");
         return false;
       }
-      if (sifir("transferHeight")) {
-        hata = D(L"HATA: Bu ağda isim devri yok.");
-        return false;
-      }
       if (kalan.size() < 3) return false;
       const std::string a = alici(kalan[2]);
       if (a.empty()) return false;
@@ -627,13 +622,13 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
         return false;
       }
       o.birim = yerel;
-      o.ucretBirim = sifir("nameCommitHeight") ? 0 : enAz;
+      o.ucretBirim = enAz;
       o.baslik = bos ? D(L"İsim alıyorsun") : D(L"İsmi uzatıyorsun");
       o.ucret = D(L"İsmin bedeli ") + genis(miktarYaz(yerel, ondalik())) + D(L" JJ. Ağ ücreti en çok ") + genis(miktarYaz(o.ucretBirim, ondalik())) +
                 D(L" JJ. İkisi de ") + hesap + D(L" cüzdanından çıkar.");
       o.uyari = bos ? D(L"İsmin bedeli yakılır, geri gelmez. İsim bir yıl senin olur.")
                     : D(L"Bu isim kayıtlı. Seninse bir yıl uzar ve bedeli yakılır; başkasınınsa hiçbir şey gönderilmez.");
-      o.kilit = bos && !sifir("nameCommitHeight");
+      o.kilit = bos;
       if (o.kilit && !yarimYetis(o.yer)) { // another account can have begun to buy it, and nothing but this list says so
         hata = D(L"HATA: Bu cüzdanın yarım kalan isim alımları okunamadı. İkinci bir depozito kilitlenmesin diye hiçbir şey gönderilmedi. Birazdan yeniden dene.");
         return false;

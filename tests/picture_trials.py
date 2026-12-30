@@ -3292,7 +3292,7 @@ def all_trials():
     (words, mine, _), (_, other, sender), (_, watched, _) = somebody('words'), somebody('recipient'), somebody('watched')  # three wallets: in no list of the first one does another address stand by itself. The last one found the first blocks and is watched
     folder, keystore = home / 'by-hand', home / 'cuzdanlar' / f'{NET}.json'
     folder.mkdir(parents=True)
-    rules = dict(network=NET, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, transferHeight=1, nameCommitHeight=1, swapHeight=1, p2pEncryption='require')
+    rules = dict(network=NET, blockTime=1000, window=20, initialWork=256, scoreHeight=1, swapHeight=1, p2pEncryption='require')
     (folder / 'rules.json').write_text(json.dumps(rules))
     node = Node(folder, free_port(), '--reward', watched)
     try:

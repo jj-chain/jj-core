@@ -1,7 +1,7 @@
 // Rules that become active on a network that is already running, in two waves, as docs/UPGRADING.md describes it ("Rules changes and future heights"):
 // every node is stopped, gets a rules.json with a future height, and starts again; then the chain goes over the height with real mining.
-//   Start:  one prober, names without commitments.
-//   Wave 1: nameCommitHeight at H1. One node (C) does not get the file in time, and comes back later.
+//   Start:  one prober, and the commitment to a name locks half of its price.
+//   Wave 1: a tenth is enough from H1 on (`params`). One node (C) does not get the file in time, and comes back later.
 //   Wave 2: proberSetHeight, proberRecordHeight and two more probers (proberSchedule) at H2.
 // Three nodes on free ports, three real probers, the real wallet. A temporary folder; never touches a live network. Usage: node tests/e2e/activation-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
@@ -39,33 +39,34 @@ try {
   check('a wallet', wallet('create', '--network', 'activation-1').code === 0);
   reward = wallet('address', '--internal', '1').output.trim().split(/\s+/).pop();
   const keys = [1, 2, 3].map((i) => join(temp, `prober-${i}.json`)), probers = keys.map((k) => spawnSync(JJNET, ['prober', '--key', k, '--address'], { encoding: 'utf8' }).stdout.trim());
-  const rules = { network: 'activation-1', networkSigHeight: 1, feeHeight: 1, blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, minFee: 100000, transferHeight: 1, probers: [probers[0]] };
+  const rules = { network: 'activation-1', blockTime: 1000, window: 20, initialWork: 3000, scoreHeight: 1, minFee: 100000, probers: [probers[0]], params: [{ height: 0, values: { nameDepositBps: 5000 } }] };
   for (const p of ALL) { mkdirSync(data(p)); writeFileSync(join(data(p), 'rules.json'), JSON.stringify(rules)); start(p); }
   const probe = (i) => others.push(run(JJNET, ['prober', '--nodes', ALL.map(u).join(','), '--key', keys[i], '--interval', '2', '--mail-wait', '1']));
   check('three nodes run with the old rules', await until(async () => (await Promise.all(ALL.map(status))).every(Boolean), 30), log.slice(-1500));
   const ids = (await Promise.all(ALL.map(status))).map((s) => s.adres);
   probe(0);
   check('all three are scored', await until(async () => { const s = await status(A); return ids.every((i) => message(s, i) >= 0.6); }, 120), JSON.stringify((await status(A))?.puan));
-  const early = wallet('name-register', 'before-it');
-  check('a name is registered in one step', early.code === 0 && !/step 1\/2/.test(early.output), early.output);
+  const little = wallet('name-register', 'before-it', '--deposit', '0.1'), early = wallet('name-register', 'before-it', '--deposit', '0.5');
+  check('a name is bought with half of its price as deposit, and not with less', little.code !== 0 && /at least 0[.,]50/.test(little.output) && early.code === 0 && /step 2\/2/.test(early.output), little.output + early.output);
 
   // wave 1
-  const H1 = await height(A) + 45, wave1 = { nameCommitHeight: H1 };
+  const H1 = await height(A) + 45, wave1 = { params: [...rules.params, { height: H1, values: { nameDepositBps: 1000 } }] };
   for (const p of [A, B]) await upgrade(p, wave1);
   check('two of three nodes have the new file; the chain goes on with all three', await until(async () => (await height(A)) > 0 && (await height(B)) > 0, 30) && await same(ALL, 40) && await height(A) < H1, `height ${await height(A)}, H1 ${H1}`);
   check('the old and the new file warn about each other', await until(async () => [await status(A), await status(C)].every((s) => (s?.peerWarnings ?? []).some((w) => w.includes(`height ${H1}`))), 30), JSON.stringify([(await status(A))?.peerWarnings, (await status(C))?.peerWarnings]));
   check(`A and B go over H1 = ${H1} and 10 blocks further, together`, await until(async () => await height(A) >= H1 + 10, 120) && await same([A, B], 20), String(await height(A)));
   const list = await chain(A), fork = (l, m) => { const own = new Set(m.map((b) => b.hash)); return Math.max(0, ...l.filter((b) => own.has(b.hash)).map((b) => b.yukseklik)); };
   check('the node with the old file is on its own from there', await until(async () => fork(await chain(A), await chain(C)) < await height(A) - 5, 60), `common up to ${fork(list, await chain(C))}`);
-  const late = wallet('name-register', 'after-it');
-  check('a name now takes a commitment and a reveal', late.code === 0 && /step 2\/2/.test(late.output), late.output);
+  const late = wallet('name-register', 'after-it', '--deposit', '0.1');
+  check('a name is bought by the new rule', late.code === 0 && /step 2\/2/.test(late.output), late.output);
   const owner = (await get(u(A) + '/name/before-it'))?.sahip;
   check('the new name arrives, the old one is still there, with the same owner', await until(async () => (await get(u(B) + '/name/after-it'))?.sahip === owner && !!owner, 30), owner);
   // B had it; A can be a block behind
   const named = () => txs(A, (t) => t.tur === 'isim' || t.tur === 'isim-niyet');
-  await until(async () => (await named()).length >= 3, 20);
+  await until(async () => (await named()).length >= 4, 20);
   const names = await named();
-  check('in the chain: no commitment below H1, no name without one from H1 on', names.length === 3 && names.every(({ height: h, t }) => h < H1 ? t.tur === 'isim' && !('tuz' in t) : t.tur === 'isim-niyet' || 'tuz' in t), JSON.stringify(names.map((x) => [x.height, x.t.tur])));
+  const deposits = names.filter((x) => x.t.tur === 'isim-niyet');
+  check('in the chain: half of the price is locked below H1, a tenth from H1 on, and both names are there', names.length === 4 && deposits.length === 2 && deposits.every(({ height: h, t }) => t.depozito === (h < H1 ? 50_000_000 : 10_000_000)) && deposits[0].height < H1 && deposits[1].height >= H1, JSON.stringify(names.map((x) => [x.height, x.t.tur, x.t.depozito])));
   await upgrade(C, wave1);
   check('the late node gets the file, leaves its own blocks and follows the others', await until(async () => (await status(C)) !== null, 30) && await same(ALL, 90), JSON.stringify((await Promise.all(ALL.map(status))).map((s) => [s?.yukseklik, s?.tepe?.slice(0, 8)])));
 

@@ -2,12 +2,14 @@
 // free `bag` binds are capped at FREE_PER_SENDER per sender and FREE_TOTAL in all (oldest leaves first), a paying tx replaces the
 // oldest free record when the queue is full, and probes (`deneme`) keep their old treatment.
 // Run: cargo test --release --test free_tx_queue
-use jj_core::chain::{Chain, FREE_PER_SENDER, FREE_TOTAL, MIN_FEE};
+use jj_core::chain::{apply_tx, Chain, State, FREE_PER_SENDER, FREE_TOTAL, MIN_FEE};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::OnceLock;
 #[path = "common/net.rs"]
 mod net;
-use net::{bind, block_on, chain, old, NET};
+use net::{bind, block_on, chain, config, NET};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
 const PER_SENDER: usize = 100;      // node.rs QUEUE_PER_SENDER
@@ -27,10 +29,35 @@ fn mine(z: &mut Chain, miner: &str) {
     z.add_block(&b, i64::MAX).expect("block must be accepted");
 }
 fn bag(a: &Account, seq: i64) -> Value { bind(a, &acct(200).address, seq) }
-/// The same before the fee rule, without a stamp. The two tests that fill the queue with 500 of them use it: with stamps
-/// they would search about 500 million hashes.
-fn bag_old(a: &Account, seq: i64) -> Value {
-    a.signed(vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", json!(acct(200).address)), ("sira", json!(seq))])
+/// The binds that fill the queue, 500 and some more. Their stamps cost about 500 million hashes, so they stand in a file:
+/// JJ_WRITE_VECTORS=1 cargo test --release --test free_tx_queue the_stamps_in_the_file
+fn stored() -> Vec<(u16, i64)> { (0..FREE_TOTAL as u16).map(|n| (n, 0)).chain([(0, 1), (9000, 0), (9001, 0)]).collect() }
+const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/bind-stamps.json");
+fn stamps() -> &'static HashMap<(u16, i64), u64> {
+    static ALL: OnceLock<HashMap<(u16, i64), u64>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let l: Value = serde_json::from_str(&std::fs::read_to_string(FILE).expect("tests/vectors/bind-stamps.json (see `stored`)")).unwrap();
+        stored().into_iter().zip(l["stamps"].as_array().unwrap()).map(|(k, v)| (k, v.as_u64().unwrap())).collect()
+    })
+}
+fn bag_stored(n: u16, seq: i64) -> Value { net::bind_with(&sender(n), &acct(200).address, seq, stamps()[&(n, seq)]) }
+#[test]
+fn the_stamps_in_the_file() {
+    if std::env::var("JJ_WRITE_VECTORS").is_ok() {
+        let (all, next) = (stored(), std::sync::atomic::AtomicUsize::new(0));
+        let found = std::sync::Mutex::new(vec![0u64; all.len()]);
+        std::thread::scope(|t| for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) { t.spawn(|| while let Some((n, seq)) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let stamp = net::stamp_of(&sender(*n), &acct(200).address, *seq);
+            found.lock().unwrap()[all.iter().position(|x| x == &(*n, *seq)).unwrap()] = stamp;
+        }); });
+        std::fs::write(FILE, format!("{}\n", json!({ "about": "Work stamps of the binds in tests/free_tx_queue.rs, in the order of `stored`.", "stamps": found.into_inner().unwrap() }))).unwrap();
+    }
+    let c = config(json!({}));
+    for (n, seq) in stored() {
+        let mut d = State::empty();
+        (d.height, _) = (1, d.seq.insert(sender(n).address, seq));
+        assert_eq!(apply_tx(&mut d, &bag_stored(n, seq), &c), None, "tests/vectors/bind-stamps.json is of other binds than those of this test: make it again (see `stored`)");
+    }
 }
 fn probe(a: &Account, seq: i64) -> Value {
     net::probe(a, &acct(201).address, "mesaj", true, seq)
@@ -61,19 +88,19 @@ fn third_free_record_from_one_sender_is_refused() {
 #[test]
 fn free_total_is_capped_and_the_oldest_leaves() {
     assert_eq!(FREE_TOTAL, 500);
-    let mut z = Chain::new_(old(json!({})));
+    let mut z = chain(json!({}));
     mine(&mut z, &acct(1).address);
-    let first: Vec<Value> = (0..FREE_TOTAL as u16).map(|n| bag_old(&sender(n), 0)).collect();
+    let first: Vec<Value> = (0..FREE_TOTAL as u16).map(|n| bag_stored(n, 0)).collect();
     for t in &first { assert_eq!(z.admit_tx(t, BIG, PER_SENDER), None); }
     assert_eq!(free_count(&z), FREE_TOTAL);
 
-    let late = bag_old(&sender(9000), 0);
+    let late = bag_stored(9000, 0);
     assert_eq!(z.admit_tx(&late, BIG, PER_SENDER), None, "a new free record is admitted by evicting the oldest");
     assert_eq!(free_count(&z), FREE_TOTAL);
     assert!(!queued(&z, &first[0]), "the oldest free record left");
     assert!(queued(&z, &first[1]) && queued(&z, &late));
 
-    let later = bag_old(&sender(9001), 0);
+    let later = bag_stored(9001, 0);
     assert_eq!(z.admit_tx(&later, BIG, PER_SENDER), None);
     assert!(!queued(&z, &first[1]), "then the next oldest");
     assert_eq!(free_count(&z), FREE_TOTAL);
@@ -81,20 +108,20 @@ fn free_total_is_capped_and_the_oldest_leaves() {
 
 #[test]
 fn eviction_only_takes_a_senders_last_tx() {
-    let mut z = Chain::new_(old(json!({})));
+    let mut z = chain(json!({}));
     mine(&mut z, &acct(1).address);
     // sender 0 queues two binds first: only its second one (its last pending tx) may leave, so the rest of its sequence stays valid
-    let (s0a, s0b) = (bag_old(&sender(0), 0), bag_old(&sender(0), 1));
+    let (s0a, s0b) = (bag_stored(0, 0), bag_stored(0, 1));
     assert_eq!(z.admit_tx(&s0a, BIG, PER_SENDER), None);
     assert_eq!(z.admit_tx(&s0b, BIG, PER_SENDER), None);
-    for n in 1..(FREE_TOTAL as u16 - 1) { assert_eq!(z.admit_tx(&bag_old(&sender(n), 0), BIG, PER_SENDER), None); }
+    for n in 1..(FREE_TOTAL as u16 - 1) { assert_eq!(z.admit_tx(&bag_stored(n, 0), BIG, PER_SENDER), None); }
     assert_eq!(free_count(&z), FREE_TOTAL);
-    assert_eq!(z.admit_tx(&bag_old(&sender(9000), 0), BIG, PER_SENDER), None);
+    assert_eq!(z.admit_tx(&bag_stored(9000, 0), BIG, PER_SENDER), None);
     assert!(queued(&z, &s0a), "a free record followed by a later tx of its sender stays");
     assert!(!queued(&z, &s0b), "the oldest removable free record left");
     // the queue stays applicable in order: one more valid tx still enters and nothing is silently dropped
     let before = z.pending.len();
-    assert_eq!(z.admit_tx(&bag_old(&sender(9001), 0), BIG, PER_SENDER), None);
+    assert_eq!(z.admit_tx(&bag_stored(9001, 0), BIG, PER_SENDER), None);
     assert_eq!(z.pending.len(), before);
 }
 

@@ -9,7 +9,7 @@
 // ("para", "isim", "devir", "bag", "deneme"), and signed texts ("kilit|" + hash). Only JS identifiers and
 // comments are English.
 //
-import { createHash, hash as oneShotHash, generateKeyPairSync, createPublicKey, sign as edSign, verify as edVerify } from 'node:crypto';
+import { createHash, hash as oneShotHash, generateKeyPairSync, createPublicKey, randomBytes, sign as edSign, verify as edVerify } from 'node:crypto';
 
 // ---------------------------------------------------------------- constants
 export const UNIT = 100_000_000;                 // 1 JJ = 100,000,000 base units (8 decimals)
@@ -107,20 +107,31 @@ const txSigOk = (t, address) => {
 };
 
 // ---------------------------------------------------------------- transaction builders (field order is protocol)
-// `network`: the name of the network, `ag` in the transaction. Every network of today asks for it (rules key networkSigHeight 1)
+// `network`: the name of the network, `ag` in the transaction. A transaction without it is none
 export const transferTx = (w, to, amount, fee, seq, network) => sign({ tur: 'para', gon: w.address, al: to, miktar: amount, ucret: fee, sira: seq, ag: network }, w);
 export const probeTx = (w, node, work, success, seq, network) => sign({ tur: 'deneme', gon: w.address, dugum: node, is: work, basari: success, sira: seq, ag: network }, w);
 export const namePrice = (name) => [500, 100, 20, 5, 1][Math.min(name.length, 5) - 1] * UNIT;     // 1 char 500 JJ ... 5+ chars 1 JJ
 export const nameTx = (w, name, seq, network) => sign({ tur: 'isim', gon: w.address, isim: name, sira: seq, ag: network }, w);
 export const nameTransferTx = (w, name, to, fee, seq, network) => sign({ tur: 'devir', gon: w.address, isim: name, al: to, ucret: fee, sira: seq, ag: network }, w);
-// name commit-reveal (rules nameCommitHeight): the commitment carries sha256("JJ isim|" + name + "|" + salt + "|" + sender), salt = 32 lowercase hex chars,
+// name commit-reveal: the commitment carries sha256("JJ isim|" + name + "|" + salt + "|" + sender), salt = 32 lowercase hex chars,
 // and locks a deposit (counted toward the price at the reveal, excess refunded; burned if not revealed within 1440 blocks).
-// The reveal is a name registration carrying the salt. The ReferenceChain below does not implement this rule (it follows the chain without nameCommitHeight).
+// The reveal is a name registration carrying the salt. The ReferenceChain below has no commitments: it takes no registration, only renewals and transfers of names it was given.
 export const nameCommitHash = (name, salt, sender) => sha('JJ isim|' + name + '|' + salt + '|' + sender);
 export const nameCommitTx = (w, name, salt, deposit, fee, seq, network) => sign({ tur: 'isim-niyet', gon: w.address, ozet: nameCommitHash(name, salt, w.address), depozito: deposit, sira: seq, ucret: fee, ag: network }, w);
 export const nameRevealTx = (w, name, salt, seq, network) => sign({ tur: 'isim', gon: w.address, isim: name, sira: seq, tuz: salt, ag: network }, w);
+// buys a name on a node in the two steps (`get` and `post` are those of the suite); the reveal is sent when the next block may have it
+export async function buyName(w, name, network, { get, post }) {
+  const seq = (await get('/seq/' + w.address))?.sira ?? 0, salt = randomBytes(16).toString('hex'), tx = nameCommitTx(w, name, salt, namePrice(name), MIN_FEE, seq, network);
+  const commit = await post('/tx', { tx });
+  for (let i = 0; i < 400; i++) {
+    const at = ((await get('/chain')) ?? []).find((b) => b.txler.some((t) => t.imza === tx.imza))?.yukseklik;
+    if (at && ((await get('/tip'))?.yukseklik ?? 0) >= at + 2) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return { commit, reveal: await post('/tx', { tx: nameRevealTx(w, name, salt, seq + 1, network) }) };
+}
 export const txFee = (t) => (t.tur === 'para' || t.tur === 'devir' ? t.ucret : 0);      // fee paid to the block miner
-// reward binding: a node identity names the wallet that receives its service share. `stamped` adds a work stamp (`damga`).
+// reward binding: a node identity names the wallet that receives its service share, with a work stamp (`damga`); `stamped` false leaves it out.
 export const bindTx = (w, rewardAddress, seq, stamped, network) => { const t = { tur: 'bag', gon: w.address, odul: rewardAddress, sira: seq, ag: network }; if (stamped) for (t.damga = 0; !workOk(sha(JSON.stringify(t)), BIND_BITS); t.damga++); return sign(t, w); };
 // finality (lock) vote: signature over the text "kilit|" + block hash
 export const finalitySig = (w, blockHashHex) => ({ adres: w.address, imza: edSign(null, Buffer.from('kilit|' + blockHashHex), w.privateKey).toString('hex') });
@@ -138,7 +149,6 @@ export const workEnough = (h, expectedWork) => BigInt('0x' + h) * BigInt(expecte
 const COMMON_FIELDS = ['tur', 'gon', 'sira', 'ag', 'imza'];
 const ALLOWED_FIELDS = { para: ['al', 'miktar', 'ucret'], deneme: ['dugum', 'is', 'basari'], bag: ['odul', 'damga'], isim: ['isim'], devir: ['isim', 'al', 'ucret'] };
 const ADDRESS_RE = /^[0-9a-f]{88}$/;
-export const feeRuleOn = (s, cfg) => !!cfg.feeHeight && (s.height || 0) >= cfg.feeHeight;
 
 // Internal state. Score keys are protocol work kinds; key order matters for payout order (and so the block hash).
 const emptyState = () => ({ balance: {}, seq: {}, score: { mesaj: {}, site: {}, mail: {}, isim: {} }, supply: 0, rewardAddress: {}, names: {}, height: 0 });
@@ -147,36 +157,36 @@ const copyState = (s) => ({ balance: { ...s.balance }, seq: { ...s.seq }, supply
 // Applies tx `t` to state `s`; returns null on success or a reason code (English, same codes as the Rust core).
 export function applyTx(s, t, cfg) {
   if (!t || typeof t !== 'object') return 'sig';
-  const strict = feeRuleOn(s, cfg);
-  if (strict) { const allowed = ALLOWED_FIELDS[t.tur]; if (!allowed) return 'kind'; if (Object.keys(t).some((k) => !allowed.includes(k) && !COMMON_FIELDS.includes(k)) || JSON.stringify(t).length > TX_SIZE) return 'format'; }
+  const allowed = ALLOWED_FIELDS[t.tur]; if (!allowed) return 'kind';
+  if (Object.keys(t).some((k) => !allowed.includes(k) && !COMMON_FIELDS.includes(k)) || JSON.stringify(t).length > TX_SIZE) return 'format';
   if (t.ag !== cfg.network) return 'network';
   if (!txSigOk(t, t.gon)) return 'sig';
   if ((s.seq[t.gon] || 0) !== t.sira) return 'seq';
   if (t.tur === 'para') {
     if (!Number.isSafeInteger(t.miktar) || t.miktar <= 0 || !Number.isSafeInteger(t.ucret) || t.ucret < 0) return 'amount';
-    if (strict && !ADDRESS_RE.test(t.al || '')) return 'recipient';
-    if (strict && t.ucret < (cfg.minFee ?? MIN_FEE)) return 'fee';
+    if (!ADDRESS_RE.test(t.al || '')) return 'recipient';
+    if (t.ucret < (cfg.minFee ?? MIN_FEE)) return 'fee';
     if ((s.balance[t.gon] || 0) < t.miktar + t.ucret) return 'balance';
     s.balance[t.gon] -= t.miktar + t.ucret; s.balance[t.al] = (s.balance[t.al] || 0) + t.miktar;
   } else if (t.tur === 'deneme') {
     if (!cfg.probers.includes(t.gon)) return 'unauthorized';
     if (!(t.is in s.score)) return 'work';
-    if (strict && (!ADDRESS_RE.test(t.dugum || '') || typeof t.basari !== 'boolean')) return 'format';
+    if ((!ADDRESS_RE.test(t.dugum || '') || typeof t.basari !== 'boolean')) return 'format';
     const p = s.score[t.is][t.dugum] ?? (cfg.scoreHeight && (s.height || 0) >= cfg.scoreHeight ? 0.5 : 0.7);
     s.score[t.is][t.dugum] = p * 0.9 + (t.basari ? 0.1 : 0);
   } else if (t.tur === 'bag') {
     if (!/^[0-9a-f]{88}$/.test(t.odul || '')) return 'reward';
-    if (strict && !(Number.isSafeInteger(t.damga) && t.damga >= 0 && workOk(sha(body(t)), BIND_BITS))) return 'stamp';
+    if (!(Number.isSafeInteger(t.damga) && t.damga >= 0 && workOk(sha(body(t)), BIND_BITS))) return 'stamp';
     (s.rewardAddress ??= {})[t.gon] = t.odul;
   } else if (t.tur === 'isim') {
     if (typeof t.isim !== 'string' || !NAME_RE.test(t.isim)) return 'name-format';
     const h = s.height || 0, rec = s.names?.[t.isim], live = rec && rec.expiry >= h, price = namePrice(t.isim);
-    if (live && rec.owner !== t.gon) return 'name-taken';
+    if (!live || rec.owner !== t.gon) return 'name-commit';
     if ((s.balance[t.gon] || 0) < price) return 'balance';
     s.balance[t.gon] -= price; s.supply -= price;
-    (s.names ??= {})[t.isim] = { owner: t.gon, expiry: (live ? rec.expiry : h) + NAME_YEAR };
+    (s.names ??= {})[t.isim] = { owner: t.gon, expiry: rec.expiry + NAME_YEAR };
   } else if (t.tur === 'devir') {
-    const h = s.height || 0; if (!(cfg.transferHeight && h >= cfg.transferHeight)) return 'kind';
+    const h = s.height || 0;
     if (typeof t.isim !== 'string' || !NAME_RE.test(t.isim) || !ADDRESS_RE.test(t.al || '')) return 'format';
     if (!Number.isSafeInteger(t.ucret) || t.ucret < (cfg.minFee ?? MIN_FEE)) return 'fee';
     const rec = s.names?.[t.isim]; if (!rec || rec.expiry < h || rec.owner !== t.gon) return 'name-owner';

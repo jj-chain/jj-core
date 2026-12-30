@@ -620,7 +620,7 @@ impl Prober {
         if self.seq.is_none() || self.kind % 10 == 0 { if let Some(s) = self.asks.get(open_, &format!("/seq/{}", self.k.address), short(3000), &SEQ).ok().and_then(|s| s["sira"].as_i64()) { self.seq = Some(s); } }
         let Some(mut seq) = self.seq else { self.lines.push(format!("WARNING: {} does not say the next number: this round is not written", open_)); return self.say() };
         for s in &round {
-            let tx = self.k.signed(crate::wallet::add_network(vec![("tur", json!("deneme")), ("gon", json!(self.k.address)), ("dugum", json!(s.address)), ("is", json!(s.work)), ("basari", json!(s.success)), ("sira", json!(seq))], self.network.as_deref()));
+            let tx = self.k.signed(crate::wallet::add_network(vec![("tur", json!("deneme")), ("gon", json!(self.k.address)), ("dugum", json!(s.address)), ("is", json!(s.work)), ("basari", json!(s.success)), ("sira", json!(seq))], self.network.as_deref().unwrap_or_default()));
             let (code_, data) = self.asks.post(open_, "/tx", &json!({ "tx": tx }), short(3000), &DONE).unwrap_or((0, Value::Null));
             if code_ == 200 && data.get("sonuc") == Some(&Value::Null) { seq += 1; self.seq = Some(seq); continue; }
             self.lines.push(format!("WARNING: {}: a result was {}; the rest of this round is not written", open_, data["sonuc"].as_str().map_or("not answered".into(), |w| format!("refused: {}", w))));
@@ -1044,7 +1044,7 @@ mod tests {
         assert!(l.len() == 1 && l[0].contains("no node of --nodes gives a /status that can be used"), "{l:?}");
     }
     fn chain_for(k: &Account) -> crate::chain::Chain {
-        let c = crate::chain::Config::from_rules(&json!({ "network": "box", "networkSigHeight": 1, "blockTime": 1, "initialWork": 16, "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "probers": [k.address] }), 1);
+        let c = crate::chain::Config::from_rules(&json!({ "network": "box", "blockTime": 1, "initialWork": 16, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "probers": [k.address] }), 1);
         c.check_params().unwrap();
         crate::chain::Chain::new_(c)
     }

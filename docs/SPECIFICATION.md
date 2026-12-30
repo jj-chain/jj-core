@@ -274,9 +274,9 @@ A transaction is a JSON object. `tur` is its kind, `gon` the sender (2.6), `sira
 | `tur` | Other fields | From | Fee `ucret` | Effect |
 |---|---|---|---|---|
 | `para` | `al` recipient, `miktar` amount, `ucret` | always | yes | payment |
-| `isim` | `isim` name; from `nameCommitHeight` on also `tuz` salt | always | none | registers or renews a name; the price is burned |
-| `isim-niyet` | `ozet` commitment hash, `depozito` deposit, `ucret` | `nameCommitHeight` | yes | commitment to a name |
-| `devir` | `isim` name, `al` new owner, `ucret` | `transferHeight` | yes | gives a name away |
+| `isim` | `isim` name; `tuz` salt, except in a renewal | always | none | registers or renews a name; the price is burned |
+| `isim-niyet` | `ozet` commitment hash, `depozito` deposit, `ucret` | always | yes | commitment to a name |
+| `devir` | `isim` name, `al` new owner, `ucret` | always | yes | gives a name away |
 | `bag` | `odul` address, `damga` stamp | always | none | the sender's shares of rewards go to `odul` |
 | `deneme` | `dugum` node, `is` work kind, `basari` true or false | always, below `proberRecordHeight` | none | one test result |
 | `denemeler` | 7.4 | `proberRecordHeight` | none | the test results of one round |
@@ -291,9 +291,9 @@ A transaction is a JSON object. `tur` is its kind, `gon` the sender (2.6), `sira
 In this order, with h the height of the block. `denemeler` has checks of its own (7.4).
 
 1. It is an object (`sig`). From `proberRecordHeight` on `deneme` is invalid (`kind`).
-2. From `feeHeight` on: the kind is one of 5.1 that exists at h (`kind`). It has no other fields than `tur`, `gon`, `sira`, `imza`, those of 5.1 and `ag` (`format`). Its
+2. The kind is one of 5.1 that exists at h (`kind`). It has no other fields than `tur`, `gon`, `sira`, `imza`, those of 5.1 and `ag` (`format`). Its
    compact form with `imza` has at most 700 UTF-16 code units (`format`).
-3. Network (`network`). `ag`, if there, is exactly the name, and from `networkSigHeight` on it must be there.
+3. `ag` is there and is exactly the network's name (`network`).
 4. The signature (2.3, 2.5) with the key of `gon` (`sig`).
 5. `sira` is a number equal to the sender's sequence number in the state (`seq`). It begins at 0, counts all kinds together, and grows by 1 with every valid transaction.
 6. The checks of the kind (below).
@@ -302,10 +302,10 @@ In this order, with h the height of the block. `denemeler` has checks of its own
 
 ### 5.3 Payments and reward addresses
 
-**`para`.** `miktar` is an integer above 0, `ucret` one of at least 0 (`amount`). From `feeHeight` on: `al` is an address (`recipient`), `ucret` >= minFee (`fee`). The balance is at least
+**`para`.** `miktar` is an integer above 0, `ucret` one of at least 0 (`amount`). `al` is an address (`recipient`), `ucret` >= minFee (`fee`). The balance is at least
 `miktar` + `ucret` (`balance`). Sender - (`miktar` + `ucret`), then recipient + `miktar`. A payment to oneself is valid.
 
-**`bag`.** `odul` is an address (`reward`). From `feeHeight` on: `damga` is an integer of at least 0, and `sha256` of the signed text (2.3) begins with at least 20 zero bits (`stamp`). A later `bag` replaces
+**`bag`.** `odul` is an address (`reward`). `damga` is an integer of at least 0, and `sha256` of the signed text (2.3) begins with at least 20 zero bits (`stamp`). A later `bag` replaces
 the earlier one; there is none that removes it. Anybody can send it, not only nodes.
 
 ### 5.4 Names
@@ -319,17 +319,14 @@ A name has 1 to 32 characters `a` to `z`, `0` to `9` and `-`, and begins and end
 The state keeps for a name: owner, `expiry` (the last height at which it is registered), `reg` (height at which the present ownership began) and `prevEnd` (last height of the ownership
 before). A registration lasts Y = 525,600 blocks. The price leaves the supply.
 
-**`isim` below `nameCommitHeight`.** A name is held while `expiry` >= h. If somebody else holds it: `name-taken`. The balance must cover the price (`balance`). Held by the sender: `expiry` + Y, otherwise
-`expiry` = h + Y and the sender is the owner. `reg` and `prevEnd` are set to -1 in both cases.
-
-**`devir`** (the same at all heights). `isim` is a name and `al` an address (`format`); `ucret` >= minFee, also below `feeHeight` (`fee`); the sender is the owner and `expiry` >= h (`name-owner`); the balance covers the fee (`balance`).
+**`devir`.** `isim` is a name and `al` an address (`format`); `ucret` >= minFee (`fee`); the sender is the owner and `expiry` >= h (`name-owner`); the balance covers the fee (`balance`).
 The owner changes; `expiry`, `reg` and `prevEnd` stay. **A name in its grace cannot be transferred.**
 
-#### Names with commitments, from `nameCommitHeight` on
+A new name is bought in two steps: `isim-niyet` puts a commitment on the chain that does not say which name it is, and `isim` with `tuz` opens it some blocks later.
 
 All parameters below are read at the height h of the block with the transaction.
 
-**End of an ownership.** End(name) = `expiry`, plus `nameGraceBlocks` if `expiry` >= `nameCommitHeight`. A name is *taken* at h if h <= End. (In the grace it still resolves and only its owner can renew it.)
+**End of an ownership.** End(name) = `expiry` + `nameGraceBlocks`. A name is *taken* at h if h <= End. (In the grace it still resolves and only its owner can renew it.)
 
 **`isim-niyet`.** `ozet` is 64 lower-case hexadecimal characters (`format`). It should be `sha256("JJ isim|" || name || "|" || salt || "|" || address of the sender)`; the chain cannot check that.
 `depozito` is an integer of at least 0 (`amount`); `ucret` >= minFee (`fee`); the state has no commitment with this sender and `ozet`, used or not (`commit-exists`); the sender has fewer than
@@ -356,16 +353,12 @@ In the last two lines the balance changes by D - P and P is burned. In every val
 
 **Vectors:** `names.json`, `chain-names.json`, `chain-basic.json`.
 
-### 5.5 Below `feeHeight`
+### 5.5 One form
 
-These transactions are in old chains, so their rules stay. Nothing but the following is different:
+All this holds from the first block, without a rules key. Networks of jjnet 0.2 could begin with looser rules: payments without a fee or with other fields, transactions without `ag`, `bag` without a stamp, names in one step, no `devir`.
+Such a transaction is invalid here, with the error of the check above that it does not meet.
 
-- The kind is checked after signature and sequence number. Any other field may be there, and there is no limit of size.
-- `para`: `ucret` may be 0, but must be there. `al` can be any JSON value or absent; the balance that gets the amount is named by a text: a string is itself, an absent field `undefined`, `null` is `null`, everything else its compact form.
-- `deneme`: the node is named in the same way from `dugum`. `basari` counts as failed if it is absent, `null`, `false`, 0 or the empty string, otherwise as good.
-- `bag` needs no stamp.
-
-**Vectors for 5.1 to 5.5:** `tx-checks.json`.
+**Vectors for 5.1 to 5.4:** `tx-checks.json`.
 
 ### 5.6 Locked swaps
 
@@ -423,7 +416,7 @@ With h the height of the block and "before" the state of its parent:
 3. Scores and lists of probers that are not allowed at h are removed (7.3).
 4. The payouts, computed from the state **before** and the fees of the block (8), are compared with `odeme` and added to the balances. So nobody can spend in a block what the block pays.
    Supply + sum of the payouts - sum of the fees.
-5. From `nameCommitHeight` on: old commitments go, their deposits are burned (5.4).
+5. Old commitments go, their deposits are burned (5.4).
 6. From S on: the finality records, then justified and final checkpoints, then, in a snapshot block, the set of a new epoch (10). Candidates for activity votes come from the state **before**,
    candidates for the set from the state after step 5.
 7. From `bondHeight` on: every `kanit` of the block slashes its identity's bond, then the bonds whose time is over return to the balances (11).
@@ -458,7 +451,7 @@ At the end of every block from `proberSetHeight` on, the scores and the list (7.
 
 ### 7.4 Records
 
-**`deneme`** (below `proberRecordHeight`): the sender is allowed (`unauthorized`), `is` is a work kind (`work`), and from `feeHeight` on `dugum` is an address and `basari` a boolean (`format`).
+**`deneme`** (below `proberRecordHeight`): the sender is allowed (`unauthorized`), `is` is a work kind (`work`), `dugum` is an address and `basari` a boolean (`format`).
 
 **`denemeler`** (from `proberRecordHeight` on):
 
@@ -475,7 +468,7 @@ At the end of every block from `proberSetHeight` on, the scores and the list (7.
 | `sonuc` | one byte per numbered node as two lower-case hexadecimal characters, from number 0 on. The last byte is not `00`; nodes behind it have no result. Empty if no numbered node has one |
 | `yeni` | nodes that are not in the list: address and byte, 90 characters each, by ascending address, each address once. The byte is not `00`. Empty if there are none |
 | `sira` | the prober's next sequence number |
-| `ag` | the network's name; always there, also below `networkSigHeight` |
+| `ag` | the network's name |
 
 The byte of a node has two bits per work kind, from the highest: `mesaj`, `site`, `mail`, `isim`. `00` not tested, `01` failed, `10` good, `11` is invalid. Example: `mesaj` good, `site` failed, `mail`
 not tested, `isim` good is binary `10 01 00 10`, hexadecimal `92`.
@@ -539,7 +532,6 @@ parameter at height h is that of the entry with the largest height <= h that nam
 | Key | Type, unit | If absent | Effect |
 |---|---|---|---|
 | `network` | string | refused; so is the empty string | root (3.1), `ag` (5.2). The program makes and asks for names of 1 to 32 characters `a-z 0-9 -` only; another text in a file is not refused |
-| `networkSigHeight` | height | never | every transaction needs `ag` |
 | `difficulty` | integer, 0 to 52 | an option of the program | D: the first required work is 2^D if `initialWork` is absent (4.4). It has no height, so all nodes of a network need it at once |
 | `futureLimit` | integer, ms | 180,000 | how far the time of a block may be ahead of the clock (4.2) |
 | `blockTime` | integer from 1, **ms** | 60,000 | T in 4.4. (The option `--block-time` of a new network is in seconds.) |
@@ -550,10 +542,7 @@ parameter at height h is that of the entry with the largest height <= h that nam
 | `randomxEpoch` | integer | 2048 | P in 4.3; 0 counts as absent |
 | `randomxLag` | integer | 64 | G in 4.3 |
 | `randomxInitialWork` | integer from 1 | 1000 | 4.4. Independent of D and `initialWork`: a RandomX hash costs far more than a SHA-256 |
-| `feeHeight` | height | never | the strict rules for transactions: fields, size, fees, stamp |
 | `minFee` | integer, units | 100,000 | least fee |
-| `transferHeight` | height | never | `devir` |
-| `nameCommitHeight` | height | never | commitments, deposits and grace of names |
 | `scoreHeight` | height | never | scores start at 0.5 instead of 0.7 |
 | `probers` | list of addresses with the prefix of 2.6; another text is refused, here and in `proberSchedule` | empty | 7 |
 | `proberSchedule` | list | empty | 7 |
@@ -568,7 +557,7 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 An address in `probers` and `proberSchedule` has the full form of 2.6, prefix included.
 
-**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
+**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
 What they switched on holds here from the first block.
 
 Not consensus, but known keys: `finalityMin`, an integer from 0 on (section 15); `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused. `finalityMembers` has no effect, whatever it is.
@@ -578,7 +567,7 @@ Not consensus, but known keys: `finalityMin`, an integer from 0 on (section 15);
 A rules file is refused, at any height and not only at the present one, unless:
 
 - every parameter value is in its range, and `finalityCheckpointEvery` is 1;
-- it has a `network` name, and `feeHeight` is 1;
+- it has a `network` name;
 - at height 0 and at the height of every entry of `params`, `nameCommitMinAge` < `nameCommitMaxAge`; and **the largest `nameCommitMaxAge` is below the smallest `nameGraceBlocks`**, where the defaults and every entry count, also those that never
   apply together. Lowering the grace below 1441 is therefore impossible;
 - with H: H >= 1; `finalityV2Start` is absent if H = 1, and otherwise there with exactly its two keys, 1 <= S < H and 64 lower-case hexadecimal characters; every `finalityEpochBlocks` (default
@@ -748,11 +737,11 @@ Values that `params` can change from a height on (9.1). All are integers. Reason
 |---|---|---|---|---|---|
 | `blockMaxTxs` | 1000 | 1 to 100000 | transactions | block 1 | 3.4 |
 | `blockMaxBytes` | 1000000 | 10000 to 100000000 | bytes | block 1 | 3.4 |
-| `nameCommitMinAge` | 3 | 1 to 10000 | blocks | `nameCommitHeight` | 5.4 |
-| `nameCommitMaxAge` | 1440 | 2 to 1000000 | blocks | `nameCommitHeight` | 5.4 |
-| `nameDepositBps` | 1000 | 0 to 10000 | 1/10000 of the price | `nameCommitHeight` | 5.4 |
-| `nameCommitsPerSender` | 20 | 1 to 1000 | commitments | `nameCommitHeight` | 5.4 |
-| `nameGraceBlocks` | 10080 | 0 to 1000000 | blocks | `nameCommitHeight` | 5.4 |
+| `nameCommitMinAge` | 3 | 1 to 10000 | blocks | block 1 | 5.4 |
+| `nameCommitMaxAge` | 1440 | 2 to 1000000 | blocks | block 1 | 5.4 |
+| `nameDepositBps` | 1000 | 0 to 10000 | 1/10000 of the price | block 1 | 5.4 |
+| `nameCommitsPerSender` | 20 | 1 to 1000 | commitments | block 1 | 5.4 |
+| `nameGraceBlocks` | 10080 | 0 to 1000000 | blocks | block 1 | 5.4 |
 | `proberNodesMax` | 5000 | 1 to 20000 | nodes | `proberRecordHeight` | 7.4 |
 | `proberNodeIdle` | 10080 | 1 to 1000000 | blocks | `proberRecordHeight` | 7.4 |
 | `proberNodeIdleRounds` | 50 | 2 to 100000 | records | `proberRecordHeight` | 7.4 |

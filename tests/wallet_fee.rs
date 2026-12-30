@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 const PASSWORD: &str = "throwaway password";
+/// the network of the keystore and of the node, if a test does not say otherwise
+const NET: &str = "a-test-1";
 
 struct Setup { dir: PathBuf, node: String, txs: Arc<Mutex<Vec<Value>>>, paths: Arc<Mutex<Vec<String>>> }
 impl Drop for Setup { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
@@ -58,11 +60,11 @@ fn setup_with(min_fee: i64, accounts: u32, balances: impl FnOnce(&[String]) -> B
     let dir = std::env::temp_dir().join(format!("jj-wallet-fee-{}-{}", std::process::id(), NO.fetch_add(1, Ordering::SeqCst)));
     std::fs::create_dir_all(&dir).unwrap();
     let words = jj_core::wallet::new_mnemonic();
-    std::fs::write(dir.join("keystore.json"), write_keystore(&words, PASSWORD, accounts).unwrap().to_string()).unwrap();
+    std::fs::write(dir.join("keystore.json"), write_keystore(&words, PASSWORD, accounts, NET).unwrap().to_string()).unwrap();
     Identity::from_file(&dir.join("identity.json")).unwrap();
     let addresses: Vec<String> = (0..accounts).map(|i| account(&seed(&words, ""), i).address).collect();
     let (owner, balances) = (addresses[0].clone(), balances(&addresses));
-    let rules = json!({ "feeHeight": 1, "minFee": min_fee, "transferHeight": 1, "nameCommitHeight": 1, "finalityV2Height": 1, "bondHeight": 1 });
+    let rules = json!({ "network": NET, "minFee": min_fee, "finalityV2Height": 1, "bondHeight": 1 });
     let (listener, txs) = (TcpListener::bind("127.0.0.1:0").unwrap(), Arc::new(Mutex::new(Vec::new())));
     let node = format!("http://{}", listener.local_addr().unwrap());
     let paths: Arc<Mutex<Vec<String>>> = Default::default();
@@ -89,7 +91,7 @@ impl Setup {
     fn run(&self, args: &[&str]) -> Out {
         let mut c = self.program();
         c.args(args).arg("--keystore").arg(self.dir.join("keystore.json")).args(["--node", &self.node]);
-        if args.contains(&"bond") || args.contains(&"unbond") { c.arg("--identity").arg(self.dir.join("identity.json")).args(["--expect-network", "UNNAMED"]); }
+        if args.contains(&"bond") || args.contains(&"unbond") { c.arg("--identity").arg(self.dir.join("identity.json")).args(["--expect-network", NET]); }
         self.finish(c, &format!("{PASSWORD}\nyes\nyes\n"))
     }
     /// the way the desktop window calls the program: one JSON record on stdin
@@ -111,15 +113,14 @@ fn paying(to: &str) -> Vec<Vec<&str>> {
 fn setup_waiting(min_fee: i64, waiting: impl Fn(&jj_core::wallet::Account) -> Vec<Value>) -> Setup {
     let s = setup(min_fee);
     let words = jj_core::wallet::new_mnemonic();
-    let mut k = write_keystore(&words, PASSWORD, 1).unwrap();
-    k["network"] = json!("jj-x");
+    let k = write_keystore(&words, PASSWORD, 1, NET).unwrap();
     std::fs::write(s.dir.join("keystore.json"), k.to_string()).unwrap();
     let list = json!(waiting(&account(&seed(&words, ""), 0)));
     // the next number comes after those that wait, as at a real node
     let next = list.as_array().unwrap().iter().filter_map(|t| t["sira"].as_i64()).max().map_or(0, |n| n + 1);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let node = format!("http://{}", listener.local_addr().unwrap());
-    let (rules, seen, asked) = (json!({ "network": "jj-x", "feeHeight": 1, "minFee": min_fee }), s.txs.clone(), s.paths.clone());
+    let (rules, seen, asked) = (json!({ "network": NET, "minFee": min_fee }), s.txs.clone(), s.paths.clone());
     let balances: Balances = Box::new(move |p| if p.starts_with("/seq/") { Some((200, json!({ "sira": next }))) } else { (p == "/pending").then(|| (200, list.clone())) });
     std::thread::spawn(move || for x in listener.incoming().flatten() { answer(x, &rules, "", &seen, &asked, &balances); });
     // `Setup` deletes the directory when it goes, so the new address goes into the same value
@@ -147,7 +148,7 @@ fn bought_when_nobody_reads(free: Value) {
     });
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     s.node = format!("http://{}", listener.local_addr().unwrap());
-    let (rules, seen, asked) = (json!({ "feeHeight": 1, "minFee": MIN_FEE, "nameCommitHeight": 1 }), s.txs.clone(), s.paths.clone());
+    let (rules, seen, asked) = (json!({ "network": NET, "minFee": MIN_FEE }), s.txs.clone(), s.paths.clone());
     std::thread::spawn(move || for x in listener.incoming().flatten() { answer(x, &rules, "", &seen, &asked, &chain); });
     let record = json!({ "parola": PASSWORD, "kalan": ["name-register", "alice"], "sec": { "node": s.node, "keystore": s.dir.join("keystore.json").to_string_lossy(), "fee": "0.001" } });
     let mut p = s.program().env("JJ_INPUT", "json").spawn().unwrap();
@@ -164,7 +165,7 @@ fn bought_when_nobody_reads(free: Value) {
 }
 #[test]
 fn raise_changes_the_fee_and_nothing_else() {
-    let pay = |h: &jj_core::wallet::Account, fee: i64, seq: i64| jj_core::wallet::transfer_tx_(h, &account(&[7u8; 64], 0).address, 5 * UNIT, fee, seq, Some("jj-x"));
+    let pay = |h: &jj_core::wallet::Account, fee: i64, seq: i64| jj_core::wallet::transfer_tx_(h, &account(&[7u8; 64], 0).address, 5 * UNIT, fee, seq, NET);
     let s = setup_waiting(MIN_FEE, |h| vec![pay(&account(&[9u8; 64], 0), 1, 0), pay(h, 8 * MIN_FEE, 4), pay(h, MIN_FEE, 3)]);
     let o = s.run(&["raise"]);
     assert!(o.ok, "{}", o.stderr);
@@ -177,13 +178,13 @@ fn raise_changes_the_fee_and_nothing_else() {
     assert_eq!((sent[1]["sira"].as_i64(), sent[1]["ucret"].as_i64()), (Some(4), Some(UNIT / 2)));
     for t in &sent {
         assert!(jj_core::chain::signed_by_sender(t));
-        assert_eq!((&t["miktar"], &t["al"], &t["ag"]), (&json!(5 * UNIT), &json!(account(&[7u8; 64], 0).address), &json!("jj-x")));
+        assert_eq!((&t["miktar"], &t["al"], &t["ag"]), (&json!(5 * UNIT), &json!(account(&[7u8; 64], 0).address), &json!(NET)));
     }
 }
 #[test]
 fn raise_signs_nothing_that_the_account_did_not_sign_before() {
     let s = setup_waiting(MIN_FEE, |h| {
-        let mut t = jj_core::wallet::transfer_tx_(h, &account(&[7u8; 64], 0).address, UNIT, MIN_FEE, 0, None);
+        let mut t = jj_core::wallet::transfer_tx_(h, &account(&[7u8; 64], 0).address, UNIT, MIN_FEE, 0, NET);
         t["miktar"] = json!(900 * UNIT);       // what a lying node would show
         vec![t]
     });
@@ -504,23 +505,16 @@ fn a_letter_cannot_look_like_two() {
     let l: Vec<Value> = serde_json::from_str(lines[0]).unwrap();
     assert!(l.len() == 4 && l.iter().all(|x| x["metin"] == text && x["imzaTamam"] == false && !x["kimdenAd"].as_str().unwrap().contains('\n')), "{l:?}");
 }
-/// a node that names `first` as its network when it is asked for the first time, and `then` from there on; the keystore names `own`
-fn turning(own: Option<&str>, first: Option<&'static str>, then: Option<&'static str>) -> Setup {
-    let s = setup_with(MIN_FEE, 1, move |_| {
+/// a node that names `first` as its network when it is asked for the first time, and `then` from there on (None: it names none)
+fn turning(first: Option<&'static str>, then: Option<&'static str>) -> Setup {
+    setup_with(MIN_FEE, 1, move |_| {
         let asked = AtomicUsize::new(0);
         Box::new(move |p| (p == "/rules").then(|| {
-            let mut r = json!({ "feeHeight": 1, "minFee": MIN_FEE, "transferHeight": 1, "nameCommitHeight": 1 });
+            let mut r = json!({ "minFee": MIN_FEE });
             if let Some(n) = if asked.fetch_add(1, Ordering::SeqCst) == 0 { first } else { then } { r["network"] = json!(n); }
             (200, r)
         }))
-    });
-    if let Some(n) = own {
-        let p = s.dir.join("keystore.json");
-        let mut k: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
-        k["network"] = json!(n);
-        std::fs::write(&p, k.to_string()).unwrap();
-    }
-    s
+    })
 }
 /// Everything of one run that is signed for a chain
 fn signing(to: &str) -> Vec<Vec<String>> {
@@ -528,19 +522,18 @@ fn signing(to: &str) -> Vec<Vec<String>> {
     [vec!["send", to, "1"], vec!["name-register", "alice"], vec!["name-transfer", "mine", to], vec!["gateway-job", &pay, "site"]].into_iter().map(|l| l.into_iter().map(String::from).collect()).collect()
 }
 const PAY_JOB_NOW: &str = r#"{"is":"ode","kime":"RECIPIENT","miktar":"1"}"#;
-/// A transaction that names no network is valid on the chain without a name, for whoever has the same words there. So a node that names the test network when the keystore is
-/// checked, and none a moment later, must not get one.
+/// The network is asked for once, when the keystore is checked. A node that names another one a moment later, or none, does not get a transaction for that one.
 #[test]
 fn a_node_that_changes_its_name_during_a_run_gets_nothing_for_another_network() {
     let to = recipient();
-    for (own, first, then) in [(Some("a-test-1"), Some("a-test-1"), None), (Some("a-test-1"), Some("a-test-1"), Some("b-test-1")), (None, None, Some("b-test-1"))] {
+    for then in [None, Some("b-test-1")] {
         for words in signing(&to) {
             let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
-            let s = turning(own, first, then);
+            let s = turning(Some(NET), then);
             let o = s.run_json(&words, &[("fee-exact", "0.001")]);
             let txs = s.txs.lock().unwrap();
             assert!(!txs.is_empty(), "{words:?}: {}", o.stderr);
-            for t in txs.iter() { assert_eq!(t.get("ag").and_then(|a| a.as_str()), own, "{words:?}, {first:?} then {then:?}"); }
+            for t in txs.iter() { assert_eq!(t["ag"], NET, "{words:?}, then {then:?}"); }
             assert_eq!(s.paths.lock().unwrap().iter().filter(|p| *p == "/rules").count(), 1, "{words:?}: asked once");
         }
     }
@@ -549,41 +542,50 @@ fn a_node_that_changes_its_name_during_a_run_gets_nothing_for_another_network() 
 #[test]
 fn a_run_for_one_network_does_nothing_on_another() {
     let to = recipient();
-    for (own, there, expected, goes) in [
-        (Some("a-test-1"), Some("a-test-1"), "a-test-1", true), (None, None, "UNNAMED", true),
-        (Some("a-test-1"), Some("a-test-1"), "UNNAMED", false), (Some("b-test-1"), Some("b-test-1"), "a-test-1", false), (None, None, "a-test-1", false),
-        // what is no name, and an option without its value
-        (None, None, "", false), (None, None, "unnamed!", false), (Some("a-test-1"), Some("a-test-1"), "A-test-1", false),
-        // names of the node that are none
-        (None, Some("a b"), "UNNAMED", false), (None, Some("UNNAMED"), "UNNAMED", false),
+    for (there, expected, goes) in [
+        (Some(NET), Some(NET), true), (Some(NET), None, true),
+        (Some(NET), Some("b-test-1"), false), (Some("b-test-1"), Some("b-test-1"), false), (Some("b-test-1"), Some(NET), false), (Some("b-test-1"), None, false),
+        // what is no name, and an option without its value. UNNAMED was the word for a chain without a name
+        (Some(NET), Some(""), false), (Some(NET), Some("unnamed!"), false), (Some(NET), Some("A-test-1"), false), (Some(NET), Some("UNNAMED"), false),
+        // names of the node that are none, and a node of jjnet 0.2 whose rules have none
+        (Some("a b"), None, false), (Some("UNNAMED"), None, false), (Some(""), None, false), (None, None, false), (None, Some(NET), false),
     ] {
         for words in signing(&to) {
             let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
-            let s = turning(own, there, there);
-            let o = s.run_json(&words, &[("fee-exact", "0.001"), ("expect-network", expected)]);
-            assert_eq!(!s.txs.lock().unwrap().is_empty(), goes, "{own:?} {there:?} {expected:?} {words:?}: {}", o.stderr);
-            if !goes { assert!(!o.ok && (o.stderr.contains("OTHER NETWORK") || o.stderr.contains("--expect-network")), "{expected:?}: {}", o.stderr); }
+            let s = turning(there, there);
+            let expect: Vec<_> = expected.iter().map(|e| ("expect-network", *e)).collect();
+            let o = s.run_json(&words, &[&[("fee-exact", "0.001")][..], &expect].concat());
+            assert_eq!(!s.txs.lock().unwrap().is_empty(), goes, "{there:?} {expected:?} {words:?}: {}", o.stderr);
+            if !goes { assert!(!o.ok && (o.stderr.contains("OTHER NETWORK") || o.stderr.contains("--expect-network")), "{there:?} {expected:?}: {}", o.stderr); }
         }
     }
     // without a node: the keystore itself is looked at
-    let s = turning(Some("a-test-1"), None, None);
-    assert!(s.run_json(&["address"], &[("expect-network", "a-test-1")]).ok && !s.run_json(&["address"], &[("expect-network", "UNNAMED")]).ok);
+    let s = turning(None, None);
+    assert!(s.run_json(&["address"], &[("expect-network", NET)]).ok && !s.run_json(&["address"], &[("expect-network", "b-test-1")]).ok);
+}
+/// The rules of the node say that it runs a network of jjnet 0.2, even one with the right name: nothing is signed for it
+#[test]
+fn a_node_with_rules_of_jjnet_0_2_gets_nothing() {
+    for key in ["feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "timedHeight"] {
+        let s = setup_with(MIN_FEE, 1, move |_| Box::new(move |p| (p == "/rules").then(|| (200, json!({ "network": NET, "minFee": MIN_FEE, key: 1 })))));
+        let o = s.run_json(&["send", &recipient(), "1"], &[]);
+        assert!(!o.ok && o.stderr.contains("OTHER NETWORK") && o.stderr.contains(&format!("(they have {key})")) && s.fees().is_empty(), "{key}: {}", o.stderr);
+    }
 }
 /// `raise` signs again what waits at the node: only what is for this network
 #[test]
 fn a_waiting_transaction_of_another_network_is_not_signed_again() {
-    for (ag, goes) in [(None, false), (Some("b-test-1"), false), (Some("a-test-1"), true)] {
+    for (ag, goes) in [("b-test-1", false), (NET, true)] {
         let words = jj_core::wallet::new_mnemonic();
         let me = account(&seed(&words, ""), 0);
         let old = jj_core::wallet::transfer_tx_(&me, &jj_core::wallet::account(&[7u8; 64], 0).address, UNIT, MIN_FEE, 0, ag);
         let s = setup_with(MIN_FEE, 1, move |_| Box::new(move |p| match p {
             "/pending" => Some((200, json!([old]))),
             p if p.starts_with("/seq/") => Some((200, json!({ "sira": 1 }))),
-            "/rules" => Some((200, json!({ "network": "a-test-1", "feeHeight": 1, "minFee": MIN_FEE }))),
+            "/rules" => Some((200, json!({ "network": "a-test-1", "minFee": MIN_FEE }))),
             _ => None,
         }));
-        let mut k = write_keystore(&words, PASSWORD, 1).unwrap();
-        k["network"] = json!("a-test-1");
+        let k = write_keystore(&words, PASSWORD, 1, NET).unwrap();
         std::fs::write(s.dir.join("keystore.json"), k.to_string()).unwrap();
         let o = s.run_json(&["raise"], &[("fee", "0.005")]);
         assert_eq!((o.ok, s.fees().len()), (goes, usize::from(goes)), "{ag:?}: {}", o.stderr);
@@ -611,11 +613,11 @@ fn an_identity_signs_only_for_a_network_that_was_named() {
     let (to, key) = (recipient(), s.dir.join("identity.json"));
     for words in [vec!["bond"], vec!["unbond"], vec!["send", &to, "1"]] {
         let with = |more: &[(&str, &str)]| s.run_json(&words, &[&[("identity", key.to_str().unwrap())][..], more].concat());
-        for (more, says) in [(&[][..], "--identity needs --expect-network"), (&[("expect-network", "jj-x")][..], "OTHER NETWORK")] {
+        for (more, says) in [(&[][..], "--identity needs --expect-network"), (&[("expect-network", "b-test-1")][..], "OTHER NETWORK")] {
             let (before, o) = (s.fees().len(), with(more));
             assert!(!o.ok && o.stderr.contains(says) && s.fees().len() == before, "{words:?}: {} {}", o.stdout, o.stderr);
         }
-        let (before, o) = (s.fees().len(), with(&[("expect-network", "UNNAMED")]));
+        let (before, o) = (s.fees().len(), with(&[("expect-network", NET)]));
         assert!(s.fees().len() == before + 1, "{words:?}: {} {}", o.stdout, o.stderr);
     }
 }

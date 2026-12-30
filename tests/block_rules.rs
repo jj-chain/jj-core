@@ -13,9 +13,10 @@ use serde_json::{json, Map, Value};
 const DIFF: i64 = 1;
 const T0: i64 = 1_800_000_000_000;
 const MIN: i64 = 60_000;
+const NET: &str = "blocks";
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn chain(rules: Value) -> Chain { Chain::new_(Config::from_rules(&rules, DIFF)) }
+fn chain(mut rules: Value) -> Chain { rules["network"] = json!(NET); Chain::new_(Config::from_rules(&rules, DIFF)) }
 fn hash(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
 
 /// (Re)computes the proof of work with block_hash itself, so blocks with missing or odd fields still carry a matching hash.
@@ -168,10 +169,10 @@ fn same_block_twice_is_exists() {
     let mut t = chain(json!({ "initialWork": 4 }));
     mine(&mut t, &a, vec![], Some(T0));
     let tip = t.tip.clone();
-    let b2 = block_on(&t, &tip, &m.address, vec![transfer_tx_(&a, &m.address, UNIT, 0, 0, None)], Some(T0 + MIN));
+    let b2 = block_on(&t, &tip, &m.address, vec![transfer_tx_(&a, &m.address, UNIT, MIN_FEE, 0, NET)], Some(T0 + MIN));
     assert_eq!(t.add_block(&b2, T0 + MIN), Ok(()));
     assert_eq!(t.add_block(&b2, T0 + MIN), Err("exists"));
-    assert_eq!((bal(&t, &a), bal(&t, &m)), (4 * UNIT, 6 * UNIT));
+    assert_eq!((bal(&t, &a), bal(&t, &m)), (4 * UNIT - MIN_FEE, 6 * UNIT + MIN_FEE));
 }
 
 // ---------------------------------------------------------------- F030b: a block must be later than its parent
@@ -374,9 +375,9 @@ fn heavier_fork_wins_even_if_shorter_and_double_spend_follows_the_winner() {
     let (mut z, p) = timed_prefix(&a, &m);
     assert!(z.path_(&p).iter().all(|h| z.blocks[h].work == 64));
     assert_eq!(z.work_at(&p), 256.0);
-    let to_c = transfer_tx_(&a, &c.address, UNIT, MIN_FEE, 0, None);
-    let to_d = transfer_tx_(&a, &d.address, UNIT, MIN_FEE, 0, None); // same sender, same sira: a double spend
-    let side = transfer_tx_(&m, &e.address, UNIT, MIN_FEE, 0, None);
+    let to_c = transfer_tx_(&a, &c.address, UNIT, MIN_FEE, 0, NET);
+    let to_d = transfer_tx_(&a, &d.address, UNIT, MIN_FEE, 0, NET); // same sender, same sira: a double spend
+    let side = transfer_tx_(&m, &e.address, UNIT, MIN_FEE, 0, NET);
 
     let a5 = add_on(&mut z, &p, &m, vec![to_c.clone(), side.clone()], Some(T0 + 5 * MIN));
     let a6 = add_on(&mut z, &a5, &m, vec![], Some(T0 + 5 * MIN + 10_000_000));
@@ -484,7 +485,7 @@ fn malformed_blocks_rejected() {
     let (a, p, node, m, other) = (acct(1), acct(2), acct(3), acct(9), acct(4));
     let mut z = chain(json!({ "probers": [p.address] }));
     mine(&mut z, &a, vec![], None);
-    let probe = p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(0))]);
+    let probe = p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(0)), ("ag", json!(NET))]);
     mine(&mut z, &a, vec![probe], None);
     let tip = z.tip.clone();
     let good = block_on(&z, &tip, &m.address, vec![], None);

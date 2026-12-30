@@ -79,7 +79,7 @@ try {
   // ---------- 2) fresh chain: two nodes mine together
   console.log('fresh test chain');
   const reward = wallet(), w = wallet(), x = wallet();
-  start(D, 'node-d', ['--network', 'node-1', '--block-time', '2', '--difficulty', '12', '--fee-height', '1', '--finality-min', '2', '--peers', u(E)]);
+  start(D, 'node-d', ['--network', 'node-1', '--block-time', '2', '--difficulty', '12', '--finality-min', '2', '--peers', u(E)]);
   await ready(D);
   let e = start(E, 'node-e', ['--peers', u(D), ...await joinArgs(u(D)), '--reward', reward.address, '--difficulty', '12']);
   check('node E took the rules from node D and opened', await ready(E) && (await get(u(E) + '/rules'))?.network === 'node-1');

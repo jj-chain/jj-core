@@ -4,16 +4,17 @@
 // randomxHeight: the rule switch and the work schedule without hashing, and one nonce search with a few RandomX hashes (one 256 MB machine).
 // RandomX mining across the boundary is covered by src/bin/rx-chain-test.rs and tests/e2e/mining-test.mjs.
 // Run: cargo test --release --test rule_heights
-use jj_core::chain::{apply_tx, block_hash, find_work, payouts_sorted, rx_blob, rx_enough, tx_fee, Chain, Config, Name, State, MIN_FEE, UNIT};
-use jj_core::wallet::{account_from_seed, add_network, transfer_tx, transfer_tx_, Account};
+use jj_core::chain::{apply_tx, block_hash, find_work, payouts_sorted, rx_blob, rx_enough, tx_fee, Chain, Config, State};
+use jj_core::wallet::{account_from_seed, add_network, Account};
 use serde_json::{json, Map, Value};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
 const DIFF: i64 = 1;
+const NET: &str = "heights";
 const T0: i64 = 1_800_000_000_000;
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn config(rules: Value) -> Config { Config::from_rules(&rules, DIFF) }
+fn config(mut rules: Value) -> Config { rules["network"] = json!(NET); Config::from_rules(&rules, DIFF) }
 fn chain(rules: Value) -> Chain { Chain::new_(config(rules)) }
 fn state_with(height: i64, funded: &[(&Account, i64)]) -> State {
     let mut d = State::empty();
@@ -48,40 +49,12 @@ fn add(z: &mut Chain, time: i64, now: i64) -> Result<(), &'static str> {
     z.add_block(&b, now)
 }
 
-// ---------------------------------------------------------------- feeHeight: fee floor and strict tx format
-#[test]
-fn fee_height_switches_fee_floor_and_strict_format() {
-    let (a, b) = (acct(1), acct(2));
-    let cfg = config(json!({ "feeHeight": 10 }));
-    let zero_fee = transfer_tx_(&a, &b.address, UNIT, 0, 0, None);
-    let extra = a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ucret", json!(MIN_FEE)), ("sira", json!(0)), ("not", json!("x"))]);
-    for (h, fee_result, format_result) in [(9, None, None), (10, Some("fee"), Some("format"))] {
-        assert_eq!(apply_tx(&mut state_with(h, &[(&a, 10 * UNIT)]), &zero_fee, &cfg), fee_result, "zero fee at height {h}");
-        assert_eq!(apply_tx(&mut state_with(h, &[(&a, 10 * UNIT)]), &extra, &cfg), format_result, "extra field at height {h}");
-    }
-    assert_eq!(apply_tx(&mut state_with(10, &[(&a, 10 * UNIT)]), &transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, None), &cfg), None);
-}
-
-// ---------------------------------------------------------------- transferHeight: name transfer (devir) exists only from H
-#[test]
-fn transfer_height_enables_name_transfer() {
-    let (a, b) = (acct(1), acct(2));
-    let cfg = config(json!({ "transferHeight": 10 }));
-    let t = transfer_tx(&a, "alice", &b.address, MIN_FEE, 0, None);
-    for (h, want) in [(9, Some("kind")), (10, None)] {
-        let mut d = state_with(h, &[(&a, 10 * UNIT)]);
-        d.names.insert("alice", Name { owner: a.address.clone(), expiry: 1000, reg: -1, prev_end: -1 });
-        assert_eq!(apply_tx(&mut d, &t, &cfg), want, "devir at height {h}");
-        assert_eq!(&d.names["alice"].owner, if want.is_none() { &b.address } else { &a.address });
-    }
-}
-
 // ---------------------------------------------------------------- scoreHeight: starting score of a newly probed node (0.7 -> 0.5)
 #[test]
 fn score_height_changes_first_probe_score() {
     let (p, node) = (acct(1), acct(2));
     let cfg = config(json!({ "scoreHeight": 10, "probers": [p.address] }));
-    let probe = p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node.address)), ("is", json!("site")), ("basari", json!(true)), ("sira", json!(0))]);
+    let probe = p.signed(add_network(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node.address)), ("is", json!("site")), ("basari", json!(true)), ("sira", json!(0))], NET));
     for (h, first) in [(9, 0.7f64), (10, 0.5f64)] {
         let mut d = state_with(h, &[]);
         assert_eq!(apply_tx(&mut d, &probe, &cfg), None);
@@ -89,21 +62,6 @@ fn score_height_changes_first_probe_score() {
         assert!((score - (first * 0.9 + 0.1)).abs() < 1e-12, "height {h}: score {score}");
     }
     // consequence: before H one successful probe already crosses THRESHOLD (0.6): 0.73; from H it does not: 0.55
-}
-
-// ---------------------------------------------------------------- networkSigHeight: txs must carry the network name from H
-#[test]
-fn network_sig_height_requires_network_name() {
-    let (a, b) = (acct(1), acct(2));
-    let cfg = config(json!({ "network": "testnet-x", "networkSigHeight": 10 }));
-    let bare = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, None);
-    let named = transfer_tx_(&a, &b.address, UNIT, MIN_FEE, 0, Some("testnet-x"));
-    let foreign = a.signed(add_network(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))], Some("other")));
-    for (h, bare_result) in [(9, None), (10, Some("network"))] {
-        assert_eq!(apply_tx(&mut state_with(h, &[(&a, 10 * UNIT)]), &bare, &cfg), bare_result, "tx without network name at height {h}");
-        assert_eq!(apply_tx(&mut state_with(h, &[(&a, 10 * UNIT)]), &named, &cfg), None, "named tx at height {h}");
-        assert_eq!(apply_tx(&mut state_with(h, &[(&a, 10 * UNIT)]), &foreign, &cfg), Some("network"), "another network's tx at height {h}");
-    }
 }
 
 // ---------------------------------------------------------------- randomxHeight: rule switch and work schedule only (no RandomX hashing)
@@ -123,7 +81,7 @@ fn randomx_search_returns_the_first_good_nonce_and_its_try_count() {
     const WORK: i64 = 8;
     let z = chain(json!({ "randomxHeight": 1, "randomxInitialWork": WORK }));
     let b = block_on(&z, &z.root, &acct(1).address, T0);
-    let key = z.rx_key("0", 1).expect("the fixed first key");
+    let key = z.rx_key(&z.root, 1).expect("the fixed first key");
     let good = |n: u32, work: i64| rx_enough(&z.rx_value(&key, &rx_blob(&b, z.config.randomx_version == 2, n), z.config.randomx_version == 2), work);
     // a start nonce whose own hash is not enough, and the distance to the first one that is
     let start = (0u32..).find(|n| !good(*n, WORK)).unwrap();
@@ -145,8 +103,6 @@ fn randomx_search_returns_the_first_good_nonce_and_its_try_count() {
 // ---------------------------------------------------------------- a height of 0 means "never", as in the JavaScript prototype
 #[test]
 fn zero_height_means_unset() {
-    let (a, b) = (acct(1), acct(2));
-    let cfg = config(json!({ "feeHeight": 0, "transferHeight": 0, "networkSigHeight": 0, "scoreHeight": 0, "randomxHeight": 0 }));
-    assert_eq!((cfg.fee_height, cfg.transfer_height, cfg.network_sig_height, cfg.score_height, cfg.randomx_height), (None, None, None, None, None));
-    assert_eq!(apply_tx(&mut state_with(1_000_000, &[(&a, 10 * UNIT)]), &transfer_tx_(&a, &b.address, UNIT, 0, 0, None), &cfg), None);
+    let cfg = config(json!({ "scoreHeight": 0, "randomxHeight": 0 }));
+    assert_eq!((cfg.score_height, cfg.randomx_height), (None, None));
 }

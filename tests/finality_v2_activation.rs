@@ -28,11 +28,11 @@ fn put(z: &mut Chain, b: &Value) -> Result<(), &'static str> {
     z.add_block(b, i64::MAX)
 }
 fn chain(r: &Value) -> Chain {
-    Chain::new_(net::old(r.clone()))
+    net::chain(r.clone())
 }
 fn probe(seq: i64, node: &str) -> Value {
     let p = prober();
-    p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq))])
+    net::probe(&p, node, "mesaj", true, seq)
 }
 /// a block on `parent` with `txs` and, if given, the records field; proof of work found
 fn block(z: &Chain, parent: &str, txs: Vec<Value>, records: Option<Vec<Value>>, who: &str) -> Value {

@@ -4,7 +4,7 @@
 use jj_core::rules::{canonical, compare, hash, load, may_admit, Given, Notes, Start, Verdict};
 use serde_json::{json, Value};
 
-fn named() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "test-1", "feeHeight": 1 }) }
+fn named() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "test-1", "scoreHeight": 1 }) }
 /// the rules of a network of jjnet 0.2 without a name
 fn unnamed() -> Value { json!({ "blockTime": 60000 }) }
 fn peers() -> Vec<String> { vec!["http://a:1".into(), "http://b:1".into()] }
@@ -108,7 +108,7 @@ fn a_peer_serving_altered_rules_is_dropped() {
     let ours = named();
     assert_eq!(compare(&ours, &named(), TIP), Verdict::Same);
     // keys without a height are in force always, malformed ones too
-    for (key, value) in [("blockTime", json!(2000)), ("p2pEncryption", json!("off")), ("extra", json!(1)), ("probers", json!(["x"])), ("feeHeight", json!("200")), ("params", json!([{ "values": {} }])), ("params", json!(7))] {
+    for (key, value) in [("blockTime", json!(2000)), ("p2pEncryption", json!("off")), ("extra", json!(1)), ("probers", json!(["x"])), ("scoreHeight", json!("200")), ("params", json!([{ "values": {} }])), ("params", json!(7))] {
         let k = with(key, value);
         assert!(drops(&ours, &k, TIP), "{k}");
         let Verdict::Drop(why) = compare(&ours, &k, TIP) else { unreachable!() };
@@ -126,14 +126,14 @@ fn a_peer_serving_altered_rules_is_dropped() {
 fn what_a_peer_announces_does_not_make_its_blocks_valid() {
     use jj_core::chain::{Chain, Config, MIN_FEE};
     use jj_core::wallet::{account_from_seed, transfer_tx_};
-    let limited = |n: i64| json!({ "network": "n", "feeHeight": 1, "params": [{ "height": 3, "values": { "blockMaxTxs": n } }] });
+    let limited = |n: i64| json!({ "network": "n", "params": [{ "height": 3, "values": { "blockMaxTxs": n } }] });
     let ours = limited(1);
     assert_eq!(compare(&ours, &ours.clone(), 10), Verdict::Same);
     let (mut z, mut theirs) = (Chain::new_(Config::from_rules(&ours, 1)), Chain::new_(Config::from_rules(&limited(1000), 1)));
     let a = account_from_seed([1; 32]);
     for height in 1..=3 {
         // two payments in each block from the second on: from height 3 on our rules have room for one, and theirs for a thousand
-        for s in 0..if height == 1 { 0 } else { 2 } { assert_eq!(theirs.add_tx(&transfer_tx_(&a, &"0".repeat(88), 1, MIN_FEE, (height - 2) * 2 + s, None)), None); }
+        for s in 0..if height == 1 { 0 } else { 2 } { assert_eq!(theirs.add_tx(&transfer_tx_(&a, &"0".repeat(88), 1, MIN_FEE, (height - 2) * 2 + s, "n")), None); }
         let b = theirs.decode_(&a.address, 50, 0);
         assert_eq!(theirs.add_block(&b, i64::MAX), Ok(()), "their own node takes it at {height}");
         assert_eq!(z.add_block(&b, i64::MAX), if height < 3 { Ok(()) } else { Err("too-large") }, "{height}");
@@ -147,7 +147,7 @@ fn future_changes() -> Vec<(Value, Value)> {
     let entry = |h: i64, n: i64| json!({ "height": h, "values": { "blockMaxTxs": n } });
     let probers = |h: i64, p: &str| json!({ "height": h, "probers": [p] });
     vec![
-        (with("transferHeight", json!(200)), named()),
+        (with("randomxHeight", json!(200)), named()),
         (with("aRuleOfALaterReleaseHeight", json!(200)), named()),
         (with("params", json!([entry(10, 500), entry(200, 900)])), with("params", json!([entry(10, 500)]))),
         (with("params", json!([entry(200, 900)])), named()),
@@ -166,19 +166,19 @@ fn a_future_only_difference_keeps_the_peer_and_shows_a_warning() {
         }
     }
     // the same key planned for two different heights: both sides have something the other lacks
-    assert_eq!(compare(&with("transferHeight", json!(300)), &with("transferHeight", json!(200)), TIP), Verdict::Future { theirs: Some(200), ours: Some(300) });
+    assert_eq!(compare(&with("randomxHeight", json!(300)), &with("randomxHeight", json!(200)), TIP), Verdict::Future { theirs: Some(200), ours: Some(300) });
     // the lowest future height counts; unset (0, null) and empty schedules are no difference
-    let mut two = with("transferHeight", json!(400)); two["scoreHeight"] = json!(250);
+    let mut two = with("randomxHeight", json!(400)); two["bondHeight"] = json!(250);
     assert_eq!(compare(&named(), &two, TIP), Verdict::Future { theirs: Some(250), ours: None });
-    for k in [with("transferHeight", json!(0)), with("transferHeight", Value::Null), with("params", json!([]))] { assert_eq!(compare(&named(), &k, TIP), Verdict::Same, "{k}"); }
+    for k in [with("randomxHeight", json!(0)), with("randomxHeight", Value::Null), with("params", json!([]))] { assert_eq!(compare(&named(), &k, TIP), Verdict::Same, "{k}"); }
     // the lines in the log and /status: logged once per peer, shown as long as it lasts
     let mut n = Notes::default();
-    let v = compare(&named(), &with("transferHeight", json!(200)), TIP);
+    let v = compare(&named(), &with("randomxHeight", json!(200)), TIP);
     let line = "http://a:1: peer announces rules from height 200 that this node does not have".to_string();
     assert_eq!(n.set("http://a:1", &v), [line.clone()]);
     assert!(n.set("http://a:1", &v).is_empty(), "not logged again");
     assert_eq!(n.lines(), [line.clone()]);
-    let back = compare(&with("transferHeight", json!(200)), &named(), TIP);
+    let back = compare(&with("randomxHeight", json!(200)), &named(), TIP);
     assert_eq!(n.set("http://b:1", &back), ["http://b:1: this node has rules from height 200 that the peer does not announce"]);
     assert_eq!(n.lines().len(), 2);
     n.keep(&["http://b:1".to_string()]);          // a left the peer list
@@ -206,7 +206,7 @@ fn the_same_difference_drops_the_peer_once_the_tip_reaches_it() {
         for tip in [200, 201, 10_000] { assert!(drops(&old, &new, tip), "{new} at {tip}"); }
     }
     // two different planned heights part at the lower one
-    let (a, b) = (with("transferHeight", json!(300)), with("transferHeight", json!(200)));
+    let (a, b) = (with("randomxHeight", json!(300)), with("randomxHeight", json!(200)));
     assert!(!drops(&a, &b, 199) && drops(&a, &b, 200));
     // the warning goes with the peer
     let mut n = Notes::default();
@@ -216,12 +216,12 @@ fn the_same_difference_drops_the_peer_once_the_tip_reaches_it() {
 
 #[test]
 fn a_past_height_difference_drops_at_once() {
-    assert!(drops(&named(), &with("feeHeight", json!(50)), TIP));
-    assert!(drops(&with("feeHeight", json!(40)), &with("feeHeight", json!(50)), TIP), "both in force now, but since different heights");
-    assert!(drops(&named(), &with("feeHeight", json!(TIP)), TIP), "at the tip counts as in force");
+    assert!(drops(&named(), &with("swapHeight", json!(50)), TIP));
+    assert!(drops(&with("swapHeight", json!(40)), &with("swapHeight", json!(50)), TIP), "both in force now, but since different heights");
+    assert!(drops(&named(), &with("swapHeight", json!(TIP)), TIP), "at the tip counts as in force");
     assert!(drops(&named(), &with("params", json!([{ "height": 50, "values": { "blockMaxTxs": 500 } }])), TIP));
     assert!(drops(&named(), &with("proberSchedule", json!([{ "height": 50, "probers": ["a"] }])), TIP));
     // a past difference is not hidden by a future one
-    let mut k = with("feeHeight", json!(50)); k["scoreHeight"] = json!(200);
+    let mut k = with("swapHeight", json!(50)); k["bondHeight"] = json!(200);
     assert!(drops(&named(), &k, TIP));
 }

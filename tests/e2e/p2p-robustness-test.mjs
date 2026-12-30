@@ -112,7 +112,7 @@ function sentinel(port) { const x = { hits: 0 }; x.srv = http.createServer((q, r
 const closeServer = (srv) => new Promise((r) => { try { srv.close(() => r()); } catch { r(); } setTimeout(r, 500); });
 
 // a valid chain made in this process, blocks spaced exactly 1 s
-const RULES = { network: 'robust-1', networkSigHeight: 1, feeHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 };
+const RULES = { network: 'robust-1', blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 };
 function makeChain(n, miner, payee, startTime) {
   let clock = startTime;
   const rc = new ReferenceChain({ difficulty: 8, ...RULES, now: () => clock }), blocks = [];
@@ -362,7 +362,7 @@ try {
   // ---------------------------------------------------------------- 7) late joining node (polling only)
   console.log('7) a late joining node gets sites and mailboxes by polling');
   const ow = wallet();
-  start(A, ['--network', 'robust-4', '--block-time', '1', '--fee-height', '1', '--rate', '4000', '--reward', ow.address]);
+  start(A, ['--network', 'robust-4', '--block-time', '1', '--rate', '4000', '--reward', ow.address]);
   await ready(A);
   await until(async () => (await get(u(A) + '/status'))?.bakiye?.[ow.address] >= 2 * UNIT, 60000);
   const files = { 'index.html': Buffer.from('<h1>late join ' + hex(8) + '</h1>'), 'style.css': Buffer.from('h1{color:#0D9488}/*' + hex(8) + '*/') };

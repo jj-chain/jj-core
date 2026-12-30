@@ -42,15 +42,22 @@ cannot be converted, because its blocks are signed and hashed in the old form. S
 If 0.3 finds a `rules.json` that it does not follow, it says `RULES INVALID` with the reason and ends with exit code 3. It writes nothing into the directory: put the old program back and the node goes on. The reasons so far:
 
 - The rules name no network (`these rules name no network ...`). `jjnet node --network <name> --block-time <seconds>` in an empty directory starts a network; one without a name cannot be started any more.
-- The rules have `timedHeight`, `timeHeight`, `strictBlockHeight` or `blockLimitHeight` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`). Every network of 0.2 that has a name has the first and the third, so this is the
-  sentence that its directory gets. Do not take the keys out of the file: the chain in the directory was made with them. In a new network what they switched on holds from the first block, without a key.
-- `feeHeight` is not 1 (`a network needs feeHeight 1 ...`). It holds from the first block, so it cannot be added to a running chain.
+- The rules have one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight` and `nameCommitHeight` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`).
+  Every network of 0.2 that has a name has some of them, so this is the sentence that its directory gets. Do not take the keys out of the file: the chain in the directory was made with them. In a new network what they switched on holds from the
+  first block, without a key.
 - A key that this program does not know (`rules: unknown key ...`): a typing mistake, or a file for another program. 0.2 followed such a file and said nothing.
 - `p2pEncryption` is `prefer`. The node-to-node transport is either required or off.
 
 0.2 refuses a data directory of 0.3 as well (`a network needs timedHeight 1`), and leaves it as it is. [`tests/e2e/two-versions-test.mjs`](../tests/e2e/two-versions-test.mjs) tries both.
 
 A data directory with a `kural.json` and no `rules.json` is not converted any more; 0.2 does that once at its start. `--p2p-encryption prefer` is refused before anything is written, so take it out of a start script; and `/status` `p2p` has no `plain`. The list of known networks in 0.3 is empty.
+
+**The wallet.** The wallet of 0.3 does nothing with a node of 0.2, and it does not open a keystore that names no network (one made before the networks had names): `OTHER NETWORK`. Such a keystore stays as it is, and 0.2 opens it.
+Only `mnemonic` works with it, in a terminal, so nobody needs the old program to read the 24 words. For a network of 0.3 make a new wallet with `create --network <name>`, with new words: the old ones would give the same keys on both networks.
+The scripts that you have must name the network too: `create` and `restore` without `--network` are refused. The node's option `--fee-height` is gone.
+
+Finish what is under way with the wallet of 0.2 before you put 0.3 in its place on a computer: open swaps, purchases of names (their deposit burns after about a day) and payments that are in no block yet. 0.3 cannot finish them, because their
+network is one of 0.2.
 
 ## The desktop program
 

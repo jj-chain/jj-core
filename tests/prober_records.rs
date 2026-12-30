@@ -32,7 +32,7 @@ fn fields(a: &Account, list: &[String], numbered: &[u8], new: &[(String, u8)], s
     if let Some(n) = net { f.push(("ag", json!(n))); }
     f
 }
-fn record(a: &Account, list: &[String], numbered: &[u8], new: &[(String, u8)], seq: i64) -> Value { a.signed(fields(a, list, numbered, new, seq, NET)) }
+fn record(a: &Account, list: &[String], numbered: &[u8], new: &[(String, u8)], seq: i64) -> Value { a.signed(fields(a, list, numbered, new, seq, Some(NET))) }
 /// the list of one prober, kept as PROTOCOL.md says: (node, height and number of the last record with a result for it)
 #[derive(Default, Clone)]
 struct List { nodes: Vec<(String, i64, i64)>, first: i64, records: i64, clean: bool }
@@ -101,7 +101,7 @@ fn every_other_form_is_refused_and_changes_nothing() {
     assert_eq!(apply_tx(&mut before, &record(&p, &[], &[], &[(n[0].clone(), 0x80), (n[1].clone(), 0x80)], 0), &c), None);
     before.height = 11;
     let list = n[..2].to_vec();
-    let good = || fields(&p, &list, &[0x80, 0x40], &[(n[2].clone(), 0x80), (n[3].clone(), 0x40)], 1, NET);
+    let good = || fields(&p, &list, &[0x80, 0x40], &[(n[2].clone(), 0x80), (n[3].clone(), 0x40)], 1, Some(NET));
     let with = |key: &str, v: Value| p.signed(good().into_iter().map(|(k, x)| if k == key { (k, v.clone()) } else { (k, x) }).collect());
     let one = |node: &str, b: &str| format!("{}{}", node, b);
     let refused = |what: &str, t: &Value, why: &str| {
@@ -153,7 +153,6 @@ fn a_record_always_names_its_network() {
     let p = acct(1);
     let mut r = rules(&[&p]);
     r["network"] = json!("a\u{11f}-1");
-    r["networkSigHeight"] = json!(null);         // not set: single records could leave the name out
     let c = checked(r);
     let new = [(node(0), 0x80)];
     let with = |net: Option<&str>| p.signed(fields(&p, &[], &[], &new, 0, net));
@@ -464,7 +463,7 @@ fn history(idle: i64, need: i64) -> usize {
         let nodes: Vec<String> = (0..14).map(|i| node(seed as usize * 100 + i)).collect();
         // the set shrinks to an even number and to one, grows, and takes somebody back
         let schedule: Vec<(i64, Vec<usize>)> = vec![(0, vec![0, 1, 2]), (30, vec![0, 1]), (45, vec![0, 1, 3, 4]), (70, vec![1, 2, 3, 4, 0]), (100, vec![4]), (110, vec![4, 0, 2])];
-        let base = json!({ "feeHeight": 1, "scoreHeight": 3, "proberSetHeight": 5, "probers": set(&schedule[0].1), "params": [{ "height": 0, "values": { "proberNodeIdle": idle, "proberNodeIdleRounds": need } }],
+        let base = json!({ "scoreHeight": 3, "proberSetHeight": 5, "probers": set(&schedule[0].1), "params": [{ "height": 0, "values": { "proberNodeIdle": idle, "proberNodeIdleRounds": need } }],
             "proberSchedule": schedule[1..].iter().map(|(h, l)| json!({ "height": h, "probers": set(l) })).collect::<Vec<_>>() });
         let mut with_key = base.clone();
         with_key["proberRecordHeight"] = json!(20);
@@ -547,7 +546,7 @@ fn history(idle: i64, need: i64) -> usize {
 fn only_two_results_for_one_column_in_one_block_depend_on_the_order() {
     let p = acct(1);
     let score = |a: bool, b: bool| {
-        let mut z = chain(json!({ "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "probers": [p.address] }));
+        let mut z = chain(json!({ "scoreHeight": 1, "proberSetHeight": 1, "probers": [p.address] }));
         mine(&mut z, vec![probe(&p, &node(0), "mesaj", a, 0), probe(&p, &node(0), "mesaj", b, 1)]).unwrap();
         median_bits(&z)[0].2
     };
@@ -622,7 +621,7 @@ fn records_of_several_left_blocks_all_come_back() {
 fn what_a_record_costs() {
     use std::time::Instant;
     let (p, net) = (acct(1), "jj-test-1");
-    let r = json!({ "network": net, "networkSigHeight": 1, "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 10, "probers": [p.address, acct(2).address, acct(3).address] });
+    let r = json!({ "network": net, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 10, "probers": [p.address, acct(2).address, acct(3).address] });
     let c = Config::from_rules(&r, 1);
     let seq = 123_456;
     let single = p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node(0))), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(seq)), ("ag", json!(net))]);

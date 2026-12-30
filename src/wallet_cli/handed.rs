@@ -569,7 +569,7 @@ mod tests {
     }
     fn kept(h: &Handed, block: Option<(i64, String)>, other: bool) -> String {
         let me = crate::wallet::account_from_seed([3; 32]);
-        let t = crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 0, Some("n-1"));
+        let t = crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 0, "n-1");
         let mut o = h.mine().unwrap();
         o.l = vec![Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block, other, closed: None, txs: vec![t] }];
         o.write().unwrap();
@@ -607,7 +607,7 @@ mod tests {
     fn blocks(asks: &Mutex<Vec<String>>) -> usize { asks.lock().unwrap().iter().filter(|p| p.starts_with("/blocks/")).count() }
     fn at(h: i64) -> String { format!("{:064x}", h) }
     /// the same account's other transaction with the number 0
-    fn other() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, Some("n-1")) }
+    fn other() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, "n-1") }
     fn signed(h: &Handed, time: i64) { let mut o = h.mine().unwrap(); o.l[0].signed = time; o.write().unwrap(); }
     /// A node is not asked for blocks without an end, and what is looked for in vain is looked for once. A noted block that was not compared ends nothing: then it is not known what became of the payment
     #[test]
@@ -732,7 +732,7 @@ mod tests {
         let me = crate::wallet::account_from_seed([3; 32]);
         let to = crate::wallet::account_from_seed([4; 32]).address;
         let (url, _) = node(1000, Some((1, other())));
-        h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &to, 5, 1, n, Some("n-1"))).unwrap();
+        h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &to, 5, 1, n, "n-1")).unwrap();
         assert_eq!(h.load().unwrap().iter().map(|e| (e.tip, e.turn)).collect::<Vec<_>>(), [(Some(1000), 1)]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -741,7 +741,7 @@ mod tests {
     fn of_several_with_one_number_the_last_word_counts() {
         let (dir, h) = handed("turns");
         let me = crate::wallet::account_from_seed([3; 32]);
-        let new = |amount: i64, asked: i64, turn: i64| Entry { network: "n-1".into(), signed: now_(), asked, turn, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, amount, 1, 1, Some("n-1"))] };
+        let new = |amount: i64, asked: i64, turn: i64| Entry { network: "n-1".into(), signed: now_(), asked, turn, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, amount, 1, 1, "n-1")] };
         let mut o = h.mine().unwrap();
         // the last one was asked for while the clock was hours ahead, and that time is taken for none
         o.l = vec![new(11, now_() - 1000, 1), new(12, now_() - 5000, 2), new(13, now_() + BY_ITSELF, 3)];
@@ -766,7 +766,7 @@ mod tests {
         let (dir, h) = handed("others");
         let me = kept(&h, None, false);
         let stranger = crate::wallet::account_from_seed([8; 32]);
-        let old = |i: i64, closed: Option<i64>| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: closed.map(|_| (900, at(900))), other: false, closed, txs: vec![crate::wallet::transfer_tx_(&stranger, &me, 5, 1, i, Some("n-1"))] };
+        let old = |i: i64, closed: Option<i64>| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: closed.map(|_| (900, at(900))), other: false, closed, txs: vec![crate::wallet::transfer_tx_(&stranger, &me, 5, 1, i, "n-1")] };
         let left = |l: Vec<Entry>| { let mut o = h.mine().unwrap(); o.l = l; o.write().unwrap(); drop(o); h.said.borrow_mut().clear(); h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me], true, None).unwrap(); h.load().unwrap().iter().map(Entry::number).collect::<Vec<_>>() };
         let now = now_();
         assert_eq!(left(vec![old(0, Some(now - SHOWN_CLOSED - 1000)), old(1, Some(now - SHOWN_CLOSED + 60_000))]), [1]);
@@ -781,7 +781,7 @@ mod tests {
     #[test]
     fn a_failed_note_does_not_hide_what_went() {
         let me = crate::wallet::account_from_seed([3; 32]);
-        let new = |n: i64, asked: i64| Entry { network: "n-1".into(), signed: 1, asked, turn: 0, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1"))] };
+        let new = |n: i64, asked: i64| Entry { network: "n-1".into(), signed: 1, asked, turn: 0, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, "n-1")] };
         // the last one is chosen and in a block already: nothing goes, and `send-again` still says what became of it
         for (l, chosen, goes, fine) in [(vec![new(0, 1), new(1, now_())], false, true, true), (vec![new(0, 1), new(1, 1)], false, false, false), (vec![new(1, 1)], true, true, true), (vec![new(0, 1)], true, false, true)] {
             let (dir, h) = handed("note");
@@ -814,7 +814,7 @@ mod tests {
         drop(o);
         assert_eq!(std::fs::read(&h.path).unwrap(), before);
         // and a command says that nothing was sent: the network's name is longer than any that is read
-        let r = h.send(&node(1000, None).0, &"n".repeat(300), &me, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &me, 5, 1, n, Some("n-1")));
+        let r = h.send(&node(1000, None).0, &"n".repeat(300), &me, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &me, 5, 1, n, "n-1"));
         assert!(r.as_ref().is_err_and(|e| e.starts_with("NOT WRITTEN: ") && e.ends_with("it stays as it is. Nothing was sent.")), "{r:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -835,7 +835,7 @@ mod tests {
         let me = crate::wallet::account_from_seed([3; 32]);
         let n = MOST_PAID as i64 + 3;
         let mut o = h.mine().unwrap();
-        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: Some((900, at(900))), other: false, closed: Some(now_() - (n - i) * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, Some("n-1"))] }).collect();
+        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: Some((900, at(900))), other: false, closed: Some(now_() - (n - i) * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, "n-1")] }).collect();
         o.write().unwrap();
         drop(o);
         h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me.address], true, None).unwrap();
@@ -843,7 +843,7 @@ mod tests {
         assert_eq!(left, (3..n).collect::<Vec<_>>());
         std::fs::remove_dir_all(dir).unwrap();
     }
-    fn other_account() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([8; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, Some("n-1")) }
+    fn other_account() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([8; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, "n-1") }
     /// A block counts more than the queue: an earlier node keeps a payment in its queue whose number is used
     #[test]
     fn a_block_wins_over_the_queue() {
@@ -887,7 +887,7 @@ mod tests {
             let h = Handed { put, ..h };
             let me = crate::wallet::account_from_seed([3; 32]);
             let (url, asks) = node(1000, None);
-            let r = h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1")));
+            let r = h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, "n-1"));
             assert_eq!(asks.lock().unwrap().iter().any(|p| p == "/tx"), goes, "{r:?}");
             assert_eq!((r.unwrap_err().ends_with("Nothing was sent."), h.load().unwrap().len()), (!goes, usize::from(goes)));
             std::fs::remove_dir_all(dir).unwrap();
@@ -921,7 +921,7 @@ mod tests {
         let (url, asks) = node(1000, None);
         // the node names 1 as the next number
         let mut o = h.mine().unwrap();
-        o.l[0].txs = vec![crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 1, Some("n-1"))];
+        o.l[0].txs = vec![crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 1, "n-1")];
         o.write().unwrap();
         drop(o);
         let seen = [Seen { s: State::Away, next: Some(1), there: false, tip: None, e: h.load().unwrap()[0].clone() }];

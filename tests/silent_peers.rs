@@ -340,7 +340,7 @@ fn long_chain(net: &Net, rules_of: &str, name: &str, n: usize, txs: usize) {
     let (miner, now) = (jj_core::wallet::account_from_seed([7; 32]), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
     let (other, mut lines) = (jj_core::services::Identity::new_().address, String::new());
     for i in 0..n {
-        if i + 1 == n { for s in 0..txs { assert_eq!(z.add_tx(&jj_core::wallet::transfer_tx_(&miner, &other, 1, jj_core::chain::MIN_FEE, s as i64, Some(&z.config.network))), None); } }
+        if i + 1 == n { for s in 0..txs { assert_eq!(z.add_tx(&jj_core::wallet::transfer_tx_(&miner, &other, 1, jj_core::chain::MIN_FEE, s as i64, &z.config.network)), None); } }
         let b = z.decode_(&miner.address, txs, now - (n - i) as i64 * 1000);
         z.add_block(&b, now).unwrap();
         lines += &format!("{b}\n");

@@ -8,10 +8,9 @@ import { ReferenceChain, wallet, transferTx, bindTx, nameTx, finalitySig, blockH
 let ok = 0, failed = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
 
-for (const [label, options] of [['fee rule off', {}], ['fee rule on', { feeHeight: 1 }]]) {
-  console.log(label);
+{
   const a = wallet(), b = wallet(), m1 = wallet(), m2 = wallet(), m3 = wallet();
-  const z = new ReferenceChain({ network: 'format-1', difficulty: 6, ...options, lockMembers: [m1.address, m2.address, m3.address] });
+  const z = new ReferenceChain({ network: 'format-1', difficulty: 6, lockMembers: [m1.address, m2.address, m3.address] });
   for (let i = 0; i < 3; i++) z.accept(z.mine(a.address));
   const t = transferTx(a, b.address, UNIT, 100000, 0, 'format-1'), attempt = (x) => z.addTx(x) ?? 'accepted';
   check('transfer with junk appended to the signature is rejected', attempt({ ...t, imza: t.imza + 'zz' }) === 'sig');
@@ -19,8 +18,8 @@ for (const [label, options] of [['fee rule off', {}], ['fee rule on', { feeHeigh
   check('transfer with the signature in upper case is rejected', attempt({ ...t, imza: t.imza.toUpperCase() }) === 'sig');
   check('tx whose signature is not a string is rejected', attempt({ ...t, imza: 12 }) === 'sig' && attempt({ ...t, imza: null }) === 'sig' && attempt({ tur: 'para', gon: a.address, al: b.address, miktar: UNIT, ucret: 100000, sira: 0, ag: 'format-1' }) === 'sig');
   const upper = { address: a.address.toUpperCase(), privateKey: a.privateKey }, junk = { address: a.address + 'zz', privateKey: a.privateKey }, mixed = { address: a.address.slice(0, 60) + a.address.slice(60).toUpperCase(), privateKey: a.privateKey };
-  check('tx with the sender address in upper case is rejected', attempt(bindTx(upper, b.address, 0, !!options.feeHeight, 'format-1')) === 'sig');
-  check('tx with junk appended to the sender address is rejected', attempt(bindTx(junk, b.address, 0, !!options.feeHeight, 'format-1')) === 'sig');
+  check('tx with the sender address in upper case is rejected', attempt(bindTx(upper, b.address, 0, true, 'format-1')) === 'sig');
+  check('tx with junk appended to the sender address is rejected', attempt(bindTx(junk, b.address, 0, true, 'format-1')) === 'sig');
   check('tx with part of the sender address in upper case is rejected', attempt(nameTx(mixed, 'test-name', 0, 'format-1')) === 'sig');
   const k = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }), ecAddress = k.publicKey.export({ type: 'spki', format: 'der' }).toString('hex');
   const body = { tur: 'isim', gon: ecAddress, isim: 'other-key', sira: 0, ag: 'format-1' }, ec = { ...body, imza: cryptoSign(null, Buffer.from(JSON.stringify(body)), k.privateKey).toString('hex') };
@@ -28,7 +27,7 @@ for (const [label, options] of [['fee rule off', {}], ['fee rule on', { feeHeigh
   check('a tx without the name of the network, and one with the name of another, are rejected', attempt(transferTx(a, b.address, UNIT, 100000, 0)) === 'network' && attempt(transferTx(a, b.address, UNIT, 100000, 0, 'format-2')) === 'network');
   check('a well-formed tx is still accepted', attempt(t) === 'accepted');
   // a block carrying a tx with a broken signature is rejected
-  const cheat = new ReferenceChain({ network: 'format-1', difficulty: 6, ...options }); for (const h of z.path(z.tip).reverse()) cheat.accept(z.blocks.get(h));
+  const cheat = new ReferenceChain({ network: 'format-1', difficulty: 6 }); for (const h of z.path(z.tip).reverse()) cheat.accept(z.blocks.get(h));
   const base = cheat.mine(a.address);       // an empty block is built and the broken tx is put in by hand: the mining node cheats
   const forged = { ...base, txler: [{ ...t, imza: t.imza + 'zz' }], nonce: 0 }; delete forged.hash;
   for (;;) { const h = blockHash(forged); if (workEnough(h, forged.is)) { forged.hash = h; break; } forged.nonce++; }

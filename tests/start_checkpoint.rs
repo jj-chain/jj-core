@@ -20,11 +20,11 @@ fn rules(h: Option<i64>, s: Option<(i64, &str)>) -> Value {
     r
 }
 fn chain(h: Option<i64>, s: Option<(i64, &str)>) -> Chain {
-    Chain::new_(net::old(rules(h, s)))
+    net::chain(rules(h, s))
 }
 fn probes(m: &[Account], first: i64) -> Vec<Value> {
     let p = acct(9);
-    m.iter().zip(first..).map(|(a, i)| p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(a.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(i))])).collect()
+    m.iter().zip(first..).map(|(a, i)| net::probe(&p, &a.address, "mesaj", true, i)).collect()
 }
 fn block(z: &Chain, parent: &str, txs: Vec<Value>, who: u8) -> Value {
     let (h, who) = (z.height_at(parent) + 1, acct(who).address);

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on, chain, config, old, seal, signed, signed_for, NET};
+use net::{block_on, chain, config, seal, signed, NET};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
 const T0: i64 = 1_800_000_000_000;
@@ -213,24 +213,21 @@ fn block_payouts_use_parent_scores() {
 #[test]
 fn probe_from_non_prober_unauthorized() {
     let (p, q, node) = (acct(1), acct(2), acct(3));
-    for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
-        let rules = if cfg.fee_height.is_none() { "the old forms" } else { "the rules of today" };
-        let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
-        let mut d = state_with(1, &[(&q, 10 * UNIT)]);
-        let before = (d.balance.clone(), d.seq.clone(), d.score.clone());
-        assert_eq!(apply_tx(&mut d, &probe(&q, &node, "site", true, 0), &cfg), Some("unauthorized"), "{rules}");
-        // the authority check comes before the work-kind check
-        assert_eq!(apply_tx(&mut d, &signed_for(&cfg, &q, probe_fields(&q, json!(node.address), json!("video"), json!(true), 0)), &cfg), Some("unauthorized"));
-        assert_eq!((d.balance.clone(), d.seq.clone(), d.score.clone()), before, "a rejected probe changes nothing");
-        // a probe claiming to come from the prober but signed by someone else
-        let mut forged = probe(&q, &node, "site", true, 0);
-        forged["gon"] = json!(p.address);
-        assert_eq!(apply_tx(&mut d, &forged, &cfg), Some("sig"));
-        // the prober itself: accepted, no balance or fee needed, sequence advances, supply unchanged
-        let mut e = state_with(1, &[]);
-        assert_eq!(apply_tx(&mut e, &probe(&p, &node, "site", true, 0), &cfg), None);
-        assert_eq!((e.seq[&p.address], e.supply, e.balance.len()), (1, 0, 0));
-    }
+    let cfg = config(json!({ "probers": [p.address] }));
+    let mut d = state_with(1, &[(&q, 10 * UNIT)]);
+    let before = (d.balance.clone(), d.seq.clone(), d.score.clone());
+    assert_eq!(apply_tx(&mut d, &probe(&q, &node, "site", true, 0), &cfg), Some("unauthorized"));
+    // the authority check comes before the work-kind check
+    assert_eq!(apply_tx(&mut d, &signed(&q, probe_fields(&q, json!(node.address), json!("video"), json!(true), 0)), &cfg), Some("unauthorized"));
+    assert_eq!((d.balance.clone(), d.seq.clone(), d.score.clone()), before, "a rejected probe changes nothing");
+    // a probe claiming to come from the prober but signed by someone else
+    let mut forged = probe(&q, &node, "site", true, 0);
+    forged["gon"] = json!(p.address);
+    assert_eq!(apply_tx(&mut d, &forged, &cfg), Some("sig"));
+    // the prober itself: accepted, no balance or fee needed, sequence advances, supply unchanged
+    let mut e = state_with(1, &[]);
+    assert_eq!(apply_tx(&mut e, &probe(&p, &node, "site", true, 0), &cfg), None);
+    assert_eq!((e.seq[&p.address], e.supply, e.balance.len()), (1, 0, 0));
     // no probers configured: nobody may probe
     let cfg = config(json!({}));
     assert_eq!(apply_tx(&mut state_with(1, &[]), &probe(&p, &node, "site", true, 0), &cfg), Some("unauthorized"));
@@ -240,69 +237,52 @@ fn probe_from_non_prober_unauthorized() {
 #[test]
 fn probe_unknown_work_kind() {
     let (p, node) = (acct(1), acct(3));
-    for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
-        let rules = if cfg.fee_height.is_none() { "the old forms" } else { "the rules of today" };
-        let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
-        for kind in [json!("video"), json!("Mesaj"), json!("mesaj "), json!(""), json!(1), Value::Null] {
-            let t = signed_for(&cfg, &p, probe_fields(&p, json!(node.address), kind.clone(), json!(true), 0));
-            assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"), "is {kind} under {rules}");
-        }
-        let mut f = probe_fields(&p, json!(node.address), json!("site"), json!(true), 0);
-        f.retain(|x| x.0 != "is");
-        assert_eq!(apply_tx(&mut state_with(1, &[]), &signed_for(&cfg, &p, f), &cfg), Some("work"), "is missing");
-        // the work check comes before the strict format check
-        let t = signed_for(&cfg, &p, probe_fields(&p, json!("x"), json!("video"), json!(1), 0));
-        assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"));
-        for (kind, _) in SHARE { assert_eq!(apply_tx(&mut state_with(1, &[]), &probe(&p, &node, kind, true, 0), &cfg), None, "{kind}"); }
+    let cfg = config(json!({ "probers": [p.address] }));
+    for kind in [json!("video"), json!("Mesaj"), json!("mesaj "), json!(""), json!(1), Value::Null] {
+        let t = signed(&p, probe_fields(&p, json!(node.address), kind.clone(), json!(true), 0));
+        assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"), "is {kind}");
     }
+    let mut f = probe_fields(&p, json!(node.address), json!("site"), json!(true), 0);
+    f.retain(|x| x.0 != "is");
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, f), &cfg), Some("work"), "is missing");
+    // the work kind is looked at before the other fields
+    let t = signed(&p, probe_fields(&p, json!("x"), json!("video"), json!(1), 0));
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"));
+    for (kind, _) in SHARE { assert_eq!(apply_tx(&mut state_with(1, &[]), &probe(&p, &node, kind, true, 0), &cfg), None, "{kind}"); }
 }
 
-// ---------------------------------------------------------------- F017: dugum / basari format on the strict rule; JS-like on the loose rule
+// ---------------------------------------------------------------- F017: the format of dugum and basari
 #[test]
-fn probe_format_strict_and_loose() {
+fn probe_format() {
     let (p, node) = (acct(1), acct(3));
-    let strict = config(json!({ "probers": [p.address] }));
-    let loose = old(json!({ "probers": [p.address] }));
-    let run = |cfg: &Config, node_v: Value, ok_v: Value| -> (Option<&'static str>, State) {
+    let cfg = config(json!({ "probers": [p.address] }));
+    let run = |node_v: Value, ok_v: Value| -> (Option<&'static str>, State) {
         let mut d = state_with(1, &[]);
-        let r = apply_tx(&mut d, &signed_for(cfg, &p, probe_fields(&p, node_v, json!("mail"), ok_v, 0)), cfg);
+        let r = apply_tx(&mut d, &signed(&p, probe_fields(&p, node_v, json!("mail"), ok_v, 0)), &cfg);
         (r, d)
     };
     let upper = node.address.to_uppercase();
     for bad in [json!("x"), json!(upper), json!(&node.address[..87]), json!(5), Value::Null] {
-        assert_eq!(run(&strict, bad.clone(), json!(true)).0, Some("format"), "dugum {bad}");
+        assert_eq!(run(bad.clone(), json!(true)).0, Some("format"), "dugum {bad}");
     }
     for bad in [json!(1), json!(0), json!("true"), Value::Null, json!([true])] {
-        assert_eq!(run(&strict, json!(node.address), bad.clone()).0, Some("format"), "basari {bad}");
+        assert_eq!(run(json!(node.address), bad.clone()).0, Some("format"), "basari {bad}");
     }
     let mut f = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
     f.retain(|x| x.0 != "dugum");
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, f), &strict), Some("format"), "dugum missing");
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, f), &cfg), Some("format"), "dugum missing");
     let mut g = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
     g.retain(|x| x.0 != "basari");
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, g.clone()), &strict), Some("format"), "basari missing");
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, g.clone()), &cfg), Some("format"), "basari missing");
     let mut h = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
     h.push(("not", json!("x")));
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, h), &strict), Some("format"), "extra field");
-    // strict and well formed: success and failure
-    let (r, d) = run(&strict, json!(node.address), json!(true));
+    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, h), &cfg), Some("format"), "extra field");
+    // well formed: success and failure
+    let (r, d) = run(json!(node.address), json!(true));
     assert_eq!(r, None);
     assert!((d.score["mail"][&node.address] - 0.73).abs() < 1e-12);
-    let (r, d) = run(&strict, json!(node.address), json!(false));
+    let (r, d) = run(json!(node.address), json!(false));
     assert_eq!(r, None);
-    assert!((d.score["mail"][&node.address] - 0.63).abs() < 1e-12);
-
-    // loose rule (before feeHeight): any dugum is a key, basari counts by JavaScript truthiness
-    let (r, d) = run(&loose, json!("x"), json!(true));
-    assert_eq!(r, None);
-    assert!(d.score["mail"].contains_key("x"));
-    for (ok_v, want) in [(json!(1), 0.73), (json!("yes"), 0.73), (json!(0), 0.63), (json!(""), 0.63), (Value::Null, 0.63)] {
-        let (r, d) = run(&loose, json!(node.address), ok_v.clone());
-        assert_eq!(r, None, "basari {ok_v}");
-        assert!((d.score["mail"][&node.address] - want).abs() < 1e-12, "basari {ok_v}");
-    }
-    let (r, d) = { let mut d = state_with(1, &[]); let r = apply_tx(&mut d, &p.signed(g), &loose); (r, d) };
-    assert_eq!(r, None, "basari missing on the loose rule = failure");
     assert!((d.score["mail"][&node.address] - 0.63).abs() < 1e-12);
 }
 
@@ -395,6 +375,6 @@ fn next_time_rule() {
     seal(&mut b);
     assert_eq!(z.add_block(&b, T0), Ok(()));
     // the root has no time: no lower bound
-    let u = Chain::new_(old(json!({ "initialWork": 4 })));
+    let u = chain(json!({ "initialWork": 4 }));
     assert_eq!(u.next_time(&u.root, 7), 7);
 }

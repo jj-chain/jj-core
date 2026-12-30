@@ -2,7 +2,7 @@
 // Rules that need a block context use an in-memory chain of a small named network (tests/common/net.rs); expiry (one year = NAME_YEAR blocks) is
 // tested through apply_tx on a state whose height is set directly, exactly as add_block sets it before applying a block's txs.
 // Run: cargo test --release --test name_rules
-use jj_core::chain::{apply_tx, name_price, Chain, Name, State, MIN_FEE, NAME_YEAR, UNIT};
+use jj_core::chain::{apply_tx, name_commit_hash, name_price, Chain, Commit, Config, Name, State, MIN_FEE, NAME_YEAR, UNIT};
 use jj_core::wallet::{account_from_seed, name_commit_tx, name_reveal_tx, name_tx, transfer_tx, Account};
 use serde_json::{json, Value};
 #[path = "common/net.rs"]
@@ -24,6 +24,17 @@ fn state_with(height: i64, funded: &[(&Account, i64)]) -> State {
     for (a, m) in funded { d.balance.insert(a.address.clone(), *m); d.supply += m; }
     d
 }
+const SALT: &str = "0123456789abcdef0123456789abcdef";
+/// `a` buys a name in one call: as if it had committed to it 3 blocks ago, with a tenth of the price as deposit (name_commit_rules.rs has the two steps).
+/// The deposit is still in the supply. Some: the reason why the reveal is refused; the deposit is back then.
+fn buy(d: &mut State, a: &Account, name: &str, seq: i64, cfg: &Config) -> Option<&'static str> {
+    let (deposit, key) = (name_price(name) / 10, (a.address.clone(), name_commit_hash(name, SALT, &a.address)));
+    *d.balance.get_mut(&a.address).unwrap() -= deposit;
+    d.commits.insert(key.clone(), Commit { height: d.height - 3, deposit, used: false });
+    let r = apply_tx(d, &name_reveal_tx(a, name, SALT, seq, NET), cfg);
+    if r.is_some() { *d.balance.get_mut(&a.address).unwrap() += deposit; d.commits.remove(&key); }
+    r
+}
 fn owner<'a>(d: &'a State, name: &str) -> Option<&'a str> { d.names.get(name).filter(|k| k.expiry >= d.height).map(|k| k.owner.as_str()) }
 
 // ---------------------------------------------------------------- 1. a live name cannot be registered twice
@@ -33,17 +44,21 @@ fn duplicate_registration_of_live_name_rejected() {
     let mut z = chain(json!({}));
     mine(&mut z, &a.address, vec![]);
     mine(&mut z, &b.address, vec![]);
-    mine(&mut z, &m.address, vec![name_tx(&a, "alice", 0, NET)]);
+    let commit = |a: &Account, name: &str, seq: i64| name_commit_tx(a, name, SALT, UNIT, MIN_FEE, seq, NET);
+    mine(&mut z, &m.address, vec![commit(&a, "alice", 0), commit(&a, "bobby", 1), commit(&b, "bobby", 0)]);
+    for _ in 0..2 { mine(&mut z, &m.address, vec![]); }
+    let reveal = |a: &Account, name: &str, seq: i64| name_reveal_tx(a, name, SALT, seq, NET);
+    mine(&mut z, &m.address, vec![reveal(&a, "alice", 2)]);
     assert_eq!(owner(z.state(), "alice"), Some(a.address.as_str()));
-    let second = name_tx(&b, "alice", 0, NET);
-    assert_eq!(z.add_tx(&second), Some("name-taken"));
+    // without a commitment nobody else gets it, neither through the queue nor in a block
+    let second = name_tx(&b, "alice", 1, NET);
+    assert_eq!(z.add_tx(&second), Some("name-commit"));
     let tip = z.tip.clone();
-    assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, vec![second]), i64::MAX), Err("tx-name-taken"));
-    // two registrations of one free name inside the same block: the second makes the block invalid
-    let both = vec![name_tx(&a, "bobby", 1, NET), name_tx(&b, "bobby", 0, NET)];
-    assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, both), i64::MAX), Err("tx-name-taken"));
-    assert_eq!(z.state().names.get("bobby"), None);
-    assert_eq!(*z.state().balance.get(&b.address).unwrap(), 5 * UNIT, "the loser paid nothing");
+    assert_eq!(z.add_block(&block_on(&z, &tip, &m.address, vec![second]), i64::MAX), Err("tx-name-commit"));
+    // two reveals of one free name in the same block: the first has it, the second pays no price
+    mine(&mut z, &m.address, vec![reveal(&a, "bobby", 3), reveal(&b, "bobby", 1)]);
+    assert_eq!(owner(z.state(), "bobby"), Some(a.address.as_str()));
+    assert_eq!(z.state().balance[&b.address], 5 * UNIT - MIN_FEE, "the loser has the deposit back");
 }
 
 // ---------------------------------------------------------------- 2. renewal by the owner extends from the old expiry
@@ -52,42 +67,49 @@ fn owner_renewal_extends_from_old_expiry() {
     let a = acct(1);
     let cfg = config(json!({}));
     let mut d = state_with(10, &[(&a, 10 * UNIT)]);
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 0, NET), &cfg), None);
-    assert_eq!(d.names["alice"], Name { owner: a.address.clone(), expiry: 10 + NAME_YEAR, reg: -1, prev_end: -1 });
+    assert_eq!(buy(&mut d, &a, "alice", 0, &cfg), None);
+    assert_eq!(d.names["alice"], Name { owner: a.address.clone(), expiry: 10 + NAME_YEAR, reg: 10, prev_end: -1 });
     d.height = 1000;
     assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, NET), &cfg), None);
     assert_eq!(d.names["alice"].expiry, 10 + 2 * NAME_YEAR, "renewal adds a year to the old expiry, not to the current height");
     // renewing on the very last live block still counts as a renewal
     d.height = 10 + 2 * NAME_YEAR;
     assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 2, NET), &cfg), None);
-    assert_eq!(d.names["alice"].expiry, 10 + 3 * NAME_YEAR);
+    assert_eq!(d.names["alice"], Name { owner: a.address.clone(), expiry: 10 + 3 * NAME_YEAR, reg: 10, prev_end: -1 });
     // each renewal pays the full price and burns it
     assert_eq!((d.balance[&a.address], d.supply), (7 * UNIT, 7 * UNIT));
 }
 
-// ---------------------------------------------------------------- 3. after expiry the name is free for anyone
+// ---------------------------------------------------------------- 3. after expiry and grace the name is free for anyone
 #[test]
 fn expired_name_is_free_for_someone_else() {
     let (a, b) = (acct(1), acct(2));
-    let cfg = config(json!({ "transferHeight": 1 }));
+    let cfg = config(json!({}));
+    let grace = cfg.param("nameGraceBlocks", 0);
     let mut d = state_with(10, &[(&a, 10 * UNIT), (&b, 10 * UNIT)]);
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 0, NET), &cfg), None);
+    assert_eq!(buy(&mut d, &a, "alice", 0, &cfg), None);
     let end = 10 + NAME_YEAR;
     d.height = end; // last live block (expiry is inclusive)
-    assert_eq!(apply_tx(&mut d, &name_tx(&b, "alice", 0, NET), &cfg), Some("name-taken"));
+    assert_eq!(apply_tx(&mut d.clone(), &transfer_tx(&a, "alice", &b.address, MIN_FEE, 1, NET), &cfg), None);
     d.height = end + 1;
-    // the former owner can no longer transfer it
-    assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 1, NET), &cfg), Some("name-owner"));
-    assert_eq!(apply_tx(&mut d, &name_tx(&b, "alice", 0, NET), &cfg), None);
-    assert_eq!(d.names["alice"], Name { owner: b.address.clone(), expiry: end + 1 + NAME_YEAR, reg: -1, prev_end: -1 }, "a fresh registration counts from the current height");
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, NET), &cfg), Some("name-taken"), "the former owner lost it");
+    assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 1, NET), &cfg), Some("name-owner"), "in grace the owner can renew it, not hand it on");
+    // the last block of the grace: a purchase by someone else is valid and changes nothing but its deposit, which burns
+    d.height = end + grace;
+    let mut early = d.clone();
+    assert_eq!(buy(&mut early, &b, "alice", 0, &cfg), None);
+    assert_eq!((early.names["alice"].owner.as_str(), early.balance[&b.address], early.supply), (a.address.as_str(), 10 * UNIT - UNIT / 10, d.supply - UNIT / 10));
+    // the commitment has to be from after the grace too
+    d.height = end + grace + 4;
+    assert_eq!(buy(&mut d, &b, "alice", 0, &cfg), None);
+    assert_eq!(d.names["alice"], Name { owner: b.address.clone(), expiry: d.height + NAME_YEAR, reg: d.height, prev_end: end + grace }, "a fresh registration counts from the current height");
+    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, NET), &cfg), Some("name-commit"), "the former owner lost it");
 
     // the former owner re-registering their own expired name gets a fresh year, not old expiry + year
     let mut d = state_with(10, &[(&a, 10 * UNIT)]);
-    apply_tx(&mut d, &name_tx(&a, "alice", 0, NET), &cfg);
-    d.height = end + 5;
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 1, NET), &cfg), None);
-    assert_eq!(d.names["alice"].expiry, end + 5 + NAME_YEAR);
+    assert_eq!(buy(&mut d, &a, "alice", 0, &cfg), None);
+    d.height = end + grace + 5;
+    assert_eq!(buy(&mut d, &a, "alice", 1, &cfg), None);
+    assert_eq!(d.names["alice"].expiry, end + grace + 5 + NAME_YEAR);
 }
 
 // ---------------------------------------------------------------- 4. invalid names
@@ -111,8 +133,8 @@ fn invalid_names_rejected_with_name_format() {
     assert_eq!(apply_tx(&mut state_with(1, &[(&a, 1000 * UNIT)]), &t, &cfg), Some("name-format"));
     // edge cases that ARE valid: 1 and 32 characters, digits, inner and double hyphens
     for n in ["a", "0", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "a-b", "a--b", "9lives", "xn--e1afmkfd"] {
-        let mut d = state_with(1, &[(&a, 1000 * UNIT)]);
-        assert_eq!(apply_tx(&mut d, &name_tx(&a, n, 0, NET), &cfg), None, "name {n:?} should be valid");
+        let mut d = state_with(10, &[(&a, 1000 * UNIT)]);
+        assert_eq!(buy(&mut d, &a, n, 0, &cfg), None, "name {n:?} should be valid");
     }
 }
 
@@ -126,34 +148,32 @@ fn name_price_by_length_charged_and_burned() {
         let price = jj * UNIT;
         assert_eq!(name_price(n), price, "{n}");
         // one unit short: rejected, nothing changes
-        let mut d = state_with(1, &[(&a, price - 1)]);
-        assert_eq!(apply_tx(&mut d, &name_tx(&a, n, 0, NET), &cfg), Some("balance"), "{n}");
+        let mut d = state_with(10, &[(&a, price - 1)]);
+        assert_eq!(buy(&mut d, &a, n, 0, &cfg), Some("balance"), "{n}");
         assert!(d.names.is_empty() && d.supply == price - 1);
         // exactly the price: the whole balance is burned (removed from supply, paid to nobody)
-        let mut d = state_with(1, &[(&a, price)]);
-        assert_eq!(apply_tx(&mut d, &name_tx(&a, n, 0, NET), &cfg), None, "{n}");
+        let mut d = state_with(10, &[(&a, price)]);
+        assert_eq!(buy(&mut d, &a, n, 0, &cfg), None, "{n}");
         assert_eq!((d.balance[&a.address], d.supply), (0, 0), "{n}");
         assert_eq!(d.balance.values().sum::<i64>(), d.supply);
     }
 }
 
-// ---------------------------------------------------------------- 6. name transfer (devir): only by the owner, only from transferHeight
+// ---------------------------------------------------------------- 6. name transfer (devir): only by the owner
 #[test]
-fn name_transfer_only_by_owner_and_after_transfer_height() {
+fn name_transfer_only_by_owner() {
     let (a, b, c) = (acct(1), acct(2), acct(3));
-    let cfg = config(json!({ "transferHeight": 100 }));
+    let cfg = config(json!({}));
     let mut d = state_with(50, &[(&a, 10 * UNIT), (&b, 10 * UNIT)]);
-    assert_eq!(apply_tx(&mut d, &name_tx(&a, "alice", 0, NET), &cfg), None);
+    assert_eq!(buy(&mut d, &a, "alice", 0, &cfg), None);
     let expiry = d.names["alice"].expiry;
-    d.height = 99;
-    assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 1, NET), &cfg), Some("kind"), "before transferHeight devir does not exist");
     d.height = 100;
     assert_eq!(apply_tx(&mut d, &transfer_tx(&b, "alice", &c.address, MIN_FEE, 0, NET), &cfg), Some("name-owner"), "not the owner");
     assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "nobody", &c.address, MIN_FEE, 1, NET), &cfg), Some("name-owner"), "unregistered name");
     assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &c.address, MIN_FEE - 1, 1, NET), &cfg), Some("fee"), "devir always pays minFee");
     assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", "not-an-address", MIN_FEE, 1, NET), &cfg), Some("format"));
     assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &b.address, MIN_FEE, 1, NET), &cfg), None);
-    assert_eq!(d.names["alice"], Name { owner: b.address.clone(), expiry, reg: -1, prev_end: -1 }, "owner changes, expiry does not");
+    assert_eq!(d.names["alice"], Name { owner: b.address.clone(), expiry, reg: 50, prev_end: -1 }, "owner changes, expiry does not");
     assert_eq!(d.balance[&a.address], 9 * UNIT - MIN_FEE);
     assert_eq!(apply_tx(&mut d, &transfer_tx(&a, "alice", &c.address, MIN_FEE, 2, NET), &cfg), Some("name-owner"), "the old owner cannot transfer it again");
     // the new owner can renew it
@@ -164,64 +184,44 @@ fn name_transfer_only_by_owner_and_after_transfer_height() {
 // ---------------------------------------------------------------- 7. reorg: the losing fork's registration disappears
 #[test]
 fn reorg_moves_name_to_winning_fork_owner() {
-    let (a, b) = (acct(1), acct(2));
+    let (a, b, m) = (acct(1), acct(2), acct(3));
     let mut z = chain(json!({}));
     mine(&mut z, &a.address, vec![]);
-    let fork_point = mine(&mut z, &b.address, vec![]);
-    let ta = name_tx(&a, "alpha", 0, NET);
-    let x3 = add_on(&mut z, &fork_point, &a.address, vec![ta.clone()]);
-    assert_eq!((z.tip.clone(), owner(z.state(), "alpha")), (x3.clone(), Some(a.address.as_str())));
+    mine(&mut z, &b.address, vec![]);
+    mine(&mut z, &m.address, [&a, &b].map(|x| name_commit_tx(x, "alpha", SALT, UNIT, MIN_FEE, 0, NET)).to_vec());
+    mine(&mut z, &m.address, vec![]);
+    let fork_point = mine(&mut z, &m.address, vec![]);                              // 5
+    let ta = name_reveal_tx(&a, "alpha", SALT, 1, NET);
+    let x6 = add_on(&mut z, &fork_point, &a.address, vec![ta.clone()]);
+    assert_eq!((z.tip.clone(), owner(z.state(), "alpha")), (x6.clone(), Some(a.address.as_str())));
     // competing fork: same height first (equal work, the first seen block stays tip), then one block longer
-    let y3 = add_on(&mut z, &fork_point, &b.address, vec![name_tx(&b, "alpha", 0, NET)]);
-    assert_eq!(z.tip, x3, "equal work: first seen stays");
-    let y4 = add_on(&mut z, &y3, &b.address, vec![]);
-    assert_eq!(z.tip, y4, "heavier fork wins");
+    let y6 = add_on(&mut z, &fork_point, &b.address, vec![name_reveal_tx(&b, "alpha", SALT, 1, NET)]);
+    assert_eq!(z.tip, x6, "equal work: first seen stays");
+    let y7 = add_on(&mut z, &y6, &b.address, vec![]);
+    assert_eq!(z.tip, y7, "heavier fork wins");
     let d = z.state();
     assert_eq!(owner(d, "alpha"), Some(b.address.as_str()));
-    assert_eq!(d.balance[&a.address], 5 * UNIT, "A's burn on the losing fork is undone");
-    assert_eq!(d.balance[&b.address], 3 * 5 * UNIT - UNIT);
-    assert_eq!(d.supply, d.balance.values().sum::<i64>());
-    // A's tx went back to the queue but can no longer enter a block
+    assert_eq!(d.balance[&a.address], 4 * UNIT - MIN_FEE, "on this fork A's deposit is still locked");
+    assert_eq!(d.balance[&b.address], 3 * 5 * UNIT - UNIT - MIN_FEE);
+    assert_eq!(d.supply, d.balance.values().sum::<i64>() + UNIT);
+    // A's reveal went back to the queue. Here it has lost the race, so it brings the deposit back and not the name
     assert!(z.pending.iter().any(|t| t["imza"] == ta["imza"]));
-    let (cand, _) = z.candidate(&a.address, 200, 0);
-    assert_eq!(cand["txler"].as_array().unwrap().len(), 0);
-    assert_eq!(z.add_tx(&name_tx(&a, "alpha", 0, NET)), Some("name-taken"));
+    mine(&mut z, &m.address, vec![ta]);
+    assert_eq!((owner(z.state(), "alpha"), z.state().balance[&a.address]), (Some(b.address.as_str()), 5 * UNIT - MIN_FEE));
 }
 
 // ---------------------------------------------------------------- 8. name front-running (TEST-PLAN 0, #1)
-// Threat: a name tx carries the name in clear ({tur: "isim", gon, isim, sira, imza}) and waits in the public queue (/pending).
-// Whoever sees it can send their own registration of the same name; the block's miner chooses which txs enter and in what order
-// (consensus does not enforce fee_order), so a miner simply includes its own tx and leaves the victim's out. The victim's tx then
-// fails with name-taken. The attacker pays only the burn price, holds the name for a year and can sell it to the victim.
-// Without the `nameCommitHeight` rule this still works (first test). With it (commit-reveal, as Namecoin's name_new + name_firstupdate),
-// a registration needs a commitment (hash of name + salt + sender, with a deposit) mined K blocks earlier, so a name seen in the queue
-// cannot be taken by someone without an older commitment. Accepted risk (CONSENSUS-FIXES.md section 3): a miner that already holds an older
-// commitment for the same name can put its reveal first; holding such a commitment costs a burned deposit (>= price / 10) per N blocks.
-#[test]
-fn name_front_running_possible_without_name_commit_height() {
-    let (victim, attacker) = (acct(1), acct(2));
-    let mut z = chain(json!({}));
-    mine(&mut z, &victim.address, vec![]);
-    mine(&mut z, &attacker.address, vec![]);
-    let wanted = name_tx(&victim, "myshop", 0, NET);
-    assert_eq!(z.add_tx(&wanted), None, "victim's registration is valid and public in the queue");
-    // the attacker reads the name from the queue and registers it first in the block it mines
-    let seen = z.pending.iter().find_map(|t| t["isim"].as_str()).unwrap().to_string();
-    let stolen = name_tx(&attacker, &seen, 0, NET);
-    let tip = z.tip.clone();
-    assert_eq!(z.add_block(&block_on(&z, &tip, &attacker.address, vec![stolen.clone(), wanted.clone()]), i64::MAX), Err("tx-name-taken"),
-        "including both is invalid, so the miner just drops the victim's tx");
-    mine(&mut z, &attacker.address, vec![stolen]);
-    assert_eq!(z.add_tx(&wanted), Some("name-taken"));
-    assert_eq!(owner(z.state(), "myshop"), Some(attacker.address.as_str()), "old rules: the front-runner keeps the name");
-}
-
+// Threat: a registration carries the name in clear and waits in the public queue (/pending). Whoever sees it could send their own for the same name,
+// and the block's miner chooses which txs enter and in what order. So a registration needs a commitment (hash of name + salt + sender, with a
+// deposit) mined K blocks earlier, as Namecoin's name_new + name_firstupdate: a name seen in the queue cannot be taken by someone without an older
+// commitment. Accepted risk: a miner that already holds an older commitment for the same name can put its reveal first; holding such a commitment
+// costs a burned deposit (>= price / 10) per N blocks.
 #[test]
 fn name_front_running_should_not_be_possible() {
     let (victim, attacker, honest) = (acct(1), acct(2), acct(3));
-    let (salt, attacker_salt) = ("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210");
+    let (salt, attacker_salt) = (SALT, "fedcba9876543210fedcba9876543210");
     let price = name_price("myshop");
-    let mut z = chain(json!({ "nameCommitHeight": 1 }));
+    let mut z = chain(json!({}));
     mine(&mut z, &victim.address, vec![]);                                                              // 1
     mine(&mut z, &attacker.address, vec![]);                                                            // 2
     let commitment = name_commit_tx(&victim, "myshop", salt, price, MIN_FEE, 0, NET);
@@ -254,9 +254,9 @@ fn name_front_running_should_not_be_possible() {
 #[test]
 fn name_front_running_by_miner_with_older_commitment_is_accepted_risk() {
     let (victim, attacker) = (acct(1), acct(2));
-    let (salt, attacker_salt) = ("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210");
+    let (salt, attacker_salt) = (SALT, "fedcba9876543210fedcba9876543210");
     let price = name_price("myshop");
-    let mut z = chain(json!({ "nameCommitHeight": 1 }));
+    let mut z = chain(json!({}));
     mine(&mut z, &victim.address, vec![]);                                                              // 1
     mine(&mut z, &attacker.address, vec![]);                                                            // 2
     // 3: the attacker's ambush commitment (minimum deposit, a tenth of the price) is at least as old as the victim's

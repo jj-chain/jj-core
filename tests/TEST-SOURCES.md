@@ -21,11 +21,6 @@ test and wrote JJ's own tests from scratch. No test code was copied. The only co
 Tests of a known defect are marked `#[ignore = "known defect: ..."]` and listed in `tests/known_defects.py`, which CI runs. It is red if a marked test fails that is not in its list, or if one
 of the list does not fail. Today these are three tests of `finality_rules.rs` about the old finality rule, which finality v2 replaces.
 
-Two rules have a gap only on a network that does not switch them on:
-
-- **Commit–reveal for names** (`nameCommitHeight`, `name_commit_rules.rs`). Without it a miner who sees a name registration in the queue can register the same name first.
-- **A limit on transactions per block** (`blockMaxTxs`, `params.rs`). Without it the honest miner would stop at 200, but a block with more would be accepted.
-
 ## Envelopes, mail, sites, wallet gateway, name bridge
 
 ### Envelopes and mail

@@ -78,14 +78,14 @@ fn until(what: &str, seconds: u64, f: impl Fn() -> bool) { let t = Instant::now(
 fn setup(name: &str, coin: &'static str, sells: bool) -> Setup {
     let dir = std::env::temp_dir().join(format!("jj-take-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let person = |n: &str| { let d = dir.join(n); std::fs::create_dir_all(&d).unwrap(); let w = new_mnemonic(); let mut k = write_keystore(&w, PASSWORD, 1).unwrap(); k["network"] = json!("take-test"); std::fs::write(d.join("cuzdan.json"), k.to_string()).unwrap(); let s = seed(&w, ""); Person { address: account(&s, 0).address, seed: s, dir: d } };
+    let person = |n: &str| { let d = dir.join(n); std::fs::create_dir_all(&d).unwrap(); let w = new_mnemonic(); let k = write_keystore(&w, PASSWORD, 1, "take-test").unwrap(); std::fs::write(d.join("cuzdan.json"), k.to_string()).unwrap(); let s = seed(&w, ""); Person { address: account(&s, 0).address, seed: s, dir: d } };
     let (maker, taker) = (person("maker"), person("taker"));
     let model = Arc::new(Mutex::new(if coin == "NIM-test" { Model::Nim(nim::Nim { height: 1000, name: "TestAlbatross", ..Default::default() }) } else { Model::Xrp(ledger::Ledger { seq: 100, network: 1, ..Default::default() }) }));
     let mut s = Setup { ports: [node_port(), node_port()], other: serve(model.clone()), dir, maker, taker, nodes: Vec::new(), model, coin };
     let (buyer, seller) = if sells { (&s.taker, &s.maker) } else { (&s.maker, &s.taker) };
     s.model.lock().unwrap().give(&s.at(buyer), 100 * s.unit());
     if coin == "XRP-test" { s.model.lock().unwrap().give(&s.at(seller), 2 * s.unit()); }
-    let rules = json!({ "network": "take-test", "networkSigHeight": 1, "difficulty": 8, "blockTime": 3000, "window": 20, "initialWork": 2000, "feeHeight": 1, "swapHeight": 1 }).to_string();
+    let rules = json!({ "network": "take-test", "difficulty": 8, "blockTime": 3000, "window": 20, "initialWork": 2000, "swapHeight": 1 }).to_string();
     let seller = seller.address.clone();
     for i in 0..2 {
         let d = s.dir.join(format!("node{i}"));
@@ -189,7 +189,7 @@ fn whole(coin: &'static str, sells: bool) {
     buy.see(&format!("type: yes {number}"), 5);
     // a payment that the node lost, more than a day old, with the number that the claim takes: the round looks at the file, and the claim goes and says whose number that was
     let me = account(&buyer.seed, 0);
-    let old = json!({ "network": "take-test", "signed": now() - 100_000_000, "asked": now() - 100_000_000, "txs": [jj_core::wallet::transfer_tx_(&me, &seller.address, UNIT, jj_core::chain::MIN_FEE, 0, Some("take-test"))] });
+    let old = json!({ "network": "take-test", "signed": now() - 100_000_000, "asked": now() - 100_000_000, "txs": [jj_core::wallet::transfer_tx_(&me, &seller.address, UNIT, jj_core::chain::MIN_FEE, 0, "take-test")] });
     std::fs::write(buyer.dir.join("handed-over.json"), json!({ "payments": [old] }).to_string()).unwrap();
     buy.type_(&format!("yes {number}"));
     buy.see("The swap is complete. The JJ are at", 150);
@@ -462,7 +462,7 @@ fn a_decline_ends_every_take_of_that_offer() {
 fn an_answer_ends_whatever_is_started_meanwhile() {
     let dir = std::env::temp_dir().join(format!("jj-take-ends-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("cuzdan.json"), write_keystore(&new_mnemonic(), PASSWORD, 1).unwrap().to_string()).unwrap();
+    std::fs::write(dir.join("cuzdan.json"), write_keystore(&new_mnemonic(), PASSWORD, 1, "take-test").unwrap().to_string()).unwrap();
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     let (d, started) = (dir.clone(), Arc::new(Mutex::new(None)));

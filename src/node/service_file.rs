@@ -79,7 +79,7 @@ impl Cleaning {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{post, test_node};
+    use super::super::tests::test_node;
     use super::super::*;
     use crate::bridge::{b58_encode, sol_sign, unbind_text, unbind_text_jj};
     use crate::services::base64_encode;
@@ -211,7 +211,11 @@ mod tests {
         assert!(d.text().len() < size / 5, "{} of {size} bytes", d.text().len());
         assert!(!d.text().contains(lines[7]["zarf"]["icerik"].as_str().unwrap()));
         let mut n = d.start();
-        for l in &lines { post(&mut n, "/mail", json!({ "etiket": l["e"], "zarf": l["zarf"], "zaman": local_time() - 5000, "damga": l["d"], "kimden": "http://127.0.0.1:9" })); }
+        // with a right stamp and a new time: it is the same mail, and that it was here is still known
+        for l in lines[..4].iter().chain(lines.last()) {
+            let stamp = crate::wallet::prepare_stamp(&mail_stamp_text(l["e"].as_str().unwrap(), &l["zarf"]), MAIL_BITS);
+            assert_eq!(n.put_mail(l["e"].as_str().unwrap(), &l["zarf"], local_time() - 5000, Some("http://127.0.0.1:9"), false, Some(json!(stamp))), Err("exists"));
+        }
         assert_eq!((n.mail_count(), d.start().mail_count()), (1, 1));
     }
 
