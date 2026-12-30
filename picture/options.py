@@ -8,13 +8,20 @@ import subprocess
 import sys
 
 ALLOWED = {'--demo', '--ag', '--izle-adres'}
+if '--help' in sys.argv[1:] or len(sys.argv) != 2:
+    print(__doc__.splitlines()[0])
+    sys.exit(0 if '--help' in sys.argv[1:] else 2)
 exe = pathlib.Path(sys.argv[1]).resolve()
+if not exe.is_file():
+    sys.exit(f'no such file: {sys.argv[1]!r}')
 begin = [str(exe)] + (['picture'] if 'jjnet' in exe.name else [])
 source = pathlib.Path(__file__).with_name('jj.cpp').read_text(encoding='utf-8')
 options = set(re.findall(r'k == L"(--[a-z0-9-]+)"', source)) | set(re.findall(r'a\[i\], L"(--[a-z0-9-]+)"', source))
 forbidden = sorted(options - ALLOWED)
 assert ALLOWED <= options and '--onay-dene' in forbidden and '--takas-dene' in forbidden and len(forbidden) > 30, 'the options could not be read'
 data, bad = exe.read_bytes(), []
+if data[:2] != b'MZ':
+    sys.exit(f'not a Windows program: {sys.argv[1]!r}')
 standing = [option for option in forbidden if (option + '\0').encode('utf-16-le') in data]
 if standing:  # a check build: it is not started, its options would do something
     sys.exit(f'{len(standing)} trial options stand in the program: {standing}')

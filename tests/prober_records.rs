@@ -1,10 +1,13 @@
 // Compact prober records (rules key `proberRecordHeight`, PROTOCOL.md "Prober records"): one signed tx per prober and round with the
 // results for all its nodes. The records here are written by the helpers of this file from the text of PROTOCOL.md, not by the program.
 // Run: cargo test --release --test prober_records
-use jj_core::chain::{all_scores, apply_tx, find_work, payouts_sorted, sha, tx_fee, Chain, Config, State, MIN_FEE, UNIT};
+use jj_core::chain::{all_scores, apply_tx, payouts_sorted, sha, Chain, Config, State, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, chain, config as checked, old, probe, signed_for, unchecked, NET};
 
 const KINDS: [&str; 4] = ["mesaj", "site", "mail", "isim"];
 /// the size limit of a record with the default `proberNodesMax` of 5000: 2 x 5000 + 2000 bytes
@@ -14,15 +17,6 @@ fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 /// many node addresses; no key is needed for them
 fn node(n: usize) -> String { format!("302a300506032b6570032100{}", sha(&format!("node {}", n))) }
 fn sorted_nodes(n: usize) -> Vec<String> { let mut l: Vec<String> = (0..n).map(node).collect(); l.sort(); l }
-fn chain(rules: Value) -> Chain { let c = Config::from_rules(&rules, 1); c.check_params().expect("rules"); Chain::new_(c) }
-fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let height = z.height_at(parent) + 1;
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0 });
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
-    b
-}
 fn mine(z: &mut Chain, txs: Vec<Value>) -> Result<(), &'static str> {
     let b = block_on(z, &z.tip.clone(), &acct(99).address, txs);
     z.add_block(&b, i64::MAX)
@@ -38,10 +32,7 @@ fn fields(a: &Account, list: &[String], numbered: &[u8], new: &[(String, u8)], s
     if let Some(n) = net { f.push(("ag", json!(n))); }
     f
 }
-fn record(a: &Account, list: &[String], numbered: &[u8], new: &[(String, u8)], seq: i64) -> Value { a.signed(fields(a, list, numbered, new, seq, None)) }
-fn probe(a: &Account, node: &str, work: &str, good: bool, seq: i64) -> Value {
-    a.signed(vec![("tur", json!("deneme")), ("gon", json!(a.address)), ("dugum", json!(node)), ("is", json!(work)), ("basari", json!(good)), ("sira", json!(seq))])
-}
+fn record(a: &Account, list: &[String], numbered: &[u8], new: &[(String, u8)], seq: i64) -> Value { a.signed(fields(a, list, numbered, new, seq, NET)) }
 /// the list of one prober, kept as PROTOCOL.md says: (node, height and number of the last record with a result for it)
 #[derive(Default, Clone)]
 struct List { nodes: Vec<(String, i64, i64)>, first: i64, records: i64, clean: bool }
@@ -68,8 +59,9 @@ impl List {
         (numbered, new, gone)
     }
 }
-fn rules(probers: &[&Account]) -> Value { json!({ "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 10, "probers": probers.iter().map(|p| p.address.clone()).collect::<Vec<_>>() }) }
-fn config(probers: &[&Account]) -> Config { let c = Config::from_rules(&rules(probers), 1); c.check_params().expect("rules"); c }
+/// what these rules say on top of those of tests/common/net.rs
+fn rules(probers: &[&Account]) -> Value { json!({ "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 10, "probers": probers.iter().map(|p| p.address.clone()).collect::<Vec<_>>() }) }
+fn config(probers: &[&Account]) -> Config { checked(rules(probers)) }
 fn at(height: i64) -> State { let mut d = State::empty(); d.height = height; d }
 /// every column with the bits of its score
 fn bits(d: &State) -> Vec<(String, String, String, u64)> {
@@ -109,7 +101,7 @@ fn every_other_form_is_refused_and_changes_nothing() {
     assert_eq!(apply_tx(&mut before, &record(&p, &[], &[], &[(n[0].clone(), 0x80), (n[1].clone(), 0x80)], 0), &c), None);
     before.height = 11;
     let list = n[..2].to_vec();
-    let good = || fields(&p, &list, &[0x80, 0x40], &[(n[2].clone(), 0x80), (n[3].clone(), 0x40)], 1, None);
+    let good = || fields(&p, &list, &[0x80, 0x40], &[(n[2].clone(), 0x80), (n[3].clone(), 0x40)], 1, NET);
     let with = |key: &str, v: Value| p.signed(good().into_iter().map(|(k, x)| if k == key { (k, v.clone()) } else { (k, x) }).collect());
     let one = |node: &str, b: &str| format!("{}{}", node, b);
     let refused = |what: &str, t: &Value, why: &str| {
@@ -130,7 +122,7 @@ fn every_other_form_is_refused_and_changes_nothing() {
     }
     for v in [json!(null), json!([one(&n[2], "80")]), json!(1)] { refused("yeni of another type", &with("yeni", v), "format"); }
     refused("a known node by address", &with("yeni", json!(one(&n[1], "80"))), "probe-list");
-    refused("no result at all", &p.signed(fields(&p, &list, &[], &[], 1, None)), "format");
+    refused("no result at all", &record(&p, &list, &[], &[], 1), "format");
     // the list
     for l in [vec![], n[..1].to_vec(), n[..3].to_vec(), vec![n[1].clone(), n[0].clone()]] { refused("another list", &with("liste", json!(digest(&l))), "probe-list"); }
     let d = digest(&list);
@@ -140,13 +132,17 @@ fn every_other_form_is_refused_and_changes_nothing() {
     for (v, why) in [(json!(1.0), "format"), (json!("1"), "format"), (json!(-1), "format"), (json!(null), "format"), (json!(u64::MAX), "format"), (json!(0), "seq"), (json!(2), "seq")] { refused(&format!("sira {}", v), &with("sira", v), why); }
     // the fields: all of them, no other, in this order
     let mut f = good(); f.push(("not", json!("x"))); refused("one field more", &p.signed(f), "format");
-    for i in 1..6 { let mut f = good(); let k = f.remove(i).0; refused(&format!("without {}", k), &p.signed(f), "format"); }
-    for i in 0..5 { let mut f = good(); f.swap(i, i + 1); refused(&format!("order {}", i), &p.signed(f), "format"); }
+    for i in 1..7 { let mut f = good(); let k = f.remove(i).0; refused(&format!("without {}", k), &p.signed(f), "format"); }
+    for i in 0..6 { let mut f = good(); f.swap(i, i + 1); refused(&format!("order {}", i), &p.signed(f), "format"); }
     let mut t = p.signed(good()); let sig = t.as_object_mut().unwrap().shift_remove("imza").unwrap();
     refused("unsigned", &t, "format");
     let mut first = json!({ "imza": sig }); for (k, v) in good() { first[k] = v; }
     refused("signature in front", &first, "format");
-    refused("a network name on the unnamed network", &p.signed({ let mut f = good(); f.push(("ag", json!("x"))); f }), "format");
+    // on the unnamed network a record names none
+    let mut r = rules(&[&p]); r["feeHeight"] = json!(1);
+    let (unnamed, new) = (old(r), [(n[2].clone(), 0x80)]);
+    assert_eq!(apply_tx(&mut at(10), &signed_for(&unnamed, &p, fields(&p, &[], &[], &new, 0, None)), &unnamed), None);
+    assert_eq!(apply_tx(&mut at(10), &p.signed(fields(&p, &[], &[], &new, 0, Some("x"))), &unnamed), Some("format"));
     // who signs
     refused("signed by another key", &other.signed(good()), "sig");
     let mut t = p.signed(good()); t["sonuc"] = json!("4080"); refused("changed after signing", &t, "sig");
@@ -157,8 +153,9 @@ fn every_other_form_is_refused_and_changes_nothing() {
 fn on_a_named_network_a_record_always_names_it() {
     let p = acct(1);
     let mut r = rules(&[&p]);
-    r["network"] = json!("a\u{11f}-1");          // networkSigHeight is not set: single records could leave the name out
-    let c = Config::from_rules(&r, 1);
+    r["network"] = json!("a\u{11f}-1");
+    r["networkSigHeight"] = json!(null);         // not set: single records could leave the name out
+    let c = checked(r);
     let new = [(node(0), 0x80)];
     let with = |net: Option<&str>| p.signed(fields(&p, &[], &[], &new, 0, net));
     assert_eq!(apply_tx(&mut at(10), &with(Some("a\u{11f}-1")), &c), None);
@@ -180,14 +177,14 @@ fn the_height_switches_from_one_form_to_the_other() {
     // without the key the new form never exists, and a height of 0 is no key
     for v in [json!(null), json!(0)] {
         let mut r = rules(&[&p]); r["proberRecordHeight"] = v;
-        let c = Config::from_rules(&r, 1);
+        let c = checked(r);
         assert_eq!((apply_tx(&mut at(1_000_000), &new, &c), apply_tx(&mut at(1_000_000), &old, &c)), (Some("kind"), None));
     }
 }
 #[test]
 fn the_key_needs_the_columns_and_room_in_the_block() {
     let p = acct(1);
-    let check = |change: &dyn Fn(&mut Value)| { let mut r = rules(&[&p]); change(&mut r); Config::from_rules(&r, 1).check_params() };
+    let check = |change: &dyn Fn(&mut Value)| { let mut r = rules(&[&p]); change(&mut r); unchecked(r).check_params() };
     assert_eq!(check(&|_| {}), Ok(()));
     assert!(check(&|r| r["proberSetHeight"] = json!(null)).unwrap_err().contains("proberSetHeight"));
     assert!(check(&|r| r["proberSetHeight"] = json!(11)).unwrap_err().contains("proberSetHeight"));
@@ -208,7 +205,7 @@ fn the_key_needs_the_columns_and_room_in_the_block() {
 #[test]
 fn one_record_per_prober_and_block() {
     let (p, q) = (acct(1), acct(2));
-    let mut z = chain(json!({ "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "probers": [p.address, q.address] }));
+    let mut z = chain(json!({ "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": 1, "probers": [p.address, q.address] }));
     let list = vec![node(0)];
     let (one, two) = (record(&p, &[], &[], &[(node(0), 0x80)], 0), record(&p, &list, &[0x80], &[], 1));
     assert_eq!(mine(&mut z, vec![one.clone(), two.clone()]), Err("tx-probe-twice"));
@@ -229,10 +226,10 @@ fn the_size_and_the_length_of_the_list_are_limited() {
     // exactly at the limit, and one byte above: the length of the network's name makes the size
     for (longer, want) in [(0, None), (1, Some("format"))] {
         let mut r = rules(&[&p]);
-        let name = "n".repeat(LIMIT - size(&record(&p, &[], &[], &new(0..100), 0)) - r#","ag":"""#.len() + longer);
+        let name = "n".repeat(LIMIT - size(&p.signed(fields(&p, &[], &[], &new(0..100), 0, Some("")))) + longer);
         r["network"] = json!(name);
         let t = p.signed(fields(&p, &[], &[], &new(0..100), 0, Some(&name)));
-        assert_eq!((size(&t), apply_tx(&mut at(10), &t, &Config::from_rules(&r, 1))), (LIMIT + longer, want));
+        assert_eq!((size(&t), apply_tx(&mut at(10), &t, &checked(r))), (LIMIT + longer, want));
     }
     // fill the list: 5000 nodes, then no more, while the known ones go on
     let (mut d, mut list, mut seq) = (at(10), Vec::new(), 0);
@@ -254,7 +251,7 @@ impl Net {
     /// records from block `from` on
     fn new(probers: usize, from: i64, idle: i64, need: i64, schedule: Value) -> Net {
         let p: Vec<(Account, List, i64)> = (1..=probers).map(|i| (acct(i as u8), List::default(), 0)).collect();
-        let z = chain(json!({ "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": from, "probers": p.iter().map(|x| x.0.address.clone()).collect::<Vec<_>>(), "proberSchedule": schedule,
+        let z = chain(json!({ "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": from, "probers": p.iter().map(|x| x.0.address.clone()).collect::<Vec<_>>(), "proberSchedule": schedule,
             "params": [{ "height": 0, "values": { "proberNodeIdle": idle, "proberNodeIdleRounds": need } }] }));
         Net { z, idle, need, p }
     }
@@ -571,18 +568,18 @@ fn running(p: &Account) -> Chain {
 fn a_full_queue_takes_a_record_and_holds_one_per_prober() {
     let (p, rich) = (acct(1), acct(99));
     let mut z = running(&p);
-    for i in 0..3 { assert_eq!(z.admit_tx(&transfer_tx_(&rich, &acct(3).address, UNIT, 9 * MIN_FEE, i, None), 3, 100), None); }
+    for i in 0..3 { assert_eq!(z.admit_tx(&transfer_tx_(&rich, &acct(3).address, UNIT, 9 * MIN_FEE, i, NET), 3, 100), None); }
     let (one, two) = (record(&p, &[], &[], &[(node(0), 0x80)], 0), record(&p, &[node(0)], &[0x80], &[], 1));
     assert_eq!(z.admit_tx(&one, 3, 100), None, "it takes nobody's place and nobody keeps it out");
     assert_eq!(z.pending.len(), 4);
     assert_eq!(z.admit_tx(&two, 3, 100), Some("probe-twice"));
     assert_eq!(z.admit_tx(&record(&acct(2), &[], &[], &[(node(0), 0x80)], 0), 3, 100), Some("unauthorized"));
     // a better payer pushes out a payer, never the record
-    assert_eq!(z.admit_tx(&transfer_tx_(&acct(3), &rich.address, 1, 99 * MIN_FEE, 0, None), 3, 100), None);
+    assert_eq!(z.admit_tx(&transfer_tx_(&acct(3), &rich.address, 1, 99 * MIN_FEE, 0, NET), 3, 100), None);
     while let Some(t) = z.remove_cheapest() { assert_eq!(t["tur"], "para"); }
     assert_eq!(z.pending, vec![one.clone()]);
     // it goes to the front of the block, and then the next one can come
-    for i in 0..3 { assert_eq!(z.admit_tx(&transfer_tx_(&rich, &acct(3).address, UNIT, 9 * MIN_FEE, i, None), 9, 100), None); }
+    for i in 0..3 { assert_eq!(z.admit_tx(&transfer_tx_(&rich, &acct(3).address, UNIT, 9 * MIN_FEE, i, NET), 9, 100), None); }
     assert_eq!(z.candidate(&rich.address, 2, 0).0["txler"][0], one);
     mine(&mut z, vec![one]).unwrap();
     assert_eq!(z.admit_tx(&two, 3, 100), None);
@@ -613,7 +610,7 @@ fn records_of_several_left_blocks_all_come_back() {
     assert_eq!((&z.tip, z.pending.len()), (&parent, 3));
     // something else arrives and the queue is checked again: only the first can enter the next block, the others wait for theirs
     for (i, t) in l.iter().enumerate() {
-        assert_eq!(z.add_tx(&transfer_tx_(&acct(99), &p.address, 1, MIN_FEE, i as i64, None)), None);
+        assert_eq!(z.add_tx(&transfer_tx_(&acct(99), &p.address, 1, MIN_FEE, i as i64, NET)), None);
         let txs = z.candidate(&acct(98).address, 200, 0).0["txler"].as_array().unwrap().clone();
         assert_eq!(txs.iter().filter(|x| x["tur"] == "denemeler").collect::<Vec<_>>(), vec![t], "block {}", i);
         mine(&mut z, txs).unwrap();

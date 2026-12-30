@@ -5,40 +5,19 @@
 // effective score of the previous height.
 // Without the keys the behaviour is unchanged (each probe tx updates the single score).
 // Run: cargo test --release --test prober_rules
-use jj_core::chain::{all_scores, compute_payouts, find_work, payouts_sorted, probers_at, reward, scores, tx_fee, Chain, Config, THRESHOLD};
+use jj_core::chain::{all_scores, compute_payouts, probers_at, reward, scores, Chain, THRESHOLD};
 use jj_core::wallet::{account_from_seed, Account};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
-
-const DIFF: i64 = 1;
+#[path = "common/net.rs"]
+mod net;
+use net::{block_on, chain, probe};
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-/// every chain here uses rules that pass the load-time check
-fn chain(rules: Value) -> Chain { let c = Config::from_rules(&rules, DIFF); c.check_params().expect("rules"); Chain::new_(c) }
-fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
-    let height = z.height_at(parent) + 1;
-    let fees: i64 = txs.iter().map(tx_fee).sum();
-    let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = Map::new();
-    b.insert("yukseklik".into(), json!(height));
-    b.insert("onceki".into(), json!(parent));
-    b.insert("kazan".into(), json!(miner));
-    b.insert("zorluk".into(), json!(z.config.difficulty));
-    b.insert("txler".into(), Value::Array(txs));
-    b.insert("odeme".into(), Value::Object(payouts));
-    b.insert("nonce".into(), json!(0));
-    let mut b = Value::Object(b);
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
-    b
-}
 fn mine(z: &mut Chain, miner: &str, txs: Vec<Value>) -> Result<(), &'static str> {
     let tip = z.tip.clone();
     let b = block_on(z, &tip, miner, txs);
     z.add_block(&b, i64::MAX)
-}
-/// a probe tx (`tur: "deneme"`) from `prober` about `node` for work kind `work`
-fn probe(prober: &Account, node: &str, work: &str, success: bool, seq: i64) -> Value {
-    prober.signed(vec![("tur", json!("deneme")), ("gon", json!(prober.address)), ("dugum", json!(node)), ("is", json!(work)), ("basari", json!(success)), ("sira", json!(seq))])
 }
 /// a prober with its own sequence counter
 struct P { a: Account, seq: i64 }
@@ -451,7 +430,7 @@ fn leave_three_to_two_gives_the_lower_of_the_remaining_columns() {
 
 #[test]
 fn rules_check_refuses_prober_set_height_below_score_height() {
-    let ok = |r: Value| Config::from_rules(&r, DIFF).check_params().is_ok();
+    let ok = |r: Value| net::unchecked(r).check_params().is_ok();
     assert!(ok(json!({ "proberSetHeight": 10, "scoreHeight": 10 })));
     assert!(ok(json!({ "proberSetHeight": 10, "scoreHeight": 5 })));
     assert!(ok(json!({ "scoreHeight": 5 })));

@@ -5,7 +5,7 @@
 // homographs, an RPC that lies, hangs or returns malformed data, an outage while the name changes hands, the re-check ("cache") period,
 // a node joining later, and the /bridge page.
 // All reads go to MOCK RPC servers inside this test; the test decides who owns which name. No outside network in the default run.
-// Ports: nodes 7700-7704 (gateways 7710-7714), mock RPCs 7720-7739. Optional live part (--live): node 7705 (gateway 7715) reads real networks.
+// Ports: free ones, five for the nodes and five for each set of mock RPCs. Optional live part (--live): one more node reads real networks.
 // Lines marked KNOWN DEFECT are real findings; they are printed and not counted as failures. (None at the moment: the six found here were fixed by
 // PR #31 and are now ordinary checks of the fixed behaviour: registry owner, expiry, tombstones, majority of endpoints, suspension, malformed replies.)
 // Usage: node tests/e2e/bridge-paths-test.mjs [--live]
@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { UNIT } from './lib/protocol.mjs';
 import { readAddress } from './lib/address.mjs';
 import { joinArgs } from './lib/rules.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -107,10 +108,10 @@ const makeMock = (chain, port) => {
   return m;
 };
 const CHAINS = ['eth', 'base'];
-const mockSet = (base) => Object.fromEntries(CHAINS.map((c, i) => [c, makeMock(c, base + i)]));
-const rpcOpts = (base) => ['--eth-rpc', u(base), '--base-rpc', u(base + 1)];
-const MA = mockSet(7720), MB = mockSet(7725), ML = mockSet(7730), MR = mockSet(7735);
-const [A, B, L, R, N] = [7700, 7701, 7702, 7703, 7704];
+const mockSet = (ports) => Object.fromEntries(CHAINS.map((c, i) => [c, makeMock(c, ports[i])]));
+const rpcOpts = (ports) => CHAINS.flatMap((c, i) => [`--${c}-rpc`, u(ports[i])]);
+const [A, B, L, R, N, ...rest] = await freePorts(13), [FOR_A, FOR_B, FOR_L, FOR_R] = [0, 2, 4, 6].map((i) => rest.slice(i, i + 2));
+const MA = mockSet(FOR_A), MB = mockSet(FOR_B), ML = mockSet(FOR_L), MR = mockSet(FOR_R);
 
 // ---------------------------------------------------------------- networks
 const NETS = [
@@ -137,8 +138,8 @@ try {
   await Promise.all(['bob', 'carol', 'mallory', ...NETS.map((n) => 'rcp-' + n.key)].map(makeWallet));
   const bob = W.bob, carol = W.carol, mallory = W.mallory, rcp = (net) => W['rcp-' + net.key];
   check('wallets created (sender bob, one recipient per network, carol, mallory)', Object.values(W).every((w) => /^[0-9a-f]{88}$/.test(w.hex)), JSON.stringify(Object.values(W).map((w) => w.jj)));
-  start(A, [...rpcOpts(7720), '--bind-renew', '2', '--block-time', '1', '--reward', bob.hex]); await ready(A);
-  start(B, ['--peers', u(A), ...await joinArgs(u(A)), ...rpcOpts(7725), '--bind-renew', '2', '--mine', '0']); await ready(B);
+  start(A, [...rpcOpts(FOR_A), '--bind-renew', '2', '--block-time', '1', '--reward', bob.hex]); await ready(A);
+  start(B, ['--peers', u(A), ...await joinArgs(u(A)), ...rpcOpts(FOR_B), '--bind-renew', '2', '--mine', '0']); await ready(B);
   for (const w of [carol, mallory, ...NETS.map(rcp)]) await cli(w.ks, u(A), 'msg-read');       // every recipient announces its mailbox on the network
   const boxes = await until(async () => (await Promise.all([carol, mallory, ...NETS.map(rcp)].map((w) => get(u(B) + '/mailbox-of/' + w.hex)))).every(Boolean), 30000);
   const funded = await until(async () => (await balanceOn(B, bob.hex)) >= 15 * UNIT, 120000);
@@ -290,7 +291,7 @@ try {
   {
     const [xe, xeAddr] = tool('gen').split(' ');
     for (const c of CHAINS) { ML[c].mode = 'lie'; ML[c].liar = xeAddr; }
-    start(L, ['--peers', u(A), ...await joinArgs(u(A)), ...rpcOpts(7730), '--bind-renew', '2', '--mine', '0']); await ready(L);
+    start(L, ['--peers', u(A), ...await joinArgs(u(A)), ...rpcOpts(FOR_L), '--bind-renew', '2', '--mine', '0']); await ready(L);
     for (const net of NETS) {
       const name = nameOf(net, 'pay-' + net.key);
       const x = await post(u(L) + '/bind', { bag: sign(net, xe, name, mallory.jj, Date.now()) });
@@ -384,7 +385,7 @@ try {
   console.log('re-check period (--bind-renew)');
   {
     const net = NET.eth, { s1, o1, o2 } = keys.eth, name = nameOf(net, 'cache-eth'), PERIOD = 10;
-    start(R, [...rpcOpts(7735), '--bind-renew', String(PERIOD), '--mine', '0']); await ready(R);
+    start(R, [...rpcOpts(FOR_R), '--bind-renew', String(PERIOD), '--mine', '0']); await ready(R);
     own(net, name, o1);
     const b = await post(u(R) + '/bind', { bag: sign(net, s1, name, carol.jj, Date.now()) });
     const r0 = MR.eth.reads;
@@ -403,7 +404,7 @@ try {
   // ---------------------------------------------------------------- a node joining later pulls the bindings by polling (F161)
   console.log('a node joining later');
   {
-    start(N, ['--peers', u(B), ...await joinArgs(u(B)), ...rpcOpts(7725), '--bind-renew', '2', '--mine', '0']); await ready(N);
+    start(N, ['--peers', u(B), ...await joinArgs(u(B)), ...rpcOpts(FOR_B), '--bind-renew', '2', '--mine', '0']); await ready(N);
     await until(async () => !!(await get(u(N) + '/mailbox-of/' + carol.hex)), 30000);        // mailboxes also arrive by polling
     const names = NETS.map((net) => nameOf(net, 'pay-' + net.key));
     const got = await until(async () => (await Promise.all(names.map((n) => bindOn(N, n)))).every((x) => x?.adres === carol.hex), 30000);
@@ -435,7 +436,7 @@ try {
   // ---------------------------------------------------------------- optional: real networks (read only, no binding can succeed)
   if (LIVE) {
     console.log('real networks (--live, read only)');
-    const P = 7705;
+    const [P] = await freePorts(1);
     start(P, ['--eth-rpc', 'https://ethereum-rpc.publicnode.com', '--mine', '0']); await ready(P);
     const [fe] = tool('gen').split(' ');
     const v = await post(u(P) + '/bind', { bag: sign(NET.eth, fe, 'vitalik.eth', mallory.jj, Date.now()) }, 40000);

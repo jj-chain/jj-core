@@ -1,5 +1,5 @@
-// NAME BRIDGE test: binding a .eth name to a JJ address with a wallet signature (Rust nodes, ports 7971-7973, temporary folder; does not touch the live network).
-// Instead of Ethereum, a MOCK read endpoint running inside this test is used (port 7990): the test decides who owns which name,
+// NAME BRIDGE test: binding a .eth name to a JJ address with a wallet signature (Rust nodes, free ports, temporary folder; does not touch the live network).
+// Instead of Ethereum, a MOCK read endpoint running inside this test is used: the test decides who owns which name,
 // so "the name changed hands" and "Ethereum cannot be read" are tested too. Reading from real Ethereum is tested separately at the end (read only).
 // The mock answers the ENS registry (owner, resolver), the NameWrapper (ownerOf), the .eth base registrar (nameExpires, ownerOf) and the resolver (addr):
 // a binding needs the signer to hold the name's token at the registrar (through the NameWrapper if wrapped) and the name not to have ended.
@@ -15,6 +15,7 @@ import { wallet } from './lib/protocol.mjs';
 import { writeAddress } from './lib/address.mjs';
 import { siteManifest } from './lib/mailbox.mjs';
 import { joinArgs } from './lib/rules.mjs';
+import { freePorts } from './lib/ports.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -42,6 +43,7 @@ const pad = (address) => '0x' + address.replace(/^0x/, '').toLowerCase().padStar
 // version 2 of ENS, getState(labelhash): [status, end, owner]; a name that is not listed has not moved there (1 = reserved)
 const REGISTRY_V2 = '0xf60aba43e1f7f3dab1186ff03b561401c9df85e2', moved = new Map();
 const stateOf = (label) => { const [status, end, owner] = moved.get(label) || [1, FUTURE, '0x0']; return '0x' + [status.toString(16), end.toString(16), owner, label, '0'].map((w) => pad(w).slice(2)).join(''); };
+const [A, B, C, D, MOCK] = await freePorts(5), RPC = 'http://127.0.0.1:' + MOCK;       // D: a node joining later (signed tombstones)
 const mock = http.createServer((req, res) => {
   let g = ''; req.on('data', (d) => { g += d; }); req.on('end', () => {
     if (!online) { req.socket.destroy(); return; }
@@ -57,7 +59,7 @@ const mock = http.createServer((req, res) => {
     else result = pad(target === RESOLVER ? (r?.addr || '0x0') : '0x0');                                                                          // addr(node)
     res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result }));
   });
-}).listen(7990, '127.0.0.1');
+}).listen(MOCK, '127.0.0.1');
 // address: the name's address record and (unless extra.registrant) its registry owner. extra.wrapped: the name is wrapped (registry owner = NameWrapper).
 const setOwner = (name, address, extra = {}) => { const d = tool('node', name); address ? table.set(d, { addr: address, owner: extra.registrant || address, wrapped: !!extra.wrapped }) : table.delete(d); if (name.split('.').length === 2) setToken(name, address && (extra.wrapped ? WRAPPER : extra.registrant || address)); };
 // who holds the token of a registered name; a sale changes this and nothing else
@@ -65,7 +67,6 @@ const labelOf = (name) => tool('label', name.split('.').slice(-2)[0]);
 const setToken = (name, address) => address ? tokens.set(labelOf(name), address) : tokens.delete(labelOf(name));
 const expire = (name) => expired.add(tool('label', name.split('.').slice(-2)[0]));
 const raw = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(5000) }); return { code: r.status, body: await r.json().catch(() => null) }; } catch { return { code: 0, body: null }; } };
-const [A, B, C, D] = [7971, 7972, 7973, 7974], RPC = 'http://127.0.0.1:7990';       // D: a node joining later (signed tombstones)
 
 try {
   const selftest = spawnSync(TOOL, ['selftest'], { encoding: 'utf8' });
