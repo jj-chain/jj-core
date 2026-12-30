@@ -149,7 +149,7 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | Name | Meaning |
 |---|---|
 | `jj-checkpoint 1\nnetwork {}\nrules {}\nheight {}\nblock {}\ndate {}\n` | signed checkpoint (see "Known networks and the entry checkpoint") |
-| `JJ site imzasi\nsite: {}\n{}` | site manifest signature text |
+| `JJ site imzasi\nsite: {}\n{}` | text of a signature that a site asks the wallet for: the name of the site, then the text |
 | `JJ baglama\nisim: {}\nadres: {}\nzaman: {}` | name-bridge binding text, signed by an external wallet (Ethereum, Solana) |
 | `JJ ag {}` | root hash input of a named network |
 | `kilit\|{}` | finality vote text, signed by a finality member |
