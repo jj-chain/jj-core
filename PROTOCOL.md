@@ -1256,7 +1256,7 @@ Transport only; no consensus effect (`src/p2p.rs`).
     (`downgrade`).
   - `require`: an old peer is refused, and dropped from the peer list (a `--peers` entry stays in it, and is refused at each request; only the network check goes to it in plain). A pinned peer that answers like an old one is refused
     (`downgrade`) but stays in the list. A plain request is served as a client (reads, wallet
-    POSTs), but its `kimden` never makes it a peer.
+    POSTs), but its `kimden` never makes it a peer, and no parents of a block and no files of a site are fetched on its word.
   - In every mode, a handshake that starts but fails never falls back to plain.
 - **Pins.** After a handshake the node pins URL -> identity and identity -> static key in `peer-ids.json`, which survives
   restarts. `--peers <identity>@http://host:port` pins up front.

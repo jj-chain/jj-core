@@ -440,3 +440,35 @@ fn a_large_newest_block_comes_over_a_slow_line() {
     until("it has the chain", 240, || height(&node) == Some(8));
     println!("{:?}", t.elapsed());
 }
+
+/// Posts this in plain, with the address of a listener as its sender. A node that takes plain peers asks there for what is missing, one that requires encryption asks nobody
+fn asks_a_peer_only(name: &str, path: &str, record: Value, unasked: Value) {
+    let mut n = Net::new(name);
+    for (mode, asks) in [("off", true), ("require", false)] {
+        let node = n.start(mode, &["--discovery", "0", "--block-time", "1", "--mine", "0", "--p2p-encryption", mode]);
+        until("the node opens", 60, || height(&node).is_some());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let sender = fake(move |mut s| { c.fetch_add(1, Ordering::SeqCst); let _ = write!(s, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"); });
+        let mut body = record.clone();
+        body["kimden"] = sender.into();
+        let (_, answer) = jj_core::client::request("POST", &format!("{node}{path}"), Some(&body.to_string()), 20_000).expect("the node answers");
+        assert_eq!(serde_json::from_slice::<Value>(&answer).unwrap(), unasked, "{mode}");
+        if asks { until("the sender is asked", 20, || calls.load(Ordering::SeqCst) > 0); } else {
+            std::thread::sleep(Duration::from_secs(5));
+            assert_eq!(calls.load(Ordering::SeqCst), 0, "{mode}: connections to the sender");
+        }
+    }
+}
+#[test]
+fn only_a_peer_is_asked_for_the_parent_of_a_pushed_block() {
+    let mut block = json!({ "yukseklik": 3, "onceki": "ab".repeat(32), "kazan": "0x".to_string() + &"1".repeat(40), "nonce": 1, "txler": [], "odeme": {}, "zaman": 1, "is": 16 });
+    block["hash"] = jj_core::chain::block_hash(&block).into();
+    asks_a_peer_only("push-block", "/block", json!({ "blok": block }), json!({ "sonuc": "unknown-parent" }));
+}
+#[test]
+fn only_a_peer_is_asked_for_the_files_of_a_site() {
+    let a = jj_core::wallet::account_from_seed([7; 32]);
+    let list = json!({ "tur": "site", "sahip": a.address, "surum": 1, "dosyalar": { "index.html": { "ozet": "ab".repeat(32), "boy": 10, "tur": "text/html" } } }).to_string();
+    asks_a_peer_only("push-site", "/site", json!({ "beyan": { "govde": list, "imza": a.sign_(list.as_bytes()) } }), json!({ "hata": "missing-file" }));
+}

@@ -273,18 +273,33 @@ fn plan_and_old_peer_memory() {
     assert_eq!(s.plan(url, Mode::Prefer, T + p2p::PLAIN_RETRY_MS + 1), Plan::Noise, "after an hour the upgrade is tried again");
     // require: refused and listed for dropping
     assert_eq!(s.on_old_peer("http://127.0.0.1:7802", Mode::Require, T), Action::Refuse("plain-peer"));
-    assert_eq!(s.refused_plain(), ["http://127.0.0.1:7802"]);
     // a pinned peer that seems to answer like an old node is not put on the list of peers to drop
     let known = "http://127.0.0.1:7803";
     s.record(known, &Identity::new_().address, &[7; 32], T);
     assert_eq!(s.on_old_peer(known, Mode::Require, T), Action::Refuse("downgrade"));
-    assert_eq!(s.refused_plain(), ["http://127.0.0.1:7802"]);
+    assert_eq!(s.take_refused_plain(), ["http://127.0.0.1:7802"]);
+    assert!(s.take_refused_plain().is_empty(), "empty once it was read");
+    assert_eq!(s.on_old_peer("http://127.0.0.1:7802", Mode::Require, T + 1), Action::Refuse("plain-peer"));
+    assert_eq!(s.take_refused_plain(), ["http://127.0.0.1:7802"], "refused again, listed again");
     // pinned: a 404 is a downgrade, and the plain memory never applies to it
     s.record(url, &Identity::new_().address, &[1; 32], T);
-    assert!(s.refused_plain().iter().all(|u| u != url));
+    assert!(s.take_refused_plain().is_empty());
     assert_eq!(s.plan(url, Mode::Prefer, T + 2), Plan::Noise);
     assert_eq!(s.on_old_peer(url, Mode::Prefer, T + 3), Action::Refuse("downgrade"));
     assert_eq!(s.plan(url, Mode::Prefer, T + 4), Plan::Noise);
+}
+#[test]
+fn the_list_of_refused_plain_peers_has_a_limit() {
+    let (most, mut s) = (jj_core::peers::REFUSED_PEERS, PinStore::new(None));
+    let url = |i: usize| format!("http://10.0.{}.{}:7801", i / 256, i % 256);
+    for i in 0..most + 50 { assert_eq!(s.on_old_peer(&url(i), Mode::Require, T + i as i64), Action::Refuse("plain-peer")); }
+    // refused again: the newest one now, whenever it came first
+    s.on_old_peer(&url(50), Mode::Require, T + 1_000);
+    s.on_old_peer(&url(most + 50), Mode::Require, T + 1_001);
+    let (mut have, mut want) = (s.take_refused_plain(), std::iter::once(50).chain(52..=most + 50).map(url).collect::<Vec<_>>());
+    have.sort();
+    want.sort();
+    assert_eq!((have.len(), have), (most, want), "the oldest are out");
 }
 
 // ------------------------------------------------------------------ pinning
@@ -391,7 +406,7 @@ fn client_against_old_and_new_servers() {
     let a = server(true, None);
     let url = format!("http://{}", a);
     assert!(matches!(p2p::request(&c, &a, &a.to_string(), &url, req, d), Outcome::Refused));
-    assert_eq!(c.pins.lock().unwrap().refused_plain(), [url.clone()]);
+    assert_eq!(c.pins.lock().unwrap().take_refused_plain(), [url.clone()]);
     // new server: the response comes back through Noise, and the peer is pinned
     let c = ctx(Mode::Require, 1);
     let srv_id = Identity::new_();
@@ -591,7 +606,7 @@ fn a_pin_holds_in_whatever_letters_the_address_is_written() {
     s.record("http://peer.example:7803", &id, &[7; 32], now);
     for u in ["http://PEER.example:7803", "http://peer.example:07803"] {
         assert!(matches!(s.on_old_peer(u, Mode::Require, now), Action::Refuse("downgrade")), "{u}");
-        assert!(s.refused_plain().is_empty() && s.pinned_id(u) == Some(id.as_str()));
+        assert!(s.take_refused_plain().is_empty() && s.pinned_id(u) == Some(id.as_str()));
         // another identity is not taken in, and the same one is no new peer
         assert!(s.pin_state(u, &Identity::new_().address, &[8; 32], now) == PinState::OtherIdentity && s.pin_state(u, &id, &[7; 32], now) == PinState::Same);
     }
@@ -604,7 +619,7 @@ fn a_pin_holds_in_whatever_letters_the_address_is_written() {
     // one without a pin, and its handshake under the other spelling
     assert!(matches!(s.on_old_peer("http://OLD.example:1", Mode::Require, now), Action::Refuse("plain-peer")));
     s.record("http://old.example:1", &id, &[7; 32], now);
-    assert!(s.refused_plain().is_empty());
+    assert!(s.take_refused_plain().is_empty());
     // a file with two spellings: the later contact counts
     let f = std::env::temp_dir().join(format!("jj-pins-{}.json", std::process::id()));
     let other = Identity::new_().address;

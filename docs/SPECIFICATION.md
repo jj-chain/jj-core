@@ -905,7 +905,7 @@ HTTP with JSON bodies, between nodes inside the encrypted transport of PROTOCOL.
 **Transactions with numbers that are no plain integers** (2.1) are not taken into a node's queue (`format`) and not put into the blocks it builds, at any height. Below `strictBlockHeight` a block that holds one is still valid.
 
 A `POST` between nodes also carries `kimden`, the sender's own address `http://<host>:<port>`. A node that gets a block with an unknown parent asks the sender for the parents, one by one, down to a block whose state it has, checks their hashes on the way, and
-then adds them from below. All of this is node behaviour and can change without a change of the rules.
+then adds them from below. A node that requires encryption asks only a sender whose request came encrypted. All of this is node behaviour and can change without a change of the rules.
 
 Mail, messages and sites never enter a block; PROTOCOL.md describes them. The work stamps that nodes ask for there have vectors too. **Vectors:** `stamps.json`.
 

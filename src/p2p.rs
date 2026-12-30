@@ -348,13 +348,19 @@ impl PinStore {
         let a = decide(mode, Answer::OldPeer, pin);
         match a {
             Action::Plain => { self.plain_until.insert(pin_key(url), now + PLAIN_RETRY_MS); }
-            Action::Refuse("plain-peer") => { self.refused_plain.insert(pin_key(url), now); }
+            Action::Refuse("plain-peer") => {
+                self.refused_plain.insert(pin_key(url), now);
+                if self.refused_plain.len() > crate::peers::REFUSED_PEERS {
+                    if let Some(oldest) = self.refused_plain.iter().min_by_key(|(_, t)| **t).map(|(u, _)| u.clone()) { self.refused_plain.remove(&oldest); }
+                }
+            }
             _ => {}
         }
         a
     }
-    /// URLs refused as plain peers under "require" (the node drops them from its peer list)
-    pub fn refused_plain(&self) -> Vec<String> { self.refused_plain.keys().cloned().collect() }
+    /// URLs refused as plain peers under "require" since the last call (the node drops them from its peer list); at most REFUSED_PEERS, oldest out.
+    /// A peer that stays in the list is refused again at the next request, and is here again
+    pub fn take_refused_plain(&mut self) -> Vec<String> { self.refused_plain.drain().map(|(u, _)| u).collect() }
 }
 
 // ---------------------------------------------------------------- node context and the client side
