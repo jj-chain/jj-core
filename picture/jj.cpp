@@ -83,6 +83,7 @@ using std::max;
 #include "network_window.h"
 #include "trial.h"
 #include "swaps.h"
+#include "desk_strip.h"
 #include "tray.h"
 #include "watch.h"
 #ifdef JJ_DENETIM

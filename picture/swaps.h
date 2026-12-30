@@ -522,9 +522,23 @@ static void takasHaber(const char* ne, const std::wstring& y, int kutu = HB_TAKA
   if (!soru.empty()) h.neler.push_back(soru);
   haberYolla(h);
 }
-static std::string takasSoruNo(const TakasSart& q) { return q.takas + " " + q.adim; } // one question, by which its notice knows it. New terms for the same step are the same question: it is not said again
+static std::string takasSoruNo(const TakasSart& q) { // one question, by which its notice knows it: the step, and what its user decides on. Another amount, another side or another last moment is a new question and is said again. New terms with nothing but another network fee are the same one: that changes while nobody does anything
+  auto t = [](const Tutar& m) { return " " + std::to_string(m.n) + m.para; };
+  return q.takas + " " + q.adim + " " + q.kim + t(q.ver) + t(q.al) + " " + std::to_string(q.son);
+}
 static bool takasVar() { return takasPencere && IsWindowVisible(takasPencere); } // the desk is open, wherever its window stands
-static bool takasOnde() { return takasVar(); } // no notice is needed, for the desk shows it. Today that means only that its window is open: minimised, behind another program or under a room counts too, and nothing is said then
+static bool denemeMasaOnde = true; // check build: its windows are never in front
+static bool takasOnde() { // no notice is needed, for the desk shows it: it is in front, or a window that belongs to it. Not when it is minimised, behind another program or under a room
+  if (!takasVar() || IsIconic(takasPencere)) return false;
+  if (denemeKay) return denemeMasaOnde;
+  for (HWND h = GetForegroundWindow(); h; h = GetWindow(h, GW_OWNER))
+    if (h == takasPencere) return true;
+  return false;
+}
+enum { TAKAS_SORU_SAAT = 2 };
+static void takasGeldik(); // desk_strip.h
+static void takasSoruBak(double gecen);
+static void takasSoruYeni(const std::vector<TakasSart>& eski);
 
 // ---- drawing
 static std::wstring takasAnlat(const TakasAcik& t) {
@@ -977,14 +991,7 @@ static void takasGeldi(const std::string& s) {
     }
     takasSorun = harfRakam(s, "trouble");
     takasSayi = takasSuren();
-    auto var = [](const std::vector<TakasSart>& l, const TakasSart& q) { return std::any_of(l.begin(), l.end(), [&](const TakasSart& e) { return e.takas == q.takas && e.adim == q.adim; }); };
-    for (const TakasSart& e : eskiSoru)
-      if (!var(takasSoru, e)) haberSoruGoruldu(takasSoruNo(e)); // answered, or no longer asked. The others stay as they are
-    for (const TakasSart& q : takasSoru) {
-      const bool yeni = !var(eskiSoru, q);
-      if (yeni) kayit("takas: karar bekliyor (%s)", q.adim.c_str());
-      if (yeni && !takasOnde()) takasHaber("soru", takasSoruHaberi(), HB_SORU, takasSoruNo(q));
-    }
+    takasSoruYeni(eskiSoru);
     if (takasG == TG_ONAY && takasSart.adim != "take-offer" && !takasBekler) { // are the terms on the screen still the same
       const TakasSart* yeni = nullptr;
       bool ayni = false;
@@ -1379,7 +1386,10 @@ static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     else if (HIWORD(w) == BN_CLICKED) takasKomut(LOWORD(w));
     return 0;
   case WM_MOUSEWHEEL: takasKaydir(GET_WHEEL_DELTA_WPARAM(w) < 0 ? 1 : -1); return 0;
-  case WM_TIMER: takasYenile(); return 0;
+  case WM_TIMER: w == TAKAS_SORU_SAAT ? takasSoruBak(500) : takasYenile(); return 0;
+  case WM_ACTIVATE:
+    if (LOWORD(w) != WA_INACTIVE) takasGeldik(); // from the taskbar or with Alt and Tab
+    break;
   case WM_CLOSE:
     if (takasIlanVeriliyor()) return 0; // from the taskbar too
     if (takasYaz) {
@@ -1399,7 +1409,7 @@ static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   return DefWindowProcW(h, m, w, l);
 }
 static void takasAc() {
-  haberGeri(HB_SORU | HB_TAKAS | HB_UYARI);
+  takasGeldik();
   if (takasPencere) {
     panelYeniEkran(takasPan); // it can have been hidden while the screen changed
     ShowWindow(takasPencere, denemeKay ? SW_SHOWNA : SW_SHOW);

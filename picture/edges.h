@@ -724,13 +724,15 @@ static bool kenarTikla(POINT p) {
   if (gecOlur(true)) odaGec(KOMSU[ozRenk][y]);
   return true;
 }
-static bool odaTusu(const MSG& m) { // Alt+arrow in a room. True: it is not for the field
+static bool masaGit(); // desk_strip.h
+static bool odaTusu(const MSG& m) { // Alt+arrow in a room, and F2 for what the swap desk says there. True: it is not for the field
   if (!ozPencere || (m.hwnd != ozPencere && !IsChild(ozPencere, m.hwnd))) return false;
   if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) {
     sonTus = GetTickCount64();
     if (!(m.lParam & (1 << 30))) odaTusBekle = false;
   }
   if (odaTusBekle && (m.lParam & (1 << 30)) && (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN || m.message == WM_CHAR || m.message == WM_SYSCHAR)) return true; // held since before the room was there
+  if (m.message == WM_KEYDOWN && m.wParam == VK_F2 && !(m.lParam & (1 << 30)) && masaGit()) return true;
   if (m.message != WM_SYSKEYDOWN || !(m.lParam & (1 << 29)) || !(m.lParam & (1 << 24))) return false; // Alt and the digits of the number pad write a letter: only the arrow keys themselves have bit 24
   const int y = m.wParam == VK_LEFT ? SOL : m.wParam == VK_RIGHT ? SAG : m.wParam == VK_UP ? UST : m.wParam == VK_DOWN ? ALT : -1;
   if (y < 0) return false;

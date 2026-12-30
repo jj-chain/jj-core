@@ -495,7 +495,9 @@ static void haberAyikla(const std::function<bool(Haber&)>& bitti) { // bitti: th
     else haberGitsin();
   }
 }
+static void masaKoy(const Haber& h), masaGeri(int kutu); // desk_strip.h: the same inside an open room
 static void haberKoy(Haber h) {
+  if (takasMi(h)) masaKoy(h);
   auto ayni = [&](const Haber& o) { return o.kutu == h.kutu && o.oda == h.oda && o.ust == h.ust && o.yazi == h.yazi; };
   auto ekle = [](Haber& nereye, const Haber& o) {
     for (const std::string& n : o.neler)
@@ -611,6 +613,7 @@ static bool haberSoruGoruldu(const std::string& no) {
   return vardi;
 }
 static bool haberGeri(int kutu, int oda) { // true: there was one. It was read, or belongs to another wallet: its notice goes. oda: only a notice for this room; -1: any
+  masaGeri(kutu);
   for (int n = 0; n < 2; n++)
     if (kutu & (1 << n)) kutuDendi[n] = 0;
   kutuBorc &= ~kutu;
