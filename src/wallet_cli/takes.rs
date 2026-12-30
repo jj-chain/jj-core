@@ -95,8 +95,11 @@ macro_rules! out { ($desk:expr, $($x:tt)*) => { if !$desk.data { println!($($x)*
 
 /// The node for the steps of a swap that has begun. They have an end by the clock and are never stopped; but right before a step takes a number, what the node has lost is handed over once more,
 /// and if the step takes the number of a kept payment all the same, that is said
+/// what this run of the program read of the chain for its open swaps
+static WALKS: std::sync::LazyLock<crate::swap_run::Walks> = std::sync::LazyLock::new(Default::default);
 struct Anew<'a> { node_: &'a str, first: &'a dyn Fn(), takes: &'a dyn Fn(&str, i64) }
 impl crate::swap_run::Jj for Anew<'_> {
+    fn walks(&self) -> Option<&crate::swap_run::Walks> { Some(&WALKS) }
     fn get(&self, path: &str) -> Option<Value> {
         let Some(account) = path.strip_prefix("/seq/") else { return NodeAt(self.node_).get(path) };
         (self.first)();

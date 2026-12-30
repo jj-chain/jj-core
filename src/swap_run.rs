@@ -1,15 +1,25 @@
 //! Carries out an agreed swap of JJ against a coin of another chain (`deal` has the texts and the checks, `other` what a chain has to bring). `go_on` looks at both chains and does the
 //! next step, if it is time for one. It can be called again at any moment, also after a crash: everything it needs is in the swap's file, and that is
 //! written before each step (`save`), never after it.
-use crate::chain::{full, sha, MIN_FEE};
+use crate::chain::{full, sha, signed_by_sender, MIN_FEE};
 use crate::deal::*;
 use crate::other::{Other, Outcome, Place};
 use crate::wallet::Account;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
+/// What a walk down from this tip found (`walk`): the tip, its height, and the transaction with the height of its block
+type Walk = (String, i64, Option<(i64, Value)>);
+/// The last walk for each question. A block with the same hash has the same blocks below it, so the next walk ends where the last one began
+pub type Walks = std::sync::Mutex<HashMap<String, Walk>>;
 /// The own JJ node
-pub trait Jj { fn get(&self, path: &str) -> Option<Value>; fn send(&self, tx: &Value) -> Option<Value>; }
+pub trait Jj {
+    fn get(&self, path: &str) -> Option<Value>;
+    fn send(&self, tx: &Value) -> Option<Value>;
+    /// Where a program that looks again and again keeps what it read. None: each look reads everything
+    fn walks(&self) -> Option<&Walks> { None }
+}
 /// `network`: the network of the wallet that signs. The node may only agree with it (`rules`), never name another
 pub struct World<'a> { pub jj: &'a dyn Jj, pub network: &'a str, pub other: &'a dyn Other, pub now: i64, pub save: &'a dyn Fn(&Kept) -> Result<(), String> }
 /// `secrets`: what the secrets of the own offers are made from (`from_seed`)
@@ -68,22 +78,92 @@ fn free_sequence(w: &World, a: &str) -> Outcome<i64> {
     w.jj.get(&format!("/seq/{}", a)).and_then(|s| full(s.get("sira"))).ok_or_else(|| OFF.into())
 }
 fn with_network(mut f: Vec<(&'static str, Value)>, network: &str) -> Vec<(&'static str, Value)> { if !network.is_empty() { f.push(("ag", json!(network))); } f }
-/// Were the JJ of this lock taken with the secret (by `who`, if given)? Looks from the tip down to the block that made the lock: a claim can only stand above it.
-/// None: the node did not hand out every block down to there, so nobody knows. Where coins went is never guessed.
-fn taken(w: &World, lock: &str, who: Option<&str>) -> Option<bool> {
-    let mut h = w.jj.get("/tip")?["tepe"].as_str()?.to_string();
-    loop {
+/// Reads the blocks from the tip down to the first transaction that `look` picks, at most down to `floor`. None: the node did not hand out every one of them.
+fn walk(w: &World, question: &str, floor: i64, look: impl Fn(&[Value]) -> Option<&Value>) -> Option<Walk> {
+    let tip = w.jj.get("/tip")?["tepe"].as_str()?.to_string();
+    let known = w.jj.walks().and_then(|k| k.lock().unwrap().get(question).cloned());
+    let (mut h, mut top) = (tip.clone(), None);
+    let found = loop {
+        if let Some((_, height, found)) = known.as_ref().filter(|k| k.0 == h) { top.get_or_insert(*height); break found.clone(); }
         let b = w.jj.get(&format!("/block/{}", h)).filter(|b| b["hash"] == h.as_str())?;
-        let l = b["txler"].as_array()?;
-        if l.iter().any(|t| t["tur"] == "takas-al" && t["kilit"] == lock && t.get("acar").is_some() && who.map_or(true, |a| t["gon"] == a)) { return Some(true); }
-        if full(b.get("yukseklik"))? <= 1 || l.iter().any(|t| t["tur"] == "takas-kilit" && id_of(t) == lock) { return Some(false); }
+        let height = full(b.get("yukseklik"))?;
+        top.get_or_insert(height);
+        if let Some(t) = look(b["txler"].as_array()?) { break Some((height, t.clone())); }
+        if height <= floor.max(1) { break None; }
         h = b["onceki"].as_str()?.to_string();
-    }
+    };
+    let done = (tip, top?, found);
+    if let Some(k) = w.jj.walks() { k.lock().unwrap().insert(question.into(), done.clone()); }
+    Some(done)
+}
+/// Were the JJ of this lock taken with the secret (by `who`, if given)? Looks from the tip down to the block that made the lock: a claim can only stand above it.
+/// Not below `floor`, for a lock that is in no block any more. None: the node did not hand out every block down to there, so nobody knows. Where coins went is never guessed.
+fn taken(w: &World, lock: &str, who: Option<&str>, floor: i64) -> Option<bool> {
+    let (_, _, found) = walk(w, &format!("taken {} {}", lock, who.unwrap_or("")), floor, |l| {
+        let claim = |t: &&Value| t["tur"] == "takas-al" && t["kilit"] == lock && t.get("acar").is_some() && who.map_or(true, |a| t["gon"] == a);
+        l.iter().find(claim).or_else(|| l.iter().find(|t| t["tur"] == "takas-kilit" && id_of(t) == lock))
+    })?;
+    Some(found.is_some_and(|(_, t)| t["tur"] == "takas-al"))
 }
 const UNKNOWN: &str = "The lock on the JJ is gone. Your JJ node does not show all blocks now, so it cannot be seen yet where the JJ went. Leave the program on.";
-fn send(w: &World, tx: &Value) -> Outcome<()> {
+/// Below this height is nothing of a lock: it was signed later. A few blocks are allowed for a tip that was left
+fn signed_after(tx: &Value) -> Option<i64> { Some(full(tx.get("son"))? - 1 - JJ_LOCK_BLOCKS - FEW) }
+/// So many blocks deep a transaction has to be before anything is said: until then the node may just have another tip
+const FEW: i64 = 3;
+/// What became of the number of a lock that is not there, and the height. `Own`: this lock was in a block. `Raised`: the same lock with another fee (`raise`), which has another id.
+/// `Other`: another transaction of the account has the number. `No`: none of these is in a block
+enum Used { Own(i64), Raised(i64, Value), Other(i64), No }
+/// From the tip down to where the lock was signed, and a little further: its number was free there. The tip it began with, its height, and what it found
+fn used(w: &World, tx: &Value) -> Option<(String, i64, Used)> {
+    let same = |t: &&Value| t["gon"] == tx["gon"] && t.get("ag") == tx.get("ag") && full(t.get("sira")).is_some_and(|n| Some(n) == full(tx.get("sira"))) && signed_by_sender(t);
+    let plain = |t: &Value| { let mut t = t.clone(); if let Some(o) = t.as_object_mut() { o.remove("ucret"); o.remove("imza"); } t };
+    let (tip, top, found) = walk(w, &format!("used {}", id_of(tx)), signed_after(tx)?, |l| l.iter().find(&same))?;
+    Some((tip, top, match found {
+        None => Used::No,
+        Some((h, t)) if id_of(&t) == id_of(tx) => Used::Own(h),
+        Some((h, t)) if plain(&t) == plain(tx) => Used::Raised(h, t),
+        Some((h, _)) => Used::Other(h),
+    }))
+}
+/// The lock is not there, and the node says that it cannot enter a block now: it waits, or it was in a block already, or it can never enter one
+fn not_locked(kept: &mut Kept, w: &World, tx: &Value) -> Outcome<Said> {
+    let waits = || Ok(wait("locking-jj", LOCKING));
+    // no need to read blocks as long as it waits
+    if w.jj.get("/pending").and_then(|l| l.as_array().map(|l| l.iter().any(|t| id_of(t) == id_of(tx)))).unwrap_or(false) { return waits(); }
+    let Some((began, tip, found)) = used(w, tx) else { return waits() };
+    let last = w.jj.get("/confirmed").and_then(|c| full(c.get("yukseklik")));
+    // what was read belongs to one tip
+    if w.jj.get("/tip").map_or(true, |t| t["tepe"] != began.as_str()) { return waits(); }
+    // no block takes it any more
+    let late = full(tx.get("son")).is_some_and(|end| tip >= end);
+    match found {
+        // before its end only the other person can give it back
+        Used::Own(h) if tip - h >= FEW && kept.notes.contains_key("seen") => Ok(done("returned", BACK)),
+        // the next look sees where the JJ went
+        Used::Own(h) if tip - h >= FEW => { kept.notes.insert("seen".into(), json!(true)); (w.save)(kept)?; waits() }
+        // from now on this is the lock of the swap: the next look sees it. Whoever has the answer with the one of before finds no lock and pays nothing, and the JJ return
+        Used::Raised(h, t) if tip - h >= FEW => {
+            if let Some(d) = kept.deal.as_mut() { d.lock = id_of(&t); }
+            kept.notes.insert("lockTx".into(), t);
+            kept.notes.insert("raised".into(), json!(true));
+            (w.save)(kept)?;
+            waits()
+        }
+        Used::Other(h) if tip - h >= FEW => {
+            let t = format!("Another transaction of this account took the number of this lock, in block {}. Nothing is locked.", h);
+            Ok(if late || last.is_some_and(|c| c >= h) { done("not-locked", format!("The swap did not happen. {}", t)) } else { wait("lock-number-taken", format!("{} The swap can only still happen if the network leaves that block.", t)) })
+        }
+        Used::No if late => Ok(done("not-locked", "The swap did not happen. The lock came into no block, and it is too late for it now. Nothing is locked.")),
+        _ => waits(),
+    }
+}
+const BACK: &str = "The swap did not happen. Your JJ are back.";
+const LOCKING: &str = "Your JJ are being locked. Wait for the next block.";
+/// Ok(false): the node says that the number is not the next one, or, of a lock whose end height has come (`late`), that it is over
+fn send(w: &World, tx: &Value) -> Outcome<bool> { send_late(w, tx, false) }
+fn send_late(w: &World, tx: &Value, late: bool) -> Outcome<bool> {
     let r = w.jj.send(tx).ok_or("Your JJ node does not answer. It is not known whether it took the transaction; start again to go on.")?;
-    match r["sonuc"].as_str() { None if r.get("sonuc").map_or(false, |x| x.is_null()) => Ok(()), Some("seq") => Ok(()), x => Err(format!("The node refused the transaction: {}.", x.filter(|s| s.len() <= 40 && s.bytes().all(|c| c.is_ascii_lowercase() || c == b'-')).unwrap_or("no reason that can be read"))) }
+    match r["sonuc"].as_str() { None if r.get("sonuc").map_or(false, |x| x.is_null()) => Ok(true), Some("seq") => Ok(false), Some("swap-end") if late => Ok(false), x => Err(format!("The node refused the transaction: {}.", x.filter(|s| s.len() <= 40 && s.bytes().all(|c| c.is_ascii_lowercase() || c == b'-')).unwrap_or("no reason that can be read"))) }
 }
 
 // ---------------------------------------------------------------- before the swap
@@ -169,13 +249,19 @@ fn seller(kept: &mut Kept, k: &Keys, w: &World) -> Outcome<Said> {
     }
     w.other.check()?;
     let v = view(w, &d.lock, &d.ask.network)?;
-    if v.lock.is_some() && kept.notes.get("seen").is_none() { kept.notes.insert("seen".into(), json!(true)); (w.save)(kept)?; }
+    if v.lock.is_some() && kept.notes.get("seen").is_none() { kept.notes.insert("seen".into(), json!(true)); kept.notes.remove("free"); (w.save)(kept)?; }
     // The JJ are gone although this program never showed the secret: somebody else knows it. Then there is nothing left to protect, only to take
-    let leaked = v.lock.is_none() && kept.notes.contains_key("seen") && match taken(w, &d.lock, None) { Some(t) => t, None => return Ok(wait("jj-unseen", UNKNOWN)) };
+    let leaked = v.lock.is_none() && kept.notes.contains_key("seen") && match taken(w, &d.lock, None, kept.notes.get("lockTx").and_then(signed_after).unwrap_or(1)) { Some(t) => t, None => return Ok(wait("jj-unseen", UNKNOWN)) };
     if v.lock.is_none() && !leaked {
-        if kept.notes.contains_key("seen") { return Ok(done("returned", "The swap did not happen. Your JJ are back.")); }
         let tx = kept.notes.get("lockTx").cloned().ok_or("The file of this swap is damaged: the lock is missing.")?;
-        return match send(w, &tx) { Ok(()) => Ok(wait("locking-jj", "Your JJ are being locked. Wait for the next block.")), Err(e) => Err(e) };
+        let late = full(tx.get("son")).is_some_and(|end| v.tip >= end);
+        // before the end height nothing returns by itself: the block with the lock can have been left, and then it is handed over again
+        if late && kept.notes.contains_key("seen") { return Ok(done("returned", BACK)); }
+        let said = if send_late(w, &tx, late)? { wait("locking-jj", LOCKING) } else { not_locked(kept, w, &tx)? };
+        // `back` is asked without the node
+        let free = matches!(&said, Said::Wait(t) if t.0 == "lock-number-taken");
+        if free != kept.notes.contains_key("free") { if free { kept.notes.insert("free".into(), json!(true)); } else { kept.notes.remove("free"); } (w.save)(kept)?; }
+        return Ok(said);
     }
     let (found, mut why) = w.other.find(&d.ask.pays_from, &d.hash)?;
     for (id, other) in found {
@@ -192,7 +278,7 @@ fn seller(kept: &mut Kept, k: &Keys, w: &World) -> Outcome<Said> {
         let over = kept.notes.get("lockTx").and_then(|t| full(t.get("vakit"))).map_or(true, |end| w.now > end);
         return Ok(if over { done("leaked-lost", format!("{} No coins were locked for you, so the JJ are lost.", t)) } else { wait("leaked", format!("{} If the other person has locked coins for you, they are being taken. Leave the program on.", t)) });
     }
-    Ok(match why { Some(t) => wait("other-lock-wrong", t), None => wait("jj-locked", "Your JJ are locked. The other person has not locked anything yet. If nothing comes, your JJ return by themselves.") })
+    Ok(match why { Some(t) => wait("other-lock-wrong", t), None if kept.notes.contains_key("raised") => wait("jj-locked", "Your JJ are locked, but the fee of the lock was raised, and that made it another lock than the one in your answer. The program of the other person does not find it and will hardly lock anything. If nothing comes, your JJ return by themselves."), None => wait("jj-locked", "Your JJ are locked. The other person has not locked anything yet. If nothing comes, your JJ return by themselves.") })
 }
 fn hash32(h: &str) -> Option<[u8; 32]> { hex::decode(h).ok()?.try_into().ok() }
 /// Never shows a secret that does not open the lock: with the words of another wallet, or a damaged file, it would be another one
@@ -213,6 +299,8 @@ pub fn back(kept: &Kept) -> Option<Back> {
         // the seller can take the coins until the end, and shows the secret with it; `may_pay` has made sure that the JJ stay locked for GAP_MS after that
         return Some(Back::By { at: kept.notes.get("pay")?["end"].as_i64()? + GAP_MS - CLAIM_MS, lost: true });
     }
+    // another transaction has the number of the lock: it is in no block, and only this program hands it over
+    if kept.notes.contains_key("free") { return None; }
     // the secret has been shown: the coins have to be taken before their lock ends
     if kept.notes.contains_key("claim") { return Some(Back::Within { ms: 0, lost: true }); }
     // the buyer can lock at any moment from now on. Whoever is not there to take the coins gets the JJ back
@@ -295,7 +383,7 @@ fn take_jj(kept: &mut Kept, d: &Deal, k: &Keys, w: &World, secret: &str, fee: Op
     let Some(l) = v.lock else {
         // Any claim of this address counts, not only the last one in the file: a block can take in the first claim just when this program, started again, makes
         // the next one
-        match taken(w, &d.lock, Some(&k.jj.address)) {
+        match taken(w, &d.lock, Some(&k.jj.address), 1) {
             Some(true) => return Ok(done("complete", format!("The swap is complete. The JJ are at {}.{}", crate::services::write_address(&k.jj.address).unwrap_or_default(), dear(kept)))),
             Some(false) => {}
             None => return Ok(wait("jj-unseen", UNKNOWN)),
