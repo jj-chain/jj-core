@@ -117,7 +117,7 @@ fn both_ways_of_keeping_blocks_give_the_same_chain() {
                 for (h, _) in m.blocks.iter() { assert_eq!(m.block(&h).as_deref(), f.z.block(&h).as_deref()); }
                 f.room = usize::MAX; f.flush();
                 let (again, said) = Disk::start(&d.chain(), 3);
-                assert_eq!((said, &again.z.tip, again.z.blocks.len(), again.z.finalized_height), (None, &m.tip, m.blocks.len(), m.finalized_height));
+                assert_eq!((said, &again.z.tip, again.z.blocks.len()), (None, &m.tip, m.blocks.len()));
                 let pending = std::mem::take(&mut f.z.pending);
                 f = again; f.z.pending = pending;
                 let (places, held, cached, _) = f.store.size();

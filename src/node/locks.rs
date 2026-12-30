@@ -28,7 +28,8 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::test_node;
+    use super::super::tests::{node_with_members, vote_of};
+    use crate::finality::Checkpoint;
     use super::*;
     use crate::deal::JjView;
     use crate::wallet::{account_from_seed, add_network};
@@ -41,8 +42,7 @@ mod tests {
     }
     #[test]
     fn one_lock_and_the_locks_of_an_address() {
-        let mut d = test_node(mpsc::channel().0);
-        d.z = Chain::new_(Config::from_rules(&json!({ "initialWork": 2, "swapHeight": 1 }), 1));
+        let (mut d, members) = node_with_members(json!({ "initialWork": 2, "swapHeight": 1, "finalityV2Height": 1 }), 3);
         let (a, b) = (account_from_seed([1; 32]), account_from_seed([2; 32]));
         mine(&mut d, &a.address);
         let t = a.signed(add_network(vec![("tur", json!("takas-kilit")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(UNIT)), ("ozet", json!("ab".repeat(32))), ("son", json!(100)), ("vakit", json!(5)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))], &d.z.config.network));
@@ -57,9 +57,15 @@ mod tests {
         for x in [&a.address, &b.address] { let l = get(&mut d, &format!("/swaps/{}", x)).1; assert_eq!((l["locks"].as_array().unwrap().len(), &l["locks"][0]), (1, &v["lock"])); }
         assert_eq!(get(&mut d, &format!("/swaps/{}", "0".repeat(88))).0, 400);
         assert_eq!(get(&mut d, &format!("/swaps/{}", account_from_seed([3; 32]).address)).1["locks"], json!([]));
-        // the final state decides what is final
-        d.z.finality_tip = Some(d.z.tip.clone());
-        d.z.finalized_height = 2;
+        // the final state decides what is final: block 2 is, once the votes for it and for block 3 are in the chain
+        let (root, s, t) = (d.z.root.clone(), Checkpoint::new(0, &d.z.root), Checkpoint::new(2, &d.z.tip));
+        mine(&mut d, &a.address);
+        let next = Checkpoint::new(3, &d.z.tip);
+        for (from, to) in [(&s, &t), (&t, &next)] {
+            assert_eq!(get(&mut d, &format!("/swap/{}", id)).1["final"], json!(false));
+            for m in &members { d.z.add_vote(vote_of(&root, m, from, to)).unwrap(); }
+            mine(&mut d, &a.address);
+        }
         assert_eq!(get(&mut d, &format!("/swap/{}", id)).1["final"], json!(true));
         for bad in ["", "x", &id[1..], &id.to_uppercase(), &format!("{}0", id)] { assert_eq!(get(&mut d, &format!("/swap/{}", bad)), (400, json!({ "hata": "id" })), "{}", bad); }
         // both are there on the public port

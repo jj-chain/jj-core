@@ -8,7 +8,7 @@
 set -euo pipefail
 umask 077
 data=${DATA_DIR:-/var/lib/jj-testnet/node} to=${BACKUP_DIR:-/var/backups/jj-testnet}
-files=(zincir.jsonl rules.json kilit.json kimlik.json noise-key.json peer-ids.json hizmet.jsonl zarflar.jsonl finality-halt.json oy-kaydi.jsonl)
+files=(zincir.jsonl rules.json kimlik.json noise-key.json peer-ids.json hizmet.jsonl zarflar.jsonl finality-halt.json oy-kaydi.jsonl)
 grows=(zincir.jsonl hizmet.jsonl zarflar.jsonl oy-kaydi.jsonl)
 
 [ -f "$data/kimlik.json" ] || { echo "no node in $data yet, nothing to copy"; exit 0; }

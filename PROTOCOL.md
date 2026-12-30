@@ -152,7 +152,6 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | `JJ site imzasi\nsite: {}\n{}` | site manifest signature text |
 | `JJ baglama\nisim: {}\nadres: {}\nzaman: {}` | name-bridge binding text, signed by an external wallet (Ethereum, Solana) |
 | `JJ ag {}` | root hash input of a named network |
-| `kilit\|{}` | finality vote text, signed by a finality member |
 | `kilit2\|{}\|{}\|{}\|{}\|{}` | finality v2 vote text (chain root, target height, target hash, source height, source hash), signed by a member |
 | `JJ dugum listesi\|{}` | digest input of a prober's node list (specification, 7.4) |
 | `JJ RandomX tohum 0` | RandomX key of the first epoch |
@@ -446,7 +445,6 @@ Node.
 | `join.json` | the entry checkpoint, the decision to start without one, node options kept by `jjnet setup`, and the branch given up for the checkpoint (`{ checkpoint: { height, hash }, fromGenesis, node: { port, peers, mine, network, block-time }, left }`) |
 | `zincir.jsonl.torn-<offset>` | a half-written last line cut off the chain file after a crash (the newest 5) |
 | `zincir.jsonl.damaged` | a damaged chain file put aside by `jjnet repair-chain` |
-| `kilit.json` | latest finality proof |
 | `oy-kaydi.jsonl` | finality v2 vote log: every vote the node signed, fsynced before it is sent |
 | `vote-log-marker.json` | count and hash of the vote log this node wrote last (`{ address, count, hash, seen, state, why, floor }`); never in a backup |
 | `verified-chain.json` | which first part of the chain file this node has verified (`{ bytes, sha256, refused, mac }`, keyed with its identity); never in a backup |
@@ -616,7 +614,6 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `kesin` | confirmed |
 | `kesinOdul` | confirmed reward |
 | `kilit` | finality |
-| `kilitEnAz` | finality minimum |
 | `kilitUyesi` | finality member |
 | `kilitYuksekligi` | finalized height |
 | `kimden` | from |
@@ -829,7 +826,7 @@ than 30 days counts, with a warning that says to get a newer release or checkpoi
 - A peer whose chain, asked for by this node, has another block there is dropped until a restart. A block that somebody pushes cannot cause that.
 - The node does not mine before C is stored. `/status` shows `entryCheckpoint`: `{ height, hash, reached }`.
 - A chain file from before C was known is loaded as it is. If its chain reaches C's height without C, the node does not start (`CHECKPOINT CONFLICT`). If it ends
-  below, the node goes on to C; when C arrives, a branch that does not lead to it ends, also one that the old finality rule or finality v2 had made final.
+  below, the node goes on to C; when C arrives, a branch that does not lead to it ends, also one that finality v2 had made final.
   With finality v2, a fork too deep for the ordinary sync is loaded by a deep resync, as one ordered by the operator. Without finality v2 such a
   node has to start again without its chain file.
 
@@ -879,12 +876,6 @@ Node settings only; no consensus effect (`src/peers.rs`).
 
 Node behaviour only; no consensus effect.
 
-- **Finality signatures, v1** (`POST /finality`, and `/finality-votes` of peers). A signature for a block the node has is kept and passed on
-  only if the signer is a member for that block (message score in the state before the block at or above the threshold) and the signature
-  over `kilit|<hash>` is valid. If the block is not there yet, a valid signature waits and is judged when the block arrives; until then
-  it is not passed on. Waiting signatures are limited (`src/early_sigs.rs`): members at the node's tip have room of their own, for 64
-  missing blocks each; all other addresses share room for 128 blocks with 128 signatures each, oldest block out first. A signature that
-  found no room comes back with `/finality-votes` once its block is final.
 - **Time of mail and messages.** With `kimden` (node to node) `zaman` is the time the record was first seen, so its lifetime (30 days for
   mail, 7 for messages) does not start again at every node. A time later than the receiving node's clock becomes the time of arrival;
   a record past its lifetime is refused (`expired`). Without `kimden` the node sets the time itself. The time is not part of what makes
@@ -900,8 +891,6 @@ Node behaviour only; no consensus effect.
 
 Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. A block whose time is too far ahead of the node's clock (`time-ahead`) says nothing about the peer the first two times; the third different one, without a good block between them and with less than 10 minutes from one to the next, counts like a block that was not given, and so does each after it. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but two in a row, of which one was slow and the other slow or missing, in either order, lead to the same pause, unless this peer gave a good block within the last 3 minutes and no other peer that is in no pause itself did. While all peers are slow or silent, each has 15 seconds. So a peer whose tip takes more than 6 seconds, over a line with about 0.75 seconds or more each way, is followed only while no quicker one answers. If the node does not know a tip, it goes back from there until a block follows on one that it has, and then takes them all in order. The first 10 blocks come one by one (`GET /block/<hash>`), then in runs: `GET /blocks/<hash>?most=<n>`
 gives this block and those below it, at most `n` (1 to 500; without `most` 500) and about 4 MB. A node that does not know `most` sends its 500. The number follows the speed of the line, so that an answer takes about 20 seconds. It is halved after an answer that did not come; after two of them in a row the next 100 blocks come one by one, and after each further loss twice as many as before, up to 4000. A single request is repeated up to 4 times. If the newest block itself is asked for and has not come after 6 seconds, with name, connection and handshake, the peer has its turn (below) for it, with the time that a large answer has.
-
-**Votes** (`/finality-votes`) are asked for by themselves, from one peer every 2 seconds, chosen by chance. It has 10 seconds for the list and the blocks named in it together; a block that needs longer comes by way of the tips. A peer that took 5 seconds or more is left out for 60 seconds, as long as a peer that is not left out has given a valid signature within the last 3 minutes.
 
 **Turns.** Nothing of a chain can be checked before it meets a block that the node has, so an invented one looks like a real one until then. Peers therefore fetch in turns. After 120 seconds, and the answer that is under way, the next peer that names an unknown block has its turn, first the one whose last turn is the longest ago, or that has waited the longest if it had none; if none waits, the same peer goes on. A peer under a new address, or one that left the list and came back, stands behind all that wait already. Meanwhile the tips of all peers are asked for as always. An honest peer beside k others that invent chains needs about k + 1 times as long, however long those chains are. A connection that broke costs 5 seconds. A peer whose chain is refused, or that sends a wrong block, is not asked for blocks for as long as its turn took, 5 seconds to 10 minutes, and for 5 seconds if no other peer waits. A block that one peer sent may turn out bad in the turn of another one, because the hash does not cover all that can stand in a block: then everything the first one sent is dropped, it is not asked for blocks for 10 minutes, and the block is fetched again from the peer whose turn it is.
 
@@ -942,10 +931,10 @@ gets 400 `{ "hata": "address" }`. The answer is below 400 bytes whatever the num
 | `yukseklik` | height of the node's tip |
 | `bakiye` | balance at the tip; 0 for an address without an entry |
 | `sira` | next sequence number, the node's waiting transactions counted (as in `/seq/<address>`) |
-| `kilitYuksekligi` | height of the last final block, the same number as `yukseklik` in `/confirmed`. With finality v2 the highest block marked `kilit`; a RECOVERY final does not count. 0 (v2: null) if there is none |
+| `kilitYuksekligi` | height of the last final block, the same number as `yukseklik` in `/confirmed`: the highest block marked `kilit`; a RECOVERY final does not count. null if there is none, 0 without finality v2 |
 | `kesin` | balance in the state of that block; 0 for an address without an entry there; null if there is no such state: nothing is final yet, or the final block is so far back that its state is no longer kept |
 
-`kesin` can be above `bakiye` (JJ spent since). Once finality v2 has started, `kilitYuksekligi` in `/status` stays at the last v1 final.
+`kesin` can be above `bakiye` (JJ spent since). `kilitYuksekligi` in `/status` is the same height, but 0 if there is none.
 
 In `/status` the node's identity, `adres`, stands before all lists: a prober reads the answer of a node that it only measures up to there and no further.
 

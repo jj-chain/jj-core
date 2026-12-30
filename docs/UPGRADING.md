@@ -42,7 +42,7 @@ cannot be converted, because its blocks are signed and hashed in the old form. S
 If 0.3 finds a `rules.json` that it does not follow, it says `RULES INVALID` with the reason and ends with exit code 3. It writes nothing into the directory: put the old program back and the node goes on. The reasons so far:
 
 - The rules name no network (`these rules name no network ...`). `jjnet node --network <name> --block-time <seconds>` in an empty directory starts a network; one without a name cannot be started any more.
-- The rules have one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight` and `nameCommitHeight` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`).
+- The rules have one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers` and `finalityMin` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`).
   Every network of 0.2 that has a name has some of them, so this is the sentence that its directory gets. Do not take the keys out of the file: the chain in the directory was made with them. In a new network what they switched on holds from the
   first block, without a key.
 - A key that this program does not know (`rules: unknown key ...`): a typing mistake, or a file for another program. 0.2 followed such a file and said nothing.
@@ -95,7 +95,7 @@ copy them yourself:
 | `finality-halt.json` | a halt after conflicting finals, or your decision about it |
 | `rules.json` | the rules; a chain without them does not start |
 | `join.json` | the checkpoint the node started with and the options kept by `jjnet setup` (not every node has it). Without it the node no longer insists on that block |
-| `zincir.jsonl`, `kilit.json` | the chain and the last finality proof; peers have the chain |
+| `zincir.jsonl` | the chain; peers have it |
 | `hizmet.jsonl`, `zarflar.jsonl`, `dosya/` | sites, mailboxes, mail, messages, files |
 
 **Do not copy `vote-log-marker.json`.** The node tells by it whether the vote log is the one it wrote last. If you copied the whole directory or a disk
@@ -167,7 +167,7 @@ The order matters. Do not start a step before the one above it is confirmed.
 2. **Check the version, node by node.** Every known node must show the release's number in `/status` `version`, and its operator
    confirms the commit from `jjnet --version` or the start log; the commit is not public. `peerVersionClaims` on your own node shows peers you may have forgotten. An unknown node is a reason to wait, not to assume.
 3. **Enough members.** At least 5 scored finality members. (The program needs 3; with 3 or 4, one or two silent nodes stop finality.) The goal is at least 3 operators; as long as one runs them all, a final says only that this operator's nodes voted for it.
-4. **The rules file with the pinned start block.** Choose S: an existing, recent block, final under the old rule, whose state has those members.
+4. **The rules file with the pinned start block.** Choose S: an existing, recent block that every node has on its chain, some hours deep, whose state has those members.
    `finalityV2Start` holds its height and hash. The node warns when the set at S has fewer members than `finalityMinMembers`.
 5. **The height in the future.** The same file sets `finalityV2Height` H, with time for every operator to install it. The program refuses a pin
    without the height, so steps 4 and 5 are one file. Rehearse it on a copy of the chain with `verify-chain`. Publish the file and its rules
@@ -242,7 +242,7 @@ What the node does (tests: `tests/chain_file.rs`, `blocks_on_disk.rs`, `votelog_
 | `finality-halt.json` present | Stays halted until you decide | README.md, "The limit W" |
 
 These files are replaced in one step (a new version is written beside the old one, synced, and renamed), so a crash leaves the old one or the new one: `rules.json`,
-`kilit.json`, `zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, a prober's `<key file>.state`, the chain file when another chain is adopted, and the wallet's
+`zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, a prober's `<key file>.state`, the chain file when another chain is adopted, and the wallet's
 `name-commits.json`. `kimlik.json`, `noise-key.json`, the prober's key and the keystore are made whole or not at all, and never overwritten. A backup that fails leaves the earlier one of the
 day. A leftover `*.new` is an unfinished version and can be deleted while the node is stopped.
 The wallet's `handed-over.json` is replaced in one step too. An older wallet does not read it. So before you go back to one, run `send-again` for each keystore,

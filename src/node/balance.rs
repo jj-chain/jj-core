@@ -8,9 +8,11 @@ impl Node {
     pub(super) fn confirmed_state(&self) -> (Option<i64>, Option<&Arc<State>>) {
         match self.z.finality_v2_tip() {
             Some(f) => { let k = f.branch.highest_kilit(); (k.as_ref().map(|k| k.height), k.and_then(|k| self.z.states.get(&k.hash))) }
-            None => (Some(self.z.finalized_height), self.z.finality_tip.as_ref().and_then(|k| self.z.states.get(k))),
+            None => (Some(0), None),
         }
     }
+    /// The height of the last final state, 0 if there is none yet
+    pub(super) fn final_height(&self) -> i64 { self.confirmed_state().0.unwrap_or(0) }
     /// An address without an entry has 0. `kesin` is null while there is no last final state to read (none yet, or no longer kept).
     /// `own_only` for every address: page_refused in node.rs says why.
     pub(super) fn balance_of(&self, address: &str) -> Reply {
@@ -28,9 +30,9 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{http, test_node};
+    use super::super::tests::{http, node_with_members, test_node, vote_of};
     use super::*;
-    use crate::finality::{Checkpoint, Link, Vote};
+    use crate::finality::Checkpoint;
     use crate::wallet::transfer_tx_;
 
     fn get(d: &mut Node, path_: &str) -> (u16, Value) { let r = d.request("GET", path_, b""); (r.code_, serde_json::from_slice(&r.body).unwrap()) }
@@ -75,24 +77,26 @@ mod tests {
         assert_eq!(get(&mut d, &format!("/balance/{}?x=1", a.address)).0, 200);
     }
     /// The block after `parent` with these transactions, built by a node that has nothing else
-    fn block(d: &Node, parent: &str, list: &[Value]) -> Value {
+    fn block(d: &Node, parent: &str, list: &[Value]) -> Value { block_with(d, parent, list, &[]) }
+    fn block_with(d: &Node, parent: &str, list: &[Value], votes: &[crate::finality::Vote]) -> Value {
         let mut z = Chain::new_(d.z.config.clone());
+        z.states.insert(z.root.clone(), d.z.states[&d.z.root].clone());
         let mut path_ = Vec::new();
         let mut h = parent.to_string();
         while h != d.z.root { let b = d.z.block(&h).unwrap(); h = b["onceki"].as_str().unwrap().into(); path_.push(b); }
         for b in path_.iter().rev() { z.add_block(b, i64::MAX).unwrap(); }
         for t in list { assert_eq!(z.add_tx(t), None); }
+        for v in votes { z.add_vote(v.clone()).unwrap(); }
         let (mut b, work) = z.candidate(&"0".repeat(88), 200, local_time());
         find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
         b
     }
-    /// The votes of the members bring the tip back to a block that was left for a heavier branch, and another transaction has come into the place of the waiting one: what is handed in
-    /// next is held against the state after that one, not against the one of before
+    /// The votes of the members bring the tip back to a branch that was left for a heavier one, and another transaction has come into the place of the waiting one: what is handed
+    /// in next is held against the state after that one, not against the one of before
     #[test]
     fn a_tip_that_comes_back_does_not_bring_back_what_was_counted() {
-        let mut d = test_node(mpsc::channel().0);
-        let (a, b, m) = (crate::wallet::account_from_seed([1; 32]), Identity::new_(), Identity::new_());
-        d.z.config.finality_members = vec![m.address.clone()];
+        let (mut d, m) = node_with_members(json!({ "window": 2, "finalityV2Height": 1 }), 3);
+        let (a, b) = (crate::wallet::account_from_seed([1; 32]), Identity::new_());
         let network = d.z.config.network.clone();
         let pay = |amount: i64, seq: i64| transfer_tx_(&a, &b.address, amount, MIN_FEE, seq, &network);
         for _ in 0..2 { mine(&mut d, &a.address); }
@@ -102,15 +106,19 @@ mod tests {
         let (small, large) = (pay(1, 0), pay(has - 10 * MIN_FEE, 0));
         assert_eq!(d.z.add_tx(&small), None);
         let mut top = fork;
-        for list in [vec![large.clone()], vec![]] {
+        for list in [vec![large.clone()], vec![], vec![]] {
             let x = block(&d, &top, &list);
             d.z.add_block(&x, i64::MAX).unwrap();
             top = x["hash"].as_str().unwrap().into();
         }
         assert_eq!((&d.z.tip, d.z.pending.len()), (&top, 0));
+        // the block after the first one has the votes for it: one block less, and it is the tip
         let h = first["hash"].as_str().unwrap();
-        assert!(d.z.finality(h, &json!([{ "adres": m.address, "imza": m.sign_(format!("kilit|{}", h).as_bytes()) }])));
-        assert_eq!((d.z.tip.as_str(), &d.z.pending), (h, &vec![large]));
+        let (s, t) = (Checkpoint::new(0, &d.z.root), Checkpoint::new(3, h));
+        let votes: Vec<_> = m.iter().map(|x| vote_of(&d.z.root, x, &s, &t)).collect();
+        let back = block_with(&d, h, &[], &votes);
+        d.z.add_block(&back, i64::MAX).unwrap();
+        assert_eq!((d.z.tip.as_str(), &d.z.pending), (back["hash"].as_str().unwrap(), &vec![large]));
         assert_eq!(d.z.add_tx(&pay(20 * MIN_FEE, 1)), Some("balance"));
         assert_eq!(d.z.add_tx(&pay(MIN_FEE, 1)), None);
     }
@@ -183,21 +191,6 @@ mod tests {
         let v = of(&mut d, &a.address);
         assert!(v["bakiye"] == i64::MAX && v.to_string().len() < 200, "{}", v);
     }
-    #[test]
-    fn the_balance_at_the_last_final_block_without_finality_v2() {
-        let mut d = test_node(mpsc::channel().0);
-        let (a, m) = (Identity::new_(), Identity::new_());
-        d.z.config.finality_members = vec![m.address.clone()];
-        mine(&mut d, &a.address);
-        let first = d.z.state().balance[&a.address];
-        let h = d.z.tip.clone();
-        mine(&mut d, &a.address);
-        assert_eq!(agrees(&mut d, &a.address)["kesin"], Value::Null);
-        assert!(d.z.finality(&h, &json!([{ "adres": m.address, "imza": m.sign_(format!("kilit|{}", h).as_bytes()) }])));
-        let v = agrees(&mut d, &a.address);
-        assert_eq!((v["kilitYuksekligi"].as_i64(), v["kesin"].as_i64(), v["bakiye"].as_i64().unwrap() > first), (Some(1), Some(first), true));
-        assert_eq!(agrees(&mut d, &m.address)["kesin"], 0, "an address without an entry, once something is final");
-    }
     /// With finality v2 "final" means the highest block marked kilit: a RECOVERY final does not count, as in /confirmed.
     #[test]
     fn with_finality_v2_a_recovery_final_does_not_count() {
@@ -211,10 +204,7 @@ mod tests {
         let mut state = (*d.z.states[&root]).clone();
         for m in &members { state.score.entry("mesaj").or_default().insert(m.address.clone(), 1.0); }
         d.z.states.insert(root, Arc::new(state));
-        let vote = |d: &mut Node, s: &Checkpoint, t: &Checkpoint| for m in &members[..3] {
-            let l = Link::new(&on, s.clone(), t.clone());
-            d.z.add_vote(Vote { voter: m.address.clone(), sig: m.sign_(l.text().as_bytes()), link: l }).unwrap();
-        };
+        let vote = |d: &mut Node, s: &Checkpoint, t: &Checkpoint| for m in &members[..3] { d.z.add_vote(vote_of(&on, m, s, t)).unwrap(); };
         let mut at = vec![Checkpoint::new(0, &d.z.tip)];          // at[h]: the block at height h
         let mut had = vec![0];                                    // had[h]: a's balance there
         let mut step = |d: &mut Node, at: &mut Vec<Checkpoint>| {
@@ -236,6 +226,7 @@ mod tests {
         assert_eq!(get(&mut d, "/confirmed?h=12").1["finalityV2"], json!({ "final": 12, "kilit": 2, "lock": "recovery", "h": 12 }));
         vote(&mut d, &at[13], &at[14]);
         assert_eq!(step(&mut d, &mut at), (Some(13), Some(13)));
+        assert_eq!(agrees(&mut d, &Identity::new_().address)["kesin"], 0, "an address without an entry, once something is final");
     }
     #[test]
     fn both_ports_answer_and_web_pages_cannot_read_it() {

@@ -1,12 +1,12 @@
 // JJ protocol helpers for the end-to-end test suites: keys, transaction builders, signing, block hash,
-// proof-of-work checks, work stamps, finality votes, and a small in-memory reference chain (ReferenceChain)
+// proof-of-work checks, work stamps, and a small in-memory reference chain (ReferenceChain)
 // that applies the same transaction and block rules as the original JavaScript prototype.
 // Node built-ins only (Node 21.7+ recommended; no npm packages).
 //
 // PROTOCOL BYTES ARE FROZEN. Everything that is signed, hashed or sent to the Rust node keeps the original
 // (Turkish) wire spelling: JSON keys and their order (tur, gon, al, miktar, ucret, sira, imza, odul, damga,
 // isim, yukseklik, onceki, kazan, nonce, zorluk, txler, odeme, zaman, is, ...), transaction kind values
-// ("para", "isim", "devir", "bag", "deneme"), and signed texts ("kilit|" + hash). Only JS identifiers and
+// ("para", "isim", "devir", "bag", "deneme"). Only JS identifiers and
 // comments are English.
 //
 import { createHash, hash as oneShotHash, generateKeyPairSync, createPublicKey, randomBytes, sign as edSign, verify as edVerify } from 'node:crypto';
@@ -133,8 +133,6 @@ export async function buyName(w, name, network, { get, post }) {
 export const txFee = (t) => (t.tur === 'para' || t.tur === 'devir' ? t.ucret : 0);      // fee paid to the block miner
 // reward binding: a node identity names the wallet that receives its service share, with a work stamp (`damga`); `stamped` false leaves it out.
 export const bindTx = (w, rewardAddress, seq, stamped, network) => { const t = { tur: 'bag', gon: w.address, odul: rewardAddress, sira: seq, ag: network }; if (stamped) for (t.damga = 0; !workOk(sha(JSON.stringify(t)), BIND_BITS); t.damga++); return sign(t, w); };
-// finality (lock) vote: signature over the text "kilit|" + block hash
-export const finalitySig = (w, blockHashHex) => ({ adres: w.address, imza: edSign(null, Buffer.from('kilit|' + blockHashHex), w.privateKey).toString('hex') });
 
 // ---------------------------------------------------------------- work stamps and proof of work
 export const stampOk = (text, stamp, bits) => Number.isSafeInteger(stamp) && stamp >= 0 && workOk(sha(text + '|' + stamp), bits);
@@ -211,17 +209,17 @@ export function computePayouts(s, height, miner, fees) {
 }
 
 // In-memory reference chain (port of the prototype's `Dugum`). Used by suites to mine blocks locally, check
-// tx/block acceptance and finality locks without a running node.
+// tx/block acceptance without a running node.
 // `network` names the network; the first block stands on its root.
 // Blocks keep their protocol field names (yukseklik, onceki, kazan, zorluk, txler, odeme, nonce, zaman, is, hash).
 export class ReferenceChain {
   constructor(options) {
-    this.config = { difficulty: 10, probers: [], lockMembers: [], ...options };
+    this.config = { difficulty: 10, probers: [], ...options };
     if (!this.config.network) throw new Error('a network has a name');
     const root = this.root = rootOf(this.config.network);
     this.blocks = new Map(); this.states = new Map([[root, emptyState()]]);
-    this.heights = new Map([[root, 0]]); this.totalWork = new Map([[root, 0]]); this.tip = root; this.locks = new Map(); this.pending = [];
-    this.stateOrder = []; this.lockHeight = 0; this.lockTip = null;
+    this.heights = new Map([[root, 0]]); this.totalWork = new Map([[root, 0]]); this.tip = root; this.pending = [];
+    this.stateOrder = [];
   }
   state() { return this.states.get(this.tip); }
   now() { return this.config.now ? this.config.now() : Date.now(); }
@@ -266,18 +264,16 @@ export class ReferenceChain {
     for (const [a, m] of Object.entries(correct)) { s.balance[a] = (s.balance[a] || 0) + m; minted += m; }
     s.supply += minted - fees;
     this.blocks.set(b.hash, b); this.states.set(b.hash, s); this.heights.set(b.hash, b.yukseklik); this.stateOrder.push([b.yukseklik, b.hash]); this.totalWork.set(b.hash, this.totalWork.get(b.onceki) + b.is);
-    if (this.totalWork.get(b.hash) > this.totalWork.get(this.tip) && this.isLocked(b.hash)) this.switchTip(b.hash);
+    if (this.totalWork.get(b.hash) > this.totalWork.get(this.tip)) this.switchTip(b.hash);
     this.prune();
     return null;
   }
-  // states below the highest lock (or stateDepth blocks under the tip) are dropped; blocks are kept
+  // states more than stateDepth blocks under the tip are dropped; blocks are kept
   prune() {
-    const floor = Math.max(this.heights.get(this.tip) - (this.config.stateDepth ?? 300), this.lockHeight);
+    const floor = this.heights.get(this.tip) - (this.config.stateDepth ?? 300);
     while (this.stateOrder.length && this.stateOrder[0][0] < floor) this.states.delete(this.stateOrder.shift()[1]);
     if (floor > 0) this.states.delete(this.root);
   }
-  isAncestor(a, descendant) { let x = descendant; const ha = this.heights.get(a); while (x !== this.root && this.heights.get(x) > ha) x = this.blocks.get(x).onceki; return x === a; }
-  isLocked(h) { return !this.lockTip || this.isAncestor(this.lockTip, h); }
   switchTip(h) {
     const nb = this.blocks.get(h);
     if (nb.onceki === this.tip) {
@@ -290,18 +286,5 @@ export class ReferenceChain {
     const included = new Set([...newPath].flatMap((x) => this.blocks.get(x).txler.map((t) => t.imza)));
     this.tip = h;
     this.pending = [...back, ...this.pending].filter((t) => !included.has(t.imza));
-  }
-  // finality lock: more than 2/3 of lockMembers sign "kilit|" + hash
-  lock(h, sigs) {
-    const text = 'kilit|' + h, valid = new Set();
-    for (const { adres: address, imza: sig } of sigs) {
-      if (!this.config.lockMembers.includes(address) || !sigFormatOk(address, sig)) continue;
-      try { if (sigStrict(address, sig) && edVerify(null, Buffer.from(text), publicKeyOf(address), Buffer.from(sig, 'hex'))) valid.add(address); } catch {}
-    }
-    if (valid.size * 3 <= this.config.lockMembers.length * 2 || !this.blocks.has(h)) return false;
-    this.locks.set(h, true);
-    if (this.heights.get(h) > this.lockHeight) { this.lockHeight = this.heights.get(h); this.lockTip = h; }
-    if (!this.isAncestor(h, this.tip)) this.switchTip(h);
-    return true;
   }
 }

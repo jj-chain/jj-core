@@ -3,14 +3,14 @@
 // reference chain (lib/protocol.mjs); the Rust core applies the same rules.
 // Usage: node tests/e2e/format-test.mjs
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { ReferenceChain, wallet, transferTx, bindTx, nameTx, finalitySig, blockHash, workEnough, UNIT } from './lib/protocol.mjs';
+import { ReferenceChain, wallet, transferTx, bindTx, nameTx, blockHash, workEnough, UNIT } from './lib/protocol.mjs';
 
 let ok = 0, failed = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
 
 {
-  const a = wallet(), b = wallet(), m1 = wallet(), m2 = wallet(), m3 = wallet();
-  const z = new ReferenceChain({ network: 'format-1', difficulty: 6, lockMembers: [m1.address, m2.address, m3.address] });
+  const a = wallet(), b = wallet();
+  const z = new ReferenceChain({ network: 'format-1', difficulty: 6 });
   for (let i = 0; i < 3; i++) z.accept(z.mine(a.address));
   const t = transferTx(a, b.address, UNIT, 100000, 0, 'format-1'), attempt = (x) => z.addTx(x) ?? 'accepted';
   check('transfer with junk appended to the signature is rejected', attempt({ ...t, imza: t.imza + 'zz' }) === 'sig');
@@ -33,10 +33,6 @@ const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok 
   for (;;) { const h = blockHash(forged); if (workEnough(h, forged.is)) { forged.hash = h; break; } forged.nonce++; }
   const verdict = z.accept(forged);
   check('block carrying a tx with a broken signature is rejected', verdict === 'tx-sig', String(verdict));
-  // finality votes
-  const last = z.tip, v1 = finalitySig(m1, last), v2 = finalitySig(m2, last), v3 = finalitySig(m3, last);
-  check('a lock with one junk vote does not count (two of three members are not enough)', z.lock(last, [v1, { ...v2, imza: v2.imza + 'zz' }, { ...v3, imza: v3.imza.toUpperCase() }]) === false);
-  check('three valid votes make the lock', z.lock(last, [v1, v2, v3]) === true && z.lockTip === last);
 }
 console.log(`\n${ok} ok, ${failed} failed`);
 process.exit(failed ? 1 : 0);

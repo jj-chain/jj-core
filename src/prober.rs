@@ -8,7 +8,7 @@
 //! Usage: jjnet prober --nodes http://127.0.0.1:7801,http://127.0.0.1:7802 --key <file> [--own 1] [--interval 900] [--mail-wait 4] [--exit-with-parent]
 //!        --own: so many entries at the beginning of --nodes are the prober's own nodes (docs/PROBERS.md, "Its own nodes"). Their word is taken for what the others are
 //!        measured by and for what is in the chain, and they get the rounds. All others are only measured
-//!        --interval: seconds between two rounds. On a network without finality v2 set 300 (docs/PROBERS.md, "Interval")
+//!        --interval: seconds between two rounds (docs/PROBERS.md, "Interval")
 //!        jjnet prober --key <file> --address      only prints the prober's address (to be put in rules.json)
 //! The key file has the same format as the JavaScript prober's ({ gizli: PKCS8 hex }); its content is never printed anywhere.
 mod ask;

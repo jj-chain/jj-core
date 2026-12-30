@@ -23,7 +23,7 @@ All keys are throwaway keys with seeds that anybody can compute (`spec/keys.json
 | `scores.json` | scores after each result as the bits of the double; medians | 7 |
 | `payouts.json` | reward by height; `odeme` for several nodes | 8 |
 | `prober-records.json` | a record, its list digest and its result bytes | 7.4 |
-| `finality.json` | vote texts and records, slashable pairs, epochs, ranks, changes of sets, majorities | 10, 15 |
+| `finality.json` | vote texts and records, slashable pairs, epochs, ranks, changes of sets, majorities | 10 |
 | `bonds.json` | slashing arithmetic, end of the grace | 11 |
 | `parameters.json` | all parameters with default and range | 12 |
 | `rules.json` | rules files that are accepted or refused | 9 |

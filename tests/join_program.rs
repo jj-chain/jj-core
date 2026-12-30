@@ -614,7 +614,7 @@ fn a_network_starts_only_without_the_keys_of_jjnet_0_2() {
     let _ = p.kill(); let _ = p.wait();
     assert!(runs, "the new network runs");
     let r: Value = serde_json::from_slice(&std::fs::read(made.join("rules.json")).unwrap()).unwrap();
-    const OLD: [&str; 8] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight"];
+    const OLD: [&str; 10] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin"];
     for k in OLD { assert!(r.get(k).is_none(), "{k}"); }
     for k in OLD {
         let dir = d.0.join(k);

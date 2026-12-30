@@ -209,7 +209,7 @@ try {
     '/block/' + h64, '/bind/test.eth', '/name/abc', '/names/' + addr, '/seq/' + addr, '/mail/' + tag24, '/envelope/' + tag24, '/file/' + h64, '/site/' + addr, '/site-proof/' + h64 + '?salt=' + hex(16), '/mailbox-of/' + addr, '/binds-by-address/' + addr];
   const pg = []; for (const p of publicGets) pg.push(await status(u(PUB) + p));          // one at a time: the public port allows 8 connections per address
   check(`${publicGets.length} public GET paths pass the public port (200 or 404, never 403)`, pg.every((c) => c === 200 || c === 404), JSON.stringify(publicGets.map((p, i) => [p.split('?')[0].slice(0, 20), pg[i]]).filter((x) => x[1] === 403 || x[1] === 0)));
-  const publicPosts = ['/peer', '/block', '/finality', '/tx', '/file', '/site', '/mailbox-of', '/mail', '/envelope'];
+  const publicPosts = ['/peer', '/block', '/vote', '/evidence', '/tx', '/file', '/site', '/mailbox-of', '/mail', '/envelope'];
   const pp = []; for (const p of publicPosts) pp.push(await status(u(PUB) + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
   check(`the ${publicPosts.length} node-to-node POST paths pass the public port (not 403)`, pp.every((c) => c > 0 && c !== 403), JSON.stringify(publicPosts.map((p, i) => [p, pp[i]])));
   const shut = []; for (const p of ['/s/abc/', '/wallet-requests', '/chain', '/bridge']) shut.push(await status(u(PUB) + p));
@@ -313,7 +313,7 @@ try {
     if (p === '/tip') { const n = liarTips++; if (n % 3 === 0) { return sendBadChunked(s, badChunkedServed++); } if (n % 3 === 1) { chunkedServed++; return sendChunked(s, { tepe: FAKE_TIP, yukseklik: 10_000_000 }); } return send(s, 200, { tepe: FAKE_TIP, yukseklik: 10_000_000 }); }
     if (p.startsWith('/block/')) { liarBlocks++; return; }                       // never answers: the socket is held open
     if (p === '/peers') return send(s, 200, liarPeers);
-    if (p === '/finality-votes' || p === '/pending' || p === '/sites' || p === '/mailboxes-stamped') return send(s, 200, []);
+    if (p === '/pending' || p === '/sites' || p === '/mailboxes-stamped') return send(s, 200, []);
     return send(s, 404, { hata: 'none' });
   });
   start(V, ['--peers', `${u(H)},${u(LIAR)}`, ...await joinArgs(u(H)), '--mine', '0', '--discovery-interval', '2', '--address', u(DEAD)]);     // unreachable own address: H cannot push blocks to V, V catches up only by polling
@@ -343,7 +343,7 @@ try {
     if (p === '/time') return send(s, 200, { saat: Date.now() });
     if (p === '/tip') { malChunked++; return sendChunked(s, { tepe: malTip.hash, yukseklik: malTip.yukseklik }); }
     if (p.startsWith('/block/')) { const b = malBy.get(p.slice(7)); if (!b) return send(s, 404, { hata: 'none' }); malChunked++; return sendChunked(s, b); }
-    if (p === '/peers' || p === '/finality-votes' || p === '/pending' || p === '/sites' || p === '/mailboxes-stamped') return send(s, 200, []);     // hides every other node
+    if (p === '/peers' || p === '/pending' || p === '/sites' || p === '/mailboxes-stamped') return send(s, 200, []);     // hides every other node
     return send(s, 404, { hata: 'none' });
   });
   start(E, ['--peers', u(MAL), ...await joinArgs(u(H)), '--mine', '0', '--discovery-interval', '2', '--address', u(DEAD)]);

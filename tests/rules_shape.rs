@@ -9,7 +9,7 @@ fn address(c: char) -> String { format!("302a300506032b6570032100{}", c.to_strin
 fn whole() -> Value {
     json!({ "network": "n", "difficulty": 12, "futureLimit": 1000, "blockTime": 60000, "window": 20, "initialWork": 4096, "randomxHeight": 9, "randomxVersion": 2, "randomxEpoch": 2048, "randomxLag": 64, "randomxInitialWork": 10,
         "minFee": 100000, "scoreHeight": 1, "probers": [address('a')], "proberSchedule": [{ "height": 5, "probers": [] }, { "height": 9, "probers": [address('b')] }], "proberSetHeight": 1, "proberRecordHeight": 1,
-        "stateDepth": 300, "finalityMin": 3, "seeds": ["http://127.0.0.1:1"], "params": [], "p2pEncryption": "require" })
+        "stateDepth": 300, "seeds": ["http://127.0.0.1:1"], "params": [], "p2pEncryption": "require" })
 }
 #[test]
 fn a_malformed_value_names_its_key_and_what_it_needs() {
@@ -21,7 +21,7 @@ fn a_malformed_value_names_its_key_and_what_it_needs() {
         for v in [json!("5000"), json!(5000.0), json!(-1), json!(true), json!([1])] { let e = refused(&with(k, v.clone())).unwrap_or_else(|| panic!("{} {}", k, v)); assert!(e.contains(&format!("{} must be an integer from 0", k)) && e.contains(&v.to_string()), "{}", e); }
     }
     for (k, good, bad) in [("difficulty", vec![0, 52], vec![-1, 53]), ("initialWork", vec![1], vec![0]), ("randomxInitialWork", vec![1], vec![0]), ("blockTime", vec![1], vec![0]), ("window", vec![1], vec![0]), ("randomxVersion", vec![1, 2], vec![0, 3]), ("minFee", vec![0], vec![-1]),
-        ("futureLimit", vec![0], vec![-1]), ("randomxEpoch", vec![0], vec![-1]), ("randomxLag", vec![0], vec![-1]), ("stateDepth", vec![0], vec![-1]), ("finalityMin", vec![0], vec![-1])] {
+        ("futureLimit", vec![0], vec![-1]), ("randomxEpoch", vec![0], vec![-1]), ("randomxLag", vec![0], vec![-1]), ("stateDepth", vec![0], vec![-1])] {
         for v in good { assert_eq!(refused(&with(k, json!(v))), None, "{} {}", k, v); }
         for v in bad.into_iter().map(|x| json!(x)).chain([json!("1"), json!(1.0), json!(1.5), json!(9_007_199_254_740_992i64)]) { let e = refused(&with(k, v.clone())).unwrap_or_else(|| panic!("{} {}", k, v)); assert!(e.contains(k) && e.contains("must be an integer from"), "{}", e); }
     }
@@ -55,7 +55,7 @@ fn a_network_needs_a_name() {
 /// A key of jjnet 0.2 says that the file is of a network of that program. It is said before anything else that is wrong with the file, whatever the value is
 #[test]
 fn a_key_of_jjnet_0_2_is_refused_with_its_name() {
-    for k in ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight"] {
+    for k in ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin"] {
         let says = Some(format!("these rules are of a network of jjnet 0.2 (they have {k}). This program does not open it; use jjnet 0.2 for that network"));
         for v in [json!(1), json!(0), Value::Null, json!(5000), json!("1"), json!(1.5)] {
             let mut r = whole();

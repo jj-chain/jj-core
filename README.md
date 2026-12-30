@@ -158,14 +158,14 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
     before using bonds (PROTOCOL.md, "Bonded membership", has the numbers).
   - `--finality-vote-now` skips the quarantine. Dangerous with a bond: use it once, only if you know that no vote was forgotten
     or accept the loss, and never leave it in a start script.
-- Probers (`jjnet prober`) test every 900 s by default. **On a network without finality v2 start them with `--interval 300`**:
+- Probers (`jjnet prober`) test every 900 s by default:
 
   | | 300 s | 900 s |
   |---|---|---|
   | A new node is scored as a member after | 10 minutes | 30 minutes |
   | A dead node loses its membership and its part of the rewards after | 25 minutes | 75 minutes |
 
-  Before finality v2 a dead member of a small set holds up finality for that time. [`docs/PROBERS.md`](docs/PROBERS.md), "Interval", has the reasons.
+  [`docs/PROBERS.md`](docs/PROBERS.md), "Interval", has the reasons.
 - Bonded membership (rules key `bondHeight`): a member also needs a bond. Send JJ to the node's own address (`adres` in `/status`), then
   `jjnet bond --identity <data>/kimlik.json --expect-network <name>`; `jjnet unbond --identity ...` asks for it back. `/status` shows the bond under
   `finalityV2.bonds`. Never run one identity in two nodes of a network: conflicting votes cost half the bond.

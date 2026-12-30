@@ -92,6 +92,16 @@ fn vote_text_refused() {
     assert_eq!(Link::parse(&format!("kilit2|{o}|1|{}|0|0", t)), None);
 }
 
+/// Nothing signs the text of the rule before v2, and nothing asks whether it is signed. Only a test of the node hands it in
+#[test]
+fn the_vote_text_of_the_rule_before_v2_is_gone() {
+    fn files(dir: &std::path::Path, l: &mut Vec<std::path::PathBuf>) { for f in std::fs::read_dir(dir).unwrap() { let f = f.unwrap().path(); if f.is_dir() { files(&f, l); } else if f.extension().map_or(false, |x| x == "rs") { l.push(f); } } }
+    let mut l = Vec::new();
+    files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut l);
+    assert!(l.len() > 40);
+    let found: Vec<String> = l.iter().flat_map(|f| std::fs::read_to_string(f).unwrap().lines().filter(|x| x.contains("kilit|")).map(String::from).collect::<Vec<_>>()).collect();
+    assert!(found.len() == 1 && found[0].contains("a vote of jjnet 0.2"), "{found:#?}");
+}
 #[test]
 fn vote_signature() {
     let (a, other) = (acct(1), acct(2));

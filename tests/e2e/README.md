@@ -58,7 +58,7 @@ node tests/e2e/<name>.mjs
 | `finality-v2-partition-test.mjs` | Finality v2 during and after short partitions, and the removal of a member that votes twice for one height. | |
 | `finality-v2-long-partition-test.mjs` | What each side of a partition longer than an epoch does, during the cut and after it. | |
 | `finality-v2-resync-test.mjs` | A node that was cut off for long loads the chain of the others as a whole, or refuses if the cut was too long. | |
-| `rx-finality-test.mjs` | Finality goes on when a chain switches from SHA-256 to RandomX. | |
+| `rx-finality-test.mjs` | Finality v2 goes on when a chain switches from SHA-256 to RandomX. | |
 | `prober-record-test.mjs` | Compact prober records keep every round once and in order while the prober runs across the height at which they start. | |
 
 ### Wallet, mail, sites and offers

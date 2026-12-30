@@ -372,7 +372,7 @@ fn a_whole_branch_from_a_deep_resync_is_held_to_the_checkpoint_too() {
 }
 #[test]
 fn another_branch_in_an_old_chain_file_ends_when_the_checkpoint_is_reached() {
-    // the file was written before the checkpoint existed: it follows a heavier branch from height 4 on, even final by the old rule
+    // the file was written before the checkpoint existed: it follows a heavier branch from height 4 on
     for whole in [false, true] {
         let (mut right, mut wrong) = (chain(false), chain(false));
         let common = grow(&mut right, 3, 0, EVEN);
@@ -380,7 +380,6 @@ fn another_branch_in_an_old_chain_file_ends_when_the_checkpoint_is_reached() {
         let (r, w) = (grow(&mut right, 5, 0, SLOW), grow(&mut wrong, 2, 1, FAST));
         let mut z = chain(false);
         add_all(&mut z, &common); add_all(&mut z, &w);
-        z.finality_tip = Some(id(&w[0]).into()); z.finalized_height = 4;
         z.pin = Some(Pin::new(6, id(&r[2])));
         assert_eq!(z.tip, id(&w[1]));
         assert!(z.take_left().is_none());
@@ -389,7 +388,7 @@ fn another_branch_in_an_old_chain_file_ends_when_the_checkpoint_is_reached() {
             assert!(add_all(&mut z, &r[..2]).is_empty() && z.tip == id(&w[1]), "by work alone it would stay there");
             assert!(add_all(&mut z, &r[2..]).is_empty());
         }
-        assert_eq!((z.tip.as_str(), z.finality_tip.as_ref()), (id(&r[4]), None), "whole {whole}");
+        assert_eq!(z.tip, id(&r[4]), "whole {whole}");
         assert!(w.iter().all(|b| !z.states.contains_key(id(b))));
         // what was given up, for the log, /status and the side file
         let left = z.take_left().unwrap();

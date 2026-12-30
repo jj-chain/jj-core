@@ -83,11 +83,7 @@ in every node.
 
 ## Finality
 
-### The rule before finality v2
-
-Nodes with a high enough message score sign the first block they see at each height. A block with signatures of more than two thirds
-of them counts as final. There is no penalty for signing two branches and no argument that conflicting finals are impossible. Treat
-it as a helpful sign, not as settlement.
+Below `finalityV2Height`, and on a network without that key, no block is final: a heavier branch can replace any block down to `stateDepth`.
 
 ### Finality v2
 

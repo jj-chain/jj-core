@@ -132,7 +132,7 @@ installed go on accepting it, so say so loudly.
 **Making a checkpoint.**
 
 1. Choose a block that is final and will stay so. With finality v2: `/confirmed?h=<height>` says `kilit`, not `recovery`. Without finality v2: at
-   least `stateDepth` blocks (300 by default) below the tip, and final by the old rule if the network has it.
+   least `stateDepth` blocks (300 by default) below the tip.
 2. Read its hash from at least two nodes of different operators: `GET /block/<hash>` must give the same height on both, and both must follow that chain.
 3. Write the text. Six lines, each ending in a line feed and not in carriage return and line feed, so use Linux or Git Bash:
 

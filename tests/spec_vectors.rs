@@ -482,7 +482,6 @@ fn finality() -> Value {
     let bonded = fin::next_bonded_set(&set(&[0, 1, 2, 3]), &set(&[0, 1, 2, 4, 5]), &locked, &s.hash, &r);
     let passes: Vec<Value> = [(3usize, 2usize), (3, 3), (4, 2), (4, 3), (5, 3), (5, 4), (6, 4), (6, 5)].iter().map(|(n, v)| json!({ "members": n, "votes": v, "enough": set(&(0..*n).collect::<Vec<_>>()).supermajority(&(0..*v).map(node).collect()) })).collect();
     json!({ "about": "Votes, evidence, epochs and changes of member sets. `heightEpochSnapshot`: H 100, start checkpoint 90, E 720. `ranks`: rank and index in `identities`, lowest first. `changes` (finalityChangeBps 2500, finalityChangeMin 1) and `bondedChange` name identities by index.",
-        "v1": { "text": format!("kilit|{}", t.hash), "voter": m.address, "signature": m.sign_(format!("kilit|{}", t.hash).as_bytes()) },
         "vote": { "root": root, "text": v.text(), "record": fin::vote_record(&v).to_string(), "evidence": fin::evidence_record(&Evidence { first: v, second: w }).to_string() },
         "parse": parse, "slashable": pairs, "heightEpochSnapshot": epochs, "identities": who, "snapshotHash": s.hash, "ranks": ranks, "setSizeAndChangeLimit": limits, "changes": changes,
         "bondedChange": { "previous": [0, 1, 2, 3], "wanted": [0, 1, 2, 4, 5], "bondHeights": { "0": 5, "1": 5, "2": 5, "4": 9, "5": 8 }, "next": names(&bonded) }, "supermajority": passes })
@@ -1213,7 +1212,7 @@ fn rules_files() -> Value {
         ("a key of jjnet 0.2: times", json!({ "timedHeight": 1 }), false), ("the same key without a value", json!({ "timedHeight": null }), false), ("a key of jjnet 0.2: the limit for times", json!({ "timeHeight": 1 }), false),
         ("a key of jjnet 0.2: the strict form", json!({ "strictBlockHeight": 1 }), false), ("a key of jjnet 0.2: the block limit", json!({ "blockLimitHeight": 1 }), false),
         ("a key of jjnet 0.2: fees", json!({ "feeHeight": 1 }), false), ("a key of jjnet 0.2: the name of the network in transactions", json!({ "networkSigHeight": 1 }), false), ("a key of jjnet 0.2: name transfers", json!({ "transferHeight": 1 }), false),
-        ("a key of jjnet 0.2: names with a commitment", json!({ "nameCommitHeight": 1 }), false),
+        ("a key of jjnet 0.2: names with a commitment", json!({ "nameCommitHeight": 1 }), false), ("a key of jjnet 0.2: finality before v2", json!({ "finalityMin": 3 }), false), ("a key of jjnet 0.2: its members", json!({ "finalityMembers": [] }), false),
         ("swapMin below minFee", swaps(json!({ "params": p(json!({ "swapMin": 99_999 })) })), false), ("swapMin below a higher minFee", swaps(json!({ "minFee": 100_000_001 })), false), ("the same numbers without swapHeight", json!({ "minFee": 100_000_001 }), true),
         ("one score per prober before scores start at 0.5", json!({ "scoreHeight": 6, "proberSetHeight": 5 }), false), ("at the same height", json!({ "scoreHeight": 5, "proberSetHeight": 5 }), true),
         ("records", records(json!({})), true), ("records before one score per prober", records(json!({ "proberSetHeight": 10 })), false), ("records of all probers in a quarter of a block", records(json!({ "probers": keys(&["prober-1", "prober-2"]), "params": p(json!({ "blockMaxBytes": 50_000 })) })), false),

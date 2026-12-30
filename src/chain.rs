@@ -223,8 +223,6 @@ pub struct Config {
     pub randomx_lag: Option<i64>,
     /// work required in the first blocks after switching to RandomX (the old method's work is meaninglessly large for RandomX)
     pub randomx_initial_work: Option<f64>,
-    /// addresses allowed to sign block finality votes
-    pub finality_members: Vec<String>,
     /// how many blocks back from the tip states are kept (default 300)
     pub state_depth: Option<i64>,
     /// network name (rules file "network"). The chain root depends on it: blocks of another network cannot join this chain. Empty: `check_params` refuses
@@ -275,13 +273,14 @@ const INTEGERS: &[(&str, i64, i64)] = &[
     ("scoreHeight", 0, MAX), ("proberSetHeight", 0, MAX), ("proberRecordHeight", 0, MAX), ("finalityV2Height", 0, MAX), ("bondHeight", 0, MAX), ("swapHeight", 0, MAX), ("randomxHeight", 0, MAX),
     // above 52 no block could state the first required work, 2^difficulty
     ("difficulty", 0, 52), ("initialWork", 1, MAX), ("randomxInitialWork", 1, MAX), ("blockTime", 1, MAX), ("window", 1, 1_000_000), ("futureLimit", 0, MAX), ("minFee", 0, MAX),
-    ("randomxVersion", 1, 2), ("randomxEpoch", 0, MAX), ("randomxLag", 0, MAX), ("stateDepth", 0, MAX), ("finalityMin", 0, MAX),
+    ("randomxVersion", 1, 2), ("randomxEpoch", 0, MAX), ("randomxLag", 0, MAX), ("stateDepth", 0, MAX),
 ];
 const MAX: i64 = SAFE as i64;
 /// The other keys of a rules file
-const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "finalityMembers", "finalityV2Start"];
-/// Keys of jjnet 0.2 that said from which height on a form of blocks or of transactions was over. There is one form now, from block 1 on
-const OLD_KEYS: &[&str] = &["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight"];
+const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "finalityV2Start"];
+/// Keys of jjnet 0.2: heights from which on a form of blocks or of transactions was over (there is one form now, from block 1 on), and what was said of the
+/// finality before v2, which is gone
+const OLD_KEYS: &[&str] = &["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin"];
 /// What is said of rules without a name for the network
 const NO_NAME: &str = "these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
 fn old_key(k: &Value) -> Option<String> {
@@ -350,7 +349,6 @@ impl Config {
             randomx_epoch: height("randomxEpoch"),
             randomx_lag: k.get("randomxLag").and_then(|v| v.as_i64()),
             randomx_initial_work: k.get("randomxInitialWork").and_then(|v| v.as_f64()),
-            finality_members: k.get("finalityMembers").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
             state_depth: k.get("stateDepth").and_then(|v| v.as_f64()).map(|x| x as i64),
             network: k.get("network").and_then(|v| v.as_str()).unwrap_or("").into(),
             prober_schedule: {
@@ -1146,10 +1144,6 @@ pub struct Chain {
     pub contents: Box<dyn Blocks>,
     pub states: HashMap<String, Arc<State>>,
     pub tip: String,
-    /// finalized blocks; the chain never reorganizes below the highest finalized block
-    pub finality_votes: HashSet<Id>,
-    pub finalized_height: i64,
-    pub finality_tip: Option<String>,
     /// insertion order of states (pruning follows this order)
     pub state_order: VecDeque<(i64, String)>,
     /// txs waiting to enter a block
@@ -1225,7 +1219,7 @@ pub fn root_hash(network: &str) -> String { sha(&format!("JJ ag {}", network)) }
 impl Chain {
     pub fn new_(config: Config) -> Chain {
         let root = root_hash(&config.network);
-        let mut z = Chain { config, root: root.clone(), blocks: Headers::new(&root), contents: Box::<Memory>::default(), states: HashMap::new(), tip: root.clone(), finality_votes: HashSet::new(), finalized_height: 0, finality_tip: None, state_order: VecDeque::new(), pending: Vec::new(), replaced: 0, queue: None, rx: RefCell::new(Vec::new()), allow_deep_reorg: false, checkpoint: None, pin: None, left: None, old_tip_rule: false, pending_votes: Vec::new(), pending_evidence: Vec::new(), ignored: VecDeque::new(), ignored_blocks: HashSet::new(), ignored_new: Vec::new(), settled_seen: VecDeque::new(), clock: None, rx_checks: Default::default() };
+        let mut z = Chain { config, root: root.clone(), blocks: Headers::new(&root), contents: Box::<Memory>::default(), states: HashMap::new(), tip: root.clone(), state_order: VecDeque::new(), pending: Vec::new(), replaced: 0, queue: None, rx: RefCell::new(Vec::new()), allow_deep_reorg: false, checkpoint: None, pin: None, left: None, old_tip_rule: false, pending_votes: Vec::new(), pending_evidence: Vec::new(), ignored: VecDeque::new(), ignored_blocks: HashSet::new(), ignored_new: Vec::new(), settled_seen: VecDeque::new(), clock: None, rx_checks: Default::default() };
         let mut d = State::empty();
         // a new network with finality v2 from block 1: its root is the start checkpoint
         if z.config.v2_start(&root).map_or(false, |s| s.0 == 0) { d.finality = Some(Arc::new(fin::ChainFinality::start(&root, fin::Checkpoint::new(0, &root), fin::candidates(&d, &z.config)))); }
@@ -1242,8 +1236,6 @@ impl Chain {
     pub fn work_of(&self, hash: &str) -> Option<f64> { if hash == self.root { Some(0.0) } else { self.blocks.get(hash).map(|b| b.total) } }
     /// the same for one that is known
     pub fn work_at(&self, hash: &str) -> f64 { self.work_of(hash).expect("a known block") }
-    /// was this block made final by the votes of the rule before finality v2 (`finality`)
-    pub fn voted_final(&self, hash: &str) -> bool { Id::of(hash).map_or(false, |x| self.finality_votes.contains(&x)) }
     pub fn state(&self) -> &State {
         &self.states[&self.tip]
     }
@@ -1375,9 +1367,9 @@ impl Chain {
             self.v2_retip(hash, total_work);
         } else if self.off_start(hash) && !self.off_start(&self.tip) {
             // below H: a chain that has another block at the start checkpoint's height is never taken, whatever its work ...
-        } else if self.off_start(&self.tip) && self.states[hash].finality.is_some() && self.is_finalized(hash) {
+        } else if self.off_start(&self.tip) && self.states[hash].finality.is_some() {
             self.switch_tip(hash);          // ... and is left for one that has the checkpoint
-        } else if total_work > self.work_at(&self.tip) && self.is_finalized(hash) && self.v2_switch_allowed(hash) { self.switch_tip(hash); }
+        } else if total_work > self.work_at(&self.tip) && self.v2_switch_allowed(hash) { self.switch_tip(hash); }
     }
     /// Takes a branch that was verified elsewhere, block by block, with this chain's rules (`resync::attempt`), and then chooses as after
     /// any block: `resolve_conflicts`, the depth rule, the tip. Err: its first block's parent is not known here (nothing changed).
@@ -1406,8 +1398,8 @@ impl Chain {
         Ok(())
     }
     /// The tip from finality v2 on: the one fork choice `v2_choice` (also the vote choice and so the base of the next block).
-    /// While the tip itself is still below H - 1, the chosen branch must also be heavier (the old rule's condition), so the hand-over
-    /// to v2 cannot jump to a lighter branch; a tip on a chain without the start checkpoint is left in any case.
+    /// While the tip itself is still below H - 1, the chosen branch must also be heavier (13.2 of the specification), so the start
+    /// of v2 cannot jump to a lighter branch; a tip on a chain without the start checkpoint is left in any case.
     fn v2_retip(&mut self, hash: &str, total_work: f64) {
         let chosen = match self.v2_choice() { Some(Ok((tip, _))) => tip, _ => return };     // conflicting finals: keep the tip
         if chosen == self.tip { return; }
@@ -1476,7 +1468,7 @@ impl Chain {
     /// The vote choice: `v2_choice` (the same function that sets the tip).
     pub fn vote_choice(&self) -> Option<Result<(String, fin::Checkpoint), Box<fin::Conflict>>> { self.v2_choice() }
     /// THE fork choice from finalityV2Height on (one function for the tip, so for the base of the next block, and for votes):
-    /// `finality::honest_fork_choice` over the kept leaves that have v2 data, that keep the V1 final block (`is_finalized`) and
+    /// `finality::honest_fork_choice` over the kept leaves that have v2 data and
     /// that the depth rule allows from the current tip (`v2_switch_allowed`; the tip itself always takes part):
     /// 1. the branches containing the highest final block;
     /// 2. among them, those whose OWN state has the highest justified block justified;
@@ -1494,7 +1486,7 @@ impl Chain {
         let work = |c: &fin::Checkpoint| self.work_of(&c.hash).unwrap_or(0.0);
         // a tip that is not on the operator's checkpoint chain no longer limits the switch (the operator decided)
         let tip_off_checkpoint = !self.keeps_checkpoint(&self.tip);
-        let eligible = |i: usize| leaves[i] == self.tip || (self.is_finalized(&leaves[i]) && (tip_off_checkpoint || self.v2_switch_allowed(&leaves[i])));
+        let eligible = |i: usize| leaves[i] == self.tip || tip_off_checkpoint || self.v2_switch_allowed(&leaves[i]);
         fin::honest_fork_choice_among(self, &input, &work, &eligible, self.ours(&self.settled()).as_ref()).map(|x| x.map(|(i, j)| (leaves[i].clone(), j))).transpose()
     }
     /// the leaves that take part in the fork choice: with v2 data, on the operator's checkpoint chain, not ignored; and the tip
@@ -1614,8 +1606,6 @@ impl Chain {
         self.switch_tip(tip);
         for h in other { self.states.remove(&h); self.ignored_blocks.remove(&h); }
         self.state_order.retain(|(_, h)| self.states.contains_key(h));
-        // a final of the old rule on that branch no longer holds the fork choice
-        if self.finality_tip.as_ref().map_or(false, |f| !self.is_ancestor(f, &pin)) { self.finality_tip = None; self.finalized_height = 0; }
     }
     /// the branch given up for the entry checkpoint since the last call
     pub fn take_left(&mut self) -> Option<crate::pin::Left> { self.left.take() }
@@ -1692,10 +1682,9 @@ impl Chain {
         out
     }
 
-    /// States behind old blocks are not kept: the chain cannot go back below the highest finalized block anyway;
-    /// without finality, states are kept back to state_depth (300) blocks from the tip. The blocks themselves are not deleted.
+    /// States are kept back to state_depth (300) blocks from the tip. The blocks themselves are not deleted.
     fn prune_tree(&mut self) {
-        let threshold = (self.height_at(&self.tip) - self.config.state_depth.unwrap_or(300)).max(self.finalized_height);
+        let threshold = self.height_at(&self.tip) - self.config.state_depth.unwrap_or(300);
         while self.state_order.front().map(|(y, _)| *y < threshold).unwrap_or(false) {
             let (_, h) = self.state_order.pop_front().unwrap();
             self.states.remove(&h);
@@ -1714,10 +1703,6 @@ impl Chain {
         let (Some(height), Some(mut x)) = (self.height_of(a), Id::of(descendant)) else { return descendant == a };
         while let Some(b) = self.blocks.at(&x).filter(|b| b.height_field > height) { x = b.prev; }
         Some(x) == Id::of(a)
-    }
-    /// No fork that does not contain the finalized block is accepted
-    pub fn is_finalized(&self, h: &str) -> bool {
-        match &self.finality_tip { None => true, Some(k) => self.is_ancestor(k, h) }
     }
     fn switch_tip(&mut self, h: &str) {
         if self.config.finality_v2_height.is_some() { self.switch_tip_inner(h); self.prune_pools(); } else { self.switch_tip_inner(h); }
@@ -1756,28 +1741,6 @@ impl Chain {
         let Some(d) = self.states.get(&self.tip) else { return };
         let next = |a: &str| d.seq.get(a).copied().unwrap_or(0);
         self.pending.retain(|t| full(t.get("sira")).zip(text(t.get("gon"))).map_or(false, |(n, a)| n >= next(a)));
-    }
-    /// Block finality: a block is finalized once more than two thirds of the members have signed. `sigs`: [{ adres, imza }]
-    pub fn finality(&mut self, h: &str, sigs: &Value) -> bool {
-        // handover: with finalityV2Height = H set, V1 votes count only for blocks below H (an earlier V1 final stays respected
-        // through `is_finalized`); from H on, finality is v2's. Without the key nothing changes.
-        // From the moment the tip itself has v2 data (it reached the start block H - 1), V1 votes change nothing at all: no final,
-        // no tip switch; only v2's fork choice moves the tip.
-        if let Some(v2) = self.config.finality_v2_height {
-            if self.height_of(h).map(|y| y >= v2).unwrap_or(true) || self.finality_v2(&self.tip).is_some() { return false; }
-        }
-        let my_hash = format!("kilit|{}", h);
-        let mut valid: HashSet<&str> = HashSet::new();
-        for x in sigs.as_array().map(|v| v.as_slice()).unwrap_or(&[]) {
-            let (address, sig) = match (text(x.get("adres")), text(x.get("imza"))) { (Some(a), Some(i)) => (a, i), _ => continue };
-            if !self.config.finality_members.iter().any(|u| u == address) { continue; }
-            if sig_valid(address, sig, my_hash.as_bytes()) { valid.insert(address); }
-        }
-        if valid.len() * 3 <= self.config.finality_members.len() * 2 || !self.blocks.contains_key(h) { return false; }
-        self.finality_votes.extend(Id::of(h));
-        if self.height_at(h) > self.finalized_height { self.finalized_height = self.height_at(h); self.finality_tip = Some(h.to_string()); }
-        if !self.is_ancestor(h, &self.tip) { self.switch_tip(h); }
-        true
     }
     /// Adds a tx to the queue. None if ok, otherwise the error name. The queue state is kept while the tip does not change.
     /// Only plain integers (`plain_numbers`), as in a block.

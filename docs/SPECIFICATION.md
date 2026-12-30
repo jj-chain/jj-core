@@ -7,7 +7,7 @@ blocks made under an old rule stay valid under it, so a historic mistake is a ru
 |---|---|---|
 | **A. Consensus rules** (sections 1 to 12) | when a block is valid, and the state after it | another chain |
 | **B. Which chain a node follows** (sections 13 to 15) | choice between valid blocks, the clock, halts. Two correct nodes can differ for a while | following another branch, or none |
-| **C. Network** (section 16) | how blocks and transactions travel | no contact |
+| **C. Network** (section 15) | how blocks and transactions travel | no contact |
 
 Names and their English meaning: [`PROTOCOL.md`](../PROTOCOL.md). Reasons for default values, what a node keeps and passes on, mail, sites and the
 encrypted transport are there too. Test vectors: [`tests/vectors/spec`](../tests/vectors/spec), one file per subject, named in each section (**Vectors:**).
@@ -22,8 +22,8 @@ valid or invalid is. Where a block breaks several rules, the order of the checks
   [5 Transactions](#5-transactions) · [6 Order of events in a block](#6-order-of-events-in-a-block) · [7 Probers and scores](#7-probers-and-scores) ·
   [8 Rewards](#8-rewards) · [9 Rules file and heights](#9-rules-file-and-heights) · [10 Finality v2: records, sets, finals](#10-finality-v2-records-sets-finals) ·
   [11 Bonds](#11-bonds) · [12 Parameters](#12-parameters)
-- B: [13 Fork choice](#13-fork-choice) · [14 Conflicting finals](#14-conflicting-finals) · [15 Finality v1](#15-finality-v1)
-- C: [16 Exchange](#16-exchange)
+- B: [13 Fork choice](#13-fork-choice) · [14 Conflicting finals](#14-conflicting-finals)
+- C: [15 Exchange](#15-exchange)
 - [17 Not specified](#17-not-specified)
 
 ---
@@ -557,10 +557,10 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 An address in `probers` and `proberSchedule` has the full form of 2.6, prefix included.
 
-**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
+**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
 What they switched on holds here from the first block.
 
-Not consensus, but known keys: `finalityMin`, an integer from 0 on (section 15); `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused. `finalityMembers` has no effect, whatever it is.
+Not consensus, but known keys: `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused.
 
 ### 9.3 Rules that do not fit together
 
@@ -777,12 +777,12 @@ Nothing in this part makes a block invalid. It decides between valid ones. Nodes
 
 The total work of a block is the sum of the work (4.1, 4.3) of all blocks from the first one to it, added from the first on as doubles and compared as doubles. The root has 0.
 
-A node keeps the state of blocks down to `stateDepth` blocks below its tip, or down to the last final of section 15 if that is higher. States are kept from the height `tip - stateDepth` on, that one included. That is the least a node keeps. It can keep the state of a lower block on a side branch a little longer, and then accepts a block on it, so nodes can differ about a fork at this limit. A block whose parent has no state is refused as `unknown-parent`. That is no judgement of the block, and nothing is remembered against it. So in the ordinary way it changes only to branches that fork
+A node keeps the state of blocks down to `stateDepth` blocks below its tip. States are kept from the height `tip - stateDepth` on, that one included. That is the least a node keeps. It can keep the state of a lower block on a side branch a little longer, and then accepts a block on it, so nodes can differ about a fork at this limit. A block whose parent has no state is refused as `unknown-parent`. That is no judgement of the block, and nothing is remembered against it. So in the ordinary way it changes only to branches that fork
 within this depth. A deeper fork needs a deep resync (PROTOCOL.md, "Conflicting finals") or a new start.
 
 ### 13.2 Without finality v2, and before it
 
-A new valid block becomes the tip if its total work is **greater** than that of the tip and its chain contains the last final of section 15. On a tie the block that came first stays, so two nodes can keep different tips until the next block.
+A new valid block becomes the tip if its total work is **greater** than that of the tip. Nothing is final here. On a tie the block that came first stays, so two nodes can keep different tips until the next block.
 
 With H set, while neither the tip nor the new block has a height of H - 1 or more: a chain that has another block than S at S's height never becomes the tip, and a tip on such a chain is left for the first block of a chain with S, whatever its work.
 
@@ -792,7 +792,7 @@ As soon as the tip or the new block is at height H - 1 or above, the node choose
 
 1. **Leaves:** blocks at height H - 1 or above with S on their chain, whose state is kept and that have no known child with a kept state; and the tip.
 2. Branches that section 14 ignores are out. If it halts the node, the tip stays.
-3. **Eligible** are the tip, and every leaf whose chain contains the last final of section 15 and that the **depth rule** allows.
+3. **Eligible** are the tip, and every leaf that the **depth rule** allows.
 4. F = the highest final of the eligible leaves (at equal height the smaller hash). Only leaves whose chain contains F remain.
 5. J = the highest justified checkpoint of these (at equal height the smaller hash). Only leaves on whose **own** chain J is justified remain. It is not enough that the chain contains the block J.
 6. Of these the one with the most total work is the tip; on a tie the one with the **smaller hash** (as text).
@@ -833,22 +833,11 @@ In step 2 neither branch is the tip's: the one the tip lies on above their fork 
 From a halt on the tip does not move, not even to its own child, as long as the node knows both branches. Blocks are still checked and stored. A halted node neither mines nor votes until an operator names a block that the chain must contain (`--finality-checkpoint`). Near the limit W clocks and tips differ, so of two honest nodes one can halt and the other refuse the branch. What a node remembers, reports and loads in these cases
 is in PROTOCOL.md, "Conflicting finals". **Vectors:** `chain-halt.json`, `chain-ignored.json`.
 
-## 15. Finality v1
-
-In force below H, or always without H. It is not needed to check a chain file: its votes are in no block.
-
-- **Members** of a block b: the nodes with an effective `mesaj` score of at least 0.6 in the state of b's parent. With fewer than `finalityMin` of them (3 if absent) b cannot become final.
-- A vote is a signature (2.5) of the text `kilit|<hash of b>`. A node signs the first block it has as its tip at a height, and no second one at that height.
-- b is final when valid votes * 3 > members * 2, each member counted once.
-- A node then makes b's chain its tip if the tip's chain does not contain b, whatever the work. It never leaves the highest final by work. Only a final at a greater height replaces it, also one on another branch.
-
-Once the tip is at height H - 1 or above these votes have no effect any more; an earlier final still holds.
-
 ---
 
 # Part C. Network
 
-## 16. Exchange
+## 15. Exchange
 
 HTTP with JSON bodies, between nodes inside the encrypted transport of PROTOCOL.md, "Node-to-node transport (Noise)". Hashes in paths are 64 lower-case hexadecimal characters.
 
@@ -862,12 +851,10 @@ HTTP with JSON bodies, between nodes inside the encrypted transport of PROTOCOL.
 | `GET /time` | `{ "saat": <UNIX ms>, "version": <text>, "needed": <ms> or null }` |
 | `GET /peers`, `GET /pending` | array of addresses; array of waiting transactions (at most 500) |
 | `GET /pending/<address>` | array of all waiting transactions of this sender, in the order of the queue |
-| `GET /finality-votes?after=<height>` | the newest final blocks of section 15 above the height with their signatures, at most 4: `[{ "ozet", "yukseklik", "imzalar": [{ "adres", "imza" }] }]` |
 | `GET /votes-of?voter=<address>` | `oy` records of one voter, at most 64 |
 | `GET /probe-list/<address>` | what a prober needs for its next record (PROTOCOL.md, "Prober records") |
 | `POST /block` `{ "blok": <block> }` | gives a block; `{ "sonuc": null }` or an error name |
 | `POST /tx` `{ "tx": <transaction> }` | gives a transaction; the same answer |
-| `POST /finality` `{ "ozet", "adres", "imza" }` | a vote of section 15 |
 | `POST /vote`, `POST /evidence` | an `oy` or a `kanit` record of 10.1 |
 
 **A pushed block has a limit of its own:** a node reads a `POST /block` body of at most `blockMaxBytes` + 4,096 bytes (the largest value of all heights), at least 262,144 (256 KB) and at most 9,437,184. A larger valid block is
