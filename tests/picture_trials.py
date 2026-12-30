@@ -79,6 +79,11 @@ user.SendInput.argtypes = [w.UINT, ctypes.c_void_p, ctypes.c_int]
 EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 user.EnumChildWindows.argtypes = [w.HWND, EACH, w.LPARAM]
 user.GetClipboardData.argtypes, user.GetClipboardData.restype = [w.UINT], w.HANDLE
+user.GetOpenClipboardWindow.restype = w.HWND
+user.SetClipboardData.argtypes, user.SetClipboardData.restype = [w.UINT, w.HANDLE], w.HANDLE
+user.CreateWindowExW.argtypes, user.CreateWindowExW.restype = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4, w.HWND, w.HMENU, w.HINSTANCE, ctypes.c_void_p], w.HWND
+user.DestroyWindow.argtypes = [w.HWND]
+c.kernel.GlobalAlloc.argtypes, c.kernel.GlobalAlloc.restype = [w.UINT, ctypes.c_size_t], w.HANDLE
 c.kernel.GlobalLock.argtypes, c.kernel.GlobalLock.restype, c.kernel.GlobalUnlock.argtypes = [w.HANDLE], ctypes.c_void_p, [w.HANDLE]
 user.GetForegroundWindow.restype = user.GetShellWindow.restype = w.HWND
 c.kernel.OpenProcess.argtypes, c.kernel.OpenProcess.restype = [w.DWORD, w.BOOL, w.DWORD], w.HANDLE
@@ -324,10 +329,47 @@ def clipboard():
         user.CloseClipboard()
 
 
-def empty_clipboard():
-    if user.OpenClipboard(None):
-        user.EmptyClipboard()
+def empty_clipboard(seconds=5):
+    """nothing stands there after it. Windows gives the clipboard to one program at a time, and some look at whatever is copied: while one has it this waits, since a text that stayed would be read as what the next
+    click has copied"""
+    end, holder = time.time() + seconds, None
+    while not user.OpenClipboard(None):
+        if not holder and (h := user.GetOpenClipboardWindow()):
+            holder = whose(h)
+            print('    waiting for the clipboard, open in', holder, flush=True)
+        if time.time() > end:
+            c.said(False, 'the clipboard can be emptied', f'not within {seconds} s; open in {holder}')
+            raise Red
+        time.sleep(0.02)
+    emptied = user.EmptyClipboard()
+    user.CloseClipboard()
+    if not emptied:
+        c.said(False, 'the clipboard can be emptied', 'Windows refused it')
+        raise Red
+
+
+def emptied_while_held():
+    """a text stands there, and a window of another thread has the clipboard open for a moment, as a program does that looks at what was copied"""
+    held = threading.Event()
+
+    def other():
+        h = user.CreateWindowExW(0, 'STATIC', '', 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)  # HWND_MESSAGE
+        words = 'stood there before\0'.encode('utf-16-le')
+        d = c.kernel.GlobalAlloc(2, len(words))  # GMEM_MOVEABLE
+        ctypes.memmove(c.kernel.GlobalLock(d), words, len(words))
+        c.kernel.GlobalUnlock(d)
+        good = wait(lambda: user.OpenClipboard(h), 5) and user.EmptyClipboard() and user.SetClipboardData(13, d)
+        if good:
+            held.set()
+            time.sleep(0.7)
         user.CloseClipboard()
+        user.DestroyWindow(h)
+    other_one = threading.Thread(target=other)
+    other_one.start()
+    there = held.wait(10)
+    empty_clipboard()
+    other_one.join()
+    c.said(there and wait(lambda: clipboard() is not None, 5) and clipboard() == '', 'the clipboard is emptied, also when another program has it open for a moment', f'{there} {clipboard()!r}')
 
 
 def step(p, what, good, seconds=20):
