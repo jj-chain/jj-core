@@ -24,6 +24,8 @@ if '--help' in sys.argv[1:] or len(sys.argv) < 2:
 IDLE, NET = 0x40, 'attack-test-1'
 ctypes.windll.kernel32.SetErrorMode(3)  # a program that cannot start ends, instead of asking on the screen; its children inherit this
 exe = pathlib.Path(sys.argv[1]).resolve()
+if exe.is_file() and '--ag-klasor\0'.encode('utf-16-le') not in exe.read_bytes():  # an ordinary build knows none of the trial options: it would open on the screen, and its setup in the browser
+    sys.exit('only a check build of jjnet.exe: JJ_PICTURE_CHECK=1 cargo build --release makes one')
 work = pathlib.Path(tempfile.mkdtemp(prefix='jj-attacks-'))
 os.environ['LOCALAPPDATA'] = str(work / 'state')  # the list of the user's own folders (src/own_folders.rs) is not touched
 bad = 0

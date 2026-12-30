@@ -7,8 +7,12 @@
 # THE BACKUP HOLDS SECRETS (the node's identity and transport key), and it is on the same disk: copy it to another machine as well.
 set -euo pipefail
 umask 077
+if [ "$#" -ne 0 ] && { [ "$#" -ne 1 ] || [ "$1" != --dry-run ]; }; then
+  echo "usage: backup.sh [--dry-run]" >&2
+  exit 2
+fi
 data=${DATA_DIR:-/var/lib/jj-testnet/node} to=${BACKUP_DIR:-/var/backups/jj-testnet}
-files=(zincir.jsonl rules.json kimlik.json noise-key.json peer-ids.json hizmet.jsonl zarflar.jsonl finality-halt.json oy-kaydi.jsonl)
+files=(zincir.jsonl rules.json join.json kimlik.json noise-key.json peer-ids.json hizmet.jsonl zarflar.jsonl finality-halt.json oy-kaydi.jsonl)
 grows=(zincir.jsonl hizmet.jsonl zarflar.jsonl oy-kaydi.jsonl)
 
 [ -f "$data/kimlik.json" ] || { echo "no node in $data yet, nothing to copy"; exit 0; }

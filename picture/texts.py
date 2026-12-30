@@ -173,6 +173,7 @@ ALLOW = set(' '.join(ALLOW).split())
 # one function, one variable: read for something that is no part of what is agreed to
 ONLY = {
     ('kazmaBas', 'agVar'): 'without a node nothing begins', ('kazmaBas', 'agMaden'): 'whether the button means start or stop', ('kazmaBas', 'agKapi'): 'where mining is stopped: nothing is agreed to for that',
+    ('madenKoy', 'agMaden'): 'after the yes: whether the node mines now', ('madenKoy', 'madenKilit'): 'the same', ('madenKoy', 'madenSira'): 'the same: older answers of the node no longer count', ('dugmeDurdurur', 'ozAna'): 'what the button that was pressed says',
     ('kazmaNotu', 'agVar'): 'the note beside the button', ('kazmaNotu', 'agMaden'): 'the note beside the button',
     ('baskaKazan', 'agListe'): 'can only refuse', ('baskaKazan', 'agListeKilit'): 'can only refuse', ('baskaKazan', 'agKapi'): 'can only refuse',
     ('bilinenAglar', 'agListe'): 'the one read for the menu and for the warning about a borrowed name', ('bilinenAglar', 'agListeKilit'): 'the same',
@@ -180,6 +181,7 @@ ONLY = {
     ('ozCalistir', 'agKapi'): 'the address of a page that is opened in the browser', ('agSecMenusu', 'agKapi'): 'the tick in the menu', ('klasorEkle', 'agKlasor'): 'the check build', ('bilgi', 'agKlasor'): 'the check build',
     ('kaziyorNotu', 'agBekler'): 'the note beside the button', ('kaziyorNotu', 'agKazmaBekler'): 'the note beside the button', ('kaziyorNotu', 'agHiz'): 'the note beside the button', ('cuzdanYap', 'ciktiGizli'): 'keeps secrets out of the log',
     ('odaOnde', 'sahne'): 'which window owns the new one', ('odaOnde', 'odaHazir'): 'the same', ('odaOnde', 'denemeArkada'): 'the check build',
+    ('panoyaKoy', 'panoIzi'): 'the mark of a copied message, for taking it off the clipboard', ('panoBirak', 'panoIzi'): 'the same', ('panoyaKoy', 'panoDurur'): 'the same', ('panoBirak', 'panoDurur'): 'the same',
     ('panelOlcek', 'yuk'): 'a parameter of its own has this name', ('panelAc', 'yuk'): 'the same', ('radyal', 'PW'): 'the size of the picture', ('radyal', 'PH'): 'the size of the picture',
     ('kapanDursunMu', 'agAciliyor'): 'can only refuse: a node that still opens takes no order to stop',
     ('kendiSor', 'beklenen'): 'the question waits until no job is waited for', ('kendiSor', 'ilkKlasor'): 'what is written into the settings after the yes; the question is about the folder of kendiBul, which is this one', ('kendiSor', 'ilkKapi'): 'the same',

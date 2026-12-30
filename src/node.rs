@@ -1983,7 +1983,8 @@ impl Node {
                 l.dedup();
                 j(200, Value::Array(l.into_iter().take(64).map(fin::vote_record).collect()))
             }
-            (true, "/block") => { let r = self.block_arrived_inner(&b["blok"], sender, true, true, false); j(200, json!({ "sonuc": r })) }
+            // nobody is asked for the parents of a client's block: the tips of the peers bring them
+            (true, "/block") => { let r = self.block_arrived_inner(&b["blok"], sender.filter(|_| !client_only), true, true, false); j(200, json!({ "sonuc": r })) }
             (true, "/vote") => {
                 let v = match fin::Vote::from_text(b["adres"].as_str().unwrap_or(""), b["oy"].as_str().unwrap_or(""), b["imza"].as_str().unwrap_or("")) { Some(v) => v, None => return error("format") };
                 if *v.link.root != *self.z.root { return j(200, json!({ "sonuc": "oy-root" })); }
@@ -2062,7 +2063,8 @@ impl Node {
                     if let Err(n) = self.site_precheck(&b["beyan"], &inner) { return error(n); }
                     self.put_file(&inner);
                 }
-                match self.put_site(&b["beyan"], sender, false) { Ok(None) => ok_(), Ok(Some(missing)) => j(599, json!({ "eksik": missing, "kimden": sender })), Err(n) => error(n) }
+                // as for a block: missing files are fetched from a peer only
+                match self.put_site(&b["beyan"], sender.filter(|_| !client_only), false) { Ok(None) => ok_(), Ok(Some(missing)) => j(599, json!({ "eksik": missing, "kimden": sender })), Err(n) => error(n) }
             }
             (_, "/sites") => j(200, Value::Array(self.sites.iter().map(|(owner, x)| json!({ "askida": self.is_site_suspended(owner), "sahip": owner, "adres": write_address(owner), "surum": x.version, "boy": x.height, "dosya": x.files.len(), "ozetler": x.files.iter().take(40).map(|d| &d.hash_).collect::<Vec<_>>() })).collect())),
             // ---- name (.jj): returns the record on the chain
@@ -2849,7 +2851,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     first_ = false;
                     // under "require" a peer that turned out to be a plain (old) node is dropped
                     if let Some(ctx) = crate::p2p::context() {
-                        let plain = ctx.pins.lock().unwrap().refused_plain();
+                        let plain = ctx.pins.lock().unwrap().take_refused_plain();
                         let dropped = { let mut set = set0.lock().unwrap(); let l = set.drop_plain(plain); if !l.is_empty() { *peers0.lock().unwrap() = set.all(); } l };
                         for e in dropped { println!("{} {} PEER DROPPED (plain peer, p2p encryption required): {}", clock_text(), name0, e); }
                     }

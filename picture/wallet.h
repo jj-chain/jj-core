@@ -198,6 +198,17 @@ static std::vector<wchar_t> cevreYap(bool json) {
   o.push_back(0);
   return o;
 }
+#ifdef JJ_DENETIM
+static std::wstring masaAdi() { // where this thread stands: "WinSta0\\Default" is the desktop of the user
+  std::wstring y;
+  for (HANDLE h : {(HANDLE)GetProcessWindowStation(), (HANDLE)GetThreadDesktop(GetCurrentThreadId())}) {
+    wchar_t t[256] = L"";
+    if (!h || !GetUserObjectInformationW(h, UOI_NAME, t, sizeof t, nullptr) || !*t) return L"";
+    y += (y.empty() ? L"" : L"\\") + std::wstring(t);
+  }
+  return y;
+}
+#endif
 static bool surecAc(const Komut& k, bool json, HANDLE gir, HANDLE cik, HANDLE hat, DWORD bayrak, PROCESS_INFORMATION& pi) {
   std::vector<HANDLE> l;
   for (HANDLE h : {gir, cik, hat})
@@ -220,6 +231,10 @@ static bool surecAc(const Komut& k, bool json, HANDLE gir, HANDLE cik, HANDLE ha
     si.StartupInfo.hStdOutput = cik;
     si.StartupInfo.hStdError = hat;
     si.lpAttributeList = liste;
+#ifdef JJ_DENETIM
+    std::wstring masa = masaAdi();
+    if (!masa.empty()) si.StartupInfo.lpDesktop = &masa[0]; // a trial on a desktop of its own: without the name the new process stands on that of the user, and has the user's clipboard
+#endif
     std::vector<wchar_t> cevre = cevreYap(json);
     oldu = CreateProcessW(nullptr, &komut[0], nullptr, nullptr, TRUE, bayrak | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
                           cevre.data(), nullptr, &si.StartupInfo, &pi) != 0;

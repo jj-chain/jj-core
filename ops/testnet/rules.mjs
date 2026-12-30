@@ -38,10 +38,20 @@ const INITIAL_WORK = 1800;
 const EPOCH = 720, MEMBERS = 5;   // finalityEpochBlocks (default), members a network needs before finality v2 (docs/UPGRADING.md)
 
 const stop = (text, code = 1) => { console.error(text); process.exit(code); };
-const usage = () => stop(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 13).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'), 2);
+const usage = () => stop(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 11).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'), 2);
 const hash = (rules) => createHash('sha256').update(JSON.stringify(rules)).digest('hex');       // the canonical form: compact JSON in the order of the file
-const [command, ...rest] = process.argv.slice(2), opt = {}, files = [];
+const [command, ...rest] = process.argv.slice(2), opt = Object.create(null), files = [];
 for (let i = 0; i < rest.length; i++) if (rest[i].startsWith('--')) opt[rest[i].slice(2)] = rest[++i] ?? usage(); else files.push(rest[i]);
+const options = {
+  make: ['network', 'probers', 'initial-work', 'out'],
+  check: ['program', 'port'],
+  pin: ['node', 'ahead', 'out'],
+  bonds: ['node', 'ahead', 'out'],
+};
+if (!Object.hasOwn(options, command)) usage();
+for (const name of Object.keys(opt)) if (!options[command].includes(name)) stop(`${command} does not take the option --${name}`, 2);
+const words = command === 'make' ? 0 : 1;
+if (files.length > words) stop(`${command} does not take the word '${files[words]}'`, 2);
 const whole = (name, otherwise) => { if (opt[name] === undefined) return otherwise; const n = Number(opt[name]); if (!Number.isSafeInteger(n) || n < 1) stop(`--${name} must be a whole number above 0`); return n; };
 const read = () => { if (!files[0]) usage(); try { const r = JSON.parse(readFileSync(files[0], 'utf8')); if (r && typeof r === 'object' && !Array.isArray(r)) return r; } catch (e) { stop(`${files[0]}: ${e.message}`); } return stop(`${files[0]} is not a rules file`); };
 const get = async (path) => { const url = (opt.node ?? usage()).replace(/\/$/, '') + path; try { const r = await fetch(url, { signal: AbortSignal.timeout(10000) }); if (r.ok) return await r.json(); stop(`${url}: ${r.status}`); } catch (e) { stop(`${url}: ${e.message}`); } };

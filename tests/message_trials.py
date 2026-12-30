@@ -60,7 +60,7 @@ def newest(o, right=40):
         t.empty_clipboard()
         t.line_of_the_list(o, down, right)
         if t.wait(t.clipboard, 0.2):
-            return t.clipboard()
+            return t.clipboard() or ''
     return ''
 
 
@@ -80,6 +80,8 @@ def wiped(p, read_, typed, what):
     in one, and gives the copy back as it is (picture/README.md); whether something else has overwritten it by then is chance, and from outside it cannot be told from a piece that the program holds.
     So a typed text is counted, and no more. A message that was read never stood in such a field: it is drawn. Should this trial ever read a mail, which does stand in one, that belongs to the typed ones.
     That the program itself holds nothing is asked for by picture/self_test.h, which can tell the two apart"""
+    # Of a piece of memory that is given back Windows itself writes over the first 16 bytes, but not always: a text is looked for from its ninth letter on, else a copy that stays would be seen by chance only
+    read_ = [x[8:] for x in read_]
     texts = [*read_, *typed]
     t.wait(lambda: not held(p, texts), 20)
     x = held(p, texts)
@@ -307,8 +309,10 @@ def nothing_stays(p, node, mine, sender, who):
     typed_still(p, x, (left,))
     o = t.room(p, 1)
     t.list_has_lines(p, o, 'the messages stand there again')
+    t.step(p, 'the message that was clicked is on the clipboard', lambda: t.clipboard() == came, 5)
     t.line_of_the_list(o, -24, 580)  # "Close now"
     closed(p, o)
+    t.step(p, 'closed, it is not there any more', lambda: t.clipboard() == '')  # None would be: not looked at
     wiped(p, (came,), (sent, left), 'closed, what was read is not there any more, with the room still there')
     t.leave(p, o)
     files = [f for d in (t.home, t.exe.parent, t.work / 'state') if d.exists() for f in d.rglob('*') if f.is_file() and f.name != 'jjnet.exe']
@@ -420,6 +424,7 @@ def all_trials():
     (folder / 'rules.json').write_text(json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256, scoreHeight=1, swapHeight=1, p2pEncryption='require')))
     node = t.Node(folder, port)
     t.setting('kapi', str(port))
+    t.trial('the clipboard', t.emptied_while_held)  # what is read below is read there
     parts = [('a long conversation', long_one, sender, who), ('"Reply"', answered, sender, who), ('two accounts', accounts, sender, who), ('somebody without a mailbox', refused, nobodys, nobody),
              ('the node does not answer', without_an_answer, sender, who), ('nothing stays', nothing_stays, sender, who), ('mail', mail, sender, who),
              ('without the password', without_the_password, sender, who)]  # the last one: it ends the picture

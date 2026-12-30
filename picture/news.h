@@ -92,6 +92,8 @@ static bool haberGonder(const std::wstring& ust, const std::wstring& y, int renk
   return oldu;
 }
 static bool odaOnde();
+static bool odaKucuk();
+static void odaBuyut();
 static void kutuKart(int& ne);
 static bool haberGec = false; // the one that was given last is to go, and Windows does not have it on the screen yet (haberCekBak)
 static int haberBakis = 0;         // 1: looked for on the screen, for it was taken back · 2: it stood there all the same, and the icon was put there anew
@@ -154,7 +156,7 @@ static bool perdeOrter(HWND on, DWORD biz) {
 static bool durumDolu(int d) { return d == QUNS_BUSY || d == QUNS_RUNNING_D3D_FULL_SCREEN || d == QUNS_PRESENTATION_MODE; } // not for "do not disturb": that can last for days, and Windows says nothing of it here
 enum { TUT_PERDE = 1, TUT_WINDOWS = 2, TUT_ON = 4, TUT_YOK = 8 }; // why Windows would show no notice now, or nobody would see it: the curtain of a room · it says so itself · a window covers its monitor · nobody is there: locked, a screen saver, another user
 static const int TUT_KESIN = TUT_PERDE | TUT_YOK; // these are no guess: a notice given then is lost
-static int tutar(HWND on, DWORD biz, int durum) { return (sahne && perdeOrter(on, biz) ? TUT_PERDE : 0) | (durum == QUNS_NOT_PRESENT ? TUT_YOK : durumDolu(durum) ? TUT_WINDOWS : 0) | (onDoldurur(on, biz) ? TUT_ON : 0); }
+static int tutar(HWND on, DWORD biz, int durum) { return (sahne && !odaKucuk() && perdeOrter(on, biz) ? TUT_PERDE : 0) | (durum == QUNS_NOT_PRESENT ? TUT_YOK : durumDolu(durum) ? TUT_WINDOWS : 0) | (onDoldurur(on, biz) ? TUT_ON : 0); }
 static int ekranTut() {
 #ifdef JJ_DENETIM
   if (denemeKay) return denemeTut;
@@ -692,6 +694,7 @@ static HWND odaUstu() { // the window that takes the keys: the question that sta
 static int denemeOne = 0; // check build: how often the room was to come to the front
 static void odaOne() {
   denemeOne += denemeKay != 0;
+  odaBuyut();
   if (!denemeKay && IsWindowVisible(ozPencere)) SetForegroundWindow(odaUstu());
 }
 static void odaGecOne() { // chosen outside of the room, maybe while another program was in front
