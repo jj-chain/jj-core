@@ -3,7 +3,7 @@
 // The real program runs against a small fake node that keeps mailboxes and envelopes, and can be told to misbehave. PROTOCOL.md, "Messages", is the contract.
 mod common;
 use common::went_well;
-use jj_core::services::{mailbox_replaces, verify_mailbox_manifest, write_address};
+use jj_core::services::{mail_stamp_text, mailbox_replaces, message_stamp_text, stamp_ok, verify_mailbox_manifest, write_address};
 use jj_core::wallet::*;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -17,9 +17,11 @@ const PASSWORD: &str = "throwaway password";
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
 
 /// `clock`: what its own clock says. `peers`: how far those of its peers are from it, if that is much. `older`: it says that in /status only. `accounts`: so many balances /status has. `silent`: paths that go unanswered once each; `silent_after_box`: these are added when it is given a
-/// mailbox. `slow`: a POST to this path is answered so many seconds later. `envelope`: what a posted envelope gets for an answer. None: it goes away without a word. `keeps`: whether it is stored
-struct Fake { boxes: HashMap<String, Value>, envelopes: HashMap<String, Vec<Value>>, takes_boxes: bool, keeps: bool, answer: Option<Value>, status: u16, silent: Vec<String>, silent_after_box: Vec<String>, slow: Option<(&'static str, u64)>, clock: Option<i64>, peers: Option<i64>, older: bool, accounts: usize, network: Option<&'static str>, posted: usize, name: Option<&'static str> }
+/// mailbox. `slow`: a POST to this path is answered so many seconds later. `envelope`: what a posted envelope gets for an answer. None: it goes away without a word. `keeps`: whether it is stored.
+/// `asks`: the bits that it names for the next mails and messages, one after the other. `stamps`: the bits that each one had that was posted
+struct Fake { boxes: HashMap<String, Value>, envelopes: HashMap<String, Vec<Value>>, takes_boxes: bool, keeps: bool, answer: Option<Value>, status: u16, silent: Vec<String>, silent_after_box: Vec<String>, slow: Option<(&'static str, u64)>, clock: Option<i64>, peers: Option<i64>, older: bool, accounts: usize, network: Option<&'static str>, posted: usize, name: Option<&'static str>, asks: Vec<i64>, stamps: Vec<i64> }
 type Shared = Arc<Mutex<Fake>>;
+fn reply_to(s: &mut TcpStream, code: u16, reply: &Value) -> Option<()> { let r = reply.to_string(); s.write_all(format!("HTTP/1.0 {} OK\r\nContent-Length: {}\r\n\r\n{}", code, r.len(), r).as_bytes()).ok() }
 fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
     let (mut raw, mut part) = (Vec::new(), [0u8; 8192]);
     let (head, body) = loop {
@@ -41,8 +43,11 @@ fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
         "/status" => (200, { let mut o = json!({ "bakiye": vec!["a".repeat(100); f.accounts] }); if let Some(n) = f.peers { o["clockWarning"] = json!({ "needed": n }); } o }),
         "/rules" => (200, match f.network { Some(n) => json!({ "network": n }), None => json!({}) }),
         "/mailbox-of" if post => { let more = f.silent_after_box.clone(); f.silent.extend(more); if f.takes_boxes { let (owner, version) = verify_mailbox_manifest(&b["beyan"]).unwrap(); if mailbox_replaces(f.boxes.get(&owner).map(|m| verify_mailbox_manifest(m).unwrap().1), version) { f.boxes.insert(owner, b["beyan"].clone()); } } (200, json!({ "tamam": f.takes_boxes })) }
-        "/envelope" if post => {
+        "/envelope" | "/mail" if post => {
             f.posted += 1;
+            let text = if path == "/mail" { mail_stamp_text } else { message_stamp_text }(b["etiket"].as_str()?, &b["zarf"]);
+            f.stamps.push((0..256).take_while(|n| stamp_ok(&text, b.get("damga"), *n)).last().unwrap());
+            if !f.asks.is_empty() { let n = f.asks.remove(0); return reply_to(&mut s, 400, &json!({ "hata": "stamp", "bits": n })); }
             if f.keeps { f.envelopes.entry(b["etiket"].as_str()?.into()).or_default().push(b["zarf"].clone()); }
             (f.status, f.answer.clone()?)
         }
@@ -77,7 +82,7 @@ fn net(name: &str) -> (Net, Wallet, Wallet) {
         Wallet { file, seed: seed(&words, ""), address: account(&seed(&words, ""), 0).address }
     };
     let (a, b) = (wallet("a.json"), wallet("b.json"));
-    let fake: Shared = Arc::new(Mutex::new(Fake { boxes: Default::default(), envelopes: Default::default(), takes_boxes: true, keeps: true, answer: Some(json!({ "tamam": true })), status: 200, silent: vec![], silent_after_box: vec![], slow: None, clock: None, peers: None, older: false, accounts: 0, network: None, posted: 0, name: None }));
+    let fake: Shared = Arc::new(Mutex::new(Fake { boxes: Default::default(), envelopes: Default::default(), takes_boxes: true, keeps: true, answer: Some(json!({ "tamam": true })), status: 200, silent: vec![], silent_after_box: vec![], slow: None, clock: None, peers: None, older: false, accounts: 0, network: None, posted: 0, name: None, asks: vec![], stamps: vec![] }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let node = format!("http://{}", listener.local_addr().unwrap());
     let shared = fake.clone();
@@ -318,6 +323,50 @@ fn a_program_is_told_why_not() {
     }
 }
 
+/// A node whose store fills asks for more work. The wallet does it, up to a minute; for more it asks its user, and says that nothing went out
+#[test]
+fn a_node_that_asks_for_more_work() {
+    let (n, a, b) = net("work");
+    n.read(&b);
+    let to = b.jj();
+    let ran = |words: &[&str], options: &[(&str, &str)], asks: &[i64]| { { let mut f = n.fake(); (f.asks, f.stamps, f.posted) = (asks.to_vec(), vec![], 0); } n.with(&a, words, options, PASSWORD) };
+    let (message, mail) = (["msg-send", &to, "x"], ["mail-send", &to, "subject", "text"]);
+    // the copy of a message is one more
+    for (words, usual, all) in [(&message[..], 18, 2), (&mail[..], 19, 1)] {
+        let o = ran(words, &[], &[]);
+        assert!(o.0 && n.fake().stamps.len() == all && n.fake().stamps.iter().all(|s| *s >= usual), "{:?} {}", n.fake().stamps, o.2);
+        let o = ran(words, &[], &[20]);
+        assert!(o.0 && n.fake().stamps.len() == all + 1 && n.fake().stamps[1] >= 21, "{:?} {}", n.fake().stamps, o.2);
+        // more than a minute can do: nothing more is posted
+        let begin = std::time::Instant::now();
+        let o = ran(words, &[], &[40]);
+        assert!(begin.elapsed().as_secs() < 40, "long work was begun");
+        assert!(!o.0 && o.2.contains("ERROR: THE NETWORK IS BUSY: ") && o.2.contains("Nothing was sent.") && n.fake().posted == 1, "{}", o.2);
+        let o = ran(words, &[("work-minutes", "3")], &[40]);
+        assert!(!o.0 && o.2.contains("it was to work for 3 minutes at most") && n.fake().posted == 1, "{}", o.2);
+        // each time more: the third refusal ends it
+        let o = ran(words, &[("work-minutes", "30")], &[20, 22, 24, 26]);
+        assert!(!o.0 && o.2.contains("ERROR: THE NETWORK IS BUSY: ") && o.2.contains("It asked for more again") && n.fake().posted == 3, "{} {}", n.fake().posted, o.2);
+        let o = ran(words, &[("work-minutes", "0")], &[]);
+        assert!(!o.0 && o.2.contains("--work-minutes is a number of minutes") && n.fake().posted == 0, "{}", o.2);
+    }
+    assert_eq!(n.one({ n.fake().asks = vec![40]; n.with(&a, &message, &[("as", "json")], PASSWORD) }), json!({ "tamam": false, "hata": "yogun" }));
+    // only a refusal, status 400, asks for more
+    { let mut f = n.fake(); (f.status, f.answer) = (200, Some(json!({ "hata": "stamp", "bits": 30 }))); }
+    { let o = ran(&mail, &[], &[]); assert!(!o.0 && !o.2.contains("BUSY") && n.fake().posted == 1, "{}", o.2); }
+    { let mut f = n.fake(); (f.status, f.answer) = (200, Some(json!({ "tamam": true }))); }
+    // the size counts: 4,096 characters of envelope are the usual work, and each doubling is one bit more
+    let long = "y".repeat(9_000);
+    let o = ran(&["msg-send", &to, &long], &[("pad", "0")], &[]);
+    assert!(o.0 && n.fake().stamps.len() == 2 && n.fake().stamps.iter().all(|s| *s >= 18 + 3), "{:?} {}", n.fake().stamps, o.2);
+    // three times: a stamp with fewer bits has three more by luck once in eight
+    let long = "y".repeat(12_000);
+    for _ in 0..3 {
+        let o = ran(&["mail-send", &to, "subject", &long], &[("pad", "0")], &[]);
+        assert!(o.0 && n.fake().stamps[0] >= 19 + 3, "{:?} {}", n.fake().stamps, o.2);
+    }
+}
+
 /// A session, as a window holds it: one line in, answers out. What does not come within the time that the contract names fails the trial
 struct Session { child: std::process::Child, out: std::sync::mpsc::Receiver<String>, first: Value }
 impl Drop for Session { fn drop(&mut self) { drop(self.child.stdin.take()); let _ = self.child.kill(); let _ = self.child.wait(); } }
@@ -417,6 +466,8 @@ fn a_session() {
         { let mut f = n.fake(); (f.status, f.answer, f.keeps) = (status, answer, keeps); }
         assert_eq!(code(gonder(&b.address, "x")), word);
     }
+    n.fake().asks = vec![40];
+    assert_eq!(code(gonder(&b.address, "x")), "yogun");
     { let mut f = n.fake(); (f.status, f.answer, f.keeps, f.posted) = (200, Some(json!({ "tamam": true })), true, posted); }
     n.fake().silent = vec!["/rules".into()];
     assert_eq!(code(json!({ "nr": 9, "is": "oku" })), "dugum", "a failure is not an empty list");

@@ -114,7 +114,7 @@ mod tests {
         seen.sort();
         let mails: BTreeMap<&String, Vec<Value>> = d.mails.iter().map(|(t, l)| (t, l.iter().map(|x| json!([x.envelope, x.time_, x.stamp, x.who])).collect())).collect();
         json!({ "sites": d.sites.iter().map(|(o, s)| json!([o, s.manifest, s.version, s.height])).collect::<Vec<_>>(), "mailboxes": d.mailboxes.iter().map(|(o, m)| json!([o, m.manifest, m.version, m.stamp])).collect::<Vec<_>>(),
-            "mails": mails, "bytes": d.mail_bytes, "seen": seen, "binds": d.binds.iter().map(|(n, b)| json!([n, b.log, b.address, b.time_, b.owner])).collect::<Vec<_>>(),
+            "mails": mails, "bytes": d.mail_room.bytes(), "seen": seen, "binds": d.binds.iter().map(|(n, b)| json!([n, b.log, b.address, b.time_, b.owner])).collect::<Vec<_>>(),
             "tombs": d.bind_tombs, "signed": d.bind_signed_tombs.iter().map(|(k, t)| json!([k, t.0, t.1])).collect::<Vec<_>>() })
     }
     fn signed(i: &Identity, body: Value) -> Value { let t = body.to_string(); json!({ "govde": t, "imza": i.sign_(t.as_bytes()) }) }

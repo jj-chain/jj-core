@@ -8,9 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use x25519_dalek::StaticSecret;
 
-/// What a node said when it was given an envelope
+/// What a node said when it was given an envelope. `Busy`: it wants more work with it than was to be done; it has nothing of it
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Put { Taken, Refused, NotSent, Unknown }
+pub enum Put { Taken, Refused, Busy, NotSent, Unknown }
 /// Why nothing is known of a tag. `Large`: the node did answer, with more than is taken
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Missing { NoAnswer, Large }
@@ -143,7 +143,7 @@ const CLOCK_OFF: u64 = 3_600_000;
 /// Is the clock of this computer wrong, as far as the node can tell? What is dated or announced by it would be for a time that nobody asks for
 pub fn clock_is_off(relay: &dyn Relay, now: i64) -> bool { relay.clocks().iter().any(|t| t.abs_diff(now) > CLOCK_OFF) }
 /// Sends a message and keeps a copy for the sender (`own`: the mailbox secret of the present epoch). Sent is only what the node holds afterwards. The codes of the
-/// errors: `uzun`, `eski-cuzdan`, `bitti`, `kutu-yok`, `saat`, `dugum`, `ret`: nothing went out. `dolu`, `bilinmiyor`: it may have
+/// errors: `uzun`, `eski-cuzdan`, `bitti`, `kutu-yok`, `saat`, `dugum`, `ret`, `yogun`: nothing went out. `dolu`, `bilinmiyor`: it may have
 pub fn send(relay: &dyn Relay, by: &Signer, own: &StaticSecret, to: &To, text: &str, now: &dyn Fn() -> i64) -> Result<Sent, &'static str> {
     deliver(relay, by, to, text, now).map(|d| copy(relay, by, own, to, text, d, now))
 }
@@ -163,7 +163,7 @@ pub fn deliver(relay: &dyn Relay, by: &Signer, to: &To, text: &str, now: &dyn Fn
     if !day_fits(time, day) { return Err("saat"); }
     let tag = message_tag(to.mailbox, day);
     let put = relay.put(&tag, &envelope);
-    match put { Put::NotSent => return Err("dugum"), Put::Refused => return Err("ret"), Put::Taken | Put::Unknown => {} }
+    match put { Put::NotSent => return Err("dugum"), Put::Refused => return Err("ret"), Put::Busy => return Err("yogun"), Put::Taken | Put::Unknown => {} }
     relay.within(LOOKS);
     match (held(relay, &tag, &envelope, put), put) { (Some(true), _) => {} (Some(false), Put::Taken) => return Err("dolu"), _ => return Err("bilinmiyor") }
     Ok(Delivered { time, id: id_of(&ic) })
@@ -185,7 +185,7 @@ fn keep_copy(relay: &dyn Relay, by: &Signer, own: &StaticSecret, recipient: &str
     if !day_fits(time, day) { return None; }
     let tag = copy_tag(&secret, day, next_copy(relay, &secret, day)?);
     let put = relay.put(&tag, &envelope);
-    if matches!(put, Put::NotSent | Put::Refused) { return None; }
+    if matches!(put, Put::NotSent | Put::Refused | Put::Busy) { return None; }
     let held = held(relay, &tag, &envelope, put);
     (held != Some(false)).then(|| (id_of(&ic), held == Some(true)))
 }
@@ -335,7 +335,7 @@ mod tests {
         }
         fn put(&self, tag: &str, z: &Value) -> Put {
             if self.silent_after_put { self.silent.set(true); }
-            if matches!(self.says, Some(Put::Refused | Put::NotSent)) { return self.says.unwrap(); }
+            if matches!(self.says, Some(Put::Refused | Put::Busy | Put::NotSent)) { return self.says.unwrap(); }
             self.put.borrow_mut().push(tag.into());
             let mut all = self.all.borrow_mut();
             let l = all.entry(tag.into()).or_default();
@@ -427,6 +427,7 @@ mod tests {
         assert_eq!(send(&Node::default()), (Ok(true), 2));
         assert_eq!(send(&Node { room: Some(0), ..Default::default() }), (Err("dolu"), 1), "and no copy of what is not known to have gone");
         assert_eq!(send(&Node { says: Some(Put::Refused), ..Default::default() }), (Err("ret"), 0));
+        assert_eq!(send(&Node { says: Some(Put::Busy), ..Default::default() }), (Err("yogun"), 0));
         assert_eq!(send(&Node { says: Some(Put::NotSent), ..Default::default() }), (Err("dugum"), 0));
         assert_eq!(send(&Node { says: Some(Put::Unknown), ..Default::default() }), (Ok(true), 2), "the answer was lost, the message was not");
         assert_eq!(send(&Node { says: Some(Put::Unknown), room: Some(0), ..Default::default() }), (Err("bilinmiyor"), 1));

@@ -167,6 +167,17 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | `JJ noise static\n{}\n{}` | node-to-node transport: the node identity signs (network root, Noise static public key hex) |
 | `jj-noise/1\|{}` | node-to-node transport: Noise prologue (network root); also the HTTP Upgrade token `jj-noise/1` |
 
+## Room for mail and messages
+
+Node behaviour, no consensus effect (`src/node/room.rs`). A node keeps messages for 7 days and mail for 30, on a network with fees (`feeHeight`) up to a limit: 250,000,000 bytes of `icerik` and 250,000 pieces for messages, 500,000,000 bytes and
+125,000 pieces for mail. `--message-room` and `--mail-room` set other numbers of bytes; the number of pieces follows (one for each 1,000 bytes, 4,000 for mail).
+
+- **What a stamp must have**: 18 zero bits for a message, 19 for a mail, and the bits more for the size of `icerik` (see "Work-stamp inputs"). Less is `stamp`, without a number. What it has beyond that are its *extra* bits; above 10 they count as 10.
+- **The bounds**: for each k from 0 to 10, all records with at most k extra bits together take at most 50 % + 5 % x k of the bytes, and of the pieces. A record with e extra bits is taken if every bound from e to 10 still holds with it. So the usual stamp is enough up to half.
+- **The answer**, if only the stamp stands in the way: `{"hata":"stamp","bits":n}` with the smallest number of zero bits that is enough for this record now. `full` if none is. What has ended leaves before a node says either.
+- The rule is the same for everybody, wallet or node. It hangs on the record and on what is there, not on who brings it or when. Every part of a set that is allowed is allowed too, in any order. So a node that joins, or was off, can take all that its peer holds, and two nodes come
+  to the same set. They can only differ where both sets together would be over a bound. Then each keeps its own; it asks for what it had no room for once an hour, and records end.
+
 ## Work-stamp inputs
 
 | Name | Meaning |
@@ -178,6 +189,8 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | `teklif-al\|{}` | stamp of a word about an offer (sha256 of its JSON) |
 
 For mail and envelopes the two values are the tag and the sha256 of the whole envelope: compact JSON of its fields in the order `gecici`, `iv`, `etiket`, `icerik`, a missing one left out. So a stamp fits one envelope only.
+A wallet makes it with 18 zero bits for a message and 19 for a mail, and with `b` bits more for a long one: `b` is the smallest number for which `icerik` has at most 4,096 × 2^b bytes in UTF-8 (4,096 bytes: 0, 4,097: 1, 8,193: 2). Wallets write `icerik` in hexadecimal, where a letter is a byte. A node that wants more for this record says so: `{"hata":"stamp","bits":n}`, status 400 (see "Room for mail and messages"). The wallet
+then makes one with `n + 1` bits, twice at most, and takes a minute for all of it, or as long as the user allows (`--work-minutes`). Otherwise it ends with an error, and nothing was sent: it begins `THE NETWORK IS BUSY: ` when a node named more, and `THIS NEEDS LONGER WORK: ` when the size alone is too much for this computer.
 Test vectors: `tests/vectors/spec/stamps.json`. Older programs stamped `mail|` or `zarf|`, the tag and the sha256 of `icerik` alone; such a stamp is refused (`stamp`). Records that a node has stored before stay readable there, but other nodes do not take them any more.
 
 ## Envelope plaintext (padding)
@@ -241,7 +254,7 @@ computer has the same clock, so the wallet also takes what that node says of its
 answer has at most 2 MB). By such a clock no
 mailbox is announced either. If the node does not say its time, the message is sent all the same; and with fewer than two peers a node on this computer cannot know that the clock is wrong. After
 posting, it asks the node for the tag and looks for its envelope, up to three times. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
-without keeping it.
+without keeping it or handing it on.
 
 **How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, the key that its
 published manifest names, however old that one is, and those of the epochs in its `onceki`.
@@ -288,10 +301,11 @@ there is none. With `kopya` false and an `id` the node did not say whether it ho
 | `saat` | the clock of this computer has jumped, or is more than an hour from the node's or its peers' | no |
 | `dugum` | the node did not answer before anything was posted | no |
 | `ret` | the node refused the message, in one of its own words and with the status that belongs to it | no |
+| `yogun` | the message needs more work than was to be done: the node asks for it, or this computer is too slow for the size (see "Work-stamp inputs") | no |
 | `dolu` | the node said yes and does not hold it | not known: other nodes may have it |
 | `bilinmiyor` | the node did not say, after it was posted, what became of it, and does not show it | not known |
 
-A caller treats a code that it does not know like the last two.
+A caller treats a code that it does not know like the last two. `yogun` is newer than the others.
 
 ### A permitted key
 

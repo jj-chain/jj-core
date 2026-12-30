@@ -338,7 +338,7 @@ So for one node:
 |---|---|---|
 | Processor | 1 core with AES, x86_64 or 64-bit ARM, no mining | 2, one of them for mining where that is allowed |
 | Memory | 2 GB, with a lower `MemoryMax` | 4 GB, with the limit of 3 GB in the unit |
-| Disk | 15 GB | 40 GB (sites and mail of users also land here: up to 1 GB of mail, sites as many as people pay the stake for) |
+| Disk | 15 GB | 40 GB (sites and mail of users also land here: up to about 1.5 GB of mail and messages, sites as many as people pay the stake for) |
 | Traffic | 50 GB a month (estimate) | 200 GB a month, for floods and many new nodes |
 | Network | one public IPv4 address, one open port | the same |
 

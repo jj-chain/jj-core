@@ -96,9 +96,30 @@ fn envelope_digest(z: &Value) -> String {
 /// that differ only in `iv` or `gecici`, and each of them is a record of its own for the nodes. `2`: the first form (`mail|<tag>|sha256(icerik)`) did that.
 pub fn mail_stamp_text(tag: &str, envelope: &Value) -> String { format!("mail2|{}|{}", tag, envelope_digest(envelope)) }
 pub fn message_stamp_text(tag: &str, envelope: &Value) -> String { format!("zarf2|{}|{}", tag, envelope_digest(envelope)) }
+/// Up to so many bytes of `icerik` a mail or message needs the usual bits, and one more for each doubling that is begun above it
+pub const STAMP_SIZE: usize = 4096;
+/// the bits that the size of this envelope adds
+pub fn size_bits(envelope: &Value) -> i64 {
+    let n = envelope["icerik"].as_str().map_or(0, str::len);
+    (0..).find(|b| n <= STAMP_SIZE.saturating_mul(1usize << (*b).min(40))).unwrap_or(40)
+}
+#[test]
+fn each_doubling_above_4096_characters_is_one_bit() {
+    for (n, bits) in [(0, 0), (1, 0), (4096, 0), (4097, 1), (8192, 1), (8193, 2), (16_384, 2), (16_385, 3), (400_000, 7)] { assert_eq!(size_bits(&serde_json::json!({ "icerik": "a".repeat(n), "iv": "a".repeat(9000) })), bits, "{n}"); }
+    // bytes, not letters
+    for (n, bits) in [(2048, 0), (2049, 1)] { assert_eq!(size_bits(&serde_json::json!({ "icerik": "ş".repeat(n) })), bits, "{n}"); }
+}
 /// does the hash of `what|stamp` start with `bit` zero bits (stamp: non-negative integer)
 pub fn stamp_ok(what: &str, stamp: Option<&Value>, bit: i64) -> bool {
     match full(stamp) { Some(d) if d >= 0 => work_ok(&sha(&format!("{}|{}", what, d)), bit), _ => false }
+}
+
+/// how many bits a stamp has beyond the `bit` that it needs; below 0: it is no stamp, or too few
+pub fn stamp_extra(what: &str, stamp: Option<&Value>, bit: i64) -> i64 {
+    let Some(d) = full(stamp).filter(|d| *d >= 0) else { return -1 };
+    let h: [u8; 32] = Sha256::digest(format!("{}|{}", what, d)).into();
+    let zeros = h.iter().position(|x| *x != 0).map_or(256, |i| 8 * i as i64 + i64::from(h[i].leading_zeros()));
+    zeros - bit
 }
 
 // ---------------------------------------------------------------- site manifest
