@@ -279,6 +279,8 @@ is sent. One thing is never held up over its fee: the claim of the JJ in a swap,
 
 **A payment that waits too long.** `raise` gives the first waiting transaction of the account a higher fee (`raise <sequence number>` another one); nothing else in it
 changes. The least is a quarter more and at least the minimum fee more; `--fee <JJ>` pays more. Only one of the two versions can ever enter a block.
+The lock of a swap is the exception: with another fee it is another lock, which the other side does not know. It pays nothing then, the swap does not happen, and the JJ come back by themselves only when the time of the lock has
+passed. `raise` says so first and asks; without a terminal it refuses, unless `--raise-lock` is given.
 
 **A payment that the node loses.** A node keeps what waits for a block in its memory only. If it stops before another node or a block has your payment, the payment is gone there. So the
 wallet keeps the signed payment in `handed-over.json` next to the keystore (`send`, `name-transfer`, `raise` of either, and payments for a page), and `balance`, `history` and the commands that

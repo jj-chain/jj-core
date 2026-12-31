@@ -19,6 +19,7 @@
 //!          --fee-exact <JJ>: the same, but never raised. If the node asks for more, nothing is sent.
 //!          --second-payment: `send` and a gateway payment, although the same payment (recipient and amount) is in no block yet: one more.
 //!          --instead <id>: `send`, a new payment in the place of that kept one, which the node does not have: only one of the two can be paid.
+//!          --raise-lock: `raise`, although the transaction locks JJ for a swap. The other side does not know the lock with the new fee, and the swap does not happen.
 //!          --expect-network <name>: nothing is done unless the node and the keystore are of this network; UNNAMED stands for the chain without a name.
 //! Recipient: jj1... address, .jj name (alice or alice.jj) or another network's name bound to JJ (example.eth).
 //! SECRET RULE: the password and the words are never written on the command line; the password is asked (hidden in the terminal) or piped in.
@@ -329,6 +330,16 @@ fn second_payment(input: &mut Input, pick: &HashMap<String, String>, kept: &[han
     if !input.terminal { return Err(format!("{}. Nothing was sent now. {}", told, todo)); }
     let instead = in_place(x).then_some(id);
     if input.ask(&format!("WARNING: {}.\nType yes to {}: ", told, if instead.is_some() { "make a new one" } else { "pay a second time" }), false).trim().eq_ignore_ascii_case("yes") { Ok(handed::Meant { ids, instead }) } else { Err("no second payment was made. Nothing was sent now.".into()) }
+}
+/// The other side of a swap knows the lock by its id, and the fee is part of what the id is made from. So a lock with a higher fee is another one to it.
+/// Asked before the fee is raised; without a terminal the yes is a word of the command
+fn raise_lock(input: &mut Input, pick: &HashMap<String, String>, old: &Value) -> Outcome<()> {
+    let told = format!("transaction {} locks {} JJ for a swap. With a higher fee it is another lock, and the other side does not know that one: it pays nothing, the swap does not happen, and the JJ come back by themselves on {} at the earliest",
+        old["sira"], jj(full(old.get("miktar")).unwrap_or(0)), date_text(full(old.get("vakit")).unwrap_or(0)));
+    let todo = "If you leave it as it is, the swap can go on when it enters a block; if it enters none, nothing is locked";
+    if pick.contains_key("raise-lock") { eprintln!("WARNING: {}.", told); return Ok(()); }
+    if !input.terminal { return Err(format!("THE LOCK OF A SWAP: {}. {}. Nothing was sent. To raise its fee all the same: add --raise-lock", told, todo)); }
+    if input.ask(&format!("WARNING: {}. {}.\nType yes to raise its fee all the same: ", told, todo), false).trim().eq_ignore_ascii_case("yes") { Ok(()) } else { Err("the fee was not raised. The old transaction still waits.".into()) }
 }
 const NO_SENDER: &str = "(invalid sender)";
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
@@ -788,11 +799,14 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         input = Input { lines_: Some(vec![password.clone(), password]), terminal: false, quiet: room.is_some(), room };
     } else {
         let mut i = 0;
-        while i < a.len() { if let Some(flag) = ["finish", "new-deposit", "second-payment"].into_iter().find(|f| a[i].strip_prefix("--") == Some(f)) { pick.insert(flag.into(), "1".into()); } else if let Some(name) = a[i].strip_prefix("--") { if a.get(i + 1).map_or(true, |x| x.starts_with("--")) { bare = Some(name.to_string()); } pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
+        while i < a.len() { if let Some(flag) = ["finish", "new-deposit", "second-payment", "raise-lock"].into_iter().find(|f| a[i].strip_prefix("--") == Some(f)) { pick.insert(flag.into(), "1".into()); } else if let Some(name) = a[i].strip_prefix("--") { if a.get(i + 1).map_or(true, |x| x.starts_with("--")) { bare = Some(name.to_string()); } pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
     }
     let command = remaining.first().cloned().unwrap_or_default();
     if as_data.expect(&command, pick.get("as").map(|x| x.as_str())) { input.quiet = true; }
-    match pick.get("second-payment").map(|x| x.as_str()) { None | Some("1" | "true") => {} Some("0" | "false") => { pick.remove("second-payment"); } Some(_) => return Err("--second-payment is said or not said, and has no other value. Nothing was sent.".into()) }
+    for word in ["second-payment", "raise-lock"] {
+        match pick.get(word).map(|x| x.as_str()) { None | Some("1" | "true") => {} Some("0" | "false") => { pick.remove(word); } Some(_) => return Err(format!("--{} is said or not said, and has no other value. Nothing was sent.", word)) }
+    }
+    if pick.contains_key("raise-lock") && command != "raise" { return Err("--raise-lock belongs to raise. Nothing was sent.".into()); }
     if let Some(id) = pick.get_mut("instead") { id.make_ascii_lowercase(); }
     if let Some(id) = pick.get("instead") {
         if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("--instead needs the number of a kept payment (send-again shows them). Nothing was sent.".into()); }
@@ -1033,6 +1047,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let Some(old) = list.as_array().and_then(|l| l.iter().filter(own).min_by_key(|t| full(t.get("sira")))) else {
                 return Err("no waiting transaction of this account with a fee was found. It may be in a block already (see: balance). Nothing was sent.".into());
             };
+            if old["tur"] == "takas-kilit" { raise_lock(&mut input, &pick, old)?; }
             let rules_r = net.rules()?;
             let fee = network_fee(&mut input, &pick, replacement_fee(tx_fee(old), rules_fee(rules_r)))?;
             let r = handed.raise(&node_, network.unwrap_or(""), old, h.with_fee(old, fee))?;

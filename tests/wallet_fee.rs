@@ -180,6 +180,31 @@ fn raise_changes_the_fee_and_nothing_else() {
         assert_eq!((&t["miktar"], &t["al"], &t["ag"]), (&json!(5 * UNIT), &json!(account(&[7u8; 64], 0).address), &json!("jj-x")));
     }
 }
+/// The lock of a swap, as `swap-lock` signs it
+fn swap_lock(h: &jj_core::wallet::Account, seq: i64) -> Value {
+    h.signed(vec![("tur", json!("takas-kilit")), ("gon", json!(h.address)), ("al", json!(account(&[7u8; 64], 0).address)), ("miktar", json!(5 * UNIT)), ("ozet", json!("ab".repeat(32))), ("son", json!(730)),
+        ("vakit", json!(1_800_000_000_000i64)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq)), ("ag", json!("jj-x"))])
+}
+/// With another fee the lock has another id, which the other side does not know. So nobody raises it without having read that
+#[test]
+fn the_lock_of_a_swap_is_not_raised_unasked() {
+    let s = setup_waiting(MIN_FEE, |h| vec![swap_lock(h, 3), jj_core::wallet::transfer_tx_(h, &account(&[7u8; 64], 0).address, UNIT, MIN_FEE, 4, Some("jj-x"))]);
+    // also when a fee was named, and when the word is given with a no
+    for o in [s.run(&["raise"]), s.run(&["raise", "3", "--fee", "0.005"]), s.run_json(&["raise"], &[("raise-lock", "0")])] {
+        assert!(!o.ok && o.stderr.contains("THE LOCK OF A SWAP: transaction 3 locks 5,00 JJ for a swap.") && o.stderr.contains("Nothing was sent.") && o.stderr.contains("add --raise-lock"), "{}", o.stderr);
+    }
+    // the word belongs to this command and has no other value
+    for o in [s.run(&["send", &recipient(), "1", "--raise-lock"]), s.run_json(&["raise"], &[("raise-lock", "maybe")])] { assert!(!o.ok && o.stderr.contains("--raise-lock"), "{}", o.stderr); }
+    assert_eq!(s.fees(), Vec::<i64>::new());
+    // a payment beside it is raised as before, without a word of a lock
+    let o = s.run(&["raise", "4"]);
+    assert!(o.ok && !o.stderr.contains("swap"), "{}", o.stderr);
+    for o in [s.run(&["raise", "--raise-lock"]), s.run_json(&["raise", "3"], &[("raise-lock", "1")])] {
+        assert!(o.ok && o.stderr.contains("WARNING: transaction 3 locks 5,00 JJ for a swap.") && o.stdout.contains("raised: transaction 3"), "{} {}", o.stdout, o.stderr);
+    }
+    let sent = s.txs.lock().unwrap().clone();
+    assert_eq!(sent.iter().map(|t| (t["sira"].as_i64(), t["ucret"].as_i64())).collect::<Vec<_>>(), [(Some(4), Some(2 * MIN_FEE)), (Some(3), Some(2 * MIN_FEE)), (Some(3), Some(2 * MIN_FEE))]);
+}
 #[test]
 fn raise_signs_nothing_that_the_account_did_not_sign_before() {
     let s = setup_waiting(MIN_FEE, |h| {
@@ -331,32 +356,47 @@ fn a_fee_that_is_not_an_amount_is_an_error() {
     assert_eq!(s.fees(), Vec::<i64>::new());
 }
 
+/// A command at a pseudo-terminal, with the questions that come and what is typed. -> did it go well, what the screen shows, how many questions came
+#[cfg(unix)]
+fn at_a_terminal(s: &Setup, words: &[&str], answers: &[(&str, &str)]) -> (bool, String, usize) {
+    use std::os::fd::FromRawFd;
+    let (mut m, mut t) = (0, 0);
+    assert_eq!(unsafe { libc::openpty(&mut m, &mut t, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0, "openpty");
+    let (mut master, slave) = unsafe { (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(t)) };
+    let mut c = s.program();
+    c.args(words).args(["--node", &s.node, "--keystore"]).arg(s.dir.join("keystore.json"));
+    c.stdin(slave.try_clone().unwrap()).stdout(slave.try_clone().unwrap()).stderr(slave);
+    let mut child = c.spawn().unwrap();
+    drop(c);       // the last copies of the terminal's other end: reading stops when the program ends
+    let (mut screen, mut part, mut typed) = (String::new(), [0u8; 1024], 0);
+    while let Ok(n) = master.read(&mut part) {
+        if n == 0 { break; }
+        screen.push_str(&String::from_utf8_lossy(&part[..n]));
+        for (no, (question, reply)) in answers.iter().enumerate() {
+            if typed == no && screen.contains(question) { master.write_all(format!("{reply}\n").as_bytes()).unwrap(); typed += 1; }
+        }
+    }
+    (went_well(child.wait().unwrap()), screen, typed)
+}
 /// The question itself, at a pseudo-terminal: only "yes" pays.
 #[cfg(unix)]
 #[test]
 fn at_a_terminal_the_wallet_asks_and_only_yes_pays() {
-    use std::os::fd::FromRawFd;
     let to = recipient();
     for (word, paid) in [("no", vec![]), ("yes", vec![50 * UNIT])] {
         let s = setup(50 * UNIT);
-        let (mut m, mut t) = (0, 0);
-        assert_eq!(unsafe { libc::openpty(&mut m, &mut t, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0, "openpty");
-        let (mut master, slave) = unsafe { (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(t)) };
-        let mut c = s.program();
-        c.args(["send", &to, "1", "--node", &s.node, "--keystore"]).arg(s.dir.join("keystore.json"));
-        c.stdin(slave.try_clone().unwrap()).stdout(slave.try_clone().unwrap()).stderr(slave);
-        let mut child = c.spawn().unwrap();
-        drop(c);       // the last copies of the terminal's other end: reading stops when the program ends
-        let (mut screen, mut part, mut typed) = (String::new(), [0u8; 1024], 0);
-        while let Ok(n) = master.read(&mut part) {
-            if n == 0 { break; }
-            screen.push_str(&String::from_utf8_lossy(&part[..n]));
-            for (no, (question, reply)) in [("Keystore password: ", PASSWORD), ("Type yes to pay a fee of 50,00 JJ: ", word)].iter().enumerate() {
-                if typed == no && screen.contains(question) { master.write_all(format!("{reply}\n").as_bytes()).unwrap(); typed += 1; }
-            }
-        }
-        assert_eq!(went_well(child.wait().unwrap()), word == "yes", "{screen}");
-        assert_eq!((typed, s.fees()), (2, paid), "{screen}");
+        let (ok, screen, typed) = at_a_terminal(&s, &["send", &to, "1"], &[("Keystore password: ", PASSWORD), ("Type yes to pay a fee of 50,00 JJ: ", word)]);
+        assert_eq!((ok, typed, s.fees()), (word == "yes", 2, paid), "{screen}");
+    }
+}
+#[cfg(unix)]
+#[test]
+fn at_a_terminal_the_lock_of_a_swap_is_raised_only_after_a_yes() {
+    for (word, paid) in [("no", vec![]), ("yes", vec![2 * MIN_FEE])] {
+        let s = setup_waiting(MIN_FEE, |h| vec![swap_lock(h, 3)]);
+        let (ok, screen, typed) = at_a_terminal(&s, &["raise"], &[("Keystore password: ", PASSWORD), ("Type yes to raise its fee all the same: ", word)]);
+        assert_eq!((ok, typed, s.fees()), (word == "yes", 2, paid), "{screen}");
+        assert!(screen.contains("transaction 3 locks 5,00 JJ for a swap"), "{screen}");
     }
 }
 

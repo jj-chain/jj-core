@@ -223,6 +223,7 @@ The wallet's `handed-over.json` is replaced in one step too. An older wallet doe
 each network and each `--identity` that you use. For every line that ends with `NOT at the node`, run `send-again <id>`. Go back when each line that is left says `DID NOT GO`, `not known what became of it`
 or `in block <height>, kept until that block stays`, or when no payment is kept. Lines of the first two kinds stay for seven days and need nothing. With `was seen in block <height> earlier` do not go back yet: wait until the node has caught up, or use another node. Otherwise the older one can take the number of a payment that has not gone.
 For scripts: `send` without a terminal refuses a payment that is equal to one in no block yet (same account, recipient and amount). One that means to pay twice adds `--second-payment`.
+`raise` without a terminal refuses the lock of a swap; one that means to raise it adds `--raise-lock`.
 
 Do not edit, replace or move the chain file while the node runs: it reads old blocks from it. The file's form has not changed, so an older program can go on with
 it, and a newer one takes over a data directory as it is.
