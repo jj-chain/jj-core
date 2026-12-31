@@ -2656,6 +2656,7 @@ pub(crate) fn reward_address(a: &str) -> Option<String> { if is_address(a) { Som
 /// one of the peers, by chance
 fn pick(peers: &Peers, r: &mut Rng) -> Option<String> { let l = peers.lock().unwrap(); if l.is_empty() { None } else { Some(l[(r.next_() % l.len() as u64) as usize].clone()) } }
 pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
+    crate::ending::listen();
     let refuse = |why: String| -> ! { println!("{} {} (node not starting)", clock_text(), why); crate::own_console::exit(3) };
     // is the folder in the program's own list? The start writes the key, the rules and the checkpoint into it, and it is still ours after that
     let folder = o.get("data").and_then(|v| crate::join::Decides::read(std::path::Path::new(v)).ok());
@@ -3323,7 +3324,14 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let (mut last_bind, mut last_cleanup, mut last_mail) = (Instant::now(), Instant::now(), Instant::now());
     let cleanup_interval = Duration::from_secs(if number("cleanup-interval", 0) != 0 { number("cleanup-interval", 0) as u64 } else { 300 });
     let mut last_store = Instant::now();
+    crate::ending::look();
     loop {
+        // between two events, so no write is cut in two
+        if crate::ending::asked() {
+            d.store_blocks();
+            d.write_("stopping, as asked by the system");
+            std::process::exit(0);
+        }
         // blocks a failing disk did not take: tried again also when no new block comes
         if !d.unsaved.is_empty() && last_store.elapsed() > Duration::from_secs(5) { last_store = Instant::now(); d.store_blocks(); }
         match receiver.recv_timeout(Duration::from_millis(50)) {

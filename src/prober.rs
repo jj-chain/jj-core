@@ -711,6 +711,7 @@ pub fn run(o: HashMap<String, String>) {
     let identity = match Identity::from_file(Path::new(&path_)) { Ok(k) => k, Err(e) => { eprintln!("ERROR: {}", e); std::process::exit(1); } };
     let k = account_from_seed(identity.seed());
     if o.contains_key("address") { println!("{}", k.address); return; }
+    crate::ending::listen();
     // --exit-with-parent: the prober exits when the launching program closes (stdin pipe closes); tests start it this way
     if o.contains_key("exit-with-parent") { std::thread::spawn(|| { let mut t = [0u8; 64]; while matches!(std::io::Read::read(&mut std::io::stdin(), &mut t), Ok(n) if n > 0) {} std::process::exit(0); }); }
     let nodes: Vec<String> = o.get("nodes").map(|d| d.split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect()).unwrap_or_default();
