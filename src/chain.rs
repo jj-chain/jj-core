@@ -1681,35 +1681,36 @@ impl Chain {
     /// a block at this height that `pin_allows` took lies on the way to a checkpoint that is not reached yet: our own finals do not judge its age
     fn leads_to_pin(&self, height: i64) -> bool { self.awaits_pin() && self.pin.as_ref().map_or(false, |p| height <= p.height) }
     /// The checkpoint block is stored now, and `tip` is the highest new block of its chain. A chain file from before the checkpoint can have left
-    /// the tip on another branch: that branch ends here. Without its states nothing can be built on it or choose it. The node says so, and moves its
-    /// blocks out of the chain file (`take_left`).
+    /// the tip on another branch: the node says so, and moves its blocks out of the chain file (`take_left`). Every branch without the checkpoint
+    /// ends here, also a lighter one that was never followed: without its states nothing can be built on it or choose it.
     fn pin_reached(&mut self, tip: &str) {
         let Some(p) = self.pin.as_mut() else { return };
         let (from, pin) = (p.reached(), p.hash.clone());
         let on_chain = self.is_ancestor(&self.tip, &pin);
         // the branch it followed when the checkpoint was set (perhaps left by work on the way here), or the one it is on
         let old = from.filter(|h| self.blocks.contains_key(h)).unwrap_or(self.tip.clone());
-        if self.is_ancestor(&old, &pin) && on_chain { return; }
-        let old = if self.is_ancestor(&old, &pin) { self.tip.clone() } else { old };
-        let chain: HashSet<String> = self.path_(&pin).into_iter().collect();
-        let blocks: Vec<String> = self.path_(&old).into_iter().take_while(|h| !chain.contains(h)).collect();
-        let height = self.height_at(&old);
-        self.left = Some(crate::pin::Left { tip: old, height, after: height - blocks.len() as i64, blocks });
-        if on_chain { return; }
+        if !on_chain || !self.is_ancestor(&old, &pin) {
+            let old = if self.is_ancestor(&old, &pin) { self.tip.clone() } else { old };
+            let chain: HashSet<String> = self.path_(&pin).into_iter().collect();
+            let blocks: Vec<String> = self.path_(&old).into_iter().take_while(|h| !chain.contains(h)).collect();
+            let height = self.height_at(&old);
+            self.left = Some(crate::pin::Left { tip: old, height, after: height - blocks.len() as i64, blocks });
+        }
         let other: Vec<String> = self.states.keys().filter(|h| !self.is_ancestor(h, &pin) && !self.is_ancestor(&pin, h)).cloned().collect();
-        self.switch_tip(tip);
+        if !on_chain { self.switch_tip(tip); }
         for h in other { self.states.remove(&h); self.ignored_blocks.remove(&h); }
         self.state_order.retain(|(_, h)| self.states.contains_key(h));
         // a final of the old rule on that branch no longer holds the fork choice
-        if self.finality_tip.as_ref().map_or(false, |f| !self.is_ancestor(f, &pin)) { self.finality_tip = None; self.finalized_height = 0; }
+        if !on_chain && self.finality_tip.as_ref().map_or(false, |f| !self.is_ancestor(f, &pin)) { self.finality_tip = None; self.finalized_height = 0; }
     }
     /// the branch given up for the entry checkpoint since the last call
     pub fn take_left(&mut self) -> Option<crate::pin::Left> { self.left.take() }
-    /// with an operator checkpoint: a block below the checkpoint's height, or a block whose chain contains the checkpoint
+    /// With an operator checkpoint whose block is stored: is `h` on its chain, so one of its ancestors, or a block whose chain contains it? A block below its height on
+    /// another branch is not: nothing that is built on it can ever contain the checkpoint
     fn keeps_checkpoint(&self, h: &str) -> bool {
         let c = match &self.checkpoint { Some(c) => c, None => return true };
         match (self.height_of(c), self.height_of(h)) {
-            (Some(ch), Some(hh)) => hh < ch || self.is_ancestor(c, h),
+            (Some(ch), Some(hh)) => if hh < ch { self.is_ancestor(h, c) } else { self.is_ancestor(c, h) },
             (None, _) => true,                                             // not loaded yet: nothing to compare with
             _ => false,
         }

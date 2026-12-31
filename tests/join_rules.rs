@@ -398,6 +398,31 @@ fn another_branch_in_an_old_chain_file_ends_when_the_checkpoint_is_reached() {
         assert!(add_all(&mut z, &next).len() == 2 && z.tip == id(&r[4]));
     }
 }
+/// The chain file from before the checkpoint can hold a lighter branch that the node never followed. It ends as well when the checkpoint block comes: else it could go on
+/// above the checkpoint's height, get heavier and take the node away
+#[test]
+fn a_branch_that_was_never_followed_ends_at_the_checkpoint_too() {
+    for whole in [false, true] {
+        let (mut right, mut wrong) = (chain(false), chain(false));
+        let common = grow(&mut right, 3, 0, 1);
+        add_all(&mut wrong, &common);
+        let (r, w) = (grow(&mut right, 5, 0, 4), grow(&mut wrong, 5, 1, 1));
+        let mut z = chain(false);
+        add_all(&mut z, &common); add_all(&mut z, &w); add_all(&mut z, &r[..3]);
+        assert!(z.tip == id(&r[2]) && z.height_at(id(&w[4])) == 8, "on the right chain at 6, and the other one is lighter, and higher than the checkpoint");
+        z.pin = Some(Pin::new(7, id(&r[3])).following(&z.tip.clone()));
+        if whole { z.attach(branch(&right, &r[3..])).unwrap(); } else {
+            z.pin.as_mut().unwrap().learn(path_to(&r, 7, id(&r[3])).unwrap());
+            assert!(add_all(&mut z, &r[3..]).is_empty());
+        }
+        assert!(z.tip == id(&r[4]) && z.take_left().is_none(), "nothing was left: the node never followed it");
+        // these blocks have more work each than the whole right chain
+        let more = grow(&mut wrong, 3, 1, 8);
+        assert!(wrong.work_at(id(&more[0])) > z.work_at(&z.tip));
+        assert_eq!((add_all(&mut z, &more), z.tip.as_str()), (vec!["unknown-parent"; 3], id(&r[4])), "whole {whole}");
+        assert!(w.iter().all(|b| !z.states.contains_key(id(b))));
+    }
+}
 #[test]
 fn a_backup_takes_the_checkpoint_along() {
     let d = Dir::new("backup");
