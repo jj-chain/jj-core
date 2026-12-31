@@ -1,0 +1,51 @@
+# Every week: does the program still read the names of other networks rightly? (docs/LONG-RUNS.md, "The names of other networks") It compares what the program reads with
+# what others say, over public endpoints. No secret and no key is used, and nothing is changed anywhere: a red run is a message to people.
+name: Names weekly
+
+on:
+  schedule:
+    - cron: "37 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/names-weekly.yml
+      - scripts/check-names.mjs
+      - tests/e2e/names-check-test.mjs
+      - src/bridge.rs
+      - src/bin/bridge-tool.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: names-weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  names:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22"
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustc --version
+      - name: Build
+        run: cargo build --release --locked --bin bridge-tool
+      - name: Does the script notice what it is there for? (networks made here)
+        run: node tests/e2e/names-check-test.mjs
+      # the public endpoints are others' machines: a pull request does not depend on them
+      - name: Compare
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -o pipefail
+          node scripts/check-names.mjs | tee names.txt || code=$?
+          { echo '```'; cat names.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${code:-0}"

@@ -6,8 +6,10 @@
 //!   bridge-tool label <label>                         keccak of one label (base registrar token id)
 //!   bridge-tool unsign <secret> <name> <time>         prints a signed tombstone of the name's owner (JSON)
 //!   bridge-tool read <rpc url> <name>                 reads a .eth name's address from Ethereum (read only; several URLs comma-separated: majority)
+//!   bridge-tool contracts                             the contracts that the program reads (JSON)
+//!   bridge-tool holder <rpc urls> <name>              who holds a .eth or .base.eth name, by the rule of the node (JSON; read only)
 use jj_core::services::random32;
-use jj_core::bridge::{base_address, bind_text, endpoints, ens_address, ens_namehash, eth_address, eth_sign, eth_signer, is_base_name, is_bridge_name, is_closed_name, is_eth_name, keccak, unbind_text};
+use jj_core::bridge::{ens_style_find, now_secs, Whose, BASENAMES, BASE_REGISTRY, ENS, ENS_REGISTRY, base_address, bind_text, endpoints, ens_address, ens_namehash, eth_address, eth_sign, eth_signer, is_base_name, is_bridge_name, is_closed_name, is_eth_name, keccak, unbind_text};
 use serde_json::json;
 
 fn main() {
@@ -51,6 +53,15 @@ fn main() {
             if !is_base_name(p(3)) { println!("ERROR name"); std::process::exit(1); }
             match base_address(&endpoints(p(2)), p(3)) { Ok(Some(x)) => println!("{}", x), Ok(None) => println!("none"), Err(n) => { println!("ERROR {}", n); std::process::exit(1); } }
         }
-        _ => eprintln!("usage: bridge-tool selftest | gen | sign <secret> <name> <jj1> <time> | node <name> | label <label> | unsign <secret> <name> <time> | read <rpc> <name> | read-base <rpc> <name>"),
+        "contracts" => println!("{}", json!({ "eth": { "registry": ENS_REGISTRY, "registrar": ENS.registrar, "after": ENS.after }, "base.eth": { "registry": BASE_REGISTRY, "registrar": BASENAMES.registrar } })),
+        "holder" => {
+            let system = if is_eth_name(p(3)) { &ENS } else if is_base_name(p(3)) { &BASENAMES } else { println!("ERROR name"); std::process::exit(1) };
+            match ens_style_find(&endpoints(p(2)), system, p(3), now_secs()) {
+                Ok(f) => { let (is, who) = match f.whose { Whose::Held(o) => ("held", Some(o)), Whose::NoName => ("no-name", None), Whose::Expired => ("expired", None), Whose::Unsettled => ("unsettled", None) };
+                    println!("{}", json!({ "is": is, "holder": who, "end": f.end, "version": if f.second { 2 } else { 1 } })) }
+                Err(n) => { println!("ERROR {}", n); std::process::exit(1); }
+            }
+        }
+        _ => eprintln!("usage: bridge-tool selftest | contracts | holder <rpc> <name> | gen | sign <secret> <name> <jj1> <time> | node <name> | label <label> | unsign <secret> <name> <time> | read <rpc> <name> | read-base <rpc> <name>"),
     }
 }

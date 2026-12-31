@@ -69,7 +69,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `docs/SPECIFICATION.md` | The consensus rules in words, with test vectors in `tests/vectors/spec`. |
 | `tests/` | Rust tests and the end-to-end suites (`tests/e2e`, Node.js). |
 | `fuzz/` | Fuzz targets, a workspace of its own ([`docs/LONG-RUNS.md`](docs/LONG-RUNS.md)). |
-| `scripts/` | The recovery drill and the check of a data directory, the reproducible build, the check of the RandomX sources. |
+| `scripts/` | The recovery drill and the check of a data directory, the reproducible build, the check of the RandomX sources, the weekly look at the names of other networks. |
 | `ops/testnet` | For the machines of a test network: rules, server scripts, containers, a table with alarms ([`docs/TESTNET.md`](docs/TESTNET.md)). |
 | `third_party/RandomX` | RandomX by tevador, BSD-3-Clause, built from source. |
 

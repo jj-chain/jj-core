@@ -78,6 +78,7 @@ node tests/e2e/<name>.mjs
 | Suite | What it checks | Options |
 |---|---|---|
 | `bridge-test.mjs` | An `.eth` name is bound to a JJ address with a wallet signature, and the binding follows the owner of the name. | `--live`: also reads real networks; needs the internet |
+| `names-check-test.mjs` | `scripts/check-names.mjs` ends with 0 when the program and the other sources agree on names, and with 1 for each thing that differs or cannot be read. | |
 | `bridge-paths-test.mjs` | Messages, mail and payments to an external name reach the right wallet for every supported network, and false or outdated bindings do not work. | `--live`: also reads real networks; needs the internet |
 | `bridge-base-kaia-test.mjs` | The bridge for `.base.eth` names, with a mock Base endpoint, and `.kaia` as one of the names that are not in use. | `--live`: also reads real networks; needs the internet |
 
@@ -96,7 +97,7 @@ node tests/e2e/<name>.mjs
 
 ## When they run
 
-`.github/workflows/ci.yml` runs all suites but four on every pull request. The four are `bad-day.mjs`, `finality-v2-long-partition-test.mjs`, `finality-v2-resync-test.mjs` and `two-versions-test.mjs`; [`docs/LONG-RUNS.md`](../../docs/LONG-RUNS.md) says when they run.
+`.github/workflows/ci.yml` runs all suites but five on every pull request. The five are `bad-day.mjs`, `finality-v2-long-partition-test.mjs`, `finality-v2-resync-test.mjs`, `names-check-test.mjs` and `two-versions-test.mjs`; [`docs/LONG-RUNS.md`](../../docs/LONG-RUNS.md) says when they run.
 
 ## Helpers
 

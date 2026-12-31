@@ -226,7 +226,7 @@ pub const ENS: EnsStyle = EnsStyle { registrar: ENS_BASE_REGISTRAR, wrapper: Som
 pub const BASENAMES: EnsStyle = EnsStyle { registrar: BASE_REGISTRAR, wrapper: None, after: None, root: "base.eth" };
 /// Whether an expiry time (seconds) has passed
 pub fn is_expired(expires: u64, now_secs: u64) -> bool { expires <= now_secs }
-fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+pub fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 /// So long after its end a name can still be renewed by its holder and by nobody else: 90 days in the registrars of .eth and .base.eth,
 /// 28 in version 2 of ENS (`GRACE_PERIOD` of its ETHRegistrar)
 pub const GRACE_SECS: u64 = 90 * 86_400;
@@ -238,37 +238,59 @@ pub fn ens_state(words: &str) -> Result<(u64, u64, Option<String>), &'static str
     if status > 2 { return Err(UNREADABLE); }
     Ok((status, word_u64(&words[64..128])?, word_address(&words[128..192])?))
 }
-/// Whether the signer holds a registered name: the owner of its token at the registrar (`ownerOf`), through the NameWrapper if that holds the token.
+/// What the contracts say of a registered name: whose it is, and when it ends at the contract that decides
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub whose: Whose,
+    pub end: u64,
+    /// the registry of version 2 decides
+    pub second: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Whose { Held(String), NoName, Expired, Unsettled }
+/// Who holds a registered name: the owner of its token at the registrar (`ownerOf`), through the NameWrapper if that holds the token.
 /// The whole rule, step by step: PROTOCOL.md, "Names of other networks".
 /// A sale moves the token and nothing else. The registry's owner follows only when the new holder takes the entry over, which only they can do, and the address
 /// record says where the name points, not whose it is: neither is asked.
 /// A definite "no" is returned as soon as it is known; any unreadable step makes the whole answer unreadable.
-pub fn ens_style_check(rpcs: &[String], system: &EnsStyle, name_: &str, signer: &str, now: u64) -> Result<Verdict, &'static str> {
+pub fn ens_style_find(rpcs: &[String], system: &EnsStyle, name_: &str, now: u64) -> Result<Found, &'static str> {
     let id = hex::encode(keccak(registrar_label(name_, system.root).ok_or("name")?.as_bytes()));
-    let whose = |owner: Option<String>| match owner { None => Verdict::NoName, Some(o) if o == signer => Verdict::Owner, Some(_) => Verdict::NotOwner };
+    let found = |whose: Whose, end: u64, second: bool| Ok(Found { whose, end, second });
+    let held = |owner: Option<String>| owner.map_or(Whose::NoName, Whose::Held);
+    let gone = |end: u64, grace: u64| if is_expired(end.saturating_add(grace), now) { Whose::Expired } else { Whose::Unsettled };
     // version 2 of ENS first: it knows every name. Reserved: the name has not moved, and the contracts of version 1 say whose it is
     if let Some(registry) = system.after {
         let state = eth_read(rpcs, registry, &format!("{}{}", selector("getState(uint256)"), id))?.ok_or(UNREADABLE)?;
         match ens_state(&state)? {
             (2, _, None) => return Err(UNREADABLE),
-            (2, _, owner) => return Ok(whose(owner)),
-            (0, 0, _) => return Ok(Verdict::NoName),
+            (2, end, owner) => return found(held(owner), end, true),
+            (0, 0, _) => return found(Whose::NoName, 0, true),
             // with an owner or without one: a name that had not moved is renewed in this time as well, its end here is 62 days behind the one in version 1
-            (0, end, _) => return Ok(if is_expired(end.saturating_add(GRACE_SECS_V2), now) { Verdict::Expired } else { Verdict::Unsettled }),
+            (0, end, _) => return found(gone(end, GRACE_SECS_V2), end, true),
             _ => {}
         }
     }
     // the end first: after it the registrar names no owner
     let expires = match eth_read(rpcs, system.registrar, &format!("{}{}", selector("nameExpires(uint256)"), id))? { Some(w) => word_u64(&w)?, None => return Err(UNREADABLE) };
-    if expires == 0 { return Ok(Verdict::NoName); }
-    if is_expired(expires, now) { return Ok(if is_expired(expires.saturating_add(GRACE_SECS), now) { Verdict::Expired } else { Verdict::Unsettled }); }
+    if expires == 0 { return found(Whose::NoName, 0, false); }
+    if is_expired(expires, now) { return found(gone(expires, GRACE_SECS), expires, false); }
     // a name that has not ended has a token: a revert is unexpected
     let mut owner = read_address_call(rpcs, system.registrar, &format!("{}{}", selector("ownerOf(uint256)"), id), false)?;
     // the NameWrapper holds a wrapped name for its owner (0 when the wrapped name has ended)
     if let Some(w) = system.wrapper.filter(|w| owner.as_ref().is_some_and(|o| w.eq_ignore_ascii_case(o))) {
         owner = read_address_call(rpcs, w, &format!("{}{}", selector("ownerOf(uint256)"), hex::encode(ens_namehash(name_))), false)?;
     }
-    Ok(whose(owner))
+    found(held(owner), expires, false)
+}
+/// Whether the signer holds the name (`ens_style_find`)
+pub fn ens_style_check(rpcs: &[String], system: &EnsStyle, name_: &str, signer: &str, now: u64) -> Result<Verdict, &'static str> {
+    Ok(match ens_style_find(rpcs, system, name_, now)?.whose {
+        Whose::Held(o) if o == signer => Verdict::Owner,
+        Whose::Held(_) => Verdict::NotOwner,
+        Whose::NoName => Verdict::NoName,
+        Whose::Expired => Verdict::Expired,
+        Whose::Unsettled => Verdict::Unsettled,
+    })
 }
 /// Ethereum address a .eth name points to (0x + 40 lowercase hex): its address record only (for the test tool; binding uses `check_owner`).
 /// Ok(None): no such name or no address set · Err: unreadable (network error or malformed reply; the binding is NOT dropped in this case)
