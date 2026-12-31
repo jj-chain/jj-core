@@ -87,17 +87,18 @@ try {
   const message = (id) => results.filter(([n, w]) => n === id && w === 'mesaj').map((x) => x[2]);
   const got = message(ids[1]), text = (l) => l.map((x) => (x ? '+' : '-')).join('');
   // At H the prober gives up what is in no block, and says how many rounds that touches. The oldest of them can be in the chain in part: the last
-  // round below H is shorter than the one before it then, and may have both message results, or only the one of the first node.
+  // round below H is shorter than the one before it then. The message results of the first node are left out of that: not every round has one.
   // The last rounds may not be in the chain when the prober is stopped
   const said = [...log.matchAll(/given up, because not in a block: (\d+) results of (\d+) rounds/g)], givenUp = Number(said[0]?.[2] ?? -1);
   check(`the prober says once that it starts over at H (${said[0]?.[1]} results of ${givenUp} rounds given up)`, said.length === 1 && givenUp <= 4, JSON.stringify(said.map((x) => x[0])));
   const below = single.filter((x) => x.t.dugum === ids[1] && x.t.is === 'mesaj').length;
-  const starts = single.flatMap((x, i) => (x.t.dugum === ids[0] && x.t.is === 'mesaj' ? [i] : [])), cut = single.length - starts.at(-1) < starts.at(-1) - starts.at(-2);
-  const missing = givenUp - (cut && below === starts.length ? 1 : 0), want = text(expected.slice(0, below).concat(expected.slice(below + missing)));
+  const rest = single.filter((x) => x.t.dugum !== ids[0] || x.t.is !== 'mesaj');
+  const starts = rest.flatMap((x, i) => (x.t.is === 'mesaj' ? [i] : [])), cut = rest.length - starts.at(-1) < starts.at(-1) - starts.at(-2);
+  const missing = givenUp - (cut ? 1 : 0), want = text(expected.slice(0, below).concat(expected.slice(below + missing)));
   check(`every round once and in order, but for those given up (${below} below H, ${got.length - below} from H on, of ${expected.length} rounds)`, below > 4 && got.length - below > 4 && got.length >= want.length - 4 && text(got) === want.slice(0, got.length), `${text(got)} / ${text(expected)}`);
-  // its result is the first of a round: a round that was cut right after it has only this one
-  const more = message(ids[0]).length - got.length;
-  check('the first node has one message result for each of these rounds', more === 0 || (more === 1 && cut && givenUp > 0 && starts.length === below + 1), String(more));
+  // the second node fails now and then, so it is asked in every round. The first one never does: after nine good results it is asked in one round of four, by chance
+  const first = message(ids[0]), begin = results.filter(([, w]) => w === 'mesaj').slice(0, 18).filter(([n]) => n === ids[0]).length;
+  check(`the first node has a message result in each of the first nine rounds, and then not in every one (${first.length} in ${got.length} rounds)`, first.every(Boolean) && begin === 9 && first.length >= 9 && first.length < got.length, `${begin} ${text(first)}`);
   check('the records name the two nodes by number', [...list].sort().join() === [...ids].sort().join(), JSON.stringify(list));
 
   const after = await get(`${u(A)}/probe-list/${address}`);
