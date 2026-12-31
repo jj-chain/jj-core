@@ -15,10 +15,10 @@ fn miner() -> String { acct(1).address }
 
 /// rules: the prober, E = 8, L = 16, stateDepth 7, and finalityV2Height = `h` if given; `extra` is merged in
 fn rules(h: Option<i64>, extra: Value) -> Value {
-    let mut r = json!({ "probers": [prober().address], "stateDepth": 7,
+    let mut r = json!({ "probers": [prober().address], "stateDepth": 7, "blockTime": 1, "initialWork": 16,
         "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
     // the start checkpoint is block 2; `put` fills its hash in
-    if let Some(h) = h { r["finalityV2Height"] = json!(h); r["strictBlockHeight"] = json!(h); if h > 1 { r["finalityV2Start"] = json!({ "height": 2, "hash": "0".repeat(64) }); } }
+    if let Some(h) = h { r["finalityV2Height"] = json!(h); if h > 1 { r["finalityV2Start"] = json!({ "height": 2, "hash": "0".repeat(64) }); } }
     if let Some(o) = extra.as_object() { for (k, v) in o { r[k] = v.clone(); } }
     r
 }
@@ -47,9 +47,12 @@ fn block(z: &Chain, parent: &str, txs: Vec<Value>, records: Option<Vec<Value>>, 
     b.insert("txler".into(), Value::Array(txs));
     b.insert("odeme".into(), Value::Object(payouts));
     b.insert("nonce".into(), json!(0));
+    b.insert("zaman".into(), json!(z.next_time(parent, 0)));
+    let work = z.next_work(parent) as i64;
+    b.insert("is".into(), json!(work));
     if let Some(r) = records { b.insert(RECORDS_FIELD.into(), Value::Array(r)); }
     let mut b = Value::Object(b);
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
+    find_work(&mut b, Some(work), z.config.difficulty, 0, u64::MAX).expect("pow");
     b
 }
 fn hash_of(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
@@ -101,47 +104,28 @@ fn snapshot(z: &Chain) -> Value {
 }
 
 #[test]
-fn byte_identical_without_the_key_and_old_blocks_valid_after_activation() {
-    // a chain built without the key: probes, empty blocks, a fork, and one block carrying a junk `oylar` field (outside the hash)
+fn blocks_without_records_mean_the_same_with_and_without_the_key() {
+    // a chain built without the key: probes, empty blocks, a fork
     let mut z0 = chain(&rules(None, json!({})));
     let b = base(&mut z0);
     let main = grow(&mut z0, &b[1], 6);
-    let side = grow_by(&mut z0, &main[1], 2, &acct(2).address);
-    let mut junk = block(&z0, &main[5], vec![], None, &miner());
-    junk[RECORDS_FIELD] = json!([{ "tur": "oy", "anything": 1 }]);
-    assert_eq!(block_hash(&junk) == hash_of(&junk), false, "the v2 hash would differ");
-    assert_eq!(block_hash_legacy(&junk), hash_of(&junk), "the old hash ignores the field");
-    z0.add_block(&junk, i64::MAX).expect("without the key the field is ignored, as before");
-    let all: Vec<Value> = { let mut v: Vec<(i64, String)> = z0.blocks.iter().map(|(h, x)| (x.height_field, h.clone())).collect(); v.sort(); v.into_iter().map(|(_, h)| z0.block(&h).unwrap().into_owned()).collect() };
-    let _ = side;
-    for x in &all { if x.get(RECORDS_FIELD).is_none() { assert_eq!(block_hash(x), block_hash_legacy(x), "blocks without records hash as before"); } }
-    let replay = |r: Value, skip_junk: bool| {
-        let mut z = chain(&r);
-        let mut rejected = Vec::new();
-        for x in &all {
-            if skip_junk && x.get(RECORDS_FIELD).is_some() { continue; }
-            if let Err(e) = put(&mut z, x) { rejected.push(e); }
-        }
-        (z, rejected)
-    };
-    let (z1, r1) = replay(rules(None, json!({})), false);
-    assert!(r1.is_empty());
+    grow_by(&mut z0, &main[1], 2, &acct(2).address);
+    let mut all: Vec<(i64, String)> = z0.blocks.iter().map(|(h, x)| (x.height_field, h.clone())).collect();
+    all.sort();
+    let all: Vec<Value> = all.into_iter().map(|(_, h)| z0.block(&h).unwrap().into_owned()).collect();
+    for x in &all { assert_eq!(block_hash(x), block_hash_legacy(x), "blocks without records have one hash"); }
+    let replay = |h: Option<i64>| { let mut z = chain(&rules(h, json!({}))); for x in &all { assert_eq!(put(&mut z, x), Ok(()), "{h:?}"); } z };
+    let (z1, z2, z3) = (replay(None), replay(Some(1000)), replay(Some(3)));
     assert_eq!(snapshot(&z1), snapshot(&z0), "no key: same tip, same state");
-    let (z4, _) = replay(rules(None, json!({})), true);
-    // key set above the tip: every block without the field behaves as without the key; a block carrying the (unhashed) field
-    // is refused once the rules know finality v2 is coming (no block of the live chain carries it)
-    let (z2, r2) = replay(rules(Some(1000), json!({})), false);
-    assert_eq!(r2, vec!["oylar-height"]);
-    assert_eq!(snapshot(&z2), snapshot(&z4), "key above the tip: same tip, same state");
-    assert!(z1.finality_v2_tip().is_none() && z2.finality_v2_tip().is_none());
-    // activation at a past height (the live-chain rehearsal): old blocks carry no records, so all stay valid; the junk block,
-    // which a v2 node never builds, is the only one refused (its field is now hashed and refused before H)
-    let (z3, r3) = replay(rules(Some(3), json!({})), true);
-    assert!(r3.is_empty(), "every old block without records stays valid: {:?}", r3);
-    assert_eq!(snapshot(&z3), snapshot(&z4), "activated in the past: same tip and state as without the key");
-    let (_, r3j) = replay(rules(Some(3), json!({})), false);
-    assert_eq!(r3j, vec!["hash"], "the junk block (height 9 >= H): from H on its records field is hashed, and its hash ignores it");
-    assert!(z3.finality_v2_tip().is_some(), "v2 data from the start block on");
+    assert_eq!(snapshot(&z2), snapshot(&z0), "key above the tip");
+    assert_eq!(snapshot(&z3), snapshot(&z0), "key at a height that is over: blocks without records stay valid");
+    assert!(z1.finality_v2_tip().is_none() && z2.finality_v2_tip().is_none() && z3.finality_v2_tip().is_some(), "v2 data from the start block on");
+    // records where finality v2 is not on: the hash does not cover them, and the form of a block has no such field. Where it is on, the hash covers them
+    let good = block(&z0, &main[5], vec![], None, &miner());
+    let mut junk = good.clone();
+    junk[RECORDS_FIELD] = json!([{ "tur": "oy", "anything": 1 }]);
+    assert!(block_hash(&junk) != hash_of(&junk) && block_hash_legacy(&junk) == hash_of(&junk));
+    for (mut z, why) in [(z1, "format"), (z2, "format"), (z3, "hash")] { assert_eq!((put(&mut z, &junk), put(&mut z, &good)), (Err(why), Ok(()))); }
 }
 
 #[test]

@@ -568,8 +568,8 @@ def all_trials():
     keystore.write_bytes(aside.read_bytes())
     t.language_of_the_program()
     t.close_all()
-    node = Own(json.dumps(dict(network=t.NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1, transferHeight=1,
-                               nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')))
+    node = Own(json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, transferHeight=1,
+                               nameCommitHeight=1, swapHeight=1, p2pEncryption='require')))
     p = opens(node)
     node.mines(True, mine)
     t.step(p, 'the wallet has JJ', lambda: node.has(mine) >= 20 * 10 ** 8, 90)

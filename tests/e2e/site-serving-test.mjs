@@ -80,7 +80,7 @@ try {
   const jjA = writeAddress(wA.address), jjB = writeAddress(wB.address), jjC = writeAddress(wC.address), jjNobody = writeAddress(nobody.address);
   mkdirSync(data, { recursive: true });
   // feeHeight 1: the node is strict (site stake, stray-file cleanup); transferHeight 1: names can be transferred
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'sites-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'sites-1', networkSigHeight: 1, feeHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));
   proc = spawn(NODE, ['--port', String(PORT), '--name', 'sites', '--data', data, '--difficulty', '8', '--rate', '4000', '--reward', wA.address, '--file-hold', '3', '--cleanup-interval', '1'], { stdio: 'ignore' });
   await until(async () => !!(await get('/tip')), 60000);
   await until(async () => (await balance(wA)) >= 30 * UNIT, 120000);

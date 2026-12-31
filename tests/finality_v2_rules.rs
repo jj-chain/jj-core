@@ -256,15 +256,6 @@ fn the_start_checkpoint_is_the_root_or_a_named_block_below_h() {
     }
 }
 
-/// The hash decides who may join a member set, so a block has one spelling. A network has the strict form from block 1, with finality v2 or without
-#[test]
-fn a_network_has_the_strict_block_form_before_any_vote_counts() {
-    let start = json!({ "height": 60, "hash": "ab".repeat(32) });
-    let check = |strict: serde_json::Value| net::unchecked(json!({ "finalityV2Height": 100, "finalityV2Start": start, "strictBlockHeight": strict })).check_params();
-    assert_eq!(check(json!(1)), Ok(()));
-    for (s, shown) in [(json!(null), "not set"), (json!(0), "not set"), (json!(60), "60"), (json!(100), "100"), (json!(101), "101")] { assert_eq!(check(s), Err(format!("a network needs strictBlockHeight 1 (it is {shown})"))); }
-}
-
 #[test]
 fn epochs_and_snapshots() {
     // E = 10, H = 100, start checkpoint S = 37

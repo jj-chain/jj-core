@@ -68,7 +68,7 @@ impl World {
         let _ = std::fs::remove_dir_all(&dir);
         for d in ["node", "seller", "buyer"] { std::fs::create_dir_all(dir.join(d)).unwrap(); }
         // quick blocks: a lock lasts at least 720 of them
-        let rules = json!({ "network": "swap-program", "networkSigHeight": 1, "difficulty": 4, "timedHeight": 1, "blockTime": 100, "window": 20, "initialWork": 1000, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 });
+        let rules = json!({ "network": "swap-program", "networkSigHeight": 1, "difficulty": 4, "blockTime": 100, "window": 20, "initialWork": 1000, "feeHeight": 1, "swapHeight": 1 });
         std::fs::write(dir.join("node").join("rules.json"), rules.to_string()).unwrap();
         let port = common::node_port();
         let (other, other_url) = other_chain();

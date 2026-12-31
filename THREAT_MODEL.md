@@ -23,9 +23,9 @@ Read the rules of the network you use (`GET /rules`, or `kural` in `/status`) be
 | Bonds for finality members | `bondHeight` |
 | One score per prober, median of all probers | `proberSetHeight` |
 | Names are registered through a hidden commitment first | `nameCommitHeight` |
-| Limits on transactions and bytes per block | `blockLimitHeight` |
-| A block holds only fields that its hash covers | `strictBlockHeight` |
 | Node-to-node encryption is mandatory | `p2pEncryption: "require"` |
+
+Every network has, from its first block and without a key: a time and an adjusted difficulty in every block, limits on transactions and bytes per block, and blocks that hold only fields that their hash covers.
 
 Finality v2 and bonds have only been active on test networks.
 
@@ -69,7 +69,7 @@ but not rented servers or botnets. Monero uses RandomX too, so far more suitable
 **On a small network a majority is cheap.** Until a block is final, treat its transactions as reversible.
 
 **Difficulty and timestamps.** Difficulty follows the last 20 blocks. Their time counts as at least a quarter and at most four times
-the target. A block must be later than its parent and at most 3 minutes ahead of the network clock (2 hours before `timeHeight`).
+the target. A block must be later than its parent and at most 3 minutes ahead of the network clock (`futureLimit`).
 Moving time forward therefore gains a few minutes, once. Miners who stamp every block just after its parent raise the difficulty and
 slow the chain until honest blocks return. The measured limits are in PROTOCOL.md, "Timestamp games and the node clock".
 
@@ -77,7 +77,7 @@ slow the chain until honest blocks return. The measured limits are in PROTOCOL.m
 median is further away, the node stops producing blocks and warns. Dishonest peers can move a node's clock by up to 10 minutes or
 stop it from mining, not more.
 
-**Block limits.** With `blockLimitHeight`, a block holds by default at most 1000 transactions and 1,000,000 bytes.
+**Block limits.** A block holds by default at most 1000 transactions and 1,000,000 bytes.
 
 **Accepted.** Miners see the queue and choose the order. A majority can censor. There is one implementation, so a bug in it is a bug
 in every node.

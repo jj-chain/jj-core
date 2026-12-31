@@ -300,14 +300,14 @@ mod tests {
     /// `after` on a real chain with a branch
     #[test]
     fn where_the_chains_part() {
-        let mut z = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1 }), 1));
+        let mut z = Chain::new_(Config::from_rules(&json!({ "initialWork": 2, "feeHeight": 1 }), 1));
         let mut t = 1_800_000_000_000i64;
         let mut mine = |z: &mut Chain, who: &str| { t += 60_000; let (mut b, work) = z.candidate(who, 200, t); find_work(&mut b, work, 1, 0, u64::MAX).unwrap(); b };
         let who = crate::wallet::account_from_seed([1; 32]).address;
         let (mut own, mut blocks) = (vec![z.root.clone()], Vec::new());
         for _ in 0..6 { let b = mine(&mut z, &who); z.add_block(&b, i64::MAX).unwrap(); own.push(z.tip.clone()); blocks.push(b); }
         // a block beside number 5
-        let mut side = Chain::new_(Config::from_rules(&json!({ "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1 }), 1));
+        let mut side = Chain::new_(Config::from_rules(&json!({ "initialWork": 2, "feeHeight": 1 }), 1));
         for b in &blocks[..4] { side.add_block(b, i64::MAX).unwrap(); }
         let b = mine(&mut side, &crate::wallet::account_from_seed([2; 32]).address);
         z.add_block(&b, i64::MAX).unwrap();

@@ -94,7 +94,7 @@ node tests/e2e/<name>.mjs
 
 | Suite | What it checks | Options |
 |---|---|---|
-| `two-versions-test.mjs` | A network keeps one chain while its nodes are upgraded one after the other, and on the way back. | `--old <jjnet>` (required), `--new <jjnet>`: the programs of the earlier and of the newer version; without `--new` it takes the one in `target/release` |
+| `two-versions-test.mjs` | A network keeps one chain while its nodes are upgraded one after the other, and on the way back. With an earlier version of 0.2: each program refuses the folder and the rules of the other, and changes nothing in it. | `--old <jjnet>` (required), `--new <jjnet>`: the programs of the earlier and of the newer version; without `--new` it takes the one in `target/release` |
 
 ## When they run
 

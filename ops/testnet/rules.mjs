@@ -21,10 +21,8 @@ const RULES = (network, probers, initialWork) => ({
   networkSigHeight: 1,            // every transaction names the network, so none can be replayed on another one
   p2pEncryption: 'require',       // no plain HTTP between nodes
   difficulty: 16,                 // only written into blocks here, because every block has a time; in the file so that no node can have another one
-  timedHeight: 1,                 // timestamps and difficulty adjustment
   blockTime: 60000,               // 60 s, as there: finality epochs, name years and bonds are counted in blocks, so another value would test other times
   window: 20,                     // blocks the difficulty looks back, as there
-  timeHeight: 1,                  // blocks at most 3 minutes ahead of the clock
   scoreHeight: 1,                 // an untested node starts at 0.5, below the threshold of 0.6
   probers,                        // the keys that may write scores
   proberSetHeight: 1,             // one score column per prober; the middle one counts
@@ -34,8 +32,6 @@ const RULES = (network, probers, initialWork) => ({
   minFee: 100000,                 // 0.001 JJ, as there
   transferHeight: 1,              // names can be transferred
   nameCommitHeight: 1,            // names need a hidden commitment first
-  blockLimitHeight: 1,            // at most 1000 transactions and 1,000,000 bytes per block
-  strictBlockHeight: 1,           // a block has only fields that its hash covers; finality v2 needs it
   randomxHeight: 1,               // RandomX from the first block
   randomxVersion: 1,              // as there
   randomxEpoch: 2048,             // blocks per key, as there

@@ -134,8 +134,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, run at least 5; the goal is that they belong to at least 3 operators).
   The order of the steps is in [`docs/UPGRADING.md`](docs/UPGRADING.md), "Activating finality v2". Give every operator a `rules.json` with
   `"finalityV2Start": { "height": S, "hash": "<hash of block S>" }`, and a FUTURE
-  `"finalityV2Height": H`, far enough ahead for everyone to restart (days). `"strictBlockHeight"` must be at or below H: if the network does
-  not have it yet, set it to the same H. (What the rules demand: [specification](docs/SPECIFICATION.md), 9.3 and 10.2.) Peers of this release or later without the new keys stay connected until H; older ones drop out at once. Do the same on a new
+  `"finalityV2Height": H`, far enough ahead for everyone to restart (days). (What the rules demand: [specification](docs/SPECIFICATION.md), 9.3 and 10.2.) Peers of this release or later without the new keys stay connected until H; older ones drop out at once. Do the same on a new
   network once it has members. `--finality-v2-height 1` starts a new test chain with finality from its first block, but such a chain
   has no members at first: its first final comes after about 4 epochs and is RECOVERY, and forks from that time keep the limits of RECOVERY.
 - When a node has itself verified two branches with conflicting finals, it either ignores the other branch, with a warning in the log and in `/status`

@@ -1915,6 +1915,7 @@ def folders():
     ours(inside, own=False)
     odd = work / "zincir 7 & --asked 1 %TEMP%"
     shutil.copytree(far, odd, ignore=shutil.ignore_patterns('dugum.txt'))
+    (odd / 'rules.json').write_text(json.dumps({**rules, 'feeHeight': 1}))  # the node that starts here is the real one, and it takes no network without this key
     list_.write_text('[]')
     code, s, asked = go(1, '--klasor-dene', odd, '--sonuc', out, prog=exe)
     # the node writes its own key into the folder and then notes the folder with it; between the two the folder counts as changed. Only a look after the key says that the yes still counts

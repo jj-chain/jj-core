@@ -77,7 +77,7 @@ try {
   const jjA = rc('alice.json', 'address').output.trim(), inA = rc('alice.json', 'address', '--internal', '1').output.trim();
   const jjB = rc('bob.json', 'address').output.trim(), inB = rc('bob.json', 'address', '--internal', '1').output.trim();
   for (const d of [data, data2, data3]) mkdirSync(d, { recursive: true });
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-2', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-2', networkSigHeight: 1, feeHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
   // no --reward: node 1 mines to its own identity, then hands JJ to Alice with its test faucet (/pay)
   processes.push(spawn(JJNET, ['node', '--port', String(P1), '--data', data, '--difficulty', '8', '--rate', '4000', '--gateway-wait', '15', '--faucet', '1'], { stdio: 'ignore' }));
   processes.push(spawn(JJNET, ['node', '--port', String(P2), '--data', data2, '--network', 'gateway-3', '--block-time', '1', '--mine', '0'], { stdio: 'ignore' }));

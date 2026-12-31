@@ -1,6 +1,6 @@
 {
 "about": "Locked swaps: claims, the two ends, a branch that undoes a claim, coins given back, and returns that wait behind the limit.",
-"rules": {"network":"vectors","timedHeight":1,"blockTime":60000,"window":20,"initialWork":2,"feeHeight":1,"strictBlockHeight":1,"swapHeight":4,"params":[{"height":0,"values":{"swapMin":1000000,"swapMinBlocks":1,"swapMaxBlocks":40,"swapMaxTime":6000000,"swapReturnsPerBlock":2}},{"height":21,"values":{"swapMin":100000000,"swapReturnsPerBlock":1}}]},
+"rules": {"network":"vectors","blockTime":60000,"window":20,"initialWork":2,"feeHeight":1,"swapHeight":4,"params":[{"height":0,"values":{"swapMin":1000000,"swapMinBlocks":1,"swapMaxBlocks":40,"swapMaxTime":6000000,"swapReturnsPerBlock":2}},{"height":21,"values":{"swapMin":100000000,"swapReturnsPerBlock":1}}]},
 "difficulty": 1,
 "root": "e98efd7d00214d4c328ac1badd8d5f4df73b3e7b1361dede87c01d6fb3ccd4c3",
 "steps": [

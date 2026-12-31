@@ -85,7 +85,7 @@ fn setup(name: &str, coin: &'static str, sells: bool) -> Setup {
     let (buyer, seller) = if sells { (&s.taker, &s.maker) } else { (&s.maker, &s.taker) };
     s.model.lock().unwrap().give(&s.at(buyer), 100 * s.unit());
     if coin == "XRP-test" { s.model.lock().unwrap().give(&s.at(seller), 2 * s.unit()); }
-    let rules = json!({ "network": "take-test", "networkSigHeight": 1, "difficulty": 8, "timedHeight": 1, "blockTime": 3000, "window": 20, "initialWork": 2000, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 }).to_string();
+    let rules = json!({ "network": "take-test", "networkSigHeight": 1, "difficulty": 8, "blockTime": 3000, "window": 20, "initialWork": 2000, "feeHeight": 1, "swapHeight": 1 }).to_string();
     let seller = seller.address.clone();
     for i in 0..2 {
         let d = s.dir.join(format!("node{i}"));

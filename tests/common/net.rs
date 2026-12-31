@@ -1,5 +1,5 @@
 // A small network with a name, for every test that is not about an old form of blocks or transactions. Its rules are those of a network that
-// this program makes today: a name, times, the strict block form and the fee rule, all from block 1. Only the numbers are small.
+// this program makes today: a name and the fee rule from block 1. Only the numbers are small.
 // Use: `#[path = "common/net.rs"] mod net;`
 #![allow(dead_code)]
 use jj_core::chain::{find_work, payouts_sorted, root_hash, sha, tx_fee, work_ok, Chain, Config, BIND_BITS};
@@ -16,7 +16,7 @@ pub fn root() -> String { root_hash(NAME) }
 /// The rules, with `more` on top. A block may come 1 ms after its parent and that is also the block time: so the required work stays 16, every
 /// block weighs the same, and "heavier" means "longer".
 pub fn rules(more: Value) -> Value {
-    let mut r = json!({ "network": NAME, "networkSigHeight": 1, "timedHeight": 1, "blockTime": 1, "initialWork": 16, "strictBlockHeight": 1, "feeHeight": 1 });
+    let mut r = json!({ "network": NAME, "networkSigHeight": 1, "blockTime": 1, "initialWork": 16, "feeHeight": 1 });
     for (k, v) in more.as_object().expect("rules are an object") { r[k] = v.clone(); }
     r
 }
@@ -29,19 +29,21 @@ pub fn config(more: Value) -> Config {
     c
 }
 pub fn chain(more: Value) -> Chain { Chain::new_(config(more)) }
-/// Exactly these rules, with the name: only for what a test says about the old forms of blocks and transactions, or about a height at which they end.
+/// These rules with the name and the small numbers above, and nothing else: only for what a test says about the old forms of transactions, or about a
+/// height at which they end.
 /// `check_params` refuses them for these forms and for nothing else.
-pub fn old(rules: Value) -> Config {
+pub fn old(more: Value) -> Config {
+    let mut rules = json!({ "blockTime": 1, "initialWork": 16 });
+    for (k, v) in more.as_object().expect("rules are an object") { rules[k] = v.clone(); }
     let mut today = rules.clone();
-    for (k, v) in [("network", json!(NAME)), ("timedHeight", json!(1)), ("strictBlockHeight", json!(1)), ("feeHeight", json!(1))] { today[k] = v; }
+    (today["network"], today["feeHeight"]) = (json!(NAME), json!(1));
     assert_eq!(Config::from_rules(&today, 1).check_params(), Ok(()));
     let c = Config { network: NAME.into(), ..Config::from_rules(&rules, 1) };
     if let Err(e) = c.check_params() { assert!(e.starts_with("a network needs "), "{e}"); }
     c
 }
 
-/// A block on `parent` with exactly these txs (in this order, valid or not), the right payouts and its proof of work. On the chain of a test
-/// about the old forms, which has no times yet, it is an old block.
+/// A block on `parent` with exactly these txs (in this order, valid or not), the right payouts and its proof of work
 pub fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value { block_with(z, parent, miner, txs, None) }
 /// the same with finality records; the fields stand in the order in which `Chain::candidate` writes them
 pub fn block_with(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>, records: Option<Vec<Value>>) -> Value {
@@ -50,10 +52,8 @@ pub fn block_with(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>, records
     let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
     let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": payouts, "nonce": 0 });
     if let Some(r) = records { b[RECORDS_FIELD] = Value::Array(r); }
-    if z.config.timed_height.map_or(false, |t| height >= t) {
-        b["zaman"] = json!(z.next_time(parent, 0));
-        b["is"] = json!(z.next_work(parent) as i64);
-    }
+    b["zaman"] = json!(z.next_time(parent, 0));
+    b["is"] = json!(z.next_work(parent) as i64);
     seal(&mut b);
     b
 }

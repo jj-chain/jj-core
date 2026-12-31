@@ -431,8 +431,9 @@ fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
     let height = z.height_at(parent) + 1;
     let fees: i64 = txs.iter().map(tx_fee).sum();
     let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0 });
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
+    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0, "zaman": z.next_time(parent, 1_700_000_000_000), "is": z.next_work(parent) as i64 });
+    let work = b["is"].as_i64();
+    find_work(&mut b, work, z.config.difficulty, 0, u64::MAX).expect("pow");
     b
 }
 
@@ -441,7 +442,7 @@ fn add_block_keeps_invariants_for_any_accepted_block() {
     let mut r = Rng::new(0x5eed_0008);
     const NOW: i64 = 1_800_000_000_000;
     let (miner, other) = (acct(9), acct(10));
-    // difficulty 0: every hash is "enough", so mutated blocks with a recomputed hash get past the proof of work and reach the tx and payout rules
+    // difficulty 0: the first four blocks need the work 1, and every hash is "enough" for that, so mutated blocks with a recomputed hash get past the proof of work and reach the tx and payout rules
     let mut z = Chain::new_(Config { difficulty: 0, ..Default::default() });
     let mut templates = Vec::new();
     for h in 0..3 {

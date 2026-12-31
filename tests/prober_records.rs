@@ -190,14 +190,12 @@ fn the_key_needs_the_columns_and_room_in_the_block() {
     assert_eq!(check(&|r| r["proberSetHeight"] = json!(10)), Ok(()));
     // the records of all probers together take at most a quarter of a block, at every height from the key on
     let many: Vec<String> = (1..=21).map(|i| acct(i).address).collect();
-    assert_eq!(check(&|r| r["probers"] = json!(many)), Ok(()), "without a block limit there is nothing to fit into");
-    assert!(check(&|r| { r["probers"] = json!(many); r["blockLimitHeight"] = json!(1); }).unwrap_err().contains("proberNodesMax"));
-    assert_eq!(check(&|r| { r["probers"] = json!(many[..20]); r["blockLimitHeight"] = json!(1); }), Ok(()), "20 x 12,000 bytes");
-    assert!(check(&|r| { r["probers"] = json!(many); r["blockLimitHeight"] = json!(900); }).is_err(), "a block limit that comes later");
-    assert!(check(&|r| { r["blockLimitHeight"] = json!(1); r["proberSchedule"] = json!([{ "height": 500, "probers": many }]); }).is_err());
-    assert_eq!(check(&|r| { r["blockLimitHeight"] = json!(1); r["proberSchedule"] = json!([{ "height": 2, "probers": many }, { "height": 9, "probers": many[..3] }]); }), Ok(()), "before the key it does not matter");
-    assert!(check(&|r| { r["blockLimitHeight"] = json!(1); r["params"] = json!([{ "height": 700, "values": { "blockMaxBytes": 40000 } }]); }).is_err());
-    assert_eq!(check(&|r| { r["blockLimitHeight"] = json!(1); r["params"] = json!([{ "height": 700, "values": { "blockMaxBytes": 40000, "proberNodesMax": 100 } }]); }), Ok(()));
+    assert!(check(&|r| r["probers"] = json!(many)).unwrap_err().contains("proberNodesMax"));
+    assert_eq!(check(&|r| r["probers"] = json!(many[..20])), Ok(()), "20 x 12,000 bytes");
+    assert!(check(&|r| r["proberSchedule"] = json!([{ "height": 500, "probers": many }])).is_err());
+    assert_eq!(check(&|r| r["proberSchedule"] = json!([{ "height": 2, "probers": many }, { "height": 9, "probers": many[..3] }])), Ok(()), "before the key it does not matter");
+    assert!(check(&|r| r["params"] = json!([{ "height": 700, "values": { "blockMaxBytes": 40000 } }])).is_err());
+    assert_eq!(check(&|r| r["params"] = json!([{ "height": 700, "values": { "blockMaxBytes": 40000, "proberNodesMax": 100 } }])), Ok(()));
 }
 
 // ---------------------------------------------------------------- limits
