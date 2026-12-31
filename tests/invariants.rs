@@ -1,21 +1,21 @@
 // Chain invariants, property style (TEST-PLAN.md section 3f), without new dependencies: a seeded xorshift PRNG drives ~200 blocks of
-// random transfers, name registrations, name transfers and node probes (so blocks pay node shares too), with occasional competing forks
-// (some win and reorganize the chain, some tie and lose; fork blocks often spend the same sequence number differently = double spends).
+// random transfers, commitments to names, registrations, name transfers and records of a prober (so blocks pay node shares too), with occasional competing forks
+// (some win and reorganize the chain, some have the same work, and then the smaller hash wins; fork blocks often spend the same sequence number differently = double spends).
 // Main-chain blocks are built by the honest builder (add_tx -> candidate -> add_block); fork blocks are built by hand from txs valid on
 // the fork. After every block, for that block's state and for the tip, from the block list alone (an independent replay):
-//   supply == sum of balances; supply + burned name prices == minted rewards; no negative balance;
+//   supply == sum of balances and of the deposits for names; supply + burned prices and deposits == minted rewards; no negative balance;
 //   per account, the included txs' sira run 0, 1, 2, ... and the state's seq equals the count;
 //   every block: sum of payouts == subsidy + fees of its txs;
-//   balances and name owners equal an independent ledger replayed from the blocks.
+//   balances, name owners and open commitments equal an independent ledger replayed from the blocks.
 // At the end the same checks run on every stored state (all branches). Runs in about a second in release.
 // Run: cargo test --release --test invariants
-use jj_core::chain::{apply_tx, name_price, reward, tx_fee, Chain, MIN_FEE, NAME_YEAR, SHARE};
-use jj_core::wallet::{account_from_seed, name_tx, transfer_tx, transfer_tx_, Account};
+use jj_core::chain::{apply_tx, name_price, reward, sha, tx_fee, Chain, State, MIN_FEE, NAME_YEAR, SHARE};
+use jj_core::wallet::{account_from_seed, name_commit_tx, name_reveal_tx, name_tx, transfer_tx, transfer_tx_, Account};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on, chain, seal, signed, NET};
+use net::{block_on, chain, seal, NET};
 
 const BLOCKS: usize = 200;
 const NAMES: [&str; 8] = ["alfa", "beta", "gama", "dlta", "echo1", "kilo", "lima2", "mike"];
@@ -38,10 +38,28 @@ fn refresh(z: &mut Chain) { assert_eq!(z.add_tx(&Value::Null), Some("sig")); }
 fn txs_of(b: &Value) -> &[Value] { b["txler"].as_array().map(|v| v.as_slice()).unwrap_or(&[]) }
 
 #[derive(Default, Debug)]
-struct Seen { reorgs: usize, ties: usize, rejected: usize }
+struct Seen { reorgs: usize, ties: usize, rejected: usize, secrets: BTreeMap<String, (String, String)> }     // secrets: what each commitment hides, name and salt
+/// what became of the reveals of one chain
+#[derive(Default, Debug)]
+struct Names { registered: usize, renewed: usize, back: usize, burned: usize }
+struct Owned { owner: String, expiry: i64, reg: i64 }
+
+/// a step on the way to a name: the reveal of a commitment that is old enough, a renewal, or a new commitment
+fn name_step(d: &State, height: i64, a: &Account, seq: i64, rng: &mut Rng, seen: &mut Seen) -> Value {
+    let ready: Vec<String> = d.commits.iter().filter(|((g, _), c)| *g == a.address && !c.used && c.height + 3 <= height).map(|((_, h), _)| h.clone()).collect();
+    if !ready.is_empty() && rng.chance(70) {
+        let (name, salt) = &seen.secrets[rng.pick(&ready)];
+        return name_reveal_tx(a, name, salt, seq, NET);
+    }
+    let name = *rng.pick(&NAMES[..]);
+    if rng.chance(20) { return name_tx(a, name, seq, NET); }
+    let (salt, price) = (format!("{:032x}", rng.next()), name_price(name));
+    seen.secrets.insert(sha(&format!("JJ isim|{name}|{salt}|{}", a.address)), (name.into(), salt.clone()));
+    name_commit_tx(a, name, &salt, *rng.pick(&[0, price / 10, price, 2 * price]), MIN_FEE, seq, NET)
+}
 
 /// All invariants for the state stored at block `at`, checked against an independent replay of the blocks from the root to `at`.
-fn check(z: &Chain, at: &str) {
+fn check(z: &Chain, at: &str) -> Names {
     let d = &z.states[at];
     let mut path = z.path_(at);
     path.reverse();
@@ -49,7 +67,9 @@ fn check(z: &Chain, at: &str) {
     let (mut minted, mut burned) = (0i64, 0i64);
     let mut seq: BTreeMap<String, i64> = BTreeMap::new();
     let mut ledger: BTreeMap<String, i64> = BTreeMap::new();
-    let mut owners: BTreeMap<String, (String, i64)> = BTreeMap::new();
+    let mut owners: BTreeMap<String, Owned> = BTreeMap::new();
+    let mut open: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();          // sender and hash: height and deposit. No block of this test is old enough to end one
+    let mut names = Names::default();
     for (i, h) in path.iter().enumerate() {
         let (b, value) = (&z.blocks[h], z.block(h).unwrap());
         let height = i as i64 + 1;
@@ -69,25 +89,41 @@ fn check(z: &Chain, at: &str) {
                     *ledger.entry(from).or_insert(0) -= m + u;
                     *ledger.entry(t["al"].as_str().unwrap().to_string()).or_insert(0) += m;
                 }
+                "isim-niyet" => {
+                    let deposit = t["depozito"].as_i64().unwrap();
+                    *ledger.entry(from.clone()).or_insert(0) -= deposit + t["ucret"].as_i64().unwrap();
+                    assert!(open.insert((from, t["ozet"].as_str().unwrap().to_string()), (height, deposit)).is_none());
+                }
                 "isim" => {
                     let name = t["isim"].as_str().unwrap().to_string();
                     let price = name_price(&name);
-                    burned += price;
-                    *ledger.entry(from.clone()).or_insert(0) -= price;
-                    let expiry = match owners.get(&name) {
-                        Some((o, e)) if *e >= height => { assert_eq!(o, &from, "height {height}: a live name was registered by someone else"); e + NAME_YEAR }
-                        _ => height + NAME_YEAR,
-                    };
-                    owners.insert(name, (from, expiry));
+                    // a reveal brings its deposit back; a renewal without a salt has none
+                    let commitment = t.get("tuz").map(|s| open.remove(&(from.clone(), sha(&format!("JJ isim|{name}|{}|{from}", s.as_str().unwrap())))).expect("a reveal has a commitment that nobody used"));
+                    if let Some((c, _)) = commitment { assert!(height - c >= 3, "height {height}: revealed too soon"); }
+                    let deposit = commitment.map_or(0, |x| x.1);
+                    match owners.get_mut(&name) {
+                        Some(o) if o.owner == from => { *ledger.entry(from).or_insert(0) += deposit - price; burned += price; o.expiry += NAME_YEAR; names.renewed += 1; }
+                        Some(o) => {
+                            let (c, _) = commitment.expect("nobody renews the name of somebody else");
+                            if c < o.reg && deposit * 10 >= price { *ledger.entry(from).or_insert(0) += deposit; names.back += 1; } else { burned += deposit; names.burned += 1; }
+                        }
+                        None => {
+                            assert!(commitment.is_some() && deposit * 10 >= price, "height {height}: a new name without its deposit");
+                            *ledger.entry(from.clone()).or_insert(0) += deposit - price;
+                            burned += price;
+                            owners.insert(name, Owned { owner: from, expiry: height + NAME_YEAR, reg: height });
+                            names.registered += 1;
+                        }
+                    }
                 }
                 "devir" => {
                     let name = t["isim"].as_str().unwrap().to_string();
                     *ledger.entry(from.clone()).or_insert(0) -= t["ucret"].as_i64().unwrap();
-                    let (o, e) = owners[&name].clone();
-                    assert!(o == from && e >= height, "height {height}: name {name} transferred by a non-owner");
-                    owners.insert(name, (t["al"].as_str().unwrap().to_string(), e));
+                    let o = owners.get_mut(&name).unwrap();
+                    assert!(o.owner == from && o.expiry >= height, "height {height}: name {name} transferred by a non-owner");
+                    o.owner = t["al"].as_str().unwrap().to_string();
                 }
-                "deneme" => {}
+                "denemeler" => {}
                 other => panic!("unexpected tx kind {other}"),
             }
         }
@@ -96,16 +132,19 @@ fn check(z: &Chain, at: &str) {
         for (k, v) in paid { *ledger.entry(k.clone()).or_insert(0) += v.as_i64().unwrap(); }
         assert!(ledger.values().all(|&x| x >= 0), "height {height}: negative balance in the replay");
     }
-    let sum: i64 = d.balance.values().sum();
-    assert_eq!(d.supply, sum, "height {}: supply = sum of balances", d.height);
+    let sum = d.balance.values().sum::<i64>() + d.commits.values().map(|c| c.deposit).sum::<i64>();
+    assert_eq!(d.supply, sum, "height {}: supply = sum of balances and deposits", d.height);
     assert_eq!(d.supply + burned, minted, "height {}: supply + burned = minted", d.height);
     assert!(d.balance.values().all(|&x| x >= 0), "height {}: negative balance", d.height);
     let state_seq: BTreeMap<String, i64> = d.seq.iter().filter(|x| *x.1 != 0).map(|(k, v)| (k.to_string(), *v)).collect();
     assert_eq!(state_seq, seq, "height {}: seq = number of included txs per sender", d.height);
     let balances: BTreeMap<&str, i64> = d.balance.iter().filter(|x| *x.1 != 0).map(|(k, v)| (k, *v)).collect();
     assert_eq!(balances, ledger.iter().filter(|x| *x.1 != 0).map(|(k, v)| (k.as_str(), *v)).collect(), "height {}: balances = independent replay", d.height);
-    let names: BTreeMap<String, (String, i64)> = d.names.iter().map(|(k, n)| (k.to_string(), (n.owner.clone(), n.expiry))).collect();
-    assert_eq!(names, owners, "height {}: names = independent replay", d.height);
+    let have: BTreeMap<String, (String, i64, i64)> = d.names.iter().map(|(k, n)| (k.to_string(), (n.owner.clone(), n.expiry, n.reg))).collect();
+    assert_eq!(have, owners.into_iter().map(|(k, o)| (k, (o.owner, o.expiry, o.reg))).collect(), "height {}: names = independent replay", d.height);
+    let waiting: BTreeMap<(String, String), (i64, i64)> = d.commits.iter().filter(|(_, c)| !c.used).map(|(k, c)| (k.clone(), (c.height, c.deposit))).collect();
+    assert_eq!(waiting, open, "height {}: commitments = independent replay", d.height);
+    names
 }
 
 /// a few random txs offered to the queue; rejections must be ones the generator can cause honestly
@@ -120,7 +159,7 @@ fn offer_random_txs(z: &mut Chain, users: &[Account], outsiders: &[String], prob
                 let amount = 1 + rng.below((bal / 3).max(1) as u64) as i64;
                 transfer_tx_(a, &to, amount, MIN_FEE * (1 + rng.below(5) as i64), seq, NET)
             }
-            5 | 6 => name_tx(a, *rng.pick(&NAMES[..]), seq, NET),
+            5 | 6 => { let next = z.height_at(&z.tip) + 1; name_step(z.state(), next, a, seq, rng, seen) }
             7 => {
                 let d = z.state();
                 let mine: Vec<String> = d.names.iter().filter(|(_, n)| n.owner == a.address && n.expiry > d.height).map(|(k, _)| k.to_string()).collect();
@@ -129,20 +168,22 @@ fn offer_random_txs(z: &mut Chain, users: &[Account], outsiders: &[String], prob
                 transfer_tx(a, &name, &rng.pick(users).address, MIN_FEE, seq, NET)
             }
             _ => {
-                let node = rng.pick(users).address.clone();
-                let kind = rng.pick(&SHARE).0;
-                let ok = rng.chance(70);
-                signed(prober, vec![("tur", json!("deneme")), ("gon", json!(prober.address)), ("dugum", json!(node)), ("is", json!(kind)), ("basari", json!(ok)), ("sira", json!(next_seq(z, &prober.address)))])
+                // a round of the prober; a block takes one record of it, so while one waits there is no other
+                if z.pending.iter().any(|t| t["gon"] == prober.address) { continue; }
+                let mut results = Vec::new();
+                for a in users { for (kind, _) in SHARE { if rng.chance(50) { results.push((a.address.as_str(), kind, rng.chance(85))); } } }
+                if results.is_empty() { continue; }
+                net::record(z, &z.tip, prober, &results)
             }
         };
         if let Some(e) = z.add_tx(&tx) {
-            assert!(["balance", "name-taken", "name-owner"].contains(&e), "unexpected rejection {e} of {tx}");
+            assert!(["balance", "name-owner", "name-commit", "deposit-low"].contains(&e), "unexpected rejection {e} of {tx}");
             seen.rejected += 1;
         }
     }
 }
 
-/// A competing fork from `depth` blocks below the tip: depth + 1 blocks (wins) or depth blocks (ties, stays a side branch).
+/// A competing fork from `depth` blocks below the tip: depth + 1 blocks (wins) or depth blocks (the same work as the tip: the smaller hash wins).
 /// Fork blocks carry txs valid on the fork, often reusing sequence numbers already spent on the main chain.
 fn fork(z: &mut Chain, users: &[Account], rng: &mut Rng, seen: &mut Seen) {
     let tip = z.tip.clone();
@@ -161,7 +202,7 @@ fn fork(z: &mut Chain, users: &[Account], rng: &mut Rng, seen: &mut Seen) {
             let a = rng.pick(users);
             let seq = s.seq.get(&a.address).copied().unwrap_or(0);
             let bal = s.balance.get(&a.address).copied().unwrap_or(0);
-            let t = if rng.chance(20) { name_tx(a, *rng.pick(&NAMES[..]), seq, NET) } else {
+            let t = if rng.chance(20) { name_step(&s, s.height, a, seq, rng, seen) } else {
                 if bal < 2 * MIN_FEE { continue; }
                 transfer_tx_(a, &rng.pick(users).address, 1 + rng.below((bal / 2) as u64) as i64, MIN_FEE, seq, NET)
             };
@@ -169,7 +210,8 @@ fn fork(z: &mut Chain, users: &[Account], rng: &mut Rng, seen: &mut Seen) {
         }
         let miner = rng.pick(users).address.clone();
         let b = block_on(z, &parent, &miner, txs);
-        z.add_block(&b, i64::MAX).expect("fork block must be valid");
+        // two forks from one block can begin with the same empty block
+        if !z.blocks.contains_key(b["hash"].as_str().unwrap()) { z.add_block(&b, i64::MAX).expect("fork block must be valid"); }
         parent = b["hash"].as_str().unwrap().to_string();
         check(z, &parent);
     }
@@ -177,7 +219,7 @@ fn fork(z: &mut Chain, users: &[Account], rng: &mut Rng, seen: &mut Seen) {
         assert_eq!(z.tip, parent, "the longer (heavier) fork becomes the tip");
         seen.reorgs += 1;
     } else {
-        assert_eq!(z.tip, tip, "an equally heavy fork does not replace the first seen tip");
+        assert_eq!(z.tip, tip.min(parent), "of two equally heavy forks the one with the smaller hash is the tip");
         seen.ties += 1;
     }
     check(z, &z.tip.clone());
@@ -188,7 +230,7 @@ fn random_blocks_keep_all_invariants() {
     let users: Vec<Account> = (1..=6).map(acct).collect();
     let prober = acct(7);
     let outsiders: Vec<String> = (40..44).map(|n| acct(n).address).collect();
-    let mut z = chain(json!({ "transferHeight": 1, "probers": [prober.address] }));
+    let mut z = chain(json!({ "probers": [prober.address] }));
     let mut rng = Rng(0x0123_4567_89AB_CDEF);
     let mut seen = Seen::default();
     for _ in 0..BLOCKS {
@@ -211,15 +253,17 @@ fn random_blocks_keep_all_invariants() {
     let mut all: Vec<String> = z.states.keys().filter(|h| **h != z.root).cloned().collect();
     all.sort();
     for h in &all { check(&z, h); }
+    let names = check(&z, &z.tip);
 
     // the run was not vacuous
     let path = z.path_(&z.tip);
     let kinds = |k: &str| path.iter().map(|h| txs_of(&z.block(h).unwrap()).iter().filter(|t| t["tur"] == k).count()).sum::<usize>();
     let shared = path.iter().filter(|h| z.block(*h).unwrap()["odeme"].as_object().unwrap().len() > 1).count();
-    eprintln!("blocks {}, stored states {}, {:?} (queue rejections {}), para {}, isim {}, devir {}, deneme {}, blocks paying nodes {}",
-        z.height_at(&z.tip), all.len(), seen, seen.rejected, kinds("para"), kinds("isim"), kinds("devir"), kinds("deneme"), shared);
+    eprintln!("blocks {}, stored states {}, reorgs {}, ties {} (queue rejections {}), {names:?}, para {}, isim-niyet {}, isim {}, devir {}, denemeler {}, blocks paying nodes {}",
+        z.height_at(&z.tip), all.len(), seen.reorgs, seen.ties, seen.rejected, kinds("para"), kinds("isim-niyet"), kinds("isim"), kinds("devir"), kinds("denemeler"), shared);
     assert!(z.height_at(&z.tip) >= BLOCKS as i64);
-    assert!(seen.reorgs >= 2 && seen.ties >= 1, "{seen:?}");
-    assert!(kinds("para") >= 50 && kinds("isim") >= 2 && kinds("devir") >= 1 && kinds("deneme") >= 5, "too few txs of some kind");
+    assert!(seen.reorgs >= 2 && seen.ties >= 1, "{} {}", seen.reorgs, seen.ties);
+    assert!(names.registered >= 2 && names.renewed >= 1 && names.back >= 1 && names.burned >= 1, "{names:?}");
+    assert!(kinds("para") >= 50 && kinds("isim") >= 2 && kinds("devir") >= 1 && kinds("denemeler") >= 5, "too few txs of some kind");
     assert!(shared >= 10, "node shares were paid in only {shared} blocks");
 }

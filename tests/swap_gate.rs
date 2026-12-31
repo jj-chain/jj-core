@@ -19,7 +19,7 @@ fn setup(name: &str) -> Setup {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("takas")).unwrap();
     let words = new_mnemonic();
-    std::fs::write(dir.join("cuzdan.json"), write_keystore(&words, PASSWORD, 1).unwrap().to_string()).unwrap();
+    std::fs::write(dir.join("cuzdan.json"), write_keystore(&words, PASSWORD, 1, "gate-1").unwrap().to_string()).unwrap();
     Setup { dir, me: account(&seed(&words, ""), 0), listener: TcpListener::bind("127.0.0.1:0").unwrap() }
 }
 impl Setup {
@@ -99,7 +99,8 @@ fn open_swaps_are_named_before_the_password() {
     let at = format!("http://{}", node.local_addr().unwrap());
     std::thread::spawn(move || for mut c in node.incoming().flatten() {
         let _ = std::io::Read::read(&mut c, &mut [0u8; 4096]);
-        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        let rules = r#"{"network":"gate-1"}"#;
+        let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{rules}", rules.len());
     });
     for (node, asks) in [(at.as_str(), true), ("http://127.0.0.1:1", false)] {
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
@@ -112,7 +113,7 @@ fn open_swaps_are_named_before_the_password() {
     }
     assert!(s.dir.join("takas").join("x-seller.json").exists());
 }
-/// On a JJ network without a name, one of jjnet 0.2, nothing new begins, and that is said before the password
+/// A node whose rules name no network runs one of jjnet 0.2: nothing begins there, and that is said before the password
 #[test]
 fn no_offer_and_no_new_swap_on_a_network_without_a_name() {
     let s = setup("unnamed");
@@ -134,7 +135,7 @@ fn no_offer_and_no_new_swap_on_a_network_without_a_name() {
     for c in commands {
         for j in [false, true] {
             let (ok, t) = s.run(&[c, &["--node", &at, "--nimiq", "http://127.0.0.1:1"]].concat(), j);
-            assert!(!ok && t.contains("has no name") && !t.contains("password"), "{c:?}: {t}");
+            assert!(!ok && t.contains("OTHER NETWORK") && t.contains("jjnet 0.2") && !t.contains("Keystore password"), "{c:?}: {t}");
         }
     }
     assert!(asked.lock().unwrap().iter().all(|l| l.starts_with("GET /rules ")), "only the rules were asked for: {:?}", asked.lock().unwrap());

@@ -63,7 +63,7 @@ const [P, Q, R] = await freePorts(3);          // P: mines; Q: its peer; R: a se
 try {
   // ---------------------------------------------------------------- setup: two nodes, two Rust wallets
   console.log('setup: strict-fee node P, peer Q, two test wallets');
-  start(P, ['--network', 'mail-1', '--block-time', '1', '--fee-height', '1']);
+  start(P, ['--network', 'mail-1', '--block-time', '1']);
   check('node P started', (await ready(P)) >= 0);
   start(Q, ['--peers', u(P), ...await joinArgs(u(P)), '--mine', '0']);
   check('node Q started', (await ready(Q)) >= 0);

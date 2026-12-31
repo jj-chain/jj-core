@@ -17,7 +17,7 @@ impl Counter {
     }
 }
 fn config(version: i64) -> Config {
-    Config { difficulty: 4, timed_height: Some(1), initial_work: Some(64.0), block_time: Some(60_000.0), window: Some(20), randomx_height: Some(6), randomx_version: version, randomx_epoch: Some(8), randomx_lag: Some(2), randomx_initial_work: Some(8.0), ..Default::default() }
+    Config { difficulty: 4, initial_work: Some(64.0), block_time: Some(60_000.0), window: Some(20), randomx_height: Some(6), randomx_version: version, randomx_epoch: Some(8), randomx_lag: Some(2), randomx_initial_work: Some(8.0), ..Default::default() }
 }
 fn decision(z: &mut Chain, b: &Value, now_: i64) -> String {
     match z.add_block(b, now_) { Ok(()) => "accepted".into(), Err(n) => n.to_string() }
@@ -111,7 +111,7 @@ fn main() {
         let (mut b5, mut b6) = (candidate.clone(), candidate.clone());
         put_nonce(&mut b5, json!(4_294_967_296u64));
         put_nonce(&mut b6, json!("5"));
-        s.check("block whose nonce does not fit 32 bits or is not a number is rejected", decision(&mut d, &b5, now_) == "rules" && decision(&mut d, &b6, now_) == "rules", "");
+        s.check("block whose nonce does not fit 32 bits or is not a number is rejected", decision(&mut d, &b5, now_) == "rules" && decision(&mut d, &b6, now_) == "format", "");
 
         let good = d.decode_(MINER, 50, now_);
         s.check("properly mined block 21 is accepted", decision(&mut d, &good, now_) == "accepted", "");

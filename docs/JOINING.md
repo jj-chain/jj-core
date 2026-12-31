@@ -60,7 +60,7 @@ jjnet node --join <name> --data <folder>
 - The rules come from a node or a file and must have the known hash. Anything else is refused.
 - Up to the checkpoint's height the node takes only blocks that lead to that block. A chain without it is never followed, however long it is.
 - Until the checkpoint block has arrived the node does not mine. `/status` shows `entryCheckpoint` and whether it is `reached`.
-- The checkpoint says nothing about the blocks after it. There the usual rules decide: proof of work, and finality if the network has it.
+- The checkpoint says nothing about the blocks after it. There the usual rules decide: proof of work and finality.
 
 | What you see | What it means |
 |---|---|

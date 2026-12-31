@@ -272,8 +272,7 @@ def all_trials():
     mine, other, miner = wallet('mine', own), wallet('other', sender), wallet('miner', t.work / 'miner.json')
     folder = t.home / 'by-hand'
     folder.mkdir(parents=True)
-    (folder / 'rules.json').write_text(json.dumps(dict(network=t.NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1,
-                                                       transferHeight=1, nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')))
+    (folder / 'rules.json').write_text(json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256, swapHeight=1, p2pEncryption='require')))
     node = t.Node(folder, t.free_port(), '--reward', other)
     coin = nimiq_stand_in.Chain({})
     try:

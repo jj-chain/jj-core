@@ -421,8 +421,7 @@ def all_trials():
     (_, mine), (sender, who), (nobodys, nobody) = somebody('mine', KEYSTORE), somebody('sender'), somebody('nobody')
     folder, port = t.work / 'node', t.free_port()
     folder.mkdir()
-    (folder / 'rules.json').write_text(json.dumps(dict(network=t.NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1,
-                                                       transferHeight=1, nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require')))
+    (folder / 'rules.json').write_text(json.dumps(dict(network=t.NET, blockTime=1000, window=20, initialWork=256, swapHeight=1, p2pEncryption='require')))
     node = t.Node(folder, port)
     t.setting('kapi', str(port))
     t.trial('the clipboard', t.emptied_while_held)  # what is read below is read there

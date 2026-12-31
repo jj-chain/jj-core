@@ -8,7 +8,7 @@
 //! Why `Chain::checkpoint` (--finality-checkpoint) is not enough for a new node: it is asked in the fork choice between branches that are
 //! already loaded. While the checkpoint block is not loaded it excludes nothing, and without finality v2 it is not asked at all. A
 //! new node could settle on another chain first and throw away the states it needs to leave it.
-use crate::chain::{block_hash, block_hash_legacy, height_of};
+use crate::chain::{block_hash, height_of};
 use crate::chain_file::Lines;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -92,8 +92,7 @@ pub fn path_in_file(file: &Path, height: i64, hash: &str) -> std::io::Result<Opt
 fn path_with<'a>(mut block: impl FnMut(&str) -> Option<Cow<'a, Value>>, height: i64, hash: &str) -> Option<Vec<String>> {
     let (mut path, mut at, mut h) = (Vec::new(), hash.to_string(), height);
     while let Some(b) = block(&at) {
-        // with the finality records field or without it, as in the sync; add_block decides which one the height needs
-        if height_of(&b) != Some(h) || (block_hash(&b) != at && block_hash_legacy(&b) != at) { break; }
+        if height_of(&b) != Some(h) || block_hash(&b) != at { break; }
         path.push(std::mem::replace(&mut at, b["onceki"].as_str().unwrap_or("").to_string()));
         h -= 1;
     }

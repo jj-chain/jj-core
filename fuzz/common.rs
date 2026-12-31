@@ -46,12 +46,14 @@ fn edit_in(v: &mut Value, data: &[u8], depth: usize) {
     }
 }
 /// supply == sum of balances and no negative balance
+/// all JJ there are: in accounts, in swap locks and in the deposits of names that are being bought
+fn held_by_all(d: &State) -> i64 { d.balance.values().sum::<i64>() + d.swaps.total() + d.commits.values().map(|c| c.deposit).sum::<i64>() }
 pub fn sum_ok(d: &State) -> bool {
-    d.balance.values().sum::<i64>() + d.swaps.total() == d.supply && d.balance.values().all(|b| *b >= 0)
+    held_by_all(d) == d.supply && d.balance.values().all(|b| *b >= 0)
 }
 /// After a single apply_tx (outside a block) the fee has left the sender but is paid to the miner only by the block: supply
 /// exceeds the balances by exactly 0 or the tx's fee (same rule as tests/fuzz_smoke.rs).
 pub fn sum_ok_with_fee(d: &State, t: &Value) -> bool {
-    let held = d.supply - d.balance.values().sum::<i64>() - d.swaps.total();
+    let held = d.supply - held_by_all(d);
     (held == 0 || held == jj_core::chain::tx_fee(t)) && d.balance.values().all(|b| *b >= 0)
 }

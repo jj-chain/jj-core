@@ -51,7 +51,7 @@ try {
     ['full chain dump (GET /chain)', await status(u(PUB) + '/chain')],
   ];
   check('closed endpoints return 403 on the public port: ' + closed.map((k) => k[0]).join(', '), closed.every((k) => k[1] === 403), JSON.stringify(closed));
-  const open = await Promise.all(['/tip', '/rules', '/status', '/peers', '/pending', '/finality-votes', '/name-list'].map((p) => status(u(PUB) + p)));
+  const open = await Promise.all(['/tip', '/rules', '/status', '/peers', '/pending', '/name-list'].map((p) => status(u(PUB) + p)));
   check('node-to-node read endpoints are open on the public port', open.every((k) => k === 200), JSON.stringify(open));
   const faucet = await post(u(A) + '/pay', { al: x.address, miktar: UNIT });
   check('the faucet still answers on the main port (this machine only) (the node\'s own account is empty: "balance")', faucet && 'sonuc' in faucet, JSON.stringify(faucet));

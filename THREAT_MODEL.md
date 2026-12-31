@@ -19,13 +19,12 @@ Read the rules of the network you use (`GET /rules`, or `kural` in `/status`) be
 
 | Protection | Rules key |
 |---|---|
-| Finality v2: votes, slashing evidence, RECOVERY marks, halt rule | `finalityV2Height` |
+| Final blocks from the start, instead of after about two days and only as RECOVERY | `firstMembers` |
 | Bonds for finality members | `bondHeight` |
-| One score per prober, median of all probers | `proberSetHeight` |
-| Names are registered through a hidden commitment first | `nameCommitHeight` |
-| Limits on transactions and bytes per block | `blockLimitHeight` |
-| A block holds only fields that its hash covers | `strictBlockHeight` |
 | Node-to-node encryption is mandatory | `p2pEncryption: "require"` |
+
+Every network has, from its first block and without a key: a time and an adjusted difficulty in every block, limits on transactions and bytes per block, blocks that hold only fields that their hash covers,
+a fee and the network's name in every transaction, names that are registered through a hidden commitment first, one score per prober with the median of all probers, and finality v2 (votes, slashing evidence, RECOVERY marks, the halt rule).
 
 Finality v2 and bonds have only been active on test networks.
 
@@ -47,8 +46,8 @@ Finality v2 and bonds have only been active on test networks.
 |---|---|---|
 | Anyone on the internet | send transactions, votes and blocks; create any number of addresses and node identities | spend another address's coins, add blocks without work |
 | A miner | choose which transactions and votes enter its blocks and in which order, throw its own blocks away | make an invalid transaction valid, create coins beyond the reward |
-| A majority of the hash power | censor transactions, replace blocks that are not final, keep votes out of blocks | spend other people's coins; replace a block that a finality v2 node has seen become final |
-| A finality member | vote or stay silent | finalize alone; with finality v2, sign conflicting votes without leaving evidence |
+| A majority of the hash power | censor transactions, replace blocks that are not final, keep votes out of blocks | spend other people's coins; replace a block that a node has seen become final |
+| A finality member | vote or stay silent | finalize alone; sign conflicting votes without leaving evidence |
 | A prober | raise or lower node scores (see [Probers](#probers)) | spend coins, change names or blocks |
 | Someone on the network path | see, delay or block traffic; read and change plain HTTP | read Noise traffic, forge signed content |
 | The node your wallet uses | see your requests and IP address, hide or delay data, give wrong answers | sign for you, read your mail |
@@ -61,15 +60,14 @@ the cryptographic primitives themselves.
 ## Consensus and proof of work
 
 **Transactions.** Signatures are checked strictly: canonical keys, no weak keys, one form of signature. Each address has a sequence
-number, so a transaction runs once. On a named network with `networkSigHeight` every transaction carries the network's name and
-cannot be replayed on another one.
+number, so a transaction runs once. Every transaction carries the network's name and cannot be replayed on another one.
 
 **RandomX.** From `randomxHeight` on, blocks are mined with RandomX. It is made for ordinary CPUs. That keeps special hardware out,
 but not rented servers or botnets. Monero uses RandomX too, so far more suitable hash power than JJ has exists elsewhere.
 **On a small network a majority is cheap.** Until a block is final, treat its transactions as reversible.
 
 **Difficulty and timestamps.** Difficulty follows the last 20 blocks. Their time counts as at least a quarter and at most four times
-the target. A block must be later than its parent and at most 3 minutes ahead of the network clock (2 hours before `timeHeight`).
+the target. A block must be later than its parent and at most 3 minutes ahead of the network clock (`futureLimit`).
 Moving time forward therefore gains a few minutes, once. Miners who stamp every block just after its parent raise the difficulty and
 slow the chain until honest blocks return. The measured limits are in PROTOCOL.md, "Timestamp games and the node clock".
 
@@ -77,18 +75,12 @@ slow the chain until honest blocks return. The measured limits are in PROTOCOL.m
 median is further away, the node stops producing blocks and warns. Dishonest peers can move a node's clock by up to 10 minutes or
 stop it from mining, not more.
 
-**Block limits.** With `blockLimitHeight`, a block holds by default at most 1000 transactions and 1,000,000 bytes.
+**Block limits.** A block holds by default at most 1000 transactions and 1,000,000 bytes.
 
 **Accepted.** Miners see the queue and choose the order. A majority can censor. There is one implementation, so a bug in it is a bug
 in every node.
 
 ## Finality
-
-### The rule before finality v2
-
-Nodes with a high enough message score sign the first block they see at each height. A block with signatures of more than two thirds
-of them counts as final. There is no penalty for signing two branches and no argument that conflicting finals are impossible. Treat
-it as a helpful sign, not as settlement.
 
 ### Finality v2
 
@@ -164,10 +156,15 @@ final older than two epochs (about a day): a branch that forks below one is refu
 RECOVERY and meet later than that stay split until operators choose. Near the limit one honest node can halt while another only warns. A
 node that joins and first meets a private branch can stay on it if it learns of the public chain too late. README.md has the steps.
 
-**Start checkpoint.** The rules name one existing block S and a later height from which finality v2 applies (`finalityV2Start`,
-`finalityV2Height`). From that height on, a chain without S is invalid. The first two epochs use the members at S, so whoever picks S
-also picks them. Operators should check the block and its members before they install the rules file. Starting a new network at
-height 1 is possible, but it has no members at first and its first final is RECOVERY. Use that for tests only.
+**Several branches and no finals.** A node does not go over to a branch that left its own more than an epoch below its tip, however heavy that branch is, unless it has a new final that is not RECOVERY. So when nothing becomes final for longer than an
+epoch while several branches grow, nodes that know the same blocks can stay on different ones. The operator sees the warning that finality stands still (`no finality for ... blocks`, `/status` `finalityV2.warning`), and at one height another block hash than
+other operators have. The node does not say that it knows a heavier branch. Agree with the other operators on one chain, and restart the nodes that are on another one with `--finality-checkpoint <hash of a block of that chain above the fork>`.
+
+**First members.** Every chain of a network starts from its root, which counts as final. The rules name the members of the first two epochs, about a day (`firstMembers`). **Whoever writes the rules file chooses them,** and nothing in
+the program can tell whether they belong to several people: ask who runs each of them before you rely on a final block of those days. From the third epoch on the scores decide. A first member without a score leaves then, by default one for each
+epoch in a set of up to seven, so probers that never score anybody end the finality of a network after its first days. If a third or more of the first members do not vote (a node that never starts, a key that was copied without its vote log),
+nothing becomes final until they do, or until later epochs have members of their own; the first final block is RECOVERY then. Every node shows who is missing (`/status` `finalityV2.firstMembers`). A network without `firstMembers` has no final
+block for about 4 epochs, and its first one is RECOVERY. Use that for tests only.
 
 **Weak subjectivity.** A node that is new, or was away for a long time, cannot tell from the data alone which of two histories was
 the public one. Keys of former members can still sign old heights. The program can check a signed checkpoint and then never follows
@@ -210,7 +207,7 @@ Probers test whether nodes relay messages, store mail, serve sites and answer na
 chain cannot show that a result is wrong: it is the prober's word. The message score decides who is a candidate for finality. The
 scores also decide who shares the half of the block reward that does not go to the miner.
 
-With three probers and `proberSetHeight`, the effective score is the middle one of three:
+Each prober has a score of its own for each node. With three probers the middle one of three counts:
 
 | Dishonest probers (of 3) | What they can do |
 |---|---|
@@ -218,10 +215,10 @@ With three probers and `proberSetHeight`, the effective score is the middle one 
 | 2 | Decide every score: bring their own identities in, push others out (at the pace of the change limit), direct the service share of the rewards, or leave too few members and so stop finality. |
 | 3 | The same, and nobody is left to contradict them in public. |
 
-- From `proberRecordHeight` on, a prober's scores for a node it has not tested for a week (and 50 of its own records) are deleted; it then counts as 0.5, "not good
+- A prober's scores for a node it has not tested for a week (and 50 of its own records) are deleted; it then counts as 0.5, "not good
   enough". Leaving a node out is so a slow way to do what a failed result does within five rounds, and nothing more: it cannot lift a node over the threshold or touch another prober's scores.
-  Probers that are silent delete nothing: whoever takes two of three offline freezes the scores, as before, and pushes nobody out.
-- Without `proberSetHeight` there is one shared score, and **any single prober can do what the second row says.**
+  Probers that are silent delete nothing: whoever takes two of three offline freezes the scores and pushes nobody out.
+- **With one prober, or with two of which one is dishonest,** the middle score protects nobody: one alone decides everything, and of two the lower score counts, so the dishonest one can push everybody out.
 - With bonds, a dishonest majority of probers cannot bring in an identity without a bond. It can still keep everyone else out. If it
   has enough bonded identities of its own, they can become the whole set. Bonds make this cost something, and make contradicting votes
   punishable. They do not make it impossible.
@@ -234,11 +231,9 @@ The prober list is part of the rules. If a key is lost or misused, operators mus
 
 ## Names
 
-- With `nameCommitHeight`, a new name needs a hidden commitment with a deposit first, so reacting to a registration in the queue is too
-  late. Without it, a registration is visible before it is in a block, and someone else can take the name.
+- A new name needs a hidden commitment with a deposit first, so reacting to a registration in the queue is too late.
 - A majority of the hash power can hold back a registration until its own commitment for the name is usable. Accepted.
-- A name expires after 525,600 blocks (about a year). With `nameCommitHeight` only the owner can renew it for another 10,080 blocks
-  (about a week). After that anyone can take it, and mail, sites and payments for the name follow the new owner.
+- A name expires after 525,600 blocks (about a year). Only the owner can renew it for another 10,080 blocks (about a week). After that anyone can take it, and mail, sites and payments for the name follow the new owner.
 - Names may look alike (`rn` and `m`, `0` and `o`). Nobody checks identities or trademarks. For larger amounts, compare the `jj1...`
   address.
 
@@ -441,7 +436,7 @@ still take a small node offline.
 | Risk | What would change it |
 |---|---|
 | No outside audit | an audit of the consensus rules, the wallet and the transport |
-| A majority of the hash power is cheap | more independent miners; finality v2 |
+| A majority of the hash power is cheap | more independent miners; independent finality members |
 | Few probers choose the finality members | independent probers; bonds, once coins are spread wider |
 | Coins not widely spread yet | wider distribution |
 | No forward secrecy for mail if the seed leaks | one-time keys published by the recipient |

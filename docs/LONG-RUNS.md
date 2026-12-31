@@ -12,7 +12,7 @@ change what they are made of does not start them: `bad-day.yml` also runs on one
 
 `by-hand.yml` has no schedule. It builds one commit on two machines for each system and compares the files ([`RELEASING.md`](RELEASING.md), "Two machines"), and measures the memory of
 a whole node on Linux with chains of 2,000 to 100,000 blocks (`tests/node_memory.rs`).
-It also runs an earlier version and this one in one network (`two-versions-test.mjs`): nodes, wallets and probers mixed, upgraded one after the other, one taken back. About 150 minutes. Run it before a release; it also runs on a pull request that changes it.
+It also runs an earlier version and this one in one network (`two-versions-test.mjs`): nodes, wallets and probers mixed, upgraded one after the other, one taken back. If the earlier one is of 0.2, it shows instead that each refuses the folder and the rules of the other and changes nothing in it. About 150 minutes. Run it before a release; it also runs on a pull request that changes it.
 
 **A finding from a real network becomes a scenario:** one line in `SCENARIOS` of `tests/e2e/bad-day.mjs`, with the date it was seen (`seen`) and the version that has the fix (`since`). Then the nightly run also tries it with version 0.1.0 and expects that it does not end well; for a fault that 0.1.0 does not have, leave `since` out.
 A run prints the number of its chance; `--seed <number>` repeats the same cuts and restarts, though not the same blocks.

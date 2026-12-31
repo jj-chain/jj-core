@@ -30,7 +30,7 @@ pub const THRESHOLD: f64 = 0.6;
 pub const NAME_YEAR: i64 = 525_600;
 pub const MIN_FEE: i64 = 100_000;
 pub const TX_SIZE: usize = 700;
-/// Defaults of the block limits (parameters `blockMaxTxs`, `blockMaxBytes`), applied from `blockLimitHeight` on
+/// Defaults of the block limits (parameters `blockMaxTxs`, `blockMaxBytes`)
 pub const BLOCK_TXS: usize = 1000;
 pub const BLOCK_BYTES: usize = 1_000_000;
 /// Tunable consensus values: (name, default, min, max). A rules file can change them from a height on with
@@ -40,8 +40,8 @@ pub const BLOCK_BYTES: usize = 1_000_000;
 pub const BIND_BITS: u32 = 20;
 pub const BLOCK_TIME: f64 = 60_000.0;
 pub const WINDOW: usize = 20;
-pub const FUTURE_LIMIT: i64 = 2 * 3_600_000;
-pub const FUTURE_TIGHT: i64 = 180_000;
+/// how far the time of a block may be ahead of the clock, without `futureLimit` in the rules (ms)
+pub const FUTURE_LIMIT: i64 = 180_000;
 /// RandomX rule (from config.randomx_height on). Key schedule as in Monero: the key changes every RX_EPOCH blocks,
 /// a new key takes effect RX_LAG blocks later (so nodes can prepare in advance).
 pub const RX_EPOCH: i64 = 2048;
@@ -53,10 +53,10 @@ pub const RX_NONCE_OFFSET: usize = 39;
 /// the most that `proberNodesMax` can be
 pub const PROBER_NODES_MOST: i64 = 20_000;
 /// Economic parameters, scheduled by height in the rules (`params`): (name, default, min, max). The default applies while no schedule entry sets it.
-/// Name commit-reveal (from config.name_commit_height on): a reveal needs a commitment mined nameCommitMinAge..=nameCommitMaxAge blocks before
+/// Names (commit and reveal): a reveal needs a commitment mined nameCommitMinAge..=nameCommitMaxAge blocks before
 /// the reveal's block; a commitment locks a deposit, and registering a free name needs a deposit of at least nameDepositBps / 10000 of the price
 /// (rounded up); a deposit not used within nameCommitMaxAge blocks is burned; a sender has at most nameCommitsPerSender open commitments.
-/// A name that expires at or after nameCommitHeight stays taken for nameGraceBlocks more blocks (grace: it still resolves, only its owner can renew).
+/// An expired name stays taken for nameGraceBlocks more blocks (grace: it still resolves, only its owner can renew).
 pub const PARAMS: &[(&str, i64, i64, i64)] = &[
     ("blockMaxTxs", BLOCK_TXS as i64, 1, 100_000),
     ("blockMaxBytes", BLOCK_BYTES as i64, 10_000, 100_000_000),
@@ -65,12 +65,12 @@ pub const PARAMS: &[(&str, i64, i64, i64)] = &[
     ("nameDepositBps", 1000, 0, 10_000),
     ("nameCommitsPerSender", 20, 1, 1000),
     ("nameGraceBlocks", 10_080, 0, 1_000_000),
-    // Finality v2 (`finality` module, version 4; read only from finalityV2Height H on).
-    // finalityEpochBlocks E: the member set changes per epoch of E blocks counted from H (`finality::Rules::snapshot`).
+    // Finality (`finality` module, version 4), on from block 1.
+    // finalityEpochBlocks E: the member set changes per epoch of E blocks counted from block 1 (`finality::Rules::snapshot`).
     // finalityChangeBps / finalityChangeMin: per epoch at most delta = max(min, floor(n * bps / 10000)) members join and at most
     // delta leave (n = size of the previous epoch's set). finalityInactivityBlocks L: members with no `oy` record in the L blocks
     // ending at a snapshot leave at that snapshot. finalitySpanEpochs K: a link must reach 2/3 in every epoch it spans; beyond K
-    // epochs only its target epoch's set counts (recovery path). When finalityV2Height is set, `check_params` requires
+    // epochs only its target epoch's set counts (recovery path). `check_params` requires
     // E > stateDepth, L >= E and K >= 2 at every height.
     // finalityActivityPerBlock N: the most activity records (votes of candidates that are not members) one block may carry.
     // finalityMinMembers: a member set smaller than this counts as empty (no supermajority at all).
@@ -94,7 +94,7 @@ pub const PARAMS: &[(&str, i64, i64, i64)] = &[
     ("bondSlashRewardBps", 500, 0, 5000),
     ("bondGraceEpochs", 2, 0, 1000),
     ("bondGraceMax", 8, 0, 1000),
-    // Compact prober records (`probes` module; read only from proberRecordHeight on). proberNodesMax: nodes a prober can have numbers
+    // Prober records (`probes` module). proberNodesMax: nodes a prober can have numbers
     // for; a record may have 2 bytes for each and probes::ROOM more. proberNodeIdle, proberNodeIdleRounds: a
     // prober's scores for a node are deleted once it has had no result of that prober for that many blocks and that many of its records.
     ("proberNodesMax", 5000, 1, PROBER_NODES_MOST),
@@ -119,11 +119,10 @@ pub fn reward(height_field: i64) -> f64 {
     let y = height_field / HALVING;
     if y >= 4 { QUEUE } else { (5 * UNIT) as f64 / 2f64.powi(y as i32) }
 }
-/// The one way to read a number of a block or transaction: its value, if that is a whole number of at most 2^53 - 1 (Number.isSafeInteger),
-/// however it is written (below `strictBlockHeight` `5.0` is valid too). `as_i64` would not see such a number (tests/number_fields.rs).
+/// The one way to read a number of a block or transaction (tests/number_fields.rs): its value, if it is written as a plain integer between
+/// -(2^53 - 1) and 2^53 - 1 (Number.isSafeInteger). `5.0` and `5e0` are no numbers here, as in `plain_numbers`.
 pub fn full(v: Option<&Value>) -> Option<i64> {
-    let x = v?.as_f64()?;
-    if x.fract() == 0.0 && x.abs() <= SAFE { Some(x as i64) } else { None }
+    v?.as_i64().filter(|x| (-MAX..=MAX).contains(x))
 }
 /// the height a block states (`full`)
 pub fn height_of(b: &Value) -> Option<i64> { full(b.get("yukseklik")) }
@@ -133,7 +132,7 @@ pub fn height_of(b: &Value) -> Option<i64> { full(b.get("yukseklik")) }
 /// does not give. Leading zeros and a plus sign are no JSON. Integers above i64 are not given either, the rest above 2^53 - 1 fails the range.
 pub fn plain_numbers(v: &Value) -> bool {
     match v {
-        Value::Number(n) => n.as_i64().map_or(false, |x| (-(SAFE as i64)..=SAFE as i64).contains(&x)),
+        Value::Number(_) => full(Some(v)).is_some(),
         Value::Array(l) => l.iter().all(plain_numbers),
         Value::Object(o) => o.values().all(plain_numbers),
         _ => true,
@@ -142,24 +141,8 @@ pub fn plain_numbers(v: &Value) -> bool {
 fn text(v: Option<&Value>) -> Option<&str> {
     v.and_then(|x| x.as_str())
 }
-/// the string a value becomes as an object key in JavaScript (only for loose txs before the strict rule activates)
-fn js_key(v: Option<&Value>) -> String {
-    match v {
-        None => "undefined".into(),
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Null) => "null".into(),
-        Some(x) => x.to_string(),
-    }
-}
-fn js_valid(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().map(|x| x != 0.0 && !x.is_nan()).unwrap_or(false),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
-}
+/// a field that is an address or another text, as a key. A transaction that has something else there is refused before it changes anything
+fn key(v: Option<&Value>) -> String { text(v).unwrap_or("").to_string() }
 fn is_address(s: &str) -> bool {
     s.len() == 88 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
@@ -222,20 +205,10 @@ pub struct Config {
     /// prober list changes by height (`proberSchedule`: [{ height, probers }]); the last entry at or below a height wins,
     /// before the first entry `probers` applies
     pub prober_schedule: Vec<(i64, Vec<String>)>,
-    /// from this height on every prober has its own score column per (work kind, node) and the effective score is the median
-    /// over the columns of the probers allowed at the height (`proberSetHeight`; see `scores`)
-    pub prober_set_height: Option<i64>,
-    /// from this height on a prober writes one record per round (`denemeler`, see `probes`) and single results (`deneme`) are refused
-    pub prober_record_height: Option<i64>,
-    pub timed_height: Option<i64>,
     pub block_time: Option<f64>,
     pub window: Option<usize>,
     pub initial_work: Option<f64>,
-    pub score_height: Option<i64>,
-    pub fee_height: Option<i64>,
     pub min_fee: Option<i64>,
-    pub transfer_height: Option<i64>,
-    pub time_height: Option<i64>,
     pub future_limit: Option<i64>,
     pub randomx_height: Option<i64>,
     /// 1 or 2 (any other value counts as 1)
@@ -244,29 +217,14 @@ pub struct Config {
     pub randomx_lag: Option<i64>,
     /// work required in the first blocks after switching to RandomX (the old method's work is meaninglessly large for RandomX)
     pub randomx_initial_work: Option<f64>,
-    /// addresses allowed to sign block finality votes
-    pub finality_members: Vec<String>,
     /// how many blocks back from the tip states are kept (default 300)
     pub state_depth: Option<i64>,
     /// network name (rules file "network"). The chain root depends on it: blocks of another network cannot join this chain. Empty: `check_params` refuses
     pub network: String,
-    /// every tx from this height on must carry the network name (field `ag`, covered by the signature); 1 on a new named network
-    pub network_sig_height: Option<i64>,
-    /// from this height on, a new name registration needs a prior commitment (`isim-niyet`, commit-reveal); unset: the old one-step registration
-    pub name_commit_height: Option<i64>,
-    /// from this height on a block may hold at most blockMaxTxs txs and blockMaxBytes bytes of encoded JSON (whole block)
-    pub block_limit_height: Option<i64>,
-    /// from this height on a block has exactly the fields the block hash covers, with exact types (integer `zorluk`,
-    /// array `txler`, string `kazan`, integer `nonce`) and only plain integers as numbers (`plain_numbers`): nothing outside the hash can be
-    /// changed by whoever relays it
-    pub strict_block_height: Option<i64>,
-    /// finality version 4 (`finality` module) from this height H on
-    pub finality_v2_height: Option<i64>,
-    /// the start checkpoint (`finalityV2Start`: { height, hash }), a block below H that every chain must contain from H on. None with
-    /// H = 1, where the network's root (height 0) is the start. A malformed entry reads as (-1, "") and `check_params` refuses it.
-    pub finality_v2_start: Option<(i64, String)>,
+    /// the first member set (`firstMembers`): it holds for the first two epochs, because a new network has scored nobody yet. None: nobody
+    pub first_members: Option<Vec<String>>,
     /// bonded finality membership (`bond` module) from this height on: the tx kinds `uye-ol` and `uye-cik`, slashing by `kanit`, and
-    /// after a grace only bonded candidates in the epoch sets. Needs finalityV2Height at or below it.
+    /// after a grace only bonded candidates in the epoch sets
     pub bond_height: Option<i64>,
     /// locked swaps (`swap` module) from this height on: the tx kinds `takas-kilit` and `takas-al`, and the return of locks that are over
     pub swap_height: Option<i64>,
@@ -303,21 +261,32 @@ fn params_of(k: &Value) -> (Vec<(i64, Map<String, Value>)>, Option<String>) {
 }
 /// The numbers of a rules file besides `params`: key, smallest and largest value. Heights: 0 is "never".
 const INTEGERS: &[(&str, i64, i64)] = &[
-    ("networkSigHeight", 0, MAX), ("timedHeight", 0, MAX), ("timeHeight", 0, MAX), ("scoreHeight", 0, MAX), ("feeHeight", 0, MAX), ("transferHeight", 0, MAX), ("nameCommitHeight", 0, MAX),
-    ("proberSetHeight", 0, MAX), ("proberRecordHeight", 0, MAX), ("blockLimitHeight", 0, MAX), ("strictBlockHeight", 0, MAX), ("finalityV2Height", 0, MAX), ("bondHeight", 0, MAX), ("swapHeight", 0, MAX), ("randomxHeight", 0, MAX),
+    ("bondHeight", 0, MAX), ("swapHeight", 0, MAX), ("randomxHeight", 0, MAX),
     // above 52 no block could state the first required work, 2^difficulty
     ("difficulty", 0, 52), ("initialWork", 1, MAX), ("randomxInitialWork", 1, MAX), ("blockTime", 1, MAX), ("window", 1, 1_000_000), ("futureLimit", 0, MAX), ("minFee", 0, MAX),
-    ("randomxVersion", 1, 2), ("randomxEpoch", 0, MAX), ("randomxLag", 0, MAX), ("stateDepth", 0, MAX), ("finalityMin", 0, MAX),
+    ("randomxVersion", 1, 2), ("randomxEpoch", 0, MAX), ("randomxLag", 0, MAX), ("stateDepth", 0, MAX),
 ];
 const MAX: i64 = SAFE as i64;
 /// The other keys of a rules file
-const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "finalityMembers", "finalityV2Start"];
+const OTHER_KEYS: &[&str] = &["network", "probers", "proberSchedule", "params", "p2pEncryption", "seeds", "firstMembers"];
+/// Keys of jjnet 0.2: heights from which on a form of blocks, of transactions or of the probers' results was over (there is one form now, from block 1 on), and what was
+/// said of finality, which came later there and had another kind before it
+const OLD_KEYS: &[&str] = &["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start",
+    "scoreHeight", "proberSetHeight", "proberRecordHeight"];
 /// What is said of rules without a name for the network
 const NO_NAME: &str = "these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
+fn old_key(k: &Value) -> Option<String> {
+    OLD_KEYS.iter().find(|x| k.get(**x).is_some()).map(|x| format!("these rules are of a network of jjnet 0.2 (they have {}). This program does not open it; use jjnet 0.2 for that network", x))
+}
+/// Are these the rules of a network of jjnet 0.2, as a node or a file gives them? Then what to say about it. Its transactions have other forms, so nothing is signed for it
+pub fn of_an_old_network(k: &Value) -> Option<String> {
+    old_key(k).or_else(|| k.get("network").map_or(true, |n| n.is_null() || n == "").then(|| NO_NAME.into()))
+}
 /// The first value of a rules file that is not what its key needs. Such a value used to count as absent, so a typo could leave a rule off without
-/// a word. `null` is absent. `params` has `params_of`, `finalityV2Start` its own message in `check_params`. A key that is not known is refused too: it
-/// is a typing mistake, or a rule that this program would not follow.
+/// a word. `null` is absent. `params` has `params_of`. A key that is not known is refused too: it
+/// is a typing mistake, or a rule that this program would not follow. An old key says whose rules these are, whatever its value.
 fn shape_error(k: &Value) -> Option<String> {
+    if let Some(e) = old_key(k) { return Some(e); }
     if let Some(x) = k.as_object().into_iter().flatten().map(|(x, _)| x).find(|x| !OTHER_KEYS.contains(&x.as_str()) && !INTEGERS.iter().any(|i| i.0 == x.as_str())) {
         return Some(format!("rules: unknown key '{}': a typing mistake, or the file is for a newer program", x.chars().take(80).collect::<String>()));
     }
@@ -332,6 +301,7 @@ fn shape_error(k: &Value) -> Option<String> {
     if let Some(v) = there("network").filter(|v| !v.is_string()) { return no("network", "a text".into(), v); }
     if let Some(v) = there("p2pEncryption").filter(|v| !matches!(v.as_str(), Some("off" | "require"))) { return no("p2pEncryption", "\"require\" or \"off\"".into(), v); }
     if let Some(v) = there("probers").filter(|v| !list(v, &key)) { return no("probers", KEYS.into(), v); }
+    if let Some(v) = there("firstMembers").filter(|v| !list(v, &key)) { return no("firstMembers", KEYS.into(), v); }
     if let Some(v) = there("seeds").filter(|v| !list(v, &|_| true)) { return no("seeds", "a list of texts".into(), v); }
     if let Some(v) = there("proberSchedule") {
         let Some(l) = v.as_array() else { return no("proberSchedule", "a list".into(), v) };
@@ -361,25 +331,18 @@ impl Config {
         Config {
             difficulty: k.get("difficulty").and_then(|v| v.as_i64()).unwrap_or(difficulty),
             probers: k.get("probers").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
-            timed_height: height("timedHeight"),
             block_time: k.get("blockTime").and_then(|v| v.as_f64()),
             window: k.get("window").and_then(|v| v.as_u64()).map(|v| v as usize),
             initial_work: k.get("initialWork").and_then(|v| v.as_f64()),
-            score_height: height("scoreHeight"),
-            fee_height: height("feeHeight"),
             min_fee: k.get("minFee").and_then(|v| v.as_i64()),
-            transfer_height: height("transferHeight"),
-            time_height: height("timeHeight"),
             future_limit: k.get("futureLimit").and_then(|v| v.as_i64()),
             randomx_height: height("randomxHeight"),
             randomx_version: k.get("randomxVersion").and_then(|v| v.as_i64()).unwrap_or(1),
             randomx_epoch: height("randomxEpoch"),
             randomx_lag: k.get("randomxLag").and_then(|v| v.as_i64()),
             randomx_initial_work: k.get("randomxInitialWork").and_then(|v| v.as_f64()),
-            finality_members: k.get("finalityMembers").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
             state_depth: k.get("stateDepth").and_then(|v| v.as_f64()).map(|x| x as i64),
             network: k.get("network").and_then(|v| v.as_str()).unwrap_or("").into(),
-            network_sig_height: height("networkSigHeight"),
             prober_schedule: {
                 let mut l: Vec<(i64, Vec<String>)> = k.get("proberSchedule").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|e| {
                     let h = e.get("height").and_then(|v| v.as_i64())?;
@@ -389,29 +352,13 @@ impl Config {
                 l.sort_by_key(|(h, _)| *h);
                 l
             },
-            prober_set_height: height("proberSetHeight"),
-            prober_record_height: height("proberRecordHeight"),
-            name_commit_height: height("nameCommitHeight"),
-            block_limit_height: height("blockLimitHeight"),
-            strict_block_height: height("strictBlockHeight"),
-            finality_v2_height: height("finalityV2Height"),
-            finality_v2_start: k.get("finalityV2Start").filter(|v| !v.is_null()).map(|v| match (v.as_object().map(|o| o.len()), v["height"].as_i64(), v["hash"].as_str()) {
-                (Some(2), Some(h), Some(x)) => (h, x.to_string()),
-                _ => (-1, String::new()),
-            }),
+            first_members: k.get("firstMembers").and_then(|v| v.as_array()).map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
             bond_height: height("bondHeight"),
             swap_height: height("swapHeight"),
             params: params_of(k).0,
             rules_error: shape_error(k).or(params_of(k).1),
         }
     }
-    /// height and hash of the start checkpoint on the chain with root `root`
-    fn v2_start(&self, root: &str) -> Option<(i64, String)> {
-        self.finality_v2_height?;
-        Some(self.finality_v2_start.clone().unwrap_or_else(|| (0, root.to_string())))
-    }
-    /// finality v2 is on for a block at `height` (finalityV2Height set and reached)
-    pub fn v2_on(&self, height: i64) -> bool { self.finality_v2_height.map(|h| height >= h).unwrap_or(false) }
     /// Value of a parameter for a block at `height`: from the last schedule entry at or below the height that sets it, otherwise the default.
     pub fn param(&self, name: &str, height: i64) -> i64 {
         self.params.iter().rev().filter(|(h, _)| *h <= height).find_map(|(_, m)| m.get(name).and_then(|v| v.as_i64()))
@@ -424,10 +371,6 @@ impl Config {
     pub fn check_params(&self) -> Result<(), String> {
         if let Some(e) = &self.rules_error { return Err(e.clone()); }
         if self.network.is_empty() { return Err(NO_NAME.into()); }
-        // a network has times, the strict block form and the fee rule (with it the limits of the queue) from its first block on
-        for (key, from) in [("timedHeight", self.timed_height), ("strictBlockHeight", self.strict_block_height), ("feeHeight", self.fee_height)] {
-            if from != Some(1) { return Err(format!("a network needs {} 1 (it is {})", key, from.map_or("not set".into(), |h| h.to_string()))); }
-        }
         for (h, m) in &self.params {
             if *h < 0 { return Err("params: every entry needs a non-negative integer height".into()); }
             for (name, v) in m {
@@ -443,54 +386,38 @@ impl Config {
         let all = |name: &'static str| -> Vec<i64> { std::iter::once(PARAMS.iter().find(|p| p.0 == name).unwrap().1).chain(self.params.iter().filter_map(|(_, m)| m.get(name).and_then(|v| v.as_i64()))).collect() };
         let (n_max, g_min) = (all("nameCommitMaxAge").into_iter().max().unwrap(), all("nameGraceBlocks").into_iter().min().unwrap());
         if n_max >= g_min { return Err(format!("params: every nameCommitMaxAge (largest {}) must be below every nameGraceBlocks (smallest {})", n_max, g_min)); }
-        // finality v2: a running node switches only to forks whose blocks it still has states for, which reach stateDepth blocks
+        // finality: a running node switches only to forks whose blocks it still has states for, which reach stateDepth blocks
         // below its tip (see the finality module); every epoch must be longer, so that two branches a node can switch between
-        // share the snapshot blocks of the epochs they count with. The start checkpoint must be one block for every chain: the root, or a
-        // block the rules name.
-        if self.finality_v2_height.is_none() && self.finality_v2_start.is_some() { return Err("finalityV2Start needs finalityV2Height".into()); }
-        if let Some(f) = self.finality_v2_height {
-            match &self.finality_v2_start {
-                _ if f < 1 => return Err(format!("finalityV2Height {} must be at least 1", f)),
-                None if f > 1 => return Err(format!("finalityV2Height {} needs finalityV2Start {{\"height\": S, \"hash\": ...}}, a block below it that is already on the chain (only a new network starts at height 1 without it)", f)),
-                Some(_) if f == 1 => return Err("finalityV2Start must not be set with finalityV2Height 1: the start is the network's root".into()),
-                Some((s, x)) if *s < 1 || *s >= f || x.len() != 64 || !lower_hex(x) => return Err(format!("finalityV2Start must be {{\"height\": S, \"hash\": <64 lower-case hex>}} with 1 <= S < finalityV2Height {}", f)),
-                _ => {}
+        // share the snapshot blocks of the epochs they count with. The start checkpoint is one block for every chain: the root.
+        let depth = self.state_depth.unwrap_or(300);
+        if let Some(e) = all("finalityEpochBlocks").into_iter().find(|e| *e <= depth) { return Err(format!("params: finalityEpochBlocks {} must be above stateDepth {}", e, depth)); }
+        // epochs are numbered floor((h - 1) / E): E (and K, which decides which epoch sets are kept) cannot change once the first block is there
+        for name in ["finalityEpochBlocks", "finalitySpanEpochs"] {
+            let base = self.param(name, 0);
+            if self.params.iter().any(|(h, m)| *h > 0 && m.get(name).map(|v| v.as_i64() != Some(base)).unwrap_or(false)) {
+                return Err(format!("params: {} cannot change after the first block: only an entry at height 0 can set it", name));
             }
-            // without the strict form one proof of work has several block hashes (RandomX covers the value of the nonce, the hash its
-            // spelling: 5 and 5.0), and the hash decides who may join a member set (`finality::change_rank`)
-            if !self.strict_block_height.map_or(false, |s| s <= f) {
-                return Err(format!("finalityV2Height {} needs strictBlockHeight at or below it (it is {}); on a running chain set both to the same future height", f, self.strict_block_height.map_or("not set".into(), |s| s.to_string())));
-            }
-            let depth = self.state_depth.unwrap_or(300);
-            if let Some(e) = all("finalityEpochBlocks").into_iter().find(|e| *e <= depth) { return Err(format!("params: finalityEpochBlocks {} must be above stateDepth {}", e, depth)); }
-            // epochs are numbered floor(h / E) from the start block on: E (and K, which decides which epoch sets are kept) cannot
-            // change after activation
-            for name in ["finalityEpochBlocks", "finalitySpanEpochs"] {
-                let base = self.param(name, f - 1);
-                if self.params.iter().any(|(h, m)| *h > f - 1 && m.get(name).map(|v| v.as_i64() != Some(base)).unwrap_or(false)) {
-                    return Err(format!("params: {} cannot change after finalityV2Height - 1", name));
-                }
-            }
-            for h in std::iter::once(0).chain(self.params.iter().map(|(h, _)| *h)) {
-                if self.param("finalitySpanEpochs", h) < 2 { return Err(format!("params: finalitySpanEpochs must be at least 2 (height {}): a normal link spans up to two epochs", h)); }
-                if self.param("finalityInactivityBlocks", h) < self.param("finalityEpochBlocks", h) { return Err(format!("params: finalityInactivityBlocks must be at least finalityEpochBlocks (height {})", h)); }
-            }
+        }
+        for h in std::iter::once(0).chain(self.params.iter().map(|(h, _)| *h)) {
+            if self.param("finalitySpanEpochs", h) < 2 { return Err(format!("params: finalitySpanEpochs must be at least 2 (height {}): a normal link spans up to two epochs", h)); }
+            if self.param("finalityInactivityBlocks", h) < self.param("finalityEpochBlocks", h) { return Err(format!("params: finalityInactivityBlocks must be at least finalityEpochBlocks (height {})", h)); }
+        }
+        // the first members decide alone for two epochs, so the set has to be one that can decide in all of that time
+        if let Some(l) = &self.first_members {
+            if let Some(a) = l.iter().enumerate().find(|(i, a)| l[..*i].contains(a)) { return Err(format!("rules: firstMembers has {} twice", a.1)); }
+            let most = std::iter::once(0).chain(self.params.iter().map(|(h, _)| *h)).filter(|h| *h <= 2 * self.param("finalityEpochBlocks", 0)).map(|h| self.param("finalityMinMembers", h)).max().unwrap_or(0);
+            if (l.len() as i64) < most { return Err(format!("rules: firstMembers has {} members, finalityMinMembers is {}: no block could become final", l.len(), most)); }
         }
         // bonds: the bond must outlast membership by W = 2E wherever it can start unbonding (see the `bond` module)
         if let Some(b) = self.bond_height {
-            if !self.finality_v2_height.map(|f| f <= b).unwrap_or(false) { return Err(format!("bondHeight {} needs finalityV2Height at or below it", b)); }
             for h in std::iter::once(b).chain(self.params.iter().map(|(h, _)| *h).filter(|h| *h > b)) {
                 let (u, e) = (self.param("bondUnbondBlocks", h), self.param("finalityEpochBlocks", h));
                 if u < 4 * e { return Err(format!("params: bondUnbondBlocks {} must be at least 4 times finalityEpochBlocks {} (height {})", u, e, h)); }
                 if self.param("bondGraceEpochs", h) > self.param("bondGraceMax", h) { return Err(format!("params: bondGraceEpochs must not be above bondGraceMax (height {})", h)); }
             }
         }
-        // locks: an end time needs block times; the id of a lock covers the text of its transaction, so it needs the strict forms; and a
-        // return that gives back less than the fee of `takas-al` must not exist
+        // locks: a return that gives back less than the fee of `takas-al` must not exist
         if let Some(s) = self.swap_height {
-            for (key, from) in [("timedHeight", self.timed_height), ("feeHeight", self.fee_height), ("strictBlockHeight", self.strict_block_height)] {
-                if !from.map_or(false, |x| x <= s) { return Err(format!("swapHeight {} needs {} at or below it", s, key)); }
-            }
             // the longest claim has to fit into a transaction (`swap::SECRET_MAX`)
             if self.network.encode_utf16().count() > 32 { return Err("swapHeight needs a network name of at most 32 characters".into()); }
             for h in std::iter::once(s).chain(self.params.iter().map(|(h, _)| *h).filter(|h| *h > s)) {
@@ -498,20 +425,11 @@ impl Config {
                 if self.param("swapMin", h) < self.min_fee.unwrap_or(MIN_FEE) { return Err(format!("params: swapMin must be at least minFee (height {})", h)); }
             }
         }
-        // per-prober columns need a start value below THRESHOLD: before `scoreHeight` it is 0.7, and the probers that have not
-        // reported a node would alone count it as a member (see `scores`)
-        if let Some(p) = self.prober_set_height {
-            if !self.score_height.map(|s| s <= p).unwrap_or(false) { return Err(format!("proberSetHeight {} needs scoreHeight at or below it", p)); }
-        }
         // a record writes all its results into its prober's own columns, so the order of records in a block cannot change a score. Every
         // prober can write a full record into the same block, and block builders do not count bytes: together at most a quarter of a block
-        if let Some(r) = self.prober_record_height {
-            if !self.prober_set_height.map_or(false, |p| p <= r) { return Err(format!("proberRecordHeight {} needs proberSetHeight at or below it", r)); }
-            let changes = self.params.iter().map(|(h, _)| *h).chain(self.prober_schedule.iter().map(|(h, _)| *h)).chain(self.block_limit_height);
-            for h in std::iter::once(r).chain(changes.filter(|h| *h > r)).filter(|h| self.block_limit_height.map_or(false, |b| *h >= b)) {
-                let (bytes, block) = (prober_set(self, h).len() as i64 * probes::size_limit(self.param("proberNodesMax", h)), self.param("blockMaxBytes", h));
-                if bytes > block / 4 { return Err(format!("params: the records of all probers together ({} bytes: 2 x proberNodesMax + {} each) must fit into a quarter of blockMaxBytes {} (height {})", bytes, probes::ROOM, block, h)); }
-            }
+        for h in std::iter::once(0).chain(self.params.iter().map(|(h, _)| *h)).chain(self.prober_schedule.iter().map(|(h, _)| *h)) {
+            let (bytes, block) = (prober_set(self, h).len() as i64 * probes::size_limit(self.param("proberNodesMax", h)), self.param("blockMaxBytes", h));
+            if bytes > block / 4 { return Err(format!("params: the records of all probers together ({} bytes: 2 x proberNodesMax + {} each) must fit into a quarter of blockMaxBytes {} (height {})", bytes, probes::ROOM, block, h)); }
         }
         Ok(())
     }
@@ -521,20 +439,16 @@ impl Config {
 pub struct Name {
     pub owner: String,
     pub expiry: i64,
-    /// height of the registration that started the current ownership (transfer and renewal keep it); -1 for records from before nameCommitHeight
+    /// height of the registration that started the current ownership (transfer and renewal keep it)
     pub reg: i64,
-    /// last height covered by the previous ownership (its expiry, plus its grace if it had one, as computed at `reg`); -1 if none or before nameCommitHeight
+    /// last height covered by the previous ownership (its expiry plus its grace, as computed at `reg`); -1 if there was none
     pub prev_end: i64,
 }
-/// A name record gets grace (nameGraceBlocks after its expiry) if it expires at or after nameCommitHeight; earlier expiries get none.
-fn has_grace(k: &Name, config: &Config) -> bool {
-    config.name_commit_height.map(|b| k.expiry >= b).unwrap_or(false)
-}
-/// Last height the record's current ownership covers, read at height `h`: the expiry, plus the grace if it has one.
+/// Last height the record's current ownership covers, read at height `h`: the expiry plus the grace.
 pub fn name_end(k: &Name, config: &Config, h: i64) -> i64 {
-    if has_grace(k, config) { k.expiry + config.param("nameGraceBlocks", h) } else { k.expiry }
+    k.expiry + config.param("nameGraceBlocks", h)
 }
-/// Is the name taken at height `h` (live, or in grace): the one test of whether a name resolves and who holds it. Without nameCommitHeight: expiry >= h.
+/// Is the name taken at height `h` (live, or in grace): the one test of whether a name resolves and who holds it.
 pub fn name_taken(k: &Name, config: &Config, h: i64) -> bool {
     h <= name_end(k, config, h)
 }
@@ -542,7 +456,7 @@ pub fn name_taken(k: &Name, config: &Config, h: i64) -> bool {
 /// Free if c lies in the gap before the current ownership (prev_end < c < reg) or after its end (c > name_end). Strict: a commitment mined in the
 /// same block as the registration (c == reg) counts as not free.
 /// Why the current record is enough: every ownership started at r covers at least r + NAME_YEAR + G_min (expiry is at least a year after the
-/// registration, and a registration after nameCommitHeight gets grace). A second registration can only start after the previous ownership has
+/// registration, and every name has the grace). A second registration can only start after the previous ownership has
 /// ended, so two registrations after c would need h - c > NAME_YEAR + G_min, while h - c <= N_max < G_min (check_params). So at most the current
 /// registration starts after c; if c < reg, the only ownership that could cover c is the previous one, which ends at prev_end.
 /// Transfers and renewals do not start an ownership, so they do not change reg.
@@ -577,19 +491,16 @@ pub struct Commit {
 pub struct State {
     pub balance: PMap<str, i64>,
     pub seq: PMap<str, i64>,
-    /// work kind -> node -> score
-    pub score: PMap<str, PMap<str, f64>>,
     pub supply: i64,
     pub reward_address: PMap<str, String>,
     pub names: PMap<str, Name>,
     pub height: i64,
-    /// from `proberSetHeight` on: one score column per prober, work kind -> node -> prober -> score. Each probe tx updates only the
-    /// column of its own prober. `score` then keeps only its work-kind keys (its values are moved here by `begin_block`).
+    /// one score column per prober: work kind -> node -> prober -> score. A record updates only the columns of its own prober.
     /// Never read directly: the effective score comes from `scores`.
     pub prober_score: PMap<str, PMap<str, PMap<str, f64>>>,
-    /// from `proberRecordHeight` on: per prober the nodes its records name by number
+    /// per prober the nodes its records name by number
     pub probe_lists: PMap<str, probes::ProbeList>,
-    /// name commitments by (sender, hash); only filled from config.name_commit_height on. Supply = sum of balances + sum of locked deposits.
+    /// name commitments by (sender, hash); Supply = sum of balances + sum of locked deposits.
     /// Keyed by sender too: the hash covers the sender, so another sender's copy of a hash can never be revealed and must not block the owner's commitment.
     pub commits: PMap<(String, String), Commit>,
     /// bonds of finality members, locked and unbonding; only filled from config.bond_height on.
@@ -599,17 +510,13 @@ pub struct State {
     pub swaps: Swaps,
     /// `zaman` of the block this state belongs to (0 without one). While the transactions of the next block are applied it is still the parent's.
     pub time: i64,
-    /// finality v2 data of this block's branch (`finality::ChainFinality`): Some from the start checkpoint on, None before it, on a chain
-    /// without it, and whenever finalityV2Height is not set. It holds the first member set, so the state of the start block need not be kept. Kept here so that it belongs to a block like the rest of the
+    /// finality data of this block's branch (`finality::ChainFinality`): in every state of a chain, from the root on; None only in a state that was made without
+    /// one. It holds the first member set, so the state of the root need not be kept. Kept here so that it belongs to a block like the rest of the
     /// state, follows reorgs and is pruned with the state by `prune_tree`.
     pub finality: Option<Arc<fin::ChainFinality>>,
 }
 impl State {
-    pub fn empty() -> State {
-        let mut d = State::default();
-        for (work, _) in SHARE { d.score.insert(work, PMap::new()); }
-        d
-    }
+    pub fn empty() -> State { State::default() }
 }
 
 /// signed body of a tx: the `imza` field is removed, the remaining fields are written in the same order
@@ -642,42 +549,34 @@ fn sig_ok(t: &Map<String, Value>, address: Option<&str>) -> bool {
 }
 /// Is this transaction signed by the address it names as its sender?
 pub fn signed_by_sender(t: &Value) -> bool { t.as_object().map_or(false, |o| sig_ok(o, text(t.get("gon")))) }
-pub fn fee_on(d: &State, config: &Config) -> bool {
-    config.fee_height.map(|b| d.height >= b).unwrap_or(false)
-}
-pub fn name_commit_on(d: &State, config: &Config) -> bool {
-    config.name_commit_height.map(|b| d.height >= b).unwrap_or(false)
-}
-/// Under the commit-reveal rule `isim` may carry `tuz` and the `isim-niyet` kind exists; before it the field lists are unchanged.
+/// The fields of a kind of transaction, beside `ag`, which every one has. None: there is no such kind at this height.
 /// `uye-ol` and `uye-cik` exist from `bondHeight` on.
 /// `takas-kilit` and `takas-al` from `swapHeight` on.
-fn allowed_fields(kind: &str, commit_on: bool, bond_on: bool, swap_on: bool) -> Option<&'static [&'static str]> {
+fn allowed_fields(kind: &str, bond_on: bool, swap_on: bool) -> Option<&'static [&'static str]> {
     Some(match kind {
         "takas-kilit" if swap_on => &["tur", "gon", "al", "miktar", "ozet", "son", "vakit", "sira", "ucret", "imza"],
         "takas-al" if swap_on => &["tur", "gon", "kilit", "acar", "sira", "ucret", "imza"],
-        "isim" if commit_on => &["tur", "gon", "isim", "sira", "tuz", "imza"],
-        "isim-niyet" if commit_on => &["tur", "gon", "ozet", "depozito", "sira", "ucret", "imza"],
+        "isim" => &["tur", "gon", "isim", "sira", "tuz", "imza"],
+        "isim-niyet" => &["tur", "gon", "ozet", "depozito", "sira", "ucret", "imza"],
         "uye-ol" | "uye-cik" if bond_on => &["tur", "gon", "sira", "ucret", "imza"],
         "para" => &["tur", "gon", "al", "miktar", "ucret", "sira", "imza"],
-        "deneme" => &["tur", "gon", "dugum", "is", "basari", "sira", "imza"],
         "bag" => &["tur", "gon", "odul", "sira", "damga", "imza"],
-        "isim" => &["tur", "gon", "isim", "sira", "imza"],
         "devir" => &["tur", "gon", "isim", "al", "ucret", "sira", "imza"],
         _ => return None,
     })
 }
 /// fee that goes to the block's miner
-/// Fee-free system tx: node probes (deneme, denemeler) and reward address binding (bag)
-pub fn system_call(t: &Value) -> bool { matches!(text(t.get("tur")), Some("deneme") | Some(probes::KIND) | Some("bag")) }
-/// Free record: a fee-free system tx other than a node probe (today: `bag`, the reward address binding). Anyone can send these for nothing,
+/// Fee-free system tx: the records of the probers (denemeler) and reward address binding (bag)
+pub fn system_call(t: &Value) -> bool { matches!(text(t.get("tur")), Some(probes::KIND) | Some("bag")) }
+/// Free record: a fee-free system tx other than a record of a prober (today: `bag`, the reward address binding). Anyone can send these for nothing,
 /// so the pending queue (relay policy only, not a consensus rule) caps them: FREE_PER_SENDER per sender, FREE_TOTAL in all, oldest evicted first.
-/// Probes (`deneme`, `denemeler`) come only from configured probers and keep their old treatment (never evicted, not counted).
+/// Records (`denemeler`) come only from configured probers: never evicted, not counted.
 pub fn free_record(t: &Value) -> bool { text(t.get("tur")) == Some("bag") }
 /// Queue policy: at most this many free records per sender in the pending queue
 pub const FREE_PER_SENDER: usize = 2;
 /// Queue policy: at most this many free records in the whole pending queue (when full, the oldest one leaves for a new one)
 pub const FREE_TOTAL: usize = 500;
-/// At most this many system txs are moved to the front of a block: node probes must not starve when the network is busy, but must not fill the block either.
+/// At most this many system txs are moved to the front of a block: the probers' records must not starve when the network is busy, but must not fill the block either.
 pub const SYSTEM_DIR: usize = 20;
 /// Order in which the queue enters a block: higher fee first (the miner takes the fees; when the network is busy, paying more jumps the queue).
 /// Txs of the same sender keep their own order (so sequence numbers stay valid). The first SYSTEM_DIR system txs go to the very front.
@@ -686,7 +585,7 @@ pub fn fee_order(pending: &[Value]) -> Vec<&Value> {
     use std::cmp::Reverse;
     use std::collections::{BinaryHeap, VecDeque};
     let mut person: BTreeMap<String, VecDeque<usize>> = BTreeMap::new();
-    for (i, t) in pending.iter().enumerate() { person.entry(js_key(t.get("gon"))).or_default().push_back(i); }
+    for (i, t) in pending.iter().enumerate() { person.entry(key(t.get("gon"))).or_default().push_back(i); }
     let priority = |i: usize| if system_call(&pending[i]) { i64::MAX } else { tx_fee(&pending[i]) };
     let mut heap: BinaryHeap<(i64, Reverse<usize>, String)> = BinaryHeap::new();      // (priority, earliest first, sender)
     for (g, l) in person.iter() { if let Some(&i) = l.front() { heap.push((priority(i), Reverse(i), g.clone())); } }
@@ -701,7 +600,7 @@ pub fn fee_order(pending: &[Value]) -> Vec<&Value> {
     seq
 }
 pub fn tx_fee(t: &Value) -> i64 {
-    // `isim-niyet` exists only under the commit-reveal rule, `uye-ol` and `uye-cik` only from bondHeight on, `takas-kilit` and `takas-al` from swapHeight on; before it such a tx is invalid and never reaches a block or the queue
+    // `uye-ol` and `uye-cik` only from bondHeight on, `takas-kilit` and `takas-al` from swapHeight on; before it such a tx is invalid and never reaches a block or the queue
     match text(t.get("tur")) { Some("para") | Some("devir") | Some("isim-niyet") | Some("uye-ol") | Some("uye-cik") | Some("takas-kilit") | Some("takas-al") => full(t.get("ucret")).unwrap_or(0), _ => 0 }
 }
 
@@ -727,65 +626,40 @@ fn most_spent(t: &Value, config: &Config, height: i64) -> i64 {
 pub fn probers_at(config: &Config, height: i64) -> &[String] {
     config.prober_schedule.iter().rev().find(|(h, _)| *h <= height).map(|(_, p)| p.as_slice()).unwrap_or(&config.probers)
 }
-fn prober_columns(config: &Config, height: i64) -> bool { config.prober_set_height.map(|h| height >= h).unwrap_or(false) }
-/// probers write compact records (`denemeler`) at this height, and no single results
-pub fn probe_records(config: &Config, height: i64) -> bool { config.prober_record_height.map(|h| height >= h).unwrap_or(false) }
-/// score of a node no prober has reported yet: 0.5 from `scoreHeight` on, 0.7 before
-fn start_score(config: &Config, height: i64) -> f64 { if config.score_height.map(|b| height >= b).unwrap_or(false) { 0.5 } else { 0.7 } }
+/// The score of a node that a prober has not reported yet. It is below THRESHOLD, so probers that say nothing cannot make a member (`scores`).
+pub const START_SCORE: f64 = 0.5;
 /// the probers allowed at a height, sorted, each once (a key listed twice in the rules still counts once)
 fn prober_set(config: &Config, height: i64) -> std::collections::BTreeSet<&str> { probers_at(config, height).iter().map(|s| s.as_str()).collect() }
 
 /// The effective score of every node for a work kind, at the state's own height. This is the ONLY reader of scores: membership
 /// (finality members, reward split) and every API that shows a score go through it.
-/// - Before `proberSetHeight`: the single score map, as before.
-/// - From `proberSetHeight` on: for each node with a column of at least one prober allowed at the height, the median over the
-///   columns of ALL allowed probers; a prober that has not reported the node counts with the start value. With an even count the
-///   lower of the two middle values is taken. So fewer than half of the allowed probers can neither lift a node whose other
-///   columns are below THRESHOLD over it, nor pull a node whose other columns are at or above THRESHOLD under it.
-///   This needs a start value below THRESHOLD: with the old start value 0.7 the silent probers alone would count a node as a
-///   member, so `check_params` refuses `proberSetHeight` below `scoreHeight`.
-///   A prober that joins through `proberSchedule` starts from the effective score, not the start value (`begin_block`).
-///   With one prober the median of one value is that value itself: the result is bit for bit the old score.
-pub fn scores(d: &State, config: &Config, work: &str) -> BTreeMap<String, f64> {
-    if !prober_columns(config, d.height) { return d.score.get(work).map(|m| m.iter().map(|(n, p)| (n.to_string(), *p)).collect()).unwrap_or_default(); }
-    median_scores(d, config, work, d.height)
-}
-/// the median rule of `scores`, with the prober set and start value of `height`
+/// For each node with a column of at least one prober allowed at the height it is the median over the columns of ALL allowed probers;
+/// a prober that has not reported the node counts with START_SCORE. With an even count the lower of the two middle values is taken.
+/// So fewer than half of the allowed probers can neither lift a node whose other columns are below THRESHOLD over it, nor pull a node
+/// whose other columns are at or above THRESHOLD under it.
+/// A prober that joins through `proberSchedule` starts from the effective score, not from START_SCORE (`begin_block`).
+pub fn scores(d: &State, config: &Config, work: &str) -> BTreeMap<String, f64> { median_scores(d, config, work, d.height) }
+/// the median rule of `scores`, with the prober set of `height`
 fn median_scores(d: &State, config: &Config, work: &str, height: i64) -> BTreeMap<String, f64> {
-    let (probers, start) = (prober_set(config, height), start_score(config, height));
+    let probers = prober_set(config, height);
     d.prober_score.get(work).map(|m| m.iter().filter_map(|(node, columns)| {
         if !probers.iter().any(|q| columns.contains_key(*q)) { return None; }
-        let mut v: Vec<f64> = probers.iter().map(|q| columns.get(*q).copied().unwrap_or(start)).collect();
+        let mut v: Vec<f64> = probers.iter().map(|q| columns.get(*q).copied().unwrap_or(START_SCORE)).collect();
         v.sort_by(|a, b| a.total_cmp(b));
         Some((node.to_string(), v[(v.len() - 1) / 2]))
     }).collect()).unwrap_or_default()
 }
 /// `scores` for every work kind (for APIs and state dumps)
 pub fn all_scores(d: &State, config: &Config) -> BTreeMap<String, BTreeMap<String, f64>> {
-    d.score.keys().map(|work| (work.to_string(), scores(d, config, work))).collect()
+    probes::WORKS.iter().map(|work| (work.to_string(), scores(d, config, work))).collect()
 }
 /// Start of a block, after `d.height` is set and before its txs: probers that join at this height get a column.
 /// A joining prober's column, for every (work kind, node) that has a column, is the EFFECTIVE score of the previous height (all
 /// computed from the state before any joiner is added, so the order of joiners does not matter). Adding copies of the lower median
 /// to a list keeps its lower median, so at a join block no effective score and no membership changes; the new prober then moves
 /// only its own column through its own reports. (A prober that leaves is dropped from the count and pruned by `end_block`.)
-/// The first block from `proberSetHeight` on is the same rule with every allowed prober joining: the effective score of the
-/// previous height is the old single score, which then leaves `score` (only its work-kind keys stay).
 pub fn begin_block(d: &mut State, config: &Config) {
-    if !prober_columns(config, d.height) { return; }
     let now = prober_set(config, d.height);
-    if !prober_columns(config, d.height - 1) {
-        if now.is_empty() { return; }
-        let old = d.score.clone();
-        for (work, m) in &old {
-            for (node, p) in m {
-                let columns = d.prober_score.entry(work).or_default().entry(node).or_default();
-                for q in &now { columns.insert(*q, *p); }
-            }
-            d.score.insert(work, PMap::new());
-        }
-        return;
-    }
     let before = prober_set(config, d.height - 1);
     let joined: Vec<&str> = now.difference(&before).copied().collect();
     if joined.is_empty() { return; }
@@ -799,14 +673,12 @@ pub fn begin_block(d: &mut State, config: &Config) {
         }
     }
 }
-/// End of a block (from `proberSetHeight` on): pruning. Columns of probers not allowed at this height are removed, and a node left
-/// without columns is removed. Both are invisible to `scores` at this height (it ignores such columns and such nodes); they keep the
-/// state from growing with every prober that ever existed (a prober that rejoins gets a fresh column from `begin_block`). Nodes are not pruned here otherwise: before `proberRecordHeight` every probed
-/// node stays in the state; growth is (nodes probed) x (work kinds) x (allowed probers), and only allowed probers add entries. From
-/// `proberRecordHeight` on a prober's own records take out the nodes it has given up (`apply_record`).
+/// End of a block: pruning. Columns of probers not allowed at this height are removed, and a node left without columns is removed. Both
+/// are invisible to `scores` at this height (it ignores such columns and such nodes); they keep the state from growing with every prober
+/// that ever existed (a prober that rejoins gets a fresh column from `begin_block`). The nodes that a prober has given up are taken out by
+/// its own records (`apply_record`).
 /// Deterministic: it depends only on the state, the height and the rules; every block has its own state, so a reorg replays it.
 pub fn end_block(d: &mut State, config: &Config) {
-    if !prober_columns(config, d.height) { return; }
     let probers = prober_set(config, d.height);
     let old = columns(d, |_, q| !probers.contains(q));
     drop_columns(d, &old);
@@ -828,17 +700,18 @@ fn drop_columns(d: &mut State, l: &[(String, String, String)]) {
         if c.is_empty() { m.remove(node); }
     }
 }
-/// strict block form (from `strictBlockHeight`): only the fields the block hash covers, with exact types, and plain integers for all numbers
-/// (a walk over the block that allocates nothing, after the size check and before signatures and proof of work). `records`: finality v2
-/// is on at the block's height, so the records field (`oylar`, hashed as `v`) is allowed too, as an array.
-fn strict_block_ok(b: &Value, timed: bool, records: bool) -> bool {
-    const UNTIMED: [&str; 8] = ["hash", "yukseklik", "onceki", "kazan", "zorluk", "txler", "odeme", "nonce"];
+/// The form of a block: only the fields the block hash covers, all of them there, with exact types, and plain integers for all numbers
+/// (a walk over the block that allocates nothing, after the size check and before signatures and proof of work). So nothing outside the hash can
+/// be changed by whoever relays it, and one proof of work has one hash: RandomX covers the value of the nonce, the hash its spelling, and the hash
+/// decides who may join a member set (`finality::change_rank`). The field of the finality records (`oylar`, hashed as `v`) is there only in a block that has
+/// some, as an array.
+fn block_form_ok(b: &Value) -> bool {
+    const FIELDS: [&str; 10] = ["hash", "yukseklik", "onceki", "kazan", "zorluk", "txler", "odeme", "nonce", "zaman", "is"];
     let o = match b.as_object() { Some(o) => o, None => return false };
-    let allowed = |k: &str| UNTIMED.contains(&k) || (timed && (k == "zaman" || k == "is")) || (records && k == fin::RECORDS_FIELD);
-    o.keys().all(|k| allowed(k))
+    o.keys().all(|k| FIELDS.contains(&k.as_str()) || k == fin::RECORDS_FIELD)
         && b.get(fin::RECORDS_FIELD).map(|v| v.is_array()).unwrap_or(true)
-        && b["zorluk"].as_i64().is_some()
-        && b["nonce"].as_u64().is_some()
+        && ["zorluk", "zaman", "is"].iter().all(|k| b[*k].is_i64())
+        && b["nonce"].is_u64()
         && b["kazan"].is_string()
         && b["txler"].is_array()
         && b["odeme"].is_object()
@@ -846,73 +719,42 @@ fn strict_block_ok(b: &Value, timed: bool, records: bool) -> bool {
 }
 pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static str> {
     let t = match t.as_object() { Some(t) => t, None => return Some("sig") };
-    let strict = fee_on(d, config);
-    let commit_on = name_commit_on(d, config);
     let bonds = BondRules::at(config, d.height);
     let swaps = SwapRules::at(config, d.height);
     let kind = text(t.get("tur"));
-    if probe_records(config, d.height) {
-        match kind { Some(probes::KIND) => return apply_record(d, t, config), Some("deneme") => return Some("kind"), _ => {} }
-    }
-    if strict {
-        let permission = match kind.and_then(|k| allowed_fields(k, commit_on, bonds.is_some(), swaps.is_some())) { Some(i) => i, None => return Some("kind") };
-        if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
-    }
-    // Network name: a tx carries the name of its network (field `ag`; the signature covers the whole body, so it covers this too). A tx carrying another
-    // network's name never passes; a tx without a name does not pass from `networkSigHeight` on. So from there on a tx of one network cannot be replayed on another. A new network
-    // has the height at 1; rules that leave it out are not refused yet, and without it a tx that names no network passes on each of them.
-    match t.get("ag") {
-        Some(v) => if v.as_str() != Some(&config.network) { return Some("network"); },
-        None => if config.network_sig_height.map(|b| d.height >= b).unwrap_or(false) { return Some("network"); },
-    }
+    if kind == Some(probes::KIND) { return apply_record(d, t, config); }
+    let permission = match kind.and_then(|k| allowed_fields(k, bonds.is_some(), swaps.is_some())) { Some(i) => i, None => return Some("kind") };
+    if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
+    // Every tx carries the name of its network (field `ag`; the signature covers the whole body, so it covers this too). So a tx of one network cannot
+    // be replayed on another.
+    if text(t.get("ag")) != Some(&config.network) { return Some("network"); }
     let from_ = text(t.get("gon"));
     if !sig_ok(t, from_) { return Some("sig"); }
     let from_ = from_.unwrap().to_string();
     let seq = *d.seq.get(&from_).unwrap_or(&0);
-    if t.get("sira").and_then(|v| v.as_f64()) != Some(seq as f64) { return Some("seq"); }
+    if full(t.get("sira")) != Some(seq) { return Some("seq"); }
     let at_least = config.min_fee.unwrap_or(MIN_FEE);
     match kind {
         Some("para") => {
             let (amount, fee) = match (full(t.get("miktar")), full(t.get("ucret"))) { (Some(m), Some(u)) if m > 0 && u >= 0 => (m, u), _ => return Some("amount") };
-            if strict && !text(t.get("al")).map(is_address).unwrap_or(false) { return Some("recipient"); }
-            if strict && fee < at_least { return Some("fee"); }
+            let to = match text(t.get("al")) { Some(a) if is_address(a) => a.to_string(), _ => return Some("recipient") };
+            if fee < at_least { return Some("fee"); }
             if *d.balance.get(&from_).unwrap_or(&0) < amount + fee { return Some("balance"); }
             *d.balance.entry(from_.clone()).or_insert(0) -= amount + fee;
-            *d.balance.entry(js_key(t.get("al"))).or_insert(0) += amount;
-        }
-        Some("deneme") => {
-            if !probers_at(config, d.height).contains(&from_) { return Some("unauthorized"); }
-            let work = match text(t.get("is")) { Some(i) if d.score.contains_key(i) => i.to_string(), _ => return Some("work") };
-            if strict && (!text(t.get("dugum")).map(is_address).unwrap_or(false) || !t.get("basari").map(|v| v.is_boolean()).unwrap_or(false)) { return Some("format"); }
-            let first_ = start_score(config, d.height);
-            // the same update in both cases (same operations in the same order); from `proberSetHeight` on it goes to the prober's own column
-            let p = if prober_columns(config, d.height) {
-                d.prober_score.entry(work).or_default().entry(js_key(t.get("dugum"))).or_default().entry(from_.clone()).or_insert(first_)
-            } else {
-                d.score.get_mut(&work).unwrap().entry(js_key(t.get("dugum"))).or_insert(first_)
-            };
-            count_result(p, js_valid(t.get("basari")));
+            *d.balance.entry(to).or_insert(0) += amount;
         }
         Some("bag") => {
             let reward = match text(t.get("odul")) { Some(o) if is_address(o) => o.to_string(), _ => return Some("reward") };
-            if strict && !(full(t.get("damga")).map(|x| x >= 0).unwrap_or(false) && work_ok(&sha(&body(t)), BIND_BITS as i64)) { return Some("stamp"); }
+            if !(full(t.get("damga")).map(|x| x >= 0).unwrap_or(false) && work_ok(&sha(&body(t)), BIND_BITS as i64)) { return Some("stamp"); }
             d.reward_address.insert(from_.clone(), reward);
         }
         Some("isim") => {
             let name_ = match text(t.get("isim")) { Some(i) if is_name(i) => i.to_string(), _ => return Some("name-format") };
             let log = d.names.get(&name_).cloned();
             let price = name_price(&name_);
-            if commit_on { return name_reveal(d, t, config, &from_, seq, name_, log, price); }
-            let valid = log.as_ref().map(|k| k.expiry >= d.height).unwrap_or(false);
-            if valid && log.as_ref().unwrap().owner != from_ { return Some("name-taken"); }
-            if *d.balance.get(&from_).unwrap_or(&0) < price { return Some("balance"); }
-            *d.balance.entry(from_.clone()).or_insert(0) -= price;
-            d.supply -= price;
-            let floor_ = if valid { log.unwrap().expiry } else { d.height };
-            d.names.insert(name_, Name { owner: from_.clone(), expiry: floor_ + NAME_YEAR, reg: -1, prev_end: -1 });
+            return name_reveal(d, t, config, &from_, seq, name_, log, price);
         }
         Some("devir") => {
-            if !config.transfer_height.map(|b| d.height >= b).unwrap_or(false) { return Some("kind"); }
             let (name_, get_json) = match (text(t.get("isim")), text(t.get("al"))) { (Some(i), Some(a)) if is_name(i) && is_address(a) => (i.to_string(), a.to_string()), _ => return Some("format") };
             let fee = match full(t.get("ucret")) { Some(u) if u >= at_least => u, _ => return Some("fee") };
             let log = match d.names.get(&name_) { Some(k) if k.expiry >= d.height && k.owner == from_ => k.clone(), _ => return Some("name-owner") };
@@ -920,7 +762,7 @@ pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static st
             *d.balance.entry(from_.clone()).or_insert(0) -= fee;
             d.names.insert(name_, Name { owner: get_json, ..log });
         }
-        Some("isim-niyet") if commit_on => {
+        Some("isim-niyet") => {
             let hash = match text(t.get("ozet")) { Some(o) if o.len() == 64 && lower_hex(o) => o.to_string(), _ => return Some("format") };
             let deposit = match full(t.get("depozito")) { Some(m) if m >= 0 => m, _ => return Some("amount") };
             let fee = match full(t.get("ucret")) { Some(u) if u >= at_least => u, _ => return Some("fee") };
@@ -985,14 +827,13 @@ pub fn apply_tx(d: &mut State, t: &Value, config: &Config) -> Option<&'static st
     d.seq.insert(from_, seq + 1);
     None
 }
-/// One result in a score. Both forms of a prober's results go through here: the same operations in the same order, so the same results
-/// give the same bits.
+/// One result in a score. The operations and their order are part of the rules: a score is a double, and all nodes need the same bits.
 fn count_result(p: &mut f64, good: bool) { *p = *p * 0.9 + if good { 0.1 } else { 0.0 }; }
-/// A compact record: the same as single results of its prober, in this order: the numbered nodes by number, then the new ones; for each
+/// A record: the results of one round of one prober, in this order: the numbered nodes by number, then the new ones; for each
 /// node the kinds in the order of `probes::WORKS`. (Each result has a column of its own, so no other order would change a score.)
 /// The new nodes get the next numbers. Everything is checked before anything is written.
 /// Last, the nodes this prober has given up lose its scores of all kinds and their number (`ProbeList::give_up`). For `scores` it is then a
-/// prober that never reported them: the start value, or no score at all once no allowed prober has one. Only a prober's own record does
+/// prober that never reported them: START_SCORE, or no score at all once no allowed prober has one. Only a prober's own record does
 /// this, so a silent prober deletes nothing and a block without records costs nothing.
 fn apply_record(d: &mut State, t: &Map<String, Value>, config: &Config) -> Option<&'static str> {
     let nodes_max = config.param("proberNodesMax", d.height);
@@ -1012,10 +853,9 @@ fn apply_record(d: &mut State, t: &Map<String, Value>, config: &Config) -> Optio
     let (nodes, record) = (Arc::make_mut(&mut list.nodes), list.records);
     for (i, _) in r.numbered.iter().enumerate().filter(|(_, b)| **b != 0) { (nodes[i].height, nodes[i].record) = (d.height, record); }
     nodes.extend(results[results.len() - r.new.len()..].iter().map(|(n, _)| probes::Seen { node: n.clone(), height: d.height, record }));
-    let first_ = start_score(config, d.height);
     for (w, work) in probes::WORKS.into_iter().enumerate() {
         for (node, good) in results.iter().filter_map(|(n, b)| probes::result(*b, w).map(|g| (n, g))) {
-            count_result(d.prober_score.entry(work).or_default().entry(node.clone()).or_default().entry(from.clone()).or_insert(first_), good);
+            count_result(d.prober_score.entry(work).or_default().entry(node.clone()).or_default().entry(from.clone()).or_insert(START_SCORE), good);
         }
     }
     let (idle, rounds) = (config.param("proberNodeIdle", d.height), config.param("proberNodeIdleRounds", d.height));
@@ -1033,8 +873,8 @@ fn apply_record(d: &mut State, t: &Map<String, Value>, config: &Config) -> Optio
     None
 }
 
-/// `isim` under the commit-reveal rule. "Taken" means live or in grace (`name_taken`).
-/// - Plain renewal (taken and the sender's, no `tuz`): as before, no commitment; the year is added to the old expiry (also in grace).
+/// `isim`: a registration or a renewal. "Taken" means live or in grace (`name_taken`).
+/// - Plain renewal (taken and the sender's, no `tuz`): no commitment; the year is added to the old expiry (also in grace).
 /// - Otherwise `tuz` is required, with a matching unused commitment of the same sender nameCommitMinAge..=nameCommitMaxAge blocks older
 ///   than this block (at height c). Then, with price P and deposit D (the commitment is used in every valid case):
 ///   - taken by the sender: a renewal paid from the deposit (shortfall from the balance, excess refunded), from the old expiry;
@@ -1093,7 +933,7 @@ fn name_reveal(d: &mut State, t: &Map<String, Value>, config: &Config, from_: &s
 pub fn min_name_deposit(price: i64, bps: i64) -> i64 {
     (price * bps + 9999) / 10000
 }
-/// End of a block under the commit-reveal rule: commitments older than `max_age` (no longer usable) are dropped; an unused one's deposit is burned.
+/// End of a block: commitments older than `max_age` (no longer usable) are dropped; an unused one's deposit is burned.
 fn name_commit_block_end(d: &mut State, max_age: i64) {
     let h = d.height;
     let mut burned = 0i64;
@@ -1146,11 +986,9 @@ pub fn compute_payouts(d: &State, config: &Config, height_field: i64, miner: &st
 }
 
 /// The hashed text of a block: JSON.stringify({ y, o, k, n, z, t: signatures, d: payouts, s: time, i: work, v: records }); missing
-/// fields are not written. Without `with_nonce`, `n` is not written (in the RandomX blob the nonce sits separately). `records`:
-/// write `v`, the finality records field (`oylar`) as it stands, when the block has one. Blocks without that field hash exactly as
-/// before; `Chain::add_block` hashes with records only where finality v2 is on (elsewhere the field stays outside the hash, as
-/// before).
-fn hash_preimage(b: &Value, with_nonce: bool, records: bool) -> String {
+/// fields are not written. Without `with_nonce`, `n` is not written (in the RandomX blob the nonce sits separately). `v` is the
+/// finality records field (`oylar`) as it stands, when the block has one.
+fn hash_preimage(b: &Value, with_nonce: bool) -> String {
     let mut m = Map::new();
     let mut put = |name: &str, source: &str| { if let Some(v) = b.get(source) { m.insert(name.to_string(), v.clone()); } };
     put("y", "yukseklik"); put("o", "onceki"); put("k", "kazan");
@@ -1161,27 +999,20 @@ fn hash_preimage(b: &Value, with_nonce: bool, records: bool) -> String {
     if let Some(v) = b.get("odeme") { m.insert("d".into(), v.clone()); }
     if let Some(v) = b.get("zaman") { m.insert("s".into(), v.clone()); }
     if let Some(v) = b.get("is") { m.insert("i".into(), v.clone()); }
-    if records { if let Some(v) = b.get(fin::RECORDS_FIELD) { m.insert("v".into(), v.clone()); } }
+    if let Some(v) = b.get(fin::RECORDS_FIELD) { m.insert("v".into(), v.clone()); }
     Value::Object(m).to_string()
 }
 /// Block hash (the block's identity): sha256(hash preimage, nonce included)
-/// A block with a records field (finality v2) is hashed with it; any other block exactly as before.
 pub fn block_hash(b: &Value) -> String {
-    sha(&hash_preimage(b, true, true))
-}
-/// The block hash as it was before finality v2: a records field, if any, is not covered (used where v2 is off)
-pub fn block_hash_legacy(b: &Value) -> String {
-    sha(&hash_preimage(b, true, false))
+    sha(&hash_preimage(b, true))
 }
 /// Blob mined with RandomX (76 bytes): "JJRX" · version (1 byte) · 2 zero bytes · sha256(hash preimage without nonce) (32 bytes) ·
 /// nonce (4 bytes, little-endian, at byte 39) · 33 zero bytes. xmrig mines this blob as is.
-pub fn rx_blob(b: &Value, v2: bool, nonce: u32) -> [u8; RX_BLOB_SIZE] { rx_blob_with(b, v2, nonce, true) }
-/// `rx_blob` with the records field covered or not (see `hash_preimage`)
-pub fn rx_blob_with(b: &Value, v2: bool, nonce: u32, records: bool) -> [u8; RX_BLOB_SIZE] {
+pub fn rx_blob(b: &Value, v2: bool, nonce: u32) -> [u8; RX_BLOB_SIZE] {
     let mut v = [0u8; RX_BLOB_SIZE];
     v[..4].copy_from_slice(b"JJRX");
     v[4] = if v2 { 2 } else { 1 };
-    v[7..39].copy_from_slice(&Sha256::digest(hash_preimage(b, false, records).as_bytes()));
+    v[7..39].copy_from_slice(&Sha256::digest(hash_preimage(b, false).as_bytes()));
     v[RX_NONCE_OFFSET..RX_NONCE_OFFSET + 4].copy_from_slice(&nonce.to_le_bytes());
     v
 }
@@ -1196,7 +1027,7 @@ pub fn rx_enough(value: &[u8; 32], work: i64) -> bool {
 fn tx_name(r: &'static str) -> &'static str {
     match r {
         "sig" => "tx-sig", "kind" => "tx-kind", "format" => "tx-format", "seq" => "tx-seq", "amount" => "tx-amount", "recipient" => "tx-recipient", "fee" => "tx-fee", "balance" => "tx-balance",
-        "unauthorized" => "tx-auth", "work" => "tx-work", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-taken" => "tx-name-taken", "name-owner" => "tx-name-owner",
+        "unauthorized" => "tx-auth", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-owner" => "tx-name-owner",
         "name-commit" => "tx-name-commit", "commit-exists" => "tx-commit-exists", "too-many-commits" => "tx-too-many-commits", "deposit-low" => "tx-deposit-low",
         "probe-twice" => "tx-probe-twice", "probe-list" => "tx-probe-list", "probe-full" => "tx-probe-full",
         "bond-exists" => "tx-bond-exists", "bond-excluded" => "tx-bond-excluded", "no-bond" => "tx-no-bond", "bond-unbonding" => "tx-bond-unbonding",
@@ -1215,10 +1046,6 @@ pub struct Chain {
     pub contents: Box<dyn Blocks>,
     pub states: HashMap<String, Arc<State>>,
     pub tip: String,
-    /// finalized blocks; the chain never reorganizes below the highest finalized block
-    pub finality_votes: HashSet<Id>,
-    pub finalized_height: i64,
-    pub finality_tip: Option<String>,
     /// insertion order of states (pruning follows this order)
     pub state_order: VecDeque<(i64, String)>,
     /// txs waiting to enter a block
@@ -1294,10 +1121,10 @@ pub fn root_hash(network: &str) -> String { sha(&format!("JJ ag {}", network)) }
 impl Chain {
     pub fn new_(config: Config) -> Chain {
         let root = root_hash(&config.network);
-        let mut z = Chain { config, root: root.clone(), blocks: Headers::new(&root), contents: Box::<Memory>::default(), states: HashMap::new(), tip: root.clone(), finality_votes: HashSet::new(), finalized_height: 0, finality_tip: None, state_order: VecDeque::new(), pending: Vec::new(), replaced: 0, queue: None, rx: RefCell::new(Vec::new()), allow_deep_reorg: false, checkpoint: None, pin: None, left: None, old_tip_rule: false, pending_votes: Vec::new(), pending_evidence: Vec::new(), ignored: VecDeque::new(), ignored_blocks: HashSet::new(), ignored_new: Vec::new(), settled_seen: VecDeque::new(), clock: None, rx_checks: Default::default() };
+        let mut z = Chain { config, root: root.clone(), blocks: Headers::new(&root), contents: Box::<Memory>::default(), states: HashMap::new(), tip: root.clone(), state_order: VecDeque::new(), pending: Vec::new(), replaced: 0, queue: None, rx: RefCell::new(Vec::new()), allow_deep_reorg: false, checkpoint: None, pin: None, left: None, old_tip_rule: false, pending_votes: Vec::new(), pending_evidence: Vec::new(), ignored: VecDeque::new(), ignored_blocks: HashSet::new(), ignored_new: Vec::new(), settled_seen: VecDeque::new(), clock: None, rx_checks: Default::default() };
         let mut d = State::empty();
-        // a new network with finality v2 from block 1: its root is the start checkpoint
-        if z.config.v2_start(&root).map_or(false, |s| s.0 == 0) { d.finality = Some(Arc::new(fin::ChainFinality::start(&root, fin::Checkpoint::new(0, &root), fin::candidates(&d, &z.config)))); }
+        // the root is the start checkpoint of finality, and its set is the one that the rules name
+        d.finality = Some(Arc::new(fin::ChainFinality::start(&root, fin::Checkpoint::new(0, &root), fin::MemberSet::of(z.config.first_members.iter().flatten().cloned()))));
         z.states.insert(root, Arc::new(d));
         z
     }
@@ -1311,13 +1138,8 @@ impl Chain {
     pub fn work_of(&self, hash: &str) -> Option<f64> { if hash == self.root { Some(0.0) } else { self.blocks.get(hash).map(|b| b.total) } }
     /// the same for one that is known
     pub fn work_at(&self, hash: &str) -> f64 { self.work_of(hash).expect("a known block") }
-    /// was this block made final by the votes of the rule before finality v2 (`finality`)
-    pub fn voted_final(&self, hash: &str) -> bool { Id::of(hash).map_or(false, |x| self.finality_votes.contains(&x)) }
     pub fn state(&self) -> &State {
         &self.states[&self.tip]
-    }
-    pub fn timed(&self, height_field: i64) -> bool {
-        self.config.timed_height.map(|b| height_field >= b).unwrap_or(false)
     }
     /// work required for a block whose parent is `prev`: total work of the recent intervals, scaled by the time those intervals took
     pub fn next_work(&self, prev: &str) -> f64 {
@@ -1329,7 +1151,7 @@ impl Chain {
         let mut next = self.blocks.get(prev);
         while let Some(b) = next.filter(|_| l.len() <= window) {
             if rx_height.map(|r| b.height_field < r).unwrap_or(false) { break; }       // work of blocks mined with the old method does not count toward RandomX
-            match (b.time_(), b.work()) { (Some(z), i) => l.push((z, i.unwrap_or(0))), _ => break }
+            l.push((b.time, b.work));
             next = self.blocks.at(&b.prev);
         }
         if l.len() < 4 { return first_; }
@@ -1338,44 +1160,28 @@ impl Chain {
         let total: f64 = l[..n].iter().map(|x| x.1 as f64).sum();
         16f64.max((total * target / duration + 0.5).floor())
     }
-    /// What a block says by itself, without its parent: hash, form, size, records, and the proof of work of an untimed block. Returns its
-    /// hash, height, parent and finality records.
+    /// What a block says by itself, without its parent: hash, size, form and records. Returns its hash, height, parent and finality records.
     #[allow(clippy::type_complexity)]
     fn check_form(&self, b: &Value) -> Result<(String, i64, String, Option<(Vec<fin::Vote>, Vec<fin::Evidence>)>), &'static str> {
         let hash = text(b.get("hash")).ok_or("hash")?.to_string();
         if self.blocks.contains_key(&hash) { return Err("exists"); }
-        // finality v2 on at this height: the records field is part of the block (hashed, allowed in the strict form). Off (and
-        // always without finalityV2Height): the hash, the RandomX blob and the strict form are exactly the old ones.
-        let v2_here = full(b.get("yukseklik")).map(|h| self.config.v2_on(h)).unwrap_or(false);
-        if (if v2_here { block_hash(b) } else { block_hash_legacy(b) }) != hash { return Err("hash"); }
+        if block_hash(b) != hash { return Err("hash"); }
         let height_field = full(b.get("yukseklik")).ok_or("height")?;
         if !self.pin_allows(height_field, &hash) { return Err("checkpoint"); }          // the entry checkpoint only (`pin` module)
-        if self.config.block_limit_height.map(|h| height_field >= h).unwrap_or(false)
-            && (txs(b).len() as i64 > self.config.param("blockMaxTxs", height_field) || b.to_string().len() as i64 > self.config.param("blockMaxBytes", height_field)) { return Err("too-large"); }
-        let timed = self.timed(height_field);
-        if self.config.strict_block_height.map(|h| height_field >= h).unwrap_or(false) && !strict_block_ok(b, timed, v2_here) { return Err("format"); }
-        // with finalityV2Height set, records before it are refused (without the key the field is ignored, as before)
-        if self.config.finality_v2_height.is_some() && !v2_here && b.get(fin::RECORDS_FIELD).is_some() { return Err("oylar-height"); }
-        let records = match b.get(fin::RECORDS_FIELD) { Some(v) if v2_here => Some(fin::parse_records(v)?), _ => None };
-        if !timed {
-            if b.get("zaman").is_some() || b.get("is").is_some() { return Err("rules"); }
-            let z = b.get("zorluk").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
-            if !(z >= self.config.difficulty as f64) || !work_ok(&hash, z as i64) { return Err("bad-pow"); }
-        }
+        if txs(b).len() as i64 > self.config.param("blockMaxTxs", height_field) || b.to_string().len() as i64 > self.config.param("blockMaxBytes", height_field) { return Err("too-large"); }
+        if !block_form_ok(b) { return Err("format"); }
+        let records = match b.get(fin::RECORDS_FIELD) { Some(v) => Some(fin::parse_records(v)?), None => None };
         Ok((hash, height_field, text(b.get("onceki")).ok_or("unknown-parent")?.to_string(), records))
     }
-    /// How far the time of a block at this height may be ahead of the clock
-    pub(crate) fn ahead_limit(&self, height_field: i64) -> i64 {
-        if self.config.time_height.map(|zero_height| height_field >= zero_height).unwrap_or(false) { self.config.future_limit.unwrap_or(FUTURE_TIGHT) } else { FUTURE_LIMIT }
-    }
+    /// How far the time of a block may be ahead of the clock
+    pub(crate) fn ahead_limit(&self) -> i64 { self.config.future_limit.unwrap_or(FUTURE_LIMIT) }
     /// What a block says about its place after `prev` (a known block): height, time, required work and the proof of work. `known`: the
     /// proof of work was checked before (our own stored blocks), so the RandomX value is not computed again. Returns time and work.
-    fn check_place(&self, b: &Value, hash: &str, height_field: i64, prev: &str, now_: i64, known: bool) -> Result<(Option<i64>, Option<i64>), &'static str> {
+    fn check_place(&self, b: &Value, hash: &str, height_field: i64, prev: &str, now_: i64, known: bool) -> Result<(i64, i64), &'static str> {
         if height_field != self.height_at(prev) + 1 { return Err("height"); }
-        if !self.timed(height_field) { return Ok((None, None)); }
-        let (z, i) = match (full(b.get("zaman")), full(b.get("is"))) { (Some(z), Some(i)) => (z, i), _ => return Err("rules") };
-        if let Some(parent_) = self.blocks.get(prev) { if let Some(parent_time) = parent_.time_() { if z <= parent_time { return Err("time-behind"); } } }
-        if z > now_.saturating_add(self.ahead_limit(height_field)) { return Err("time-ahead"); }
+        let (z, i) = match (full(b.get("zaman")), full(b.get("is"))) { (Some(z), Some(i)) => (z, i), _ => return Err("format") };
+        if self.blocks.get(prev).map_or(false, |parent_| z <= parent_.time) { return Err("time-behind"); }
+        if z > now_.saturating_add(self.ahead_limit()) { return Err("time-ahead"); }
         if i as f64 != self.next_work(prev) { return Err("bad-pow"); }
         if self.rx_on(height_field) {
             let nonce = match full(b.get("nonce")) { Some(n) if (0..=u32::MAX as i64).contains(&n) => n as u32, _ => return Err("rules") };
@@ -1383,24 +1189,20 @@ impl Chain {
                 let key = self.rx_key(prev, height_field).ok_or("unknown-parent")?;
                 self.rx_checks.set(self.rx_checks.get() + 1);
                 let v2 = self.config.randomx_version == 2;
-                if !rx_enough(&self.rx_value(&key, &rx_blob_with(b, v2, nonce, self.config.v2_on(height_field)), v2), i) { return Err("bad-pow"); }
+                if !rx_enough(&self.rx_value(&key, &rx_blob(b, v2, nonce), v2), i) { return Err("bad-pow"); }
             }
         } else if !work_enough(hash, i) { return Err("bad-pow"); }
-        Ok((Some(z), Some(i)))
+        Ok((z, i))
     }
     /// the work a block states for itself
-    pub(crate) fn own_work(&self, b: &Value) -> f64 { self.total_work(b, "", full(b.get("is")).filter(|_| self.timed(full(b.get("yukseklik")).unwrap_or(0)))) }
-    fn total_work(&self, b: &Value, prev: &str, work: Option<i64>) -> f64 {
-        self.work_of(prev).unwrap_or(0.0) + match work { Some(i) => i as f64, None => 2f64.powf(b.get("zorluk").and_then(|v| v.as_f64()).unwrap_or(0.0)) }
-    }
+    pub(crate) fn own_work(&self, b: &Value) -> f64 { full(b.get("is")).unwrap_or(0) as f64 }
     /// Takes a block without checking it and without a state: the blocks a header check starts from (`resync`)
     pub(crate) fn put_header(&mut self, b: &Value) {
-        let (hash, prev, h) = (text(b.get("hash")).unwrap_or("").to_string(), text(b.get("onceki")).unwrap_or("").to_string(), full(b.get("yukseklik")).unwrap_or(0));
-        let (time_, work) = if self.timed(h) { (full(b.get("zaman")), full(b.get("is"))) } else { (None, None) };
-        let total = self.total_work(b, &prev, work);
-        let (Some(_), Some(prev)) = (Id::of(&hash), Id::of(&prev)) else { return };
-        self.contents.put(&hash, b);
-        self.blocks.insert(&hash, Block::new(h, prev, time_, work, total));
+        let (Some(hash), Some(prev)) = (text(b.get("hash")), text(b.get("onceki"))) else { return };
+        let (Some(_), Some(parent_), Some(h), Some(time), Some(work)) = (Id::of(hash), Id::of(prev), full(b.get("yukseklik")), full(b.get("zaman")), full(b.get("is"))) else { return };
+        let total = self.work_of(prev).unwrap_or(0.0) + work as f64;
+        self.contents.put(hash, b);
+        self.blocks.insert(hash, Block { prev: parent_, height_field: h, time, work, total });
     }
     /// Checks everything a block shows without its parent's state (form, place in the chain, proof of work) and takes it, stateless
     pub(crate) fn add_header(&mut self, b: &Value, now_: i64) -> Result<(), &'static str> {
@@ -1420,7 +1222,7 @@ impl Chain {
         if self.is_ignored(&prev) { return Err("ignored-branch"); }          // finality v2 only: the halt rule ignored this branch
         if prev != self.tip && !self.leads_to_pin(height_field) && self.settled_fork(&prev).is_some() { return Err("settled"); }          // finality v2 only: older than W
         let before = self.states.get(&prev).ok_or("unknown-parent")?.clone();
-        let (time_, work) = self.check_place(b, &hash, height_field, &prev, now_, known)?;
+        let (time, work) = self.check_place(b, &hash, height_field, &prev, now_, known)?;
         let mut d = (*before).clone();
         d.height = height_field;
         begin_block(&mut d, &self.config);
@@ -1431,25 +1233,25 @@ impl Chain {
             fees += tx_fee(t);
         }
         end_block(&mut d, &self.config);
-        let miner = js_key(b.get("kazan"));
+        let miner = text(b.get("kazan")).unwrap_or("").to_string();
         let correct = compute_payouts(&before, &self.config, height_field, &miner, fees);
         let written: Option<BTreeMap<String, i64>> = b.get("odeme").and_then(|o| o.as_object()).map(|o| o.iter().filter_map(|(k, v)| full(Some(v)).map(|m| (k.clone(), m))).collect());
         if written.as_ref() != Some(&correct) || b.get("odeme").and_then(|o| o.as_object()).map(|o| o.len()) != Some(correct.len()) { return Err("payouts"); }
         let mut printing = 0i64;
         for (a, m) in &correct { *d.balance.entry(a.clone()).or_insert(0) += m; printing += m; }
         d.supply += printing - fees;
-        if name_commit_on(&d, &self.config) { name_commit_block_end(&mut d, self.config.param("nameCommitMaxAge", height_field)); }
+        name_commit_block_end(&mut d, self.config.param("nameCommitMaxAge", height_field));
         let (votes, evidence) = records.unwrap_or_default();
         let finality = self.finality_after(&before, &d, &hash, &prev, height_field, &votes, &evidence)?;
-        d.finality = finality;
+        d.finality = Some(finality);
         if let Some(r) = BondRules::at(&self.config, height_field) { bond_block_end(&mut d, &r, &evidence, &miner); }
-        d.time = time_.unwrap_or(0);
+        d.time = time;
         if let Some(r) = SwapRules::at(&self.config, height_field) {
             for l in d.swaps.release(height_field, d.time, r.returns) { *d.balance.entry(l.from).or_insert(0) += l.amount; }
         }
-        let total_work = self.total_work(b, &prev, work);
+        let total_work = self.work_of(&prev).unwrap_or(0.0) + work as f64;
         self.contents.put(&hash, b);
-        self.blocks.insert(&hash, Block::new(height_field, Id::of(&prev).ok_or("unknown-parent")?, time_, work, total_work));
+        self.blocks.insert(&hash, Block { prev: Id::of(&prev).ok_or("unknown-parent")?, height_field, time, work, total: total_work });
         self.states.insert(hash.clone(), Arc::new(d));
         self.state_order.push_back((height_field, hash.clone()));
         if self.pin.as_ref().map_or(false, |p| p.hash == hash) { self.pin_reached(&hash); }
@@ -1459,14 +1261,10 @@ impl Chain {
     }
     /// the fork choice after the block `hash` joined the tree
     fn choose_after(&mut self, hash: &str, total_work: f64) {
-        if self.config.finality_v2_height.is_some() && !self.old_tip_rule && (self.finality_v2(hash).is_some() || self.finality_v2(&self.tip).is_some()) {
-            self.ignore_branches();
-            self.v2_retip(hash, total_work);
-        } else if self.off_start(hash) && !self.off_start(&self.tip) {
-            // below H: a chain that has another block at the start checkpoint's height is never taken, whatever its work ...
-        } else if self.off_start(&self.tip) && self.states[hash].finality.is_some() && self.is_finalized(hash) {
-            self.switch_tip(hash);          // ... and is left for one that has the checkpoint
-        } else if total_work > self.work_at(&self.tip) && self.is_finalized(hash) && self.v2_switch_allowed(hash) { self.switch_tip(hash); }
+        if self.old_tip_rule { if total_work > self.work_at(&self.tip) && self.v2_switch_allowed(hash) { self.switch_tip(hash); } return; }
+        self.ignore_branches();
+        // conflicting finals: the tip stays
+        if let Some(Ok((chosen, _))) = self.v2_choice() { if chosen != self.tip { self.switch_tip(&chosen); } }
     }
     /// Takes a branch that was verified elsewhere, block by block, with this chain's rules (`resync::attempt`), and then chooses as after
     /// any block: `resolve_conflicts`, the depth rule, the tip. Err: its first block's parent is not known here (nothing changed).
@@ -1494,66 +1292,43 @@ impl Chain {
         self.prune_tree();
         Ok(())
     }
-    /// The tip from finality v2 on: the one fork choice `v2_choice` (also the vote choice and so the base of the next block).
-    /// While the tip itself is still below H - 1, the chosen branch must also be heavier (the old rule's condition), so the hand-over
-    /// to v2 cannot jump to a lighter branch; a tip on a chain without the start checkpoint is left in any case.
-    fn v2_retip(&mut self, hash: &str, total_work: f64) {
-        let chosen = match self.v2_choice() { Some(Ok((tip, _))) => tip, _ => return };     // conflicting finals: keep the tip
-        if chosen == self.tip { return; }
-        if self.finality_v2(&self.tip).is_none() && !self.off_start(&self.tip) && !(total_work > self.work_at(&self.tip) && chosen == hash) { return; }
-        self.switch_tip(&chosen);
-    }
-
-    // ---- finality v2 (`finality` module); everything here is inert without finalityV2Height
-    /// The finality data of a new block (state `d`, parent state `before`): None without finalityV2Height, below the start checkpoint and
-    /// (below H) on a chain without it; fresh data at the start checkpoint; otherwise the parent's data extended with the block's
-    /// records (`ChainFinality::extend`: `BranchState::extend_with` and the epoch sets; no records below H).
-    /// Err: a record breaks a rule, or "v2-start": from H on the chain must contain the start checkpoint.
+    // ---- finality (`finality` module)
+    /// The finality data of a new block (state `d`, parent state `before`): the parent's data extended with the block's records
+    /// (`ChainFinality::extend`: `BranchState::extend_with` and the epoch sets). Err: a record breaks a rule.
     #[allow(clippy::too_many_arguments)]
-    fn finality_after(&self, before: &State, d: &State, hash: &str, prev: &str, height: i64, votes: &[fin::Vote], evidence: &[fin::Evidence]) -> Result<Option<Arc<fin::ChainFinality>>, &'static str> {
-        let (first, (start, start_hash)) = match (self.config.finality_v2_height, self.config.v2_start(&self.root)) { (Some(h), Some(s)) => (h, s), _ => return Ok(None) };
-        if height < start { return Ok(None); }
-        if height == start && hash == start_hash { return Ok(Some(Arc::new(fin::ChainFinality::start(&self.root, fin::Checkpoint::new(height, hash), fin::candidates(d, &self.config))))); }
-        let parent = match before.finality.as_ref() { Some(p) => p, None if height < first => return Ok(None), None => return Err("v2-start") };
+    fn finality_after(&self, before: &State, d: &State, hash: &str, prev: &str, height: i64, votes: &[fin::Vote], evidence: &[fin::Evidence]) -> Result<Arc<fin::ChainFinality>, &'static str> {
+        let parent = before.finality.as_ref().ok_or("unknown-parent")?;          // every state of a chain has it
         let tree = WithBlock { z: self, hash, prev, height };
         let rules = fin::Rules::at(&self.config, height);
         let bonds = BondRules::at(&self.config, height).map(|rules| BondView { rules, before: &before.bonds, after: &d.bonds });
         let next = parent.extend_with_bonds(&tree, &fin::Checkpoint::new(height, hash), votes, evidence, &rules, &fin::candidates(before, &self.config), &fin::candidates(d, &self.config), bonds.as_ref())?;
-        Ok(Some(Arc::new(next)))
+        Ok(Arc::new(next))
     }
-    /// The depth rule (`finality::reorg_allowed`) for switching the tip to `hash`. Always true without finalityV2Height, while the
-    /// tip is below the start block, and when the block simply extends the tip.
+    /// The depth rule (`finality::reorg_allowed`) for switching the tip to `hash`. Always true when the block simply extends the tip.
     fn v2_switch_allowed(&self, hash: &str) -> bool {
-        if self.config.finality_v2_height.is_none() || Some(self.blocks[hash].prev) == Id::of(&self.tip) { return true; }
+        if Some(self.blocks[hash].prev) == Id::of(&self.tip) { return true; }
         let current = match self.finality_v2_tip() { Some(f) => f, None => return true };
         let candidate = match self.finality_v2(hash) { Some(f) => f, None => return self.allow_deep_reorg };
         let rules = fin::Rules::at(&self.config, self.height_at(&self.tip));
         fin::reorg_allowed(self, &current.branch, &fin::Checkpoint::new(self.height_at(hash), hash), &candidate.branch, &rules, self.allow_deep_reorg)
     }
-    /// finality v2 data of a block (None if the block is unknown, its state pruned, or v2 not active there: it is active from H - 1 on,
-    /// the first block whose child can be finalized by votes)
-    pub fn finality_v2(&self, hash: &str) -> Option<&fin::ChainFinality> {
-        let first = self.config.finality_v2_height?;
-        if self.height_of(hash)? < first - 1 { return None; }
-        self.states.get(hash).and_then(|d| d.finality.as_deref())
-    }
-    /// What an operator should know about the start of finality v2 on this chain (log and /status): a network that starts at its root, or a
-    /// start checkpoint whose state has too few members. None if there is nothing to say, or the start block is not loaded yet.
+    /// finality data of a block (None if the block is unknown or its state is not kept)
+    pub fn finality_v2(&self, hash: &str) -> Option<&fin::ChainFinality> { self.states.get(hash).and_then(|d| d.finality.as_deref()) }
+    /// What an operator should know about the start of finality on this chain (log and /status): the rules name no first members, and no block is final yet.
     pub fn v2_start_warning(&self) -> Option<String> {
-        let first = self.config.finality_v2_height?;
-        if first == 1 {
-            let e = self.config.param("finalityEpochBlocks", first);
-            return Some(format!("finalityV2Height is 1: the network's root has no members, so the first final comes only after about 4 epochs (around block {}) and is always RECOVERY, and forks before it can stop the network (CONFLICTING FINALITY). For a real network: start without finality v2 and, once enough members are scored, set finalityV2Start to a block of the chain and finalityV2Height to a future height", first + 4 * e));
-        }
-        let members = self.states.get(&self.tip)?.finality.as_ref()?.sets.init.len();
-        let min = self.config.param("finalityMinMembers", first);
-        ((members as i64) < min).then(|| format!("the finality start block {} has {} members, fewer than finalityMinMembers {}: no block can become final in the first two epochs after finalityV2Height {}, and the first final after that is RECOVERY. Use a start block at which at least {} members are scored", self.config.finality_v2_start.as_ref().map_or(0, |s| s.0), members, min, first, min))
+        let f = self.finality_v2_tip()?;
+        if !f.sets.init.is_empty() || f.branch.highest_final().height > 0 { return None; }
+        let e = self.config.param("finalityEpochBlocks", 0);
+        Some(format!("the rules name no first members (firstMembers), so the first final block comes only after about 4 epochs (around block {}) and is always RECOVERY, and forks before it can stop the network (CONFLICTING FINALITY). Name them before the first block of a network that others rely on", 4 * e + 1))
     }
-    /// this block is at or above the start checkpoint's height on a chain that does not contain it (false below it and without v2)
-    fn off_start(&self, hash: &str) -> bool {
-        match &self.config.finality_v2_start { Some((h, _)) if self.config.finality_v2_height.is_some() => self.height_at(hash) >= *h && self.states.get(hash).map_or(false, |d| d.finality.is_none()), _ => false }
+    /// While no block is final yet: the first members of the rules that have no vote in the chain, and how many first members there are. None: a block is final,
+    /// or the rules name nobody
+    pub fn first_members_missing(&self) -> Option<(Vec<&String>, usize)> {
+        let f = self.finality_v2_tip()?;
+        if f.sets.init.is_empty() || f.branch.highest_final().height > 0 { return None; }
+        Some((f.sets.init.0.iter().filter(|a| !f.branch.last_votes().contains_key(*a)).collect(), f.sets.init.len()))
     }
-    /// finality v2 data of the tip
+    /// finality data of the tip
     pub fn finality_v2_tip(&self) -> Option<&fin::ChainFinality> { self.finality_v2(&self.tip) }
     /// leaf blocks whose state is kept (candidates for the honest fork choice)
     pub fn leaves(&self) -> Vec<String> {
@@ -1564,29 +1339,28 @@ impl Chain {
     }
     /// The vote choice: `v2_choice` (the same function that sets the tip).
     pub fn vote_choice(&self) -> Option<Result<(String, fin::Checkpoint), Box<fin::Conflict>>> { self.v2_choice() }
-    /// THE fork choice from finalityV2Height on (one function for the tip, so for the base of the next block, and for votes):
-    /// `finality::honest_fork_choice` over the kept leaves that have v2 data, that keep the V1 final block (`is_finalized`) and
+    /// THE fork choice (one function for the tip, so for the base of the next block, and for votes):
+    /// `finality::honest_fork_choice` over the kept leaves
     /// that the depth rule allows from the current tip (`v2_switch_allowed`; the tip itself always takes part):
     /// 1. the branches containing the highest final block;
     /// 2. among them, those whose OWN state has the highest justified block justified;
     /// 3. among those, the most total work.
     /// Conflicting finals are settled before that by the halt rule (`finality::resolve_conflicts`): ignored branches take no part.
-    /// Ok((tip, source)), or Err(conflict) when the rule halts the node (CONFLICTING FINALITY). None without v2 data.
+    /// Ok((tip, source)), or Err(conflict) when the rule halts the node (CONFLICTING FINALITY). None: no kept leaf is on the operator's checkpoint chain.
     /// Side effect, by design: votes of more than 2/3 of the members can make a branch with LESS work the tip, when only that
     /// branch has the highest justified block justified. A finality layer ranks justification above work; work decides only
     /// between branches equal in finality.
     pub fn v2_choice(&self) -> Option<Result<(String, fin::Checkpoint), Box<fin::Conflict>>> {
-        if self.config.finality_v2_height.is_none() { return None; }
         let leaves = self.v2_leaves();
         if leaves.is_empty() { return None; }
         let input = self.branches_of(&leaves);
         let work = |c: &fin::Checkpoint| self.work_of(&c.hash).unwrap_or(0.0);
         // a tip that is not on the operator's checkpoint chain no longer limits the switch (the operator decided)
         let tip_off_checkpoint = !self.keeps_checkpoint(&self.tip);
-        let eligible = |i: usize| leaves[i] == self.tip || (self.is_finalized(&leaves[i]) && (tip_off_checkpoint || self.v2_switch_allowed(&leaves[i])));
+        let eligible = |i: usize| leaves[i] == self.tip || tip_off_checkpoint || self.v2_switch_allowed(&leaves[i]);
         fin::honest_fork_choice_among(self, &input, &work, &eligible, self.ours(&self.settled()).as_ref()).map(|x| x.map(|(i, j)| (leaves[i].clone(), j))).transpose()
     }
-    /// the leaves that take part in the fork choice: with v2 data, on the operator's checkpoint chain, not ignored; and the tip
+    /// the leaves that take part in the fork choice: on the operator's checkpoint chain, not ignored; and the tip
     fn v2_leaves(&self) -> Vec<String> {
         let mut leaves: Vec<String> = self.leaves().into_iter().filter(|h| self.finality_v2(h).is_some() && !self.ignored_blocks.contains(h) && self.keeps_checkpoint(h)).collect();
         if self.finality_v2(&self.tip).is_some() && !leaves.contains(&self.tip) && self.keeps_checkpoint(&self.tip) { leaves.push(self.tip.clone()); }
@@ -1610,7 +1384,8 @@ impl Chain {
             let old = now.saturating_sub((w as f64 * self.config.block_time.unwrap_or(BLOCK_TIME)) as i64);
             let mut next = self.blocks.get(&self.tip);
             while let Some(b) = next.filter(|b| b.height_field > by) {
-                match b.time_() { Some(t) if t < old => { by = b.height_field; break; } Some(_) => next = self.blocks.at(&b.prev), None => break }
+                if b.time < old { by = b.height_field; break; }
+                next = self.blocks.at(&b.prev);
             }
         }
         ours.final_decided_by(by)
@@ -1624,7 +1399,7 @@ impl Chain {
     /// The age of our highest final for a branch that goes on above it (`resync::final_age`), and W
     pub fn own_final_age(&self, peer_tip: i64) -> Option<(i64, i64)> {
         let f = self.own_branch()?.highest_final();
-        let time = self.blocks.get(&f.hash).and_then(|b| b.time_()).filter(|_| self.clock.is_some());
+        let time = self.blocks.get(&f.hash).map(|b| b.time).filter(|_| self.clock.is_some());
         Some((crate::resync::final_age(f.height, time, self.height_at(&self.tip), peer_tip, self.clock.unwrap_or(0), self.config.block_time.unwrap_or(BLOCK_TIME)), self.window_w()))
     }
     /// Remembers the branches the halt rule ignores now, so that they leave the fork choice and no further block on them is validated.
@@ -1683,41 +1458,40 @@ impl Chain {
     /// a block at this height that `pin_allows` took lies on the way to a checkpoint that is not reached yet: our own finals do not judge its age
     fn leads_to_pin(&self, height: i64) -> bool { self.awaits_pin() && self.pin.as_ref().map_or(false, |p| height <= p.height) }
     /// The checkpoint block is stored now, and `tip` is the highest new block of its chain. A chain file from before the checkpoint can have left
-    /// the tip on another branch: that branch ends here. Without its states nothing can be built on it or choose it. The node says so, and moves its
-    /// blocks out of the chain file (`take_left`).
+    /// the tip on another branch: the node says so, and moves its blocks out of the chain file (`take_left`). Every branch without the checkpoint
+    /// ends here, also a lighter one that was never followed: without its states nothing can be built on it or choose it.
     fn pin_reached(&mut self, tip: &str) {
         let Some(p) = self.pin.as_mut() else { return };
         let (from, pin) = (p.reached(), p.hash.clone());
         let on_chain = self.is_ancestor(&self.tip, &pin);
         // the branch it followed when the checkpoint was set (perhaps left by work on the way here), or the one it is on
         let old = from.filter(|h| self.blocks.contains_key(h)).unwrap_or(self.tip.clone());
-        if self.is_ancestor(&old, &pin) && on_chain { return; }
-        let old = if self.is_ancestor(&old, &pin) { self.tip.clone() } else { old };
-        let chain: HashSet<String> = self.path_(&pin).into_iter().collect();
-        let blocks: Vec<String> = self.path_(&old).into_iter().take_while(|h| !chain.contains(h)).collect();
-        let height = self.height_at(&old);
-        self.left = Some(crate::pin::Left { tip: old, height, after: height - blocks.len() as i64, blocks });
-        if on_chain { return; }
+        if !on_chain || !self.is_ancestor(&old, &pin) {
+            let old = if self.is_ancestor(&old, &pin) { self.tip.clone() } else { old };
+            let chain: HashSet<String> = self.path_(&pin).into_iter().collect();
+            let blocks: Vec<String> = self.path_(&old).into_iter().take_while(|h| !chain.contains(h)).collect();
+            let height = self.height_at(&old);
+            self.left = Some(crate::pin::Left { tip: old, height, after: height - blocks.len() as i64, blocks });
+        }
         let other: Vec<String> = self.states.keys().filter(|h| !self.is_ancestor(h, &pin) && !self.is_ancestor(&pin, h)).cloned().collect();
-        self.switch_tip(tip);
+        if !on_chain { self.switch_tip(tip); }
         for h in other { self.states.remove(&h); self.ignored_blocks.remove(&h); }
         self.state_order.retain(|(_, h)| self.states.contains_key(h));
-        // a final of the old rule on that branch no longer holds the fork choice
-        if self.finality_tip.as_ref().map_or(false, |f| !self.is_ancestor(f, &pin)) { self.finality_tip = None; self.finalized_height = 0; }
     }
     /// the branch given up for the entry checkpoint since the last call
     pub fn take_left(&mut self) -> Option<crate::pin::Left> { self.left.take() }
-    /// with an operator checkpoint: a block below the checkpoint's height, or a block whose chain contains the checkpoint
+    /// With an operator checkpoint whose block is stored: is `h` on its chain, so one of its ancestors, or a block whose chain contains it? A block below its height on
+    /// another branch is not: nothing that is built on it can ever contain the checkpoint
     fn keeps_checkpoint(&self, h: &str) -> bool {
         let c = match &self.checkpoint { Some(c) => c, None => return true };
         match (self.height_of(c), self.height_of(h)) {
-            (Some(ch), Some(hh)) => hh < ch || self.is_ancestor(c, h),
+            (Some(ch), Some(hh)) => if hh < ch { self.is_ancestor(h, c) } else { self.is_ancestor(c, h) },
             (None, _) => true,                                             // not loaded yet: nothing to compare with
             _ => false,
         }
     }
     /// May `address` vote for the tip now: it is in the target epoch's set of the tip's chain, or a candidate in the tip's state
-    /// (then its vote is an activity record). False without v2 data at the tip.
+    /// (then its vote is an activity record).
     pub fn v2_may_vote(&self, address: &str) -> bool {
         let f = match self.finality_v2_tip() { Some(f) => f, None => return false };
         let rules = fin::Rules::at(&self.config, self.height_at(&self.tip) + 1);
@@ -1727,8 +1501,7 @@ impl Chain {
     /// Adds a vote to the pool, checked against the tip (`ChainFinality::check_vote`). Ok(true): an activity record.
     pub fn add_vote(&mut self, v: fin::Vote) -> Result<bool, &'static str> {
         let height = self.height_at(&self.tip) + 1;
-        if !self.config.v2_on(height) { return Err("v2-off"); }
-        let f = self.finality_v2_tip().ok_or("v2-off")?;
+        let f = self.finality_v2_tip().ok_or("unknown-parent")?;
         if self.pending_votes.contains(&v) { return Err("exists"); }
         if self.pending_votes.len() >= VOTE_POOL { return Err("pool-full"); }
         let activity = f.check_vote(self, &v, &fin::Rules::at(&self.config, height), &fin::candidates(self.state(), &self.config))?;
@@ -1738,8 +1511,7 @@ impl Chain {
     /// Adds evidence to the pool, checked against the tip (`ChainFinality::check_evidence`).
     pub fn add_evidence(&mut self, e: fin::Evidence) -> Result<(), &'static str> {
         let height = self.height_at(&self.tip) + 1;
-        if !self.config.v2_on(height) { return Err("v2-off"); }
-        let f = self.finality_v2_tip().ok_or("v2-off")?;
+        let f = self.finality_v2_tip().ok_or("unknown-parent")?;
         if self.pending_evidence.contains(&e) { return Err("exists"); }
         if self.pending_evidence.len() >= EVIDENCE_POOL { return Err("pool-full"); }
         f.check_evidence(self, &e, &fin::Rules::at(&self.config, height), &|a| self.state().bonds.holds(a))?;
@@ -1760,7 +1532,7 @@ impl Chain {
     /// From `bondHeight` on evidence takes the budget first: it has only until the bond returns, while a vote left out can enter a later
     /// block. This is the block builder's choice, not a validity rule.
     fn records_for_next(&self, height: i64) -> Vec<Value> {
-        let f = match self.finality_v2_tip() { Some(f) if self.config.v2_on(height) => f, _ => return Vec::new() };
+        let f = match self.finality_v2_tip() { Some(f) => f, None => return Vec::new() };
         let mut votes = self.pending_votes.clone();
         votes.sort();
         let mut evidence = self.pending_evidence.clone();
@@ -1780,10 +1552,9 @@ impl Chain {
         out
     }
 
-    /// States behind old blocks are not kept: the chain cannot go back below the highest finalized block anyway;
-    /// without finality, states are kept back to state_depth (300) blocks from the tip. The blocks themselves are not deleted.
+    /// States are kept back to state_depth (300) blocks from the tip. The blocks themselves are not deleted.
     fn prune_tree(&mut self) {
-        let threshold = (self.height_at(&self.tip) - self.config.state_depth.unwrap_or(300)).max(self.finalized_height);
+        let threshold = self.height_at(&self.tip) - self.config.state_depth.unwrap_or(300);
         while self.state_order.front().map(|(y, _)| *y < threshold).unwrap_or(false) {
             let (_, h) = self.state_order.pop_front().unwrap();
             self.states.remove(&h);
@@ -1803,12 +1574,9 @@ impl Chain {
         while let Some(b) = self.blocks.at(&x).filter(|b| b.height_field > height) { x = b.prev; }
         Some(x) == Id::of(a)
     }
-    /// No fork that does not contain the finalized block is accepted
-    pub fn is_finalized(&self, h: &str) -> bool {
-        match &self.finality_tip { None => true, Some(k) => self.is_ancestor(k, h) }
-    }
     fn switch_tip(&mut self, h: &str) {
-        if self.config.finality_v2_height.is_some() { self.switch_tip_inner(h); self.prune_pools(); } else { self.switch_tip_inner(h); }
+        self.switch_tip_inner(h);
+        self.prune_pools();
     }
     /// the blocks of the tip's chain and of `h`'s chain above their last common block, highest first
     fn branches_to(&self, h: &str) -> (Vec<String>, Vec<String>) {
@@ -1845,30 +1613,8 @@ impl Chain {
         let next = |a: &str| d.seq.get(a).copied().unwrap_or(0);
         self.pending.retain(|t| full(t.get("sira")).zip(text(t.get("gon"))).map_or(false, |(n, a)| n >= next(a)));
     }
-    /// Block finality: a block is finalized once more than two thirds of the members have signed. `sigs`: [{ adres, imza }]
-    pub fn finality(&mut self, h: &str, sigs: &Value) -> bool {
-        // handover: with finalityV2Height = H set, V1 votes count only for blocks below H (an earlier V1 final stays respected
-        // through `is_finalized`); from H on, finality is v2's. Without the key nothing changes.
-        // From the moment the tip itself has v2 data (it reached the start block H - 1), V1 votes change nothing at all: no final,
-        // no tip switch; only v2's fork choice moves the tip.
-        if let Some(v2) = self.config.finality_v2_height {
-            if self.height_of(h).map(|y| y >= v2).unwrap_or(true) || self.finality_v2(&self.tip).is_some() { return false; }
-        }
-        let my_hash = format!("kilit|{}", h);
-        let mut valid: HashSet<&str> = HashSet::new();
-        for x in sigs.as_array().map(|v| v.as_slice()).unwrap_or(&[]) {
-            let (address, sig) = match (text(x.get("adres")), text(x.get("imza"))) { (Some(a), Some(i)) => (a, i), _ => continue };
-            if !self.config.finality_members.iter().any(|u| u == address) { continue; }
-            if sig_valid(address, sig, my_hash.as_bytes()) { valid.insert(address); }
-        }
-        if valid.len() * 3 <= self.config.finality_members.len() * 2 || !self.blocks.contains_key(h) { return false; }
-        self.finality_votes.extend(Id::of(h));
-        if self.height_at(h) > self.finalized_height { self.finalized_height = self.height_at(h); self.finality_tip = Some(h.to_string()); }
-        if !self.is_ancestor(h, &self.tip) { self.switch_tip(h); }
-        true
-    }
     /// Adds a tx to the queue. None if ok, otherwise the error name. The queue state is kept while the tip does not change.
-    /// Only plain integers (`plain_numbers`), at every height: a node's own rule below `strictBlockHeight`, where a block may still carry others.
+    /// Only plain integers (`plain_numbers`), as in a block.
     pub fn add_tx(&mut self, t: &Value) -> Option<&'static str> {
         if !plain_numbers(t) { return Some("format"); }
         self.check_queue();
@@ -1896,7 +1642,7 @@ impl Chain {
         if terms(t) != terms(&self.pending[i]) { return Some(Err("replace-terms")); }
         if !plain_numbers(t) || t.to_string().encode_utf16().count() > TX_SIZE { return Some(Err("format")); }
         if fee < replacement_fee(old, self.config.min_fee.unwrap_or(MIN_FEE)) { return Some(Err("replace-fee")); }
-        let from_ = js_key(t.get("gon"));
+        let from_ = key(t.get("gon"));
         let next = self.height_at(&self.tip) + 1;
         let waiting = self.pending.iter().enumerate().filter(|(_, x)| x.get("gon") == t.get("gon"))
             .fold(0i64, |sum, (j, x)| sum.saturating_add(most_spent(if j == i { t } else { x }, &self.config, next)));
@@ -1927,19 +1673,17 @@ impl Chain {
         let mut later: HashSet<String> = HashSet::new();
         self.pending.retain(|x| match apply_tx(&mut d, x, config) {
             None => true,
-            Some("probe-twice") => { later.insert(js_key(x.get("gon"))); true }
-            Some(_) => probes::is_record(x) && later.contains(&js_key(x.get("gon"))),
+            Some("probe-twice") => { later.insert(key(x.get("gon"))); true }
+            Some(_) => probes::is_record(x) && later.contains(&key(x.get("gon"))),
         });
         self.queue = Some((self.tip.clone(), self.pending.len(), d));
     }
-    /// What a prober needs to know for its next record: the form the next block takes, its sequence number, what of it waits in the
-    /// queue, and its nodes by number.
+    /// What a prober needs to know for its next record: its sequence number, what of it waits in the queue, and its nodes by number.
     pub fn probe_view(&mut self, address: &str) -> probes::View {
         self.check_queue();
         let d = &self.queue.as_ref().unwrap().2;
         probes::View {
             height: d.height,
-            compact: probe_records(&self.config, d.height),
             mined: self.state().seq.get(address).copied().unwrap_or(0),
             waiting: self.pending.iter().filter(|t| text(t.get("gon")) == Some(address)).count() as i64,
             nodes_max: self.config.param("proberNodesMax", d.height),
@@ -1947,11 +1691,11 @@ impl Chain {
         }
     }
     /// Makes room when the queue is full: removes and returns the tx with the lowest fee. Only a sender's LAST tx can be removed
-    /// (removing one from the middle would break the sequence numbers of the rest). Fee-free system txs (deneme, bag) are never removed here
+    /// (removing one from the middle would break the sequence numbers of the rest). Fee-free system txs (denemeler, bag) are never removed here
     /// (free `bag` records leave only through `admit_tx`'s free-record policy).
     pub fn remove_cheapest(&mut self) -> Option<Value> {
         let mut last_: BTreeMap<String, usize> = BTreeMap::new();
-        for (i, t) in self.pending.iter().enumerate() { last_.insert(js_key(t.get("gon")), i); }
+        for (i, t) in self.pending.iter().enumerate() { last_.insert(key(t.get("gon")), i); }
         let lowest = last_.values().filter(|&&i| !system_call(&self.pending[i])).map(|&i| (tx_fee(&self.pending[i]), std::cmp::Reverse(i))).min()?;      // lowest fee; on a tie, the latest arrival
         self.queue = None;
         Some(self.pending.remove(lowest.1 .0))
@@ -1960,7 +1704,7 @@ impl Chain {
     /// i.e. one that is its sender's LAST pending tx. `skip`: an index that must not be chosen (the tx just added).
     fn oldest_evictable_free(&self, skip: Option<usize>) -> Option<usize> {
         let mut last_: BTreeMap<String, usize> = BTreeMap::new();
-        for (i, t) in self.pending.iter().enumerate() { last_.insert(js_key(t.get("gon")), i); }
+        for (i, t) in self.pending.iter().enumerate() { last_.insert(key(t.get("gon")), i); }
         last_.values().copied().filter(|&i| Some(i) != skip && free_record(&self.pending[i])).min()
     }
     /// Queue admission policy for a node (relay policy; consensus is untouched: every admitted tx still passes `add_tx` / `apply_tx`).
@@ -1973,7 +1717,7 @@ impl Chain {
     /// - "replace-terms", "replace-fee", "replace-balance": a tx of this sender with this sequence number waits already and `t` cannot take
     ///   its place (`replace_tx`). A replacement adds nothing to the queue, so the limits above do not apply to it.
     /// - any `apply_tx` error (validity is checked before anyone is pushed out)
-    /// Probes (`deneme`) are neither counted nor evicted. A compact record (`denemeler`) is a whole round of a prober: it is taken even when
+    /// Records of probers (`denemeler`) are neither counted nor evicted. A record is a whole round of a prober: it is taken even when
     /// the queue is full. That cannot fill a queue, because only the probers of the rules can send one and one per prober can wait.
     pub fn admit_tx(&mut self, t: &Value, limit: usize, per_sender: usize) -> Option<&'static str> {
         if probes::is_record(t) { return self.add_tx(t); }
@@ -1986,8 +1730,8 @@ impl Chain {
             if free { return Some("queue-full"); }
             // a free record of the same sender stops being removable once this tx follows it, so it does not count here
             let mut last_: BTreeMap<String, usize> = BTreeMap::new();
-            for (i, x) in self.pending.iter().enumerate() { last_.insert(js_key(x.get("gon")), i); }
-            let sender = js_key(from_);
+            for (i, x) in self.pending.iter().enumerate() { last_.insert(key(x.get("gon")), i); }
+            let sender = key(from_);
             let free_room = last_.iter().any(|(g, &i)| g != &sender && free_record(&self.pending[i]));
             if !free_room && self.cheapest_fee().map(|u| tx_fee(t) <= u).unwrap_or(true) { return Some("queue-full"); }
         }
@@ -2012,11 +1756,11 @@ impl Chain {
     /// Lowest fee among removable queued txs (when the queue is full, a new tx must pay more than this)
     pub fn cheapest_fee(&self) -> Option<i64> {
         let mut last_: BTreeMap<String, usize> = BTreeMap::new();
-        for (i, t) in self.pending.iter().enumerate() { last_.insert(js_key(t.get("gon")), i); }
+        for (i, t) in self.pending.iter().enumerate() { last_.insert(key(t.get("gon")), i); }
         last_.values().filter(|&&i| !system_call(&self.pending[i])).map(|&i| tx_fee(&self.pending[i])).min()
     }
     pub fn next_time(&self, prev: &str, now_: i64) -> i64 {
-        now_.max(self.blocks.get(prev).and_then(|b| b.time_()).map(|z| z + 1).unwrap_or(0))
+        now_.max(self.blocks.get(prev).map_or(0, |b| b.time + 1))
     }
     /// Builds the next block from queued txs (no proof of work searched, nonce 0, no hash)
     pub fn candidate(&self, miner: &str, limit_tx: usize, now_: i64) -> (Value, Option<i64>) {
@@ -2040,14 +1784,10 @@ impl Chain {
         b.insert("nonce".into(), 0.into());
         let records = self.records_for_next(height_field);
         if !records.is_empty() { b.insert(fin::RECORDS_FIELD.into(), Value::Array(records)); }
-        let mut work = None;
-        if self.timed(height_field) {
-            let i = self.next_work(&self.tip) as i64;
-            b.insert("zaman".into(), self.next_time(&self.tip, now_).into());
-            b.insert("is".into(), i.into());
-            work = Some(i);
-        }
-        (Value::Object(b), work)
+        let work = self.next_work(&self.tip) as i64;
+        b.insert("zaman".into(), self.next_time(&self.tip, now_).into());
+        b.insert("is".into(), work.into());
+        (Value::Object(b), Some(work))
     }
     /// Builds the next block and finds its proof of work (whichever rule applies: old SHA-256 or RandomX)
     pub fn decode_(&self, miner: &str, limit_tx: usize, now_: i64) -> Value {
@@ -2058,7 +1798,7 @@ impl Chain {
 
     // ---- RandomX
     pub fn rx_on(&self, height_field: i64) -> bool {
-        self.config.randomx_height.map(|b| height_field >= b).unwrap_or(false) && self.timed(height_field)
+        self.config.randomx_height.map(|b| height_field >= b).unwrap_or(false)
     }
     /// Height of the block whose hash is the key for a block at this height (0: fixed initial key)
     pub fn rx_seed_height(&self, height_field: i64) -> i64 {
