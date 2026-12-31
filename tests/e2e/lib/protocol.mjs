@@ -1,15 +1,15 @@
 // JJ protocol helpers for the end-to-end test suites: keys, transaction builders, signing, block hash,
-// proof-of-work checks, work stamps, finality votes, and a small in-memory reference chain (ReferenceChain)
+// proof-of-work checks, work stamps, and a small in-memory reference chain (ReferenceChain)
 // that applies the same transaction and block rules as the original JavaScript prototype.
 // Node built-ins only (Node 21.7+ recommended; no npm packages).
 //
 // PROTOCOL BYTES ARE FROZEN. Everything that is signed, hashed or sent to the Rust node keeps the original
 // (Turkish) wire spelling: JSON keys and their order (tur, gon, al, miktar, ucret, sira, imza, odul, damga,
 // isim, yukseklik, onceki, kazan, nonce, zorluk, txler, odeme, zaman, is, ...), transaction kind values
-// ("para", "isim", "devir", "bag", "deneme"), and signed texts ("kilit|" + hash). Only JS identifiers and
+// ("para", "isim", "devir", "bag", "deneme"). Only JS identifiers and
 // comments are English.
 //
-import { createHash, hash as oneShotHash, generateKeyPairSync, createPublicKey, sign as edSign, verify as edVerify } from 'node:crypto';
+import { createHash, hash as oneShotHash, generateKeyPairSync, createPublicKey, randomBytes, sign as edSign, verify as edVerify } from 'node:crypto';
 
 // ---------------------------------------------------------------- constants
 export const UNIT = 100_000_000;                 // 1 JJ = 100,000,000 base units (8 decimals)
@@ -17,7 +17,7 @@ export const WORK_SHARE = { mesaj: 2000, site: 1500, mail: 1000, isim: 500 };   
 export const HALVING = 2_102_400, TAIL_REWARD = UNIT / 2, SCORE_THRESHOLD = 0.6;
 export const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/, NAME_YEAR = 525_600;
 export const MIN_FEE = 100_000, TX_SIZE = 700, BIND_BITS = 20, MESSAGE_BITS = 18, MAIL_BITS = 19, MAILBOX_BITS = 18;
-export const BLOCK_TIME = 60_000, WINDOW = 20, AHEAD_LIMIT = 2 * 3600_000, AHEAD_NARROW = 180_000;
+export const BLOCK_TIME = 60_000, WINDOW = 20, AHEAD_LIMIT = 180_000;
 
 // one-shot hash (Node 21.7+) is faster than createHash; the result is identical
 const sha = oneShotHash ? (s) => oneShotHash('sha256', s) : (s) => createHash('sha256').update(s).digest('hex');
@@ -107,28 +107,37 @@ const txSigOk = (t, address) => {
 };
 
 // ---------------------------------------------------------------- transaction builders (field order is protocol)
-// `network`: the name of the network, `ag` in the transaction. Every network of today asks for it (rules key networkSigHeight 1)
+// `network`: the name of the network, `ag` in the transaction. A transaction without it is none
 export const transferTx = (w, to, amount, fee, seq, network) => sign({ tur: 'para', gon: w.address, al: to, miktar: amount, ucret: fee, sira: seq, ag: network }, w);
 export const probeTx = (w, node, work, success, seq, network) => sign({ tur: 'deneme', gon: w.address, dugum: node, is: work, basari: success, sira: seq, ag: network }, w);
 export const namePrice = (name) => [500, 100, 20, 5, 1][Math.min(name.length, 5) - 1] * UNIT;     // 1 char 500 JJ ... 5+ chars 1 JJ
 export const nameTx = (w, name, seq, network) => sign({ tur: 'isim', gon: w.address, isim: name, sira: seq, ag: network }, w);
 export const nameTransferTx = (w, name, to, fee, seq, network) => sign({ tur: 'devir', gon: w.address, isim: name, al: to, ucret: fee, sira: seq, ag: network }, w);
-// name commit-reveal (rules nameCommitHeight): the commitment carries sha256("JJ isim|" + name + "|" + salt + "|" + sender), salt = 32 lowercase hex chars,
+// name commit-reveal: the commitment carries sha256("JJ isim|" + name + "|" + salt + "|" + sender), salt = 32 lowercase hex chars,
 // and locks a deposit (counted toward the price at the reveal, excess refunded; burned if not revealed within 1440 blocks).
-// The reveal is a name registration carrying the salt. The ReferenceChain below does not implement this rule (it follows the chain without nameCommitHeight).
+// The reveal is a name registration carrying the salt. The ReferenceChain below has no commitments: it takes no registration, only renewals and transfers of names it was given.
 export const nameCommitHash = (name, salt, sender) => sha('JJ isim|' + name + '|' + salt + '|' + sender);
 export const nameCommitTx = (w, name, salt, deposit, fee, seq, network) => sign({ tur: 'isim-niyet', gon: w.address, ozet: nameCommitHash(name, salt, w.address), depozito: deposit, sira: seq, ucret: fee, ag: network }, w);
 export const nameRevealTx = (w, name, salt, seq, network) => sign({ tur: 'isim', gon: w.address, isim: name, sira: seq, tuz: salt, ag: network }, w);
+// buys a name on a node in the two steps (`get` and `post` are those of the suite); the reveal is sent when the next block may have it
+export async function buyName(w, name, network, { get, post }) {
+  const seq = (await get('/seq/' + w.address))?.sira ?? 0, salt = randomBytes(16).toString('hex'), tx = nameCommitTx(w, name, salt, namePrice(name), MIN_FEE, seq, network);
+  const commit = await post('/tx', { tx });
+  for (let i = 0; i < 400; i++) {
+    const at = ((await get('/chain')) ?? []).find((b) => b.txler.some((t) => t.imza === tx.imza))?.yukseklik;
+    if (at && ((await get('/tip'))?.yukseklik ?? 0) >= at + 2) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return { commit, reveal: await post('/tx', { tx: nameRevealTx(w, name, salt, seq + 1, network) }) };
+}
 export const txFee = (t) => (t.tur === 'para' || t.tur === 'devir' ? t.ucret : 0);      // fee paid to the block miner
-// reward binding: a node identity names the wallet that receives its service share. `stamped` adds a work stamp (`damga`).
+// reward binding: a node identity names the wallet that receives its service share, with a work stamp (`damga`); `stamped` false leaves it out.
 export const bindTx = (w, rewardAddress, seq, stamped, network) => { const t = { tur: 'bag', gon: w.address, odul: rewardAddress, sira: seq, ag: network }; if (stamped) for (t.damga = 0; !workOk(sha(JSON.stringify(t)), BIND_BITS); t.damga++); return sign(t, w); };
-// finality (lock) vote: signature over the text "kilit|" + block hash
-export const finalitySig = (w, blockHashHex) => ({ adres: w.address, imza: edSign(null, Buffer.from('kilit|' + blockHashHex), w.privateKey).toString('hex') });
 
 // ---------------------------------------------------------------- work stamps and proof of work
 export const stampOk = (text, stamp, bits) => Number.isSafeInteger(stamp) && stamp >= 0 && workOk(sha(text + '|' + stamp), bits);
 export function findStamp(text, bits) { for (let n = 0; ; n++) if (workOk(sha(text + '|' + n), bits)) return n; }
-// block hash: `zaman` and `is` only exist under the timed rule; undefined keys drop out of the JSON
+// block hash: every block has `zaman` and `is`
 export const blockHash = (b) => sha(JSON.stringify({ y: b.yukseklik, o: b.onceki, k: b.kazan, n: b.nonce, z: b.zorluk, t: b.txler.map((x) => x.imza), d: b.odeme, s: b.zaman, i: b.is }));
 export const workOk = (h, difficultyBits) => { let bits = 0; for (const c of h) { const v = parseInt(c, 16); if (v === 0) { bits += 4; continue; } bits += Math.clz32(v) - 28; break; } return bits >= difficultyBits; };
 const TWO_256 = 1n << 256n;
@@ -138,7 +147,6 @@ export const workEnough = (h, expectedWork) => BigInt('0x' + h) * BigInt(expecte
 const COMMON_FIELDS = ['tur', 'gon', 'sira', 'ag', 'imza'];
 const ALLOWED_FIELDS = { para: ['al', 'miktar', 'ucret'], deneme: ['dugum', 'is', 'basari'], bag: ['odul', 'damga'], isim: ['isim'], devir: ['isim', 'al', 'ucret'] };
 const ADDRESS_RE = /^[0-9a-f]{88}$/;
-export const feeRuleOn = (s, cfg) => !!cfg.feeHeight && (s.height || 0) >= cfg.feeHeight;
 
 // Internal state. Score keys are protocol work kinds; key order matters for payout order (and so the block hash).
 const emptyState = () => ({ balance: {}, seq: {}, score: { mesaj: {}, site: {}, mail: {}, isim: {} }, supply: 0, rewardAddress: {}, names: {}, height: 0 });
@@ -147,36 +155,36 @@ const copyState = (s) => ({ balance: { ...s.balance }, seq: { ...s.seq }, supply
 // Applies tx `t` to state `s`; returns null on success or a reason code (English, same codes as the Rust core).
 export function applyTx(s, t, cfg) {
   if (!t || typeof t !== 'object') return 'sig';
-  const strict = feeRuleOn(s, cfg);
-  if (strict) { const allowed = ALLOWED_FIELDS[t.tur]; if (!allowed) return 'kind'; if (Object.keys(t).some((k) => !allowed.includes(k) && !COMMON_FIELDS.includes(k)) || JSON.stringify(t).length > TX_SIZE) return 'format'; }
+  const allowed = ALLOWED_FIELDS[t.tur]; if (!allowed) return 'kind';
+  if (Object.keys(t).some((k) => !allowed.includes(k) && !COMMON_FIELDS.includes(k)) || JSON.stringify(t).length > TX_SIZE) return 'format';
   if (t.ag !== cfg.network) return 'network';
   if (!txSigOk(t, t.gon)) return 'sig';
   if ((s.seq[t.gon] || 0) !== t.sira) return 'seq';
   if (t.tur === 'para') {
     if (!Number.isSafeInteger(t.miktar) || t.miktar <= 0 || !Number.isSafeInteger(t.ucret) || t.ucret < 0) return 'amount';
-    if (strict && !ADDRESS_RE.test(t.al || '')) return 'recipient';
-    if (strict && t.ucret < (cfg.minFee ?? MIN_FEE)) return 'fee';
+    if (!ADDRESS_RE.test(t.al || '')) return 'recipient';
+    if (t.ucret < (cfg.minFee ?? MIN_FEE)) return 'fee';
     if ((s.balance[t.gon] || 0) < t.miktar + t.ucret) return 'balance';
     s.balance[t.gon] -= t.miktar + t.ucret; s.balance[t.al] = (s.balance[t.al] || 0) + t.miktar;
   } else if (t.tur === 'deneme') {
     if (!cfg.probers.includes(t.gon)) return 'unauthorized';
     if (!(t.is in s.score)) return 'work';
-    if (strict && (!ADDRESS_RE.test(t.dugum || '') || typeof t.basari !== 'boolean')) return 'format';
+    if ((!ADDRESS_RE.test(t.dugum || '') || typeof t.basari !== 'boolean')) return 'format';
     const p = s.score[t.is][t.dugum] ?? (cfg.scoreHeight && (s.height || 0) >= cfg.scoreHeight ? 0.5 : 0.7);
     s.score[t.is][t.dugum] = p * 0.9 + (t.basari ? 0.1 : 0);
   } else if (t.tur === 'bag') {
     if (!/^[0-9a-f]{88}$/.test(t.odul || '')) return 'reward';
-    if (strict && !(Number.isSafeInteger(t.damga) && t.damga >= 0 && workOk(sha(body(t)), BIND_BITS))) return 'stamp';
+    if (!(Number.isSafeInteger(t.damga) && t.damga >= 0 && workOk(sha(body(t)), BIND_BITS))) return 'stamp';
     (s.rewardAddress ??= {})[t.gon] = t.odul;
   } else if (t.tur === 'isim') {
     if (typeof t.isim !== 'string' || !NAME_RE.test(t.isim)) return 'name-format';
     const h = s.height || 0, rec = s.names?.[t.isim], live = rec && rec.expiry >= h, price = namePrice(t.isim);
-    if (live && rec.owner !== t.gon) return 'name-taken';
+    if (!live || rec.owner !== t.gon) return 'name-commit';
     if ((s.balance[t.gon] || 0) < price) return 'balance';
     s.balance[t.gon] -= price; s.supply -= price;
-    (s.names ??= {})[t.isim] = { owner: t.gon, expiry: (live ? rec.expiry : h) + NAME_YEAR };
+    (s.names ??= {})[t.isim] = { owner: t.gon, expiry: rec.expiry + NAME_YEAR };
   } else if (t.tur === 'devir') {
-    const h = s.height || 0; if (!(cfg.transferHeight && h >= cfg.transferHeight)) return 'kind';
+    const h = s.height || 0;
     if (typeof t.isim !== 'string' || !NAME_RE.test(t.isim) || !ADDRESS_RE.test(t.al || '')) return 'format';
     if (!Number.isSafeInteger(t.ucret) || t.ucret < (cfg.minFee ?? MIN_FEE)) return 'fee';
     const rec = s.names?.[t.isim]; if (!rec || rec.expiry < h || rec.owner !== t.gon) return 'name-owner';
@@ -201,31 +209,30 @@ export function computePayouts(s, height, miner, fees) {
 }
 
 // In-memory reference chain (port of the prototype's `Dugum`). Used by suites to mine blocks locally, check
-// tx/block acceptance and finality locks without a running node.
+// tx/block acceptance without a running node.
 // `network` names the network; the first block stands on its root.
 // Blocks keep their protocol field names (yukseklik, onceki, kazan, zorluk, txler, odeme, nonce, zaman, is, hash).
 export class ReferenceChain {
   constructor(options) {
-    this.config = { difficulty: 10, probers: [], lockMembers: [], ...options };
+    this.config = { difficulty: 10, probers: [], ...options };
     if (!this.config.network) throw new Error('a network has a name');
     const root = this.root = rootOf(this.config.network);
     this.blocks = new Map(); this.states = new Map([[root, emptyState()]]);
-    this.heights = new Map([[root, 0]]); this.totalWork = new Map([[root, 0]]); this.tip = root; this.locks = new Map(); this.pending = [];
-    this.stateOrder = []; this.lockHeight = 0; this.lockTip = null;
+    this.heights = new Map([[root, 0]]); this.totalWork = new Map([[root, 0]]); this.tip = root; this.pending = [];
+    this.stateOrder = [];
   }
   state() { return this.states.get(this.tip); }
   now() { return this.config.now ? this.config.now() : Date.now(); }
-  timed(height) { return !!this.config.timedHeight && height >= this.config.timedHeight; }
   // expected work for a block on top of `prev`: total work of the last window intervals scaled to their duration
   nextWork(prev) {
     const initial = this.config.initialWork ?? 2 ** this.config.difficulty, target = this.config.blockTime ?? BLOCK_TIME, N = this.config.window ?? WINDOW, l = [];
-    for (let x = prev; x !== this.root && l.length <= N; x = this.blocks.get(x).onceki) { const b = this.blocks.get(x); if (b.zaman === undefined) break; l.push(b); }
+    for (let x = prev; x !== this.root && l.length <= N; x = this.blocks.get(x).onceki) l.push(this.blocks.get(x));
     if (l.length < 4) return initial;
     const n = l.length - 1, span = Math.max(n * target / 4, Math.min(n * target * 4, l[0].zaman - l[n].zaman));
     let sum = 0; for (let i = 0; i < n; i++) sum += l[i].is;
     return Math.max(16, Math.round(sum * target / span));
   }
-  nextTime(prev) { const p = this.blocks.get(prev); return Math.max(this.now(), p && p.zaman !== undefined ? p.zaman + 1 : 0); }
+  nextTime(prev) { const p = this.blocks.get(prev); return Math.max(this.now(), p ? p.zaman + 1 : 0); }
   path(h) { const out = []; for (let x = h; x !== this.root; x = this.blocks.get(x).onceki) out.push(x); return out; }
   addTx(t) {
     if (this.queueTip !== this.tip || this.queueLen !== this.pending.length) { this.queueState = copyState(this.state()); this.queueState.height = this.heights.get(this.tip) + 1; this.pending = this.pending.filter((x) => !applyTx(this.queueState, x, this.config)); this.queueTip = this.tip; this.queueLen = this.pending.length; }
@@ -236,25 +243,19 @@ export class ReferenceChain {
     for (const t of this.pending) { if (chosen.length >= maxTx) break; if (!applyTx(s, t, this.config)) { chosen.push(t); fees += txFee(t); } }
     const height = this.heights.get(this.tip) + 1;
     const payouts = computePayouts(this.state(), height, miner, fees);
-    const b = { yukseklik: height, onceki: this.tip, kazan: miner, zorluk: this.config.difficulty, txler: chosen, odeme: payouts, nonce: 0 };
-    if (this.timed(height)) { b.zaman = this.nextTime(this.tip); b.is = this.nextWork(this.tip); }
-    for (;;) { const h = blockHash(b); if (b.is !== undefined ? workEnough(h, b.is) : workOk(h, b.zorluk)) { b.hash = h; return b; } b.nonce++; }
+    const b = { yukseklik: height, onceki: this.tip, kazan: miner, zorluk: this.config.difficulty, txler: chosen, odeme: payouts, nonce: 0, zaman: this.nextTime(this.tip), is: this.nextWork(this.tip) };
+    for (;;) { const h = blockHash(b); if (workEnough(h, b.is)) { b.hash = h; return b; } b.nonce++; }
   }
   accept(b) {
     if (this.blocks.has(b.hash)) return 'exists';
     if (blockHash(b) !== b.hash) return 'hash';
-    const timed = this.timed(b.yukseklik);
-    if (!timed) { if (b.zaman !== undefined || b.is !== undefined) return 'rules'; if (b.zorluk < this.config.difficulty || !workOk(b.hash, b.zorluk)) return 'bad-pow'; }
+    if (![b.zorluk, b.zaman, b.is].every(Number.isSafeInteger)) return 'format';
     const before = this.states.get(b.onceki); if (!before) return 'unknown-parent';
     if (b.yukseklik !== this.heights.get(b.onceki) + 1) return 'height';
-    if (timed) {
-      if (!Number.isSafeInteger(b.zaman) || !Number.isSafeInteger(b.is)) return 'rules';
-      const parent = this.blocks.get(b.onceki);
-      if (parent && parent.zaman !== undefined && b.zaman <= parent.zaman) return 'time-behind';
-      const ahead = this.config.timeHeight && b.yukseklik >= this.config.timeHeight ? (this.config.aheadLimit ?? AHEAD_NARROW) : AHEAD_LIMIT;
-      if (b.zaman > this.now() + ahead) return 'time-ahead';
-      if (b.is !== this.nextWork(b.onceki) || !workEnough(b.hash, b.is)) return 'bad-pow';
-    }
+    const parent = this.blocks.get(b.onceki);
+    if (parent && b.zaman <= parent.zaman) return 'time-behind';
+    if (b.zaman > this.now() + (this.config.futureLimit ?? AHEAD_LIMIT)) return 'time-ahead';
+    if (b.is !== this.nextWork(b.onceki) || !workEnough(b.hash, b.is)) return 'bad-pow';
     const s = copyState(before); s.height = b.yukseklik; let fees = 0;
     for (const t of b.txler) { const r = applyTx(s, t, this.config); if (r) return 'tx-' + r; fees += txFee(t); }
     const correct = computePayouts(before, b.yukseklik, b.kazan, fees), sorted = (o) => JSON.stringify(Object.entries(o).sort(([x], [y]) => (x < y ? -1 : 1)));
@@ -262,19 +263,17 @@ export class ReferenceChain {
     let minted = 0;
     for (const [a, m] of Object.entries(correct)) { s.balance[a] = (s.balance[a] || 0) + m; minted += m; }
     s.supply += minted - fees;
-    this.blocks.set(b.hash, b); this.states.set(b.hash, s); this.heights.set(b.hash, b.yukseklik); this.stateOrder.push([b.yukseklik, b.hash]); this.totalWork.set(b.hash, this.totalWork.get(b.onceki) + (timed ? b.is : 2 ** b.zorluk));
-    if (this.totalWork.get(b.hash) > this.totalWork.get(this.tip) && this.isLocked(b.hash)) this.switchTip(b.hash);
+    this.blocks.set(b.hash, b); this.states.set(b.hash, s); this.heights.set(b.hash, b.yukseklik); this.stateOrder.push([b.yukseklik, b.hash]); this.totalWork.set(b.hash, this.totalWork.get(b.onceki) + b.is);
+    if (this.totalWork.get(b.hash) > this.totalWork.get(this.tip)) this.switchTip(b.hash);
     this.prune();
     return null;
   }
-  // states below the highest lock (or stateDepth blocks under the tip) are dropped; blocks are kept
+  // states more than stateDepth blocks under the tip are dropped; blocks are kept
   prune() {
-    const floor = Math.max(this.heights.get(this.tip) - (this.config.stateDepth ?? 300), this.lockHeight);
+    const floor = this.heights.get(this.tip) - (this.config.stateDepth ?? 300);
     while (this.stateOrder.length && this.stateOrder[0][0] < floor) this.states.delete(this.stateOrder.shift()[1]);
     if (floor > 0) this.states.delete(this.root);
   }
-  isAncestor(a, descendant) { let x = descendant; const ha = this.heights.get(a); while (x !== this.root && this.heights.get(x) > ha) x = this.blocks.get(x).onceki; return x === a; }
-  isLocked(h) { return !this.lockTip || this.isAncestor(this.lockTip, h); }
   switchTip(h) {
     const nb = this.blocks.get(h);
     if (nb.onceki === this.tip) {
@@ -287,18 +286,5 @@ export class ReferenceChain {
     const included = new Set([...newPath].flatMap((x) => this.blocks.get(x).txler.map((t) => t.imza)));
     this.tip = h;
     this.pending = [...back, ...this.pending].filter((t) => !included.has(t.imza));
-  }
-  // finality lock: more than 2/3 of lockMembers sign "kilit|" + hash
-  lock(h, sigs) {
-    const text = 'kilit|' + h, valid = new Set();
-    for (const { adres: address, imza: sig } of sigs) {
-      if (!this.config.lockMembers.includes(address) || !sigFormatOk(address, sig)) continue;
-      try { if (sigStrict(address, sig) && edVerify(null, Buffer.from(text), publicKeyOf(address), Buffer.from(sig, 'hex'))) valid.add(address); } catch {}
-    }
-    if (valid.size * 3 <= this.config.lockMembers.length * 2 || !this.blocks.has(h)) return false;
-    this.locks.set(h, true);
-    if (this.heights.get(h) > this.lockHeight) { this.lockHeight = this.heights.get(h); this.lockTip = h; }
-    if (!this.isAncestor(h, this.tip)) this.switchTip(h);
-    return true;
   }
 }

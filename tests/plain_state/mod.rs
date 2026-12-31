@@ -99,21 +99,14 @@ fn body(t: &Map<String, Value>) -> String {
 fn sig_ok(t: &Map<String, Value>, address: Option<&str>) -> bool {
     match (address, text(t.get("imza"))) { (Some(a), Some(i)) => sig_valid(a, i, body(t).as_bytes()), _ => false }
 }
-fn fee_on(d: &Plain, config: &Config) -> bool {
-    config.fee_height.map(|b| d.height >= b).unwrap_or(false)
-}
-fn name_commit_on(d: &Plain, config: &Config) -> bool {
-    config.name_commit_height.map(|b| d.height >= b).unwrap_or(false)
-}
-fn allowed_fields(kind: &str, commit_on: bool, bond_on: bool) -> Option<&'static [&'static str]> {
+fn allowed_fields(kind: &str, bond_on: bool) -> Option<&'static [&'static str]> {
     Some(match kind {
-        "isim" if commit_on => &["tur", "gon", "isim", "sira", "tuz", "imza"],
-        "isim-niyet" if commit_on => &["tur", "gon", "ozet", "depozito", "sira", "ucret", "imza"],
+        "isim" => &["tur", "gon", "isim", "sira", "tuz", "imza"],
+        "isim-niyet" => &["tur", "gon", "ozet", "depozito", "sira", "ucret", "imza"],
         "uye-ol" | "uye-cik" if bond_on => &["tur", "gon", "sira", "ucret", "imza"],
         "para" => &["tur", "gon", "al", "miktar", "ucret", "sira", "imza"],
         "deneme" => &["tur", "gon", "dugum", "is", "basari", "sira", "imza"],
         "bag" => &["tur", "gon", "odul", "sira", "damga", "imza"],
-        "isim" => &["tur", "gon", "isim", "sira", "imza"],
         "devir" => &["tur", "gon", "isim", "al", "ucret", "sira", "imza"],
         _ => return None,
     })
@@ -170,21 +163,14 @@ pub fn end_block(d: &mut Plain, config: &Config) {
 }
 pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static str> {
     let t = match t.as_object() { Some(t) => t, None => return Some("sig") };
-    let strict = fee_on(d, config);
-    let commit_on = name_commit_on(d, config);
     let bonds = BondRules::at(config, d.height);
     let kind = text(t.get("tur"));
     if probe_records(config, d.height) {
         match kind { Some(probes::KIND) => return apply_record(d, t, config), Some("deneme") => return Some("kind"), _ => {} }
     }
-    if strict {
-        let permission = match kind.and_then(|k| allowed_fields(k, commit_on, bonds.is_some())) { Some(i) => i, None => return Some("kind") };
-        if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
-    }
-    match t.get("ag") {
-        Some(v) => if v.as_str() != Some(&config.network) { return Some("network"); },
-        None => if config.network_sig_height.map(|b| d.height >= b).unwrap_or(false) { return Some("network"); },
-    }
+    let permission = match kind.and_then(|k| allowed_fields(k, bonds.is_some())) { Some(i) => i, None => return Some("kind") };
+    if t.keys().any(|k| !permission.contains(&k.as_str()) && k != "ag") || Value::Object(t.clone()).to_string().encode_utf16().count() > TX_SIZE { return Some("format"); }
+    if text(t.get("ag")) != Some(&config.network) { return Some("network"); }
     let from_ = text(t.get("gon"));
     if !sig_ok(t, from_) { return Some("sig"); }
     let from_ = from_.unwrap().to_string();
@@ -194,8 +180,8 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
     match kind {
         Some("para") => {
             let (amount, fee) = match (full(t.get("miktar")), full(t.get("ucret"))) { (Some(m), Some(u)) if m > 0 && u >= 0 => (m, u), _ => return Some("amount") };
-            if strict && !text(t.get("al")).map(is_address).unwrap_or(false) { return Some("recipient"); }
-            if strict && fee < at_least { return Some("fee"); }
+            if !text(t.get("al")).map(is_address).unwrap_or(false) { return Some("recipient"); }
+            if fee < at_least { return Some("fee"); }
             if *d.balance.get(&from_).unwrap_or(&0) < amount + fee { return Some("balance"); }
             *d.balance.entry(from_.clone()).or_insert(0) -= amount + fee;
             *d.balance.entry(js_key(t.get("al"))).or_insert(0) += amount;
@@ -203,7 +189,7 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
         Some("deneme") => {
             if !probers_at(config, d.height).contains(&from_) { return Some("unauthorized"); }
             let work = match text(t.get("is")) { Some(i) if d.score.contains_key(i) => i.to_string(), _ => return Some("work") };
-            if strict && (!text(t.get("dugum")).map(is_address).unwrap_or(false) || !t.get("basari").map(|v| v.is_boolean()).unwrap_or(false)) { return Some("format"); }
+            if !text(t.get("dugum")).map(is_address).unwrap_or(false) || !t.get("basari").map(|v| v.is_boolean()).unwrap_or(false) { return Some("format"); }
             let first_ = start_score(config, d.height);
             let p = if prober_columns(config, d.height) {
                 d.prober_score.entry(work).or_default().entry(js_key(t.get("dugum"))).or_default().entry(from_.clone()).or_insert(first_)
@@ -214,24 +200,16 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
         }
         Some("bag") => {
             let reward = match text(t.get("odul")) { Some(o) if is_address(o) => o.to_string(), _ => return Some("reward") };
-            if strict && !(full(t.get("damga")).map(|x| x >= 0).unwrap_or(false) && work_ok(&sha(&body(t)), BIND_BITS as i64)) { return Some("stamp"); }
+            if !(full(t.get("damga")).map(|x| x >= 0).unwrap_or(false) && work_ok(&sha(&body(t)), BIND_BITS as i64)) { return Some("stamp"); }
             d.reward_address.insert(from_.clone(), reward);
         }
         Some("isim") => {
             let name_ = match text(t.get("isim")) { Some(i) if is_name(i) => i.to_string(), _ => return Some("name-format") };
             let log = d.names.get(&name_).cloned();
             let price = name_price(&name_);
-            if commit_on { return name_reveal(d, t, config, &from_, seq, name_, log, price); }
-            let valid = log.as_ref().map(|k| k.expiry >= d.height).unwrap_or(false);
-            if valid && log.as_ref().unwrap().owner != from_ { return Some("name-taken"); }
-            if *d.balance.get(&from_).unwrap_or(&0) < price { return Some("balance"); }
-            *d.balance.entry(from_.clone()).or_insert(0) -= price;
-            d.supply -= price;
-            let floor_ = if valid { log.unwrap().expiry } else { d.height };
-            d.names.insert(name_, Name { owner: from_.clone(), expiry: floor_ + NAME_YEAR, reg: -1, prev_end: -1 });
+            return name_reveal(d, t, config, &from_, seq, name_, log, price);
         }
         Some("devir") => {
-            if !config.transfer_height.map(|b| d.height >= b).unwrap_or(false) { return Some("kind"); }
             let (name_, get_json) = match (text(t.get("isim")), text(t.get("al"))) { (Some(i), Some(a)) if is_name(i) && is_address(a) => (i.to_string(), a.to_string()), _ => return Some("format") };
             let fee = match full(t.get("ucret")) { Some(u) if u >= at_least => u, _ => return Some("fee") };
             let log = match d.names.get(&name_) { Some(k) if k.expiry >= d.height && k.owner == from_ => k.clone(), _ => return Some("name-owner") };
@@ -239,7 +217,7 @@ pub fn apply_tx(d: &mut Plain, t: &Value, config: &Config) -> Option<&'static st
             *d.balance.entry(from_.clone()).or_insert(0) -= fee;
             d.names.insert(name_, Name { owner: get_json, ..log });
         }
-        Some("isim-niyet") if commit_on => {
+        Some("isim-niyet") => {
             let hash = match text(t.get("ozet")) { Some(o) if o.len() == 64 && lower_hex(o) => o.to_string(), _ => return Some("format") };
             let deposit = match full(t.get("depozito")) { Some(m) if m >= 0 => m, _ => return Some("amount") };
             let fee = match full(t.get("ucret")) { Some(u) if u >= at_least => u, _ => return Some("fee") };
@@ -400,7 +378,7 @@ fn compute_payouts(d: &Plain, config: &Config, height_field: i64, miner: &str, f
 pub fn tx_name(r: &'static str) -> &'static str {
     match r {
         "sig" => "tx-sig", "kind" => "tx-kind", "format" => "tx-format", "seq" => "tx-seq", "amount" => "tx-amount", "recipient" => "tx-recipient", "fee" => "tx-fee", "balance" => "tx-balance",
-        "unauthorized" => "tx-auth", "work" => "tx-work", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-taken" => "tx-name-taken", "name-owner" => "tx-name-owner",
+        "unauthorized" => "tx-auth", "work" => "tx-work", "reward" => "tx-reward", "stamp" => "tx-stamp", "name-format" => "tx-name-format", "name-owner" => "tx-name-owner",
         "name-commit" => "tx-name-commit", "commit-exists" => "tx-commit-exists", "too-many-commits" => "tx-too-many-commits", "deposit-low" => "tx-deposit-low",
         "probe-twice" => "tx-probe-twice", "probe-list" => "tx-probe-list", "probe-full" => "tx-probe-full",
         "bond-exists" => "tx-bond-exists", "bond-excluded" => "tx-bond-excluded", "no-bond" => "tx-no-bond", "bond-unbonding" => "tx-bond-unbonding",
@@ -440,18 +418,13 @@ impl Plain {
         let mut printing = 0i64;
         for (a, m) in &correct { *d.balance.entry(a.clone()).or_insert(0) += m; printing += m; }
         d.supply += printing - fees;
-        if name_commit_on(&d, config) { name_commit_block_end(&mut d, config.param("nameCommitMaxAge", height)); }
-        let (votes, evidence) = match b.get(fin::RECORDS_FIELD) { Some(v) if config.v2_on(height) => fin::parse_records(v)?, _ => Default::default() };
-        d.finality = None;
-        if let (Some(_), Some((start, start_hash))) = (config.finality_v2_height, config.finality_v2_start.as_ref()) {
-            if height == *start && hash == start_hash { d.finality = Some(Arc::new(fin::ChainFinality::start(&z.root, fin::Checkpoint::new(height, hash), candidates(&d, config)))); }
-            else if let Some(parent) = self.finality.as_ref().filter(|_| height > *start) {
-                let form = |b: &PlainBonds| Bonds(b.0.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
-                let (before, after) = (form(&self.bonds), form(&d.bonds));
-                let bonds = BondRules::at(config, height).map(|rules| BondView { rules, before: &before, after: &after });
-                d.finality = Some(Arc::new(parent.extend_with_bonds(z, &fin::Checkpoint::new(height, hash), &votes, &evidence, &fin::Rules::at(config, height), &candidates(self, config), &candidates(&d, config), bonds.as_ref())?));
-            }
-        }
+        name_commit_block_end(&mut d, config.param("nameCommitMaxAge", height));
+        let (votes, evidence) = match b.get(fin::RECORDS_FIELD) { Some(v) => fin::parse_records(v)?, None => Default::default() };
+        let form = |b: &PlainBonds| Bonds(b.0.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
+        let (before, after) = (form(&self.bonds), form(&d.bonds));
+        let bonds = BondRules::at(config, height).map(|rules| BondView { rules, before: &before, after: &after });
+        let parent = self.finality.as_ref().expect("every state has its finality data");
+        d.finality = Some(Arc::new(parent.extend_with_bonds(z, &fin::Checkpoint::new(height, hash), &votes, &evidence, &fin::Rules::at(config, height), &candidates(self, config), &candidates(&d, config), bonds.as_ref())?));
         if let Some(r) = BondRules::at(config, height) { bond_block_end(&mut d, &r, &evidence, &miner); }
         Ok(d)
     }

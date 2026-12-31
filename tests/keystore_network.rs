@@ -53,8 +53,13 @@ fn a_window_makes_a_keystore_from_words_it_showed() {
     assert!(!d.file().exists(), "the words alone make no keystore");
     // nothing is made from words that are none, from fewer than 24, or for a network that has no such name
     let twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-    for bad in [twelve, "one two", &w.replacen(' ', " x ", 1)] { assert!(!run(&d, &["create"], json!({}), Some(bad)).0 && !d.file().exists(), "{bad}"); }
+    for bad in [twelve, "one two", &w.replacen(' ', " x ", 1)] { assert!(!run(&d, &["create"], json!({ "network": "a-test-1" }), Some(bad)).0 && !d.file().exists(), "{bad}"); }
     assert!(!run(&d, &["create"], json!({ "network": "../x" }), Some(&w)).0 && !d.file().exists());
+    // nor without one: a keystore belongs to one network
+    for command in ["create", "restore"] { for o in [json!({}), json!({ "network": "" })] {
+        let (ok, out) = run(&d, &[command], o, Some(&w));
+        assert!(!ok && out.contains(&format!("{command} --network <name")) && !d.file().exists(), "{command}: {out}");
+    } }
 
     let (ok, out) = run(&d, &["create"], json!({ "network": "a-test-1" }), Some(&w));
     assert!(ok && !out.contains(&w), "the words are not written again: {ok}");
@@ -62,7 +67,7 @@ fn a_window_makes_a_keystore_from_words_it_showed() {
     assert_eq!((k["network"].as_str(), open_keystore(&k, PASSWORD).unwrap()), (Some("a-test-1"), w.clone()));
     assert!(out.contains(&write_address(&account(&seed(&w, ""), 0).address).unwrap()));
     let before = std::fs::read(d.file()).unwrap();
-    assert!(!run(&d, &["create"], json!({}), Some(&other)).0);
+    assert!(!run(&d, &["create"], json!({ "network": "a-test-1" }), Some(&other)).0);
     assert_eq!(std::fs::read(d.file()).unwrap(), before, "never overwritten");
     // the words of a keystore that exists are not given to a program
     let (ok, out) = run(&d, &["mnemonic"], json!({}), None);
@@ -75,10 +80,10 @@ fn words_are_no_option_and_not_for_a_terminal_command() {
     let o = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["words"]).env("JJ_DATA", &d.0).env_remove("JJ_INPUT").stdin(Stdio::null()).output().unwrap();
     assert!(!went_well(o.status) && o.stdout.is_empty());
     // given as an option they are not used: the keystore gets words of its own
-    let (ok, out) = run(&d, &["create"], json!({ "words": w }), None);
+    let (ok, out) = run(&d, &["create"], json!({ "words": w, "network": "a-test-1" }), None);
     assert!(ok, "{out}");
     let k: Value = serde_json::from_str(&std::fs::read_to_string(d.file()).unwrap()).unwrap();
-    assert!(k["network"].is_null() && open_keystore(&k, PASSWORD).unwrap() != w);
+    assert!(k["network"] == "a-test-1" && open_keystore(&k, PASSWORD).unwrap() != w);
 }
 #[test]
 fn a_keystore_of_one_network_is_refused_on_another() {
@@ -98,15 +103,19 @@ fn a_keystore_of_one_network_is_refused_on_another() {
     assert!(asked.lock().unwrap().len() > 1, "its own network: the command goes on");
     // needs no node: the address is the same everywhere
     assert!(run(&d, &["address", "0"], json!({ "node": "http://127.0.0.1:1" }), None).0);
-    // a keystore without a mark is for a chain without a name; on a named network it is refused before the password is used, and told how to make one
+    // a keystore that names no network is one of jjnet 0.2 for its first chain: refused everywhere before the password is used, and it says which program to use
     let e = Dir::new("plain");
-    assert!(run(&e, &["create"], json!({}), Some(&new_mnemonic())).0);
+    let mut k: Value = serde_json::from_str(&std::fs::read_to_string(d.file()).unwrap()).unwrap();
+    k.as_object_mut().unwrap().remove("network");
+    std::fs::write(e.file(), k.to_string()).unwrap();
     let before = asked.lock().unwrap().len();
-    for command in [vec!["balance"], vec!["send", &to, "1"], vec!["msg-send", &to, "x"]] {
+    for command in [vec!["balance"], vec!["send", &to, "1"], vec!["msg-send", &to, "x"], vec!["address", "0"]] {
         let (ok, out) = run(&e, &command, json!({ "node": at }), None);
-        assert!(!ok && out.contains("OTHER NETWORK") && out.contains("create --network a-test-1"), "{command:?}: {out}");
+        assert!(!ok && out.contains("OTHER NETWORK: this keystore names no network") && out.contains("use jjnet 0.2 for it"), "{command:?}: {out}");
     }
     assert!(!asked.lock().unwrap()[before..].iter().any(|p| p.starts_with("/tx") || p.starts_with("/envelope") || p.starts_with("/balance")));
-    for rules in [json!({ "network": "" }), json!({})] { assert!(!run(&e, &["balance"], json!({ "node": node(rules).0 }), None).1.contains("OTHER NETWORK")); }
-    assert!(run(&e, &["address", "0"], json!({ "node": at }), None).0, "needs no node");
+    // only its words can be read out, in a terminal: this run has none
+    let (ok, out) = run(&e, &["mnemonic"], json!({}), None);
+    assert!(!ok && out.contains("only in a real terminal") && !out.contains("OTHER NETWORK"), "{out}");
+    assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(e.file()).unwrap()).unwrap(), k, "and it stays as it is");
 }

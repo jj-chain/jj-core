@@ -1,8 +1,8 @@
 // Rust nodes side by side (target/release/node). Does not touch the live network: runs with a COPY of a chain
 // (optional, from JJ_TEST_CHAIN) and with a fresh test chain, in a temporary folder, on free ports.
 // Usage: node tests/e2e/node-test.mjs
-//   JJ_TEST_CHAIN=<dir>  optional: a directory holding zincir.jsonl and rules.json, and
-//                        optionally kilit.json. Without it, part 1 is skipped.
+//   JJ_TEST_CHAIN=<dir>  optional: a directory holding zincir.jsonl and rules.json. Without it,
+//                        part 1 is skipped.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,7 @@ import { freePorts } from './lib/ports.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
 const NODE = bin('node');
-const CHAIN_FILES = ['zincir.jsonl', 'rules.json', 'kilit.json'];
+const CHAIN_FILES = ['zincir.jsonl', 'rules.json'];
 const temp = mkdtempSync(join(tmpdir(), 'jj-node-test-')), procs = [];
 let ok = 0, failed = 0, skipped = 0;
 const check = (name, cond, extra = '') => { if (cond) { ok++; console.log('  ok     ' + name); } else { failed++; console.log('  FAIL   ' + name + (extra ? '  -> ' + extra : '')); } };
@@ -39,7 +39,7 @@ const [A, B, C, D, E, F] = await freePorts(6);          // F: node-k, and later 
 try {
   // ---------- 1) copy of a real chain: node A holds it, node B syncs from A
   const PART1 = ['node A opens with the chain copy', 'node B downloads and verifies the chain from A', 'supply, balances and name count are the same',
-    'node B follows the finality lock from its peer', 'on restart a node reloads the finality lock from its file', 'a fresh node C syncs the chain only from B'];
+    'node B has the same last final block', 'a fresh node C syncs the chain only from B'];
   const live = process.env.JJ_TEST_CHAIN;
   if (live && existsSync(join(live, 'zincir.jsonl'))) {
     console.log('chain copy (' + live + ')');
@@ -53,17 +53,7 @@ try {
     const b = await get(u(B) + '/status');
     check(`node B downloaded and verified ${a0.yukseklik} blocks from A (${(ms / 1000).toFixed(1)} s)`, ms >= 0 && b.tepe === a0.tepe, `B height ${b?.yukseklik}`);
     check('supply, balances and name count are the same', b.arz === a0.arz && same(b.bakiye, a0.bakiye) && b.isimSayisi === a0.isimSayisi, `${b.arz} / ${a0.arz}`);
-    const ls = await until(async () => (await get(u(B) + '/status'))?.kilitYuksekligi === a0.kilitYuksekligi, 20000);
-    check(`node B followed the finality lock from its peer (A's lock height ${a0.kilitYuksekligi})`, ls >= 0, `B ${(await get(u(B) + '/status'))?.kilitYuksekligi}`);
-    // restart: does a node reload the lock file from its own folder (also when the lock is far below the tip)
-    if (existsSync(join(live, 'kilit.json'))) {
-      const fileLock = JSON.parse(readFileSync(join(live, 'kilit.json'), 'utf8')).yukseklik;
-      copyChain(live, 'node-k');
-      start(F, 'node-k', ['--mine', '0']);
-      await ready(F, 240000);
-      const kd = await get(u(F) + '/status'), kk = await get(u(F) + '/confirmed');
-      check(`on restart the node reloaded the finality lock from its file (file ${fileLock}, tip ${kd?.yukseklik})`, fileLock > 0 && kd?.kilitYuksekligi === fileLock && kk?.yukseklik === fileLock, `node ${kd?.kilitYuksekligi}`);
-    } else skip(PART1[4] + ' (no kilit.json in JJ_TEST_CHAIN)');
+    check(`node B has the same last final block (${a0.kilitYuksekligi})`, b.kilitYuksekligi === a0.kilitYuksekligi, `B ${b?.kilitYuksekligi}`);
     // a fresh node takes the chain only from B (which itself synced it)
     start(C, 'node-c', ['--mine', '0', '--peers', u(B), ...await joinArgs(u(B))]);
     await ready(C);
@@ -79,10 +69,10 @@ try {
   // ---------- 2) fresh chain: two nodes mine together
   console.log('fresh test chain');
   const reward = wallet(), w = wallet(), x = wallet();
-  start(D, 'node-d', ['--network', 'node-1', '--block-time', '2', '--difficulty', '12', '--fee-height', '1', '--finality-min', '2', '--peers', u(E)]);
+  start(D, 'node-d', ['--network', 'node-1', '--block-time', '2', '--difficulty', '12', '--peers', u(E)]);
   await ready(D);
   let e = start(E, 'node-e', ['--peers', u(D), ...await joinArgs(u(D)), '--reward', reward.address, '--difficulty', '12']);
-  check('node E took the rules from node D and opened', await ready(E) && (await get(u(E) + '/rules'))?.timedHeight === 1);
+  check('node E took the rules from node D and opened', await ready(E) && (await get(u(E) + '/rules'))?.network === 'node-1');
   const ys = await until(async () => { const [d, r] = [await get(u(D) + '/tip'), await get(u(E) + '/tip')]; return d && r && d.yukseklik >= 14 && d.tepe === r.tepe; }, 120000);
   const chain = await get(u(D) + '/chain') || [], minedByE = chain.filter((b) => b.kazan === reward.address).length;
   check(`both nodes met on the same chain (height ${chain.length})`, ys >= 0);

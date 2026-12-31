@@ -10,7 +10,7 @@
 // A node never revisits a final older than W = 2E; conflicts within W are judged by the halt rule. So the table holds within W of our first
 // final above the fork, and there the verdict does not depend on when a node looks; after that the branch is refused, with a warning.
 //
-// E = 8, L = 16, K = 3, stateDepth 7, finalityV2Height 3. Run: cargo test --release --test halt_rule
+// E = 8, L = 16, K = 3, stateDepth 7. The voters are the first members. Run: cargo test --release --test halt_rule
 use jj_core::chain::Chain;
 use jj_core::finality::{self as fin, BranchState, Checkpoint, ConflictCase, Link, MapTree, Vote};
 use jj_core::wallet::{account_from_seed, Account};
@@ -18,19 +18,22 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on, probe, put};
+use net::{block_on, probe};
 
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-fn chain() -> Chain {
-    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
+fn chain(m: &[Account]) -> Chain {
+    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "firstMembers": m.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
     net::chain(r)
 }
+fn put(z: &mut Chain, b: &Value) -> Result<(), &'static str> { z.add_block(b, i64::MAX) }
+/// a chain with the same rules and no block yet
+fn empty(like: &Chain) -> Chain { Chain::new_(like.config.clone()) }
 /// One side: its chain, every block with the branch state after it, and the votes cast there.
 struct Branch { z: Chain, blocks: Vec<Value>, states: Vec<BranchState>, log: Vec<Vote>, miner: u8 }
 impl Branch {
     /// the common part: block 1 makes the members candidates, then `n` rounds with everyone voting
     fn common(m: &[Account], n: usize) -> Branch {
-        let mut z = chain();
+        let mut z = chain(m);
         let p = acct(9);
         let txs: Vec<Value> = m.iter().enumerate().map(|(i, a)| probe(&p, &a.address, "mesaj", true, i as i64)).collect();
         let b = block_on(&z, &z.root, &acct(1).address, txs);
@@ -41,7 +44,7 @@ impl Branch {
     }
     /// the same chain again, to go on differently (other miner, so other blocks)
     fn fork(&self) -> Branch {
-        let mut z = chain();
+        let mut z = empty(&self.z);
         for b in &self.blocks { put(&mut z, b).unwrap(); }
         Branch { z, blocks: self.blocks.clone(), states: self.states.clone(), log: self.log.clone(), miner: 2 }
     }
@@ -63,7 +66,7 @@ impl Branch {
             let b = self.z.decode_(&acct(self.miner).address, 50, 0);
             put(&mut self.z, &b).unwrap();
             self.blocks.push(b);
-            if let Some(f) = self.z.finality_v2_tip() { self.states.push(f.branch.clone()); }
+            self.states.push(self.z.finality_v2_tip().unwrap().branch.clone());
         }
     }
     fn top(&self) -> &BranchState { self.states.last().unwrap() }
@@ -96,7 +99,7 @@ impl Pair {
     /// a node on a's chain that receives b's blocks at the pace of its own chain: the node as it is at its first halt (a real one stops there)
     /// or at the end, and what it said to each block of b
     fn live(&self) -> (Chain, Vec<Result<(), &'static str>>) {
-        let mut z = chain();
+        let mut z = empty(&self.a.z);
         for x in &self.a.blocks[..self.f] { put(&mut z, x).unwrap(); }
         let mut said = Vec::new();
         for (x, y) in self.a.blocks[self.f..].iter().zip(&self.b.blocks[self.f..]) {
@@ -178,10 +181,10 @@ fn a_branch_that_decides_its_first_final_again_is_ignored_again() {
     let mut p = late_double_voters();
     let d = fin::judge_conflict(&p.tree(), p.a.top(), p.b.top()).unwrap().theirs.decided.height as usize;
     let parent = p.b.blocks[d - 2]["hash"].as_str().unwrap().to_string();
-    let mut z = chain();
+    let mut z = empty(&p.a.z);
     for x in &p.a.blocks[..p.f] { put(&mut z, x).unwrap(); }
     for (x, y) in p.a.blocks[p.f..d].iter().zip(&p.b.blocks[p.f..d]) { put(&mut z, x).unwrap(); put(&mut z, y).unwrap(); }
-    let mut again = chain();
+    let mut again = empty(&p.a.z);
     for x in &p.b.blocks[..d - 1] { put(&mut again, x).unwrap(); }
     assert_eq!(again.tip, parent);
     p.b.z = again;
@@ -203,7 +206,7 @@ fn near_w_one_block_decides_between_a_halt_and_a_refusal() {
     let last = p.b.states.iter().find(|s| s.first_final_above(p.f as i64).is_some()).unwrap().tip.height as usize;
     // the block with the other side's first final arrives when our tip is `n` blocks above the block that decided ours; W = 16
     for (n, said, halts) in [(0, Ok(()), Some(ConflictCase::Neither)), (16, Ok(()), Some(ConflictCase::Neither)), (17, Err("settled"), None), (30, Err("settled"), None)] {
-        let mut z = chain();
+        let mut z = empty(&p.a.z);
         z.config.state_depth = Some(100_000);                              // only the limit W is asked here
         for x in p.a.blocks[..p.f].iter().chain(&p.b.blocks[p.f..last - 1]).chain(&p.a.blocks[p.f..(decided + n) as usize]) { put(&mut z, x).unwrap(); }
         assert_eq!(z.height_at(&z.tip), decided + n);
@@ -224,20 +227,20 @@ fn near_w_one_block_decides_between_a_halt_and_a_refusal() {
 fn a_final_is_settled_by_blocks_or_by_the_clock() {
     // a timed chain, one block per second; E = 8, W = 16: the final is settled 16 blocks, or 16 seconds, after the block that decided it
     let m = group(3);
-    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "finalityV2Height": 1, "blockTime": 1000,
+    let r = json!({ "probers": [acct(9).address], "stateDepth": 7, "firstMembers": m.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), "blockTime": 1000,
         "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
     let mut z = net::chain(r);
     for (i, a) in m.iter().enumerate() { let t = probe(&acct(9), &a.address, "mesaj", true, i as i64); assert_eq!(z.add_tx(&t), None); }
     let t0 = 1_800_000_000_000i64;
     let mut log: Vec<Vote> = Vec::new();
     for n in 1..60 {
-        if let Some(Ok((tip, j))) = z.vote_choice() { if z.height_at(&tip) >= 1 {
+        if let Some(Ok((tip, j))) = z.vote_choice() {
             let t = Checkpoint::new(z.height_at(&tip), &tip);
             for a in &m {
                 let own: Vec<Link> = log.iter().filter(|v| v.voter == a.address).map(|v| v.link.clone()).collect();
                 if let Some(link) = fin::honest_vote(&z.root, &own, &t, &j) { let v = Vote { voter: a.address.clone(), sig: a.sign_(link.text().as_bytes()), link }; log.push(v.clone()); let _ = z.add_vote(v); }
             }
-        } }
+        }
         let b = z.decode_(&acct(1).address, 10, t0 + 1000 * n);
         z.add_block(&b, t0 + 1000 * n).unwrap();
     }
@@ -323,13 +326,13 @@ fn a_fork_inside_a_public_stall_halts() {
     let theirs = p.b.top().first_final_above(p.f as i64).unwrap().1.decided_at;
     // the public chain finalizes again `before` blocks ahead of the other side's first final
     for (stall, want) in [(10, None), (theirs as usize - p.f - 12, Some(ConflictCase::Both))] {
-        let mut a = Branch { z: chain(), blocks: vec![], states: vec![], log: p.a.log.clone(), miner: 1 };
+        let mut a = Branch { z: empty(&p.a.z), blocks: vec![], states: vec![], log: p.a.log.clone(), miner: 1 };
         for b in &p.a.blocks[..p.f] { put(&mut a.z, b).unwrap(); }
         a.blocks = p.a.blocks[..p.f].to_vec();
         a.states = p.a.states.iter().take(p.f - 1).cloned().collect();
         a.rounds(stall, &[]);
         a.rounds(107 - stall, &m[3..]);
-        let q = Pair { a, b: Branch { z: chain(), blocks: p.b.blocks.clone(), states: p.b.states.clone(), log: p.b.log.clone(), miner: 2 }, f: p.f };
+        let q = Pair { a, b: Branch { z: empty(&p.a.z), blocks: p.b.blocks.clone(), states: p.b.states.clone(), log: p.b.log.clone(), miner: 2 }, f: p.f };
         assert_eq!(q.cases(), (ConflictCase::Both, ConflictCase::Both));
         assert_eq!(q.culprits(), 0);
         let ours = q.a.top().first_final_above(q.f as i64).unwrap().1.decided_at;
@@ -343,7 +346,7 @@ fn only_ours_is_recovery_halts_until_the_operator_decides() {
     let p = late_double_voters();
     // it keeps every state here (stateDepth far above E, which check_params refuses): a running node cannot load the public chain this late
     let node = |checkpoint: Option<String>| {
-        let mut z = chain();
+        let mut z = empty(&p.a.z);
         z.config.state_depth = Some(100_000);
         z.checkpoint = checkpoint;
         for x in p.b.blocks.iter().chain(&p.a.blocks[p.f..]) { put(&mut z, x).unwrap(); }
@@ -359,7 +362,7 @@ fn only_ours_is_recovery_halts_until_the_operator_decides() {
     // later than W it is neither judged nor followed: a node that met the minority's branch first stays on it, with a warning, until the
     // operator names a block of the public chain
     let p = silent_minority();
-    let mut z = chain();
+    let mut z = empty(&p.a.z);
     z.config.state_depth = Some(100_000);
     for x in &p.b.blocks { put(&mut z, x).unwrap(); }
     assert_eq!(put(&mut z, &p.a.blocks[p.f]), Err("settled"));

@@ -618,6 +618,12 @@ def make_wallet():
         assert wallet('create').returncode == 0
 
 
+def nameless(path):
+    """a wallet as jjnet 0.2 made it for the first chain, which had no name: the program of today makes none like it"""
+    assert wallet('create', sec={'keystore': str(path), 'network': NET}).returncode == 0
+    path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != 'network'}))
+
+
 def name_record(path, owner=None, end=999):
     """what a node says of a name: free, or whose it is and until which block"""
     name = path.split('/')[2]
@@ -735,7 +741,7 @@ def requests():
         if path == '/wallet-result':
             given.append(json.loads(body))
             return {'tamam': True}
-        return {'network': name, 'minFee': 5000000, 'feeHeight': 1} if path == '/rules' else status(rulesHash='aa', kural={'network': name}) if path == '/status' else {}
+        return {'network': name, 'minFee': 5000000} if path == '/rules' else status(rulesHash='aa', kural={'network': name}) if path == '/status' else {}
 
     node = Node(answers)
 
@@ -812,12 +818,12 @@ def the_unnamed_chain():
     """the real chain has no name; a node that calls it a test network must not get that into a window that asks for a yes"""
     make_wallet()
     own = work / 'unnamed.json'
-    assert wallet('create', sec={'keystore': str(own)}).returncode == 0
+    nameless(own)
     first = '0000e5f1dcb97ce65520e60dadcf0af6a94874b32ee27874eb182f23b73d1780'
     key = work / 'key.txt'
     key.write_text('abc123')
     waiting, blocks, how, turn = [], [], {'network': '', 'first': 'good'}, work / 'turn-first'
-    rules = {'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    rules = {'minFee': 100000}
 
     def answers(h, path, body):
         r = {**rules, **({'network': how['network']} if how['network'] else {})}
@@ -900,7 +906,7 @@ def the_unnamed_chain():
 def a_name_cut_off():
     """the purchase of a name ended halfway: what the wallet program says about it, and what the picture offers then"""
     make_wallet()
-    rules = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    rules = {'network': NET, 'minFee': 100000}
     asked, ours, sent, resolved = [], wallet('address', '0').stdout.decode().strip(), work / 'sent.txt', work / 'resolved.txt'
 
     def answers(h, path, body):
@@ -1108,7 +1114,7 @@ elif job[0] == 'address':""", 1).replace("    time.sleep(0 if job[0] in", f"""  
 def a_name_in_four_steps():
     """what the room of the names shows while a name is bought, and how it says what became of it"""
     make_wallet()
-    rules = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    rules = {'network': NET, 'minFee': 100000}
     ours, second, kept, sent = wallet('address', '0').stdout.decode().strip(), wallet('address', '1').stdout.decode().strip(), work / 'name-commits.json', work / 'sent.txt'
     in_list = work / 'in-list.txt'
     theirs, looks = looks_like(ours), []
@@ -1327,7 +1333,7 @@ elif False:""", 1).replace("    time.sleep(0 if job[0] in", f"""    if job[0] ==
 def closing():
     """the program is closed, or goes to another network, while something runs"""
     make_wallet()
-    rules = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    rules = {'network': NET, 'minFee': 100000}
     node = Node(lambda h, path, body: {'bos': True, 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': rules, '/status': status(rulesHash='aa', kural=rules)}.get(path, {}))
 
     def go(steps, *more, seconds=60):
@@ -1617,7 +1623,7 @@ def closing():
     ini.write_text(f'[ag]\nbaslattigim={f}\n', encoding='utf-16')
     runs.unlink(missing_ok=True)
     # the question about its folder stands there, and a name is bought meanwhile in the room: asked before the node stops, whichever way that is answered
-    terms = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    terms = {'network': NET, 'minFee': 100000}
     sells = Node(lambda h, path, body: {'bos': True, 'fiyat': 100000000} if path.startswith('/name/') else {'/rules': terms, '/status': status(rulesHash=digest, kural=terms)}.get(path, {}))
     (f / 'join.json').write_text(json.dumps({'node': {'port': str(sells.port)}}))
     for press, does in ((473, []), (474, ['stop', 'node', 'node'])):
@@ -2029,7 +2035,7 @@ def the_place_changes():
         if not (keys / f'{n}.json').exists():
             assert wallet('create', sec={'keystore': str(keys / f'{n}.json'), 'network': n}).returncode == 0
     if not (work / 'cuzdan.json').exists():
-        assert wallet('create', sec={'keystore': str(work / 'cuzdan.json')}).returncode == 0
+        nameless(work / 'cuzdan.json')
     address = wallet('address', '0').stdout.decode().strip()
     amount = lambda n, coin='JJ', places=8: {'units': n, 'places': places, 'coin': coin}
     offer = {'id': 'ab' * 32, 'maker': address, 'slot': 0, 'sellsJJ': True, 'until': int(time.time() * 1000) + 86400000, 'jj': amount(500000000), 'least': amount(100000000), 'other': amount(1000000, 'NIM-test', 5)}

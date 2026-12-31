@@ -14,7 +14,7 @@
 //! The file holds no key: signed payments, so whom this account paid, how much and when. A node is believed here as everywhere in the wallet: one that lies about
 //! a block and its depth can make an entry end too early. If it so brings the wallet to say that a payment did not go, and the user sends it anew, both can be paid (THREAT_MODEL.md).
 use super::{date_text, is_name, jj, names::array, now_, Outcome, NOT_KNOWN, REFUSALS};
-use crate::chain::{full, height_of, sha, signed_by_sender, tx_fee, Config};
+use crate::chain::{full, height_of, sha, signed_by_sender, tx_fee};
 use crate::client::{get_json, hand_over, hand_over_within, Lost};
 use crate::services::{is_address, write_address};
 use serde_json::{json, Value};
@@ -544,16 +544,16 @@ fn waiting(node_: &str, account: &str) -> Option<(Vec<Value>, bool)> {
     array(node_, "/pending").ok().map(|l| { let whole = l.len() < 500; (l, whole) })
 }
 /// The node's chain when a look begins. None: the node does not answer
-struct Chain { top: String, tip: i64, last: i64, depth: Option<i64>, rules: Value }
+struct Chain { top: String, tip: i64, last: i64, rules: Value }
 impl Chain {
     fn now(node_: &str, rules: &Value) -> Option<Chain> {
         let top = get_json(&format!("{}/tip", node_))?;
-        let (tip, last, r) = (height_of(&top)?, get_json(&format!("{}/confirmed", node_)).as_ref().and_then(height_of).unwrap_or(0), Config::from_rules(rules, 0));
-        Some(Chain { tip, top: top["tepe"].as_str()?.into(), last, depth: (!r.v2_on(tip)).then(|| r.state_depth.unwrap_or(300).max(1)), rules: rules.clone() })
+        let (tip, last) = (height_of(&top)?, get_json(&format!("{}/confirmed", node_)).as_ref().and_then(height_of).unwrap_or(0));
+        Some(Chain { tip, top: top["tepe"].as_str()?.into(), last, rules: rules.clone() })
     }
-    /// The chain's own end of going back. A final block is never left. By depth only where no finality v2 is on (chain.rs, `prune_tree`): with it a node that was cut off can leave a branch of
-    /// any depth for the one that the members made final (`resync`)
-    fn stays(&self, h: i64) -> bool { h <= self.last || self.depth.is_some_and(|d| self.tip - h >= d) }
+    /// The chain's own end of going back: a final block is never left. Depth says nothing: a node that was cut off can leave a branch of any depth for the one that the members made final
+    /// (`resync`)
+    fn stays(&self, h: i64) -> bool { h <= self.last }
 }
 
 #[cfg(test)]
@@ -569,17 +569,17 @@ mod tests {
     }
     fn kept(h: &Handed, block: Option<(i64, String)>, other: bool) -> String {
         let me = crate::wallet::account_from_seed([3; 32]);
-        let t = crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 0, Some("n-1"));
+        let t = crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 0, "n-1");
         let mut o = h.mine().unwrap();
         o.l = vec![Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block, other, closed: None, txs: vec![t] }];
         o.write().unwrap();
         me.address.clone()
     }
-    /// A chain of `tip` blocks, one a minute, in which nothing is but `with`, in the block of that height. `tips`: the tips that it names one after the other, the last one for ever.
+    /// A chain of `tip` blocks, one a minute, in which nothing is but `with`, in the block of that height; five blocks below its first tip is the last final one. `tips`: the tips that it names one after the other, the last one for ever.
     /// -> its address, and what was asked
-    fn node_with(tips: Vec<i64>, with: Option<(i64, Value)>, queue: Vec<Value>) -> (String, Arc<Mutex<Vec<String>>>) { node_of(true, tips, with, queue) }
+    fn node_with(tips: Vec<i64>, with: Option<(i64, Value)>, queue: Vec<Value>) -> (String, Arc<Mutex<Vec<String>>>) { node_of(true, tips[0] - 5, tips, with, queue) }
     /// `own`: it answers `/pending/<address>`, as a node does since this program has that question; before it said 404
-    fn node_of(own: bool, tips: Vec<i64>, with: Option<(i64, Value)>, queue: Vec<Value>) -> (String, Arc<Mutex<Vec<String>>>) {
+    fn node_of(own: bool, last: i64, tips: Vec<i64>, with: Option<(i64, Value)>, queue: Vec<Value>) -> (String, Arc<Mutex<Vec<String>>>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let (url, asks) = (format!("http://{}", l.local_addr().unwrap()), Arc::new(Mutex::new(Vec::new())));
         let seen = asks.clone();
@@ -592,7 +592,7 @@ mod tests {
                 // it takes one, or says nothing that is clear
                 "/tx" if with.is_some() => json!({ "sonuc": null }),
                 "/tip" => { let t = if tips.len() > 1 { tips.remove(0) } else { tips[0] }; json!({ "yukseklik": t, "tepe": hash(t) }) }
-                "/pending" => json!(queue.iter().take(500).collect::<Vec<_>>()), "/confirmed" => json!({ "yukseklik": 0 }),
+                "/pending" => json!(queue.iter().take(500).collect::<Vec<_>>()), "/confirmed" => json!({ "yukseklik": last }),
                 p if p.starts_with("/pending/") && own => json!(queue.iter().filter(|t| t["gon"] == p[9..]).take(500).collect::<Vec<_>>()),
                 p if p.starts_with("/pending/") => json!({ "hata": "yok" }),
                 p if p.starts_with("/seq/") => json!({ "sira": 1 }),
@@ -607,14 +607,14 @@ mod tests {
     fn blocks(asks: &Mutex<Vec<String>>) -> usize { asks.lock().unwrap().iter().filter(|p| p.starts_with("/blocks/")).count() }
     fn at(h: i64) -> String { format!("{:064x}", h) }
     /// the same account's other transaction with the number 0
-    fn other() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, Some("n-1")) }
+    fn other() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, "n-1") }
     fn signed(h: &Handed, time: i64) { let mut o = h.mine().unwrap(); o.l[0].signed = time; o.write().unwrap(); }
     /// A node is not asked for blocks without an end, and what is looked for in vain is looked for once. A noted block that was not compared ends nothing: then it is not known what became of the payment
     #[test]
     fn the_look_has_an_end() {
         let (dir, h) = handed("end");
         let (url, asks) = node(1000, None);
-        let rules = json!({ "stateDepth": 5 });
+        let rules = json!({});
         for (block, other) in [(None, false), (Some(900), false), (Some(900), true), (Some(990), false)] {
             let me = kept(&h, block.map(|b| (b, "a".repeat(64))), other);
             h.top.borrow_mut().clear();
@@ -635,7 +635,7 @@ mod tests {
             let h = Handed { most: 1000, ..h };
             let me = kept(&h, Some((900, "a".repeat(64))), noted_other);
             let (url, _) = node(1000, with.map(|t| (900, t)));
-            let l = h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap();
+            let l = h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap();
             assert_eq!(l.first().map(|x| x.s), end);
             std::fs::remove_dir_all(dir).unwrap();
         }
@@ -645,10 +645,10 @@ mod tests {
         let me = kept(&h, Some((900, at(900))), false);
         let t = h.load().unwrap()[0].clone();
         let (url, _) = node(1000, Some((900, t.tx().clone())));
-        assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, Some(&t.id())).unwrap()[0].s, State::Paid(900));
+        assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, Some(&t.id())).unwrap()[0].s, State::Paid(900));
         assert!(h.load().unwrap()[0].closed.is_some());
         // from now on the file is enough, whatever a node says
-        for chosen in [None, Some(t.id())] { let l = h.go_on("http://127.0.0.1:1", &json!({ "stateDepth": 5 }), "n-1", &[&me], true, chosen.as_deref()).unwrap(); assert!(l.len() == 1 && l[0].s == State::Paid(900)); }
+        for chosen in [None, Some(t.id())] { let l = h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me], true, chosen.as_deref()).unwrap(); assert!(l.len() == 1 && l[0].s == State::Paid(900)); }
         assert!(h.said.borrow().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -669,7 +669,7 @@ mod tests {
         assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, State::Waits);
         assert_eq!(blocks(&asks), (10 + 180) / 5 + 1);
         // a queue that is not shown whole and does not show it: nothing is concluded
-        let (url, _) = node_of(false, vec![5010], None, vec![other_account(); 500]);
+        let (url, _) = node_of(false, 5005, vec![5010], None, vec![other_account(); 500]);
         assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, State::Unknown);
         assert!(h.load().unwrap()[0].closed.is_none());
         // a node that shows what waits of one account shows it however full the queue is
@@ -677,7 +677,7 @@ mod tests {
         queue.push(h.load().unwrap()[0].tx().clone());
         for (own, end) in [(false, State::Unknown), (true, State::Waits)] {
             h.top.borrow_mut().clear();
-            let (url, _) = node_of(own, vec![5010], None, queue.clone());
+            let (url, _) = node_of(own, 5005, vec![5010], None, queue.clone());
             assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, end);
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -690,7 +690,7 @@ mod tests {
         let t = h.load().unwrap()[0].tx().clone();
         signed(&h, now_() + BY_ITSELF);
         let (url, asks) = node(1000, Some((998, t)));
-        let l = h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap();
+        let l = h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap();
         assert_eq!((l[0].s, l[0].there, l[0].e.signed), (State::Block(998), true, 0));
         assert!(l[0].e.what().ends_with(", signed while the clock of this computer was ahead"), "{}", l[0].e.what());
         // in no block: the bound of blocks ends it
@@ -716,7 +716,7 @@ mod tests {
             o.write().unwrap();
             drop(o);
             h.top.borrow_mut().clear();
-            let l = h.go_on(&node(1000, Some((700, t))).0, &json!({ "stateDepth": 500 }), "n-1", &[&me], true, None).unwrap();
+            let l = h.go_on(&node_of(true, 500, vec![1000], Some((700, t)), Vec::new()).0, &json!({}), "n-1", &[&me], true, None).unwrap();
             assert_eq!(l[0].s, end, "{tip:?}");
         }
         // and the blocks that are named for another node reach as far
@@ -732,7 +732,7 @@ mod tests {
         let me = crate::wallet::account_from_seed([3; 32]);
         let to = crate::wallet::account_from_seed([4; 32]).address;
         let (url, _) = node(1000, Some((1, other())));
-        h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &to, 5, 1, n, Some("n-1"))).unwrap();
+        h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &to, 5, 1, n, "n-1")).unwrap();
         assert_eq!(h.load().unwrap().iter().map(|e| (e.tip, e.turn)).collect::<Vec<_>>(), [(Some(1000), 1)]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -741,7 +741,7 @@ mod tests {
     fn of_several_with_one_number_the_last_word_counts() {
         let (dir, h) = handed("turns");
         let me = crate::wallet::account_from_seed([3; 32]);
-        let new = |amount: i64, asked: i64, turn: i64| Entry { network: "n-1".into(), signed: now_(), asked, turn, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, amount, 1, 1, Some("n-1"))] };
+        let new = |amount: i64, asked: i64, turn: i64| Entry { network: "n-1".into(), signed: now_(), asked, turn, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, amount, 1, 1, "n-1")] };
         let mut o = h.mine().unwrap();
         // the last one was asked for while the clock was hours ahead, and that time is taken for none
         o.l = vec![new(11, now_() - 1000, 1), new(12, now_() - 5000, 2), new(13, now_() + BY_ITSELF, 3)];
@@ -766,7 +766,7 @@ mod tests {
         let (dir, h) = handed("others");
         let me = kept(&h, None, false);
         let stranger = crate::wallet::account_from_seed([8; 32]);
-        let old = |i: i64, closed: Option<i64>| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: closed.map(|_| (900, at(900))), other: false, closed, txs: vec![crate::wallet::transfer_tx_(&stranger, &me, 5, 1, i, Some("n-1"))] };
+        let old = |i: i64, closed: Option<i64>| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: closed.map(|_| (900, at(900))), other: false, closed, txs: vec![crate::wallet::transfer_tx_(&stranger, &me, 5, 1, i, "n-1")] };
         let left = |l: Vec<Entry>| { let mut o = h.mine().unwrap(); o.l = l; o.write().unwrap(); drop(o); h.said.borrow_mut().clear(); h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me], true, None).unwrap(); h.load().unwrap().iter().map(Entry::number).collect::<Vec<_>>() };
         let now = now_();
         assert_eq!(left(vec![old(0, Some(now - SHOWN_CLOSED - 1000)), old(1, Some(now - SHOWN_CLOSED + 60_000))]), [1]);
@@ -781,7 +781,7 @@ mod tests {
     #[test]
     fn a_failed_note_does_not_hide_what_went() {
         let me = crate::wallet::account_from_seed([3; 32]);
-        let new = |n: i64, asked: i64| Entry { network: "n-1".into(), signed: 1, asked, turn: 0, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1"))] };
+        let new = |n: i64, asked: i64| Entry { network: "n-1".into(), signed: 1, asked, turn: 0, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, "n-1")] };
         // the last one is chosen and in a block already: nothing goes, and `send-again` still says what became of it
         for (l, chosen, goes, fine) in [(vec![new(0, 1), new(1, now_())], false, true, true), (vec![new(0, 1), new(1, 1)], false, false, false), (vec![new(1, 1)], true, true, true), (vec![new(0, 1)], true, false, true)] {
             let (dir, h) = handed("note");
@@ -794,7 +794,7 @@ mod tests {
             // the number 1 is the next one, and a block has the number 0
             let (url, asks) = node(1000, Some((998, first)));
             let id = h.load().unwrap()[0].id();
-            let r = h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me.address], true, chosen.then_some(id.as_str()));
+            let r = h.go_on(&url, &json!({}), "n-1", &[&me.address], true, chosen.then_some(id.as_str()));
             assert_eq!(asks.lock().unwrap().iter().any(|p| p == "/tx"), goes);
             let said = h.said.borrow().iter().any(|l| l.starts_with("WARNING: what was seen of the kept payments could not be noted: cannot write ") && l.ends_with(": full."));
             assert_eq!((r.is_ok(), said), (fine, fine), "{r:?}");
@@ -814,7 +814,7 @@ mod tests {
         drop(o);
         assert_eq!(std::fs::read(&h.path).unwrap(), before);
         // and a command says that nothing was sent: the network's name is longer than any that is read
-        let r = h.send(&node(1000, None).0, &"n".repeat(300), &me, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &me, 5, 1, n, Some("n-1")));
+        let r = h.send(&node(1000, None).0, &"n".repeat(300), &me, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &me, 5, 1, n, "n-1"));
         assert!(r.as_ref().is_err_and(|e| e.starts_with("NOT WRITTEN: ") && e.ends_with("it stays as it is. Nothing was sent.")), "{r:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -835,7 +835,7 @@ mod tests {
         let me = crate::wallet::account_from_seed([3; 32]);
         let n = MOST_PAID as i64 + 3;
         let mut o = h.mine().unwrap();
-        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: Some((900, at(900))), other: false, closed: Some(now_() - (n - i) * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, Some("n-1"))] }).collect();
+        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: Some((900, at(900))), other: false, closed: Some(now_() - (n - i) * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, "n-1")] }).collect();
         o.write().unwrap();
         drop(o);
         h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me.address], true, None).unwrap();
@@ -843,7 +843,7 @@ mod tests {
         assert_eq!(left, (3..n).collect::<Vec<_>>());
         std::fs::remove_dir_all(dir).unwrap();
     }
-    fn other_account() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([8; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, Some("n-1")) }
+    fn other_account() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([8; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, "n-1") }
     /// A block counts more than the queue: an earlier node keeps a payment in its queue whose number is used
     #[test]
     fn a_block_wins_over_the_queue() {
@@ -851,7 +851,7 @@ mod tests {
         let me = kept(&h, None, false);
         let t = h.load().unwrap()[0].tx().clone();
         let (url, _) = node_with(vec![1000], Some((998, other())), vec![t]);
-        assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap()[0].s, State::May(998));
+        assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, State::May(998));
         std::fs::remove_dir_all(dir).unwrap();
     }
     /// What was seen while the node changed its chain says nothing. It is looked for again, and a node that never stands still ends nothing
@@ -861,21 +861,21 @@ mod tests {
             let (dir, h) = handed("tips");
             let me = kept(&h, None, false);
             let (url, asks) = node_with(tips, Some((990, other())), Vec::new());
-            assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap()[0].s, end);
+            assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, end);
             assert_eq!(h.load().unwrap()[0].closed.is_some(), end != State::Unknown);
             assert!(asks.lock().unwrap().iter().filter(|p| *p == "/tip").count() <= 8);
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
-    /// With finality v2 a node can leave a branch of any depth, so only a final block ends an entry
+    /// A node can leave a branch of any depth, so only a final block ends an entry, however far below the tip its block is
     #[test]
-    fn depth_ends_nothing_where_blocks_become_final() {
-        for (rules, end) in [(json!({ "stateDepth": 5 }), State::Closed(900)), (json!({ "stateDepth": 5, "finalityV2Height": 1001 }), State::Closed(900)), (json!({ "stateDepth": 5, "finalityV2Height": 1000 }), State::May(900))] {
+    fn depth_ends_nothing() {
+        for (last, end) in [(0, State::May(900)), (899, State::May(900)), (900, State::Closed(900))] {
             let (dir, h) = handed("final");
             let h = Handed { most: 1000, ..h };
             let me = kept(&h, None, false);
-            let (url, _) = node(1000, Some((900, other())));
-            assert_eq!(h.go_on(&url, &rules, "n-1", &[&me], true, None).unwrap()[0].s, end, "{rules}");
+            let (url, _) = node_of(true, last, vec![1000], Some((900, other())), Vec::new());
+            assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, end, "{last}");
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -887,7 +887,7 @@ mod tests {
             let h = Handed { put, ..h };
             let me = crate::wallet::account_from_seed([3; 32]);
             let (url, asks) = node(1000, None);
-            let r = h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1")));
+            let r = h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, "n-1"));
             assert_eq!(asks.lock().unwrap().iter().any(|p| p == "/tx"), goes, "{r:?}");
             assert_eq!((r.unwrap_err().ends_with("Nothing was sent."), h.load().unwrap().len()), (!goes, usize::from(goes)));
             std::fs::remove_dir_all(dir).unwrap();
@@ -921,7 +921,7 @@ mod tests {
         let (url, asks) = node(1000, None);
         // the node names 1 as the next number
         let mut o = h.mine().unwrap();
-        o.l[0].txs = vec![crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 1, Some("n-1"))];
+        o.l[0].txs = vec![crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 1, "n-1")];
         o.write().unwrap();
         drop(o);
         let seen = [Seen { s: State::Away, next: Some(1), there: false, tip: None, e: h.load().unwrap()[0].clone() }];
@@ -957,7 +957,7 @@ mod tests {
         let me = kept(&h, Some((998, "a".repeat(64))), false);
         let t = h.load().unwrap()[0].tx().clone();
         let (url, asks) = node(1000, Some((998, t)));
-        for _ in 0..3 { assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap()[0].s, State::Block(998)); }
+        for _ in 0..3 { assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, State::Block(998)); }
         assert_eq!(blocks(&asks), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn node(n: usize) -> String { format!("302a300506032b6570032100{:064x}", n * 7919 + 1) }
 fn chain(h: i64, p: &Account) -> Chain {
-    let c = Config::from_rules(&json!({ "network": "box", "networkSigHeight": 1, "timedHeight": 1, "blockTime": 1, "initialWork": 16, "strictBlockHeight": 1, "feeHeight": 1, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": h, "probers": [p.address] }), 1);
+    let c = Config::from_rules(&json!({ "network": "box", "blockTime": 1, "initialWork": 16, "scoreHeight": 1, "proberSetHeight": 1, "proberRecordHeight": h, "probers": [p.address] }), 1);
     c.check_params().unwrap();
     Chain::new_(c)
 }
@@ -103,7 +103,7 @@ fn every_round_reaches_the_chain_once_and_in_order() {
 /// lies in between, results around it may be; and in no case may one be there twice.
 #[test]
 fn after_a_reorg_the_node_brings_the_results_back() {
-    let (mut reorgs, mut taken_back, mut second, mut across, mut lost, mut after, mut swapped) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut reorgs, mut taken_back, mut second, mut across, mut lost, mut after, mut swapped, mut given_up) = (0, 0, 0, 0, 0, 0, 0, 0);
     for seed in 1..=150u64 {
         let (p, mut r, h) = (acct(1), Rng(0x5e0f + seed * 104_729), form(seed));
         // the prober asks a. b mines a branch of its own now and then; c stays on the branch that lost, and may go on there
@@ -111,15 +111,18 @@ fn after_a_reorg_the_node_brings_the_results_back() {
         let (mut blocks, mut b_has, mut c_has, mut held): (Vec<Value>, usize, usize, Option<u64>) = (vec![], 0, 0, None);
         // each round tests a node of its own, too: so a result that is there twice is seen
         let (mut out, mut wanted, mut own, mut later): (Outbox, Results, Vec<String>, usize) = Default::default();
-        let mut stuck = false;
-        for step in 0..400 {
+        let (mut stuck, over) = (false, h > 1 && h < 100);
+        for step in 0..1500 {
+            // Everything is in the chain at 400. Only over the height one round can wait longer: it was signed with a number of the lost branch, where single results
+            // had taken many numbers, and the later rounds take one each. After `probes::WAITING` later ones it is given up
+            if step >= 400 && (out.is_empty() || !over) { break; }
             // the rounds go on: one that is signed can wait for those after it, which take the numbers that became free before its own
-            if step < 60 && r.chance(60) || step == 200 || step > 200 && step < 390 && stuck {
+            if step < 60 && r.chance(60) || step == 200 || step > 200 && (step < 390 || over) && stuck {
                 own.push(node(1000 + own.len()));
                 let l = (0..1 + step.min(60) / 12).map(node).chain([own.last().unwrap().clone()]).collect::<Vec<_>>();
                 let round: Vec<Outcome> = l.into_iter().flat_map(|n| WORKS.map(|w| (n.clone(), w))).map(|(address, work)| Outcome { address, work, success: r.chance(70) }).collect();
                 add(&mut wanted, &round);
-                assert!(out.push(round), "seed {}", seed);
+                if !out.push(round) { assert!(over, "seed {}", seed); given_up += 1; }
             }
             let view = View::from_json(&a.probe_view(&p.address).json()).unwrap();
             let mut sent = false;
@@ -191,7 +194,7 @@ fn after_a_reorg_the_node_brings_the_results_back() {
         for n in &own[later..] { assert!((0..4).all(|w| have.contains_key(&(n.clone(), w))), "seed {}", seed); }
         after += own.len() - later;
     }
-    println!("{reorgs} reorgs, {second} second switches, {taken_back} took results back, {across} went below the height; {lost} results lost there, none of {after} rounds after it; {swapped} times in another order");
+    println!("{reorgs} reorgs, {second} second switches, {taken_back} took results back, {across} went below the height; {lost} results lost there, none of {after} rounds after it; {swapped} times in another order; {given_up} rounds waited too long there");
     assert!(reorgs > 1000 && second > 300 && taken_back > 300 && across > 10 && swapped < 10, "{reorgs} {second} {taken_back} {across} {swapped}");
 }
 /// a view made by hand: height, records or not, next number, waiting

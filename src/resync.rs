@@ -12,7 +12,7 @@
 //!   5. the peer's blocks on top, fully verified, and then the claim: the claimed block must be final on that chain.
 //! A block or claim that does not verify is the peer's lie (`Fail::Lie`); limits, timeouts, silence and a block from the future are not
 //! (`Fail::Later`). What the branch means (follow, ignore, halt) is not decided here but by `judge_conflict` and `reorg_allowed` after `attach`.
-use crate::chain::{block_hash, block_hash_legacy, Branch, Chain, Config, RX_EPOCH, RX_LAG, WINDOW};
+use crate::chain::{block_hash, Branch, Chain, Config, RX_EPOCH, RX_LAG, WINDOW};
 use crate::finality::{BlockTree, Checkpoint};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -104,7 +104,7 @@ pub fn attempt(config: &Config, src: &mut dyn Source, own: &mut dyn Own, goal: &
         let Some(l) = src.blocks(&want) else { return later("blocks missing") };
         if l.is_empty() { return later("blocks missing"); }
         for b in l {
-            if hash_of(&b) != want || (block_hash(&b) != want && block_hash_legacy(&b) != want) { return lie("a block without the hash it was asked for"); }
+            if hash_of(&b) != want || block_hash(&b) != want { return lie("a block without the hash it was asked for"); }
             if side.last().map_or(height_of(&b) < 1, |above| height_of(&b) != height_of(above) - 1) { return lie("heights do not go down by one"); }
             bytes += b.to_string().len();
             if side.len() >= limits.blocks || bytes > limits.bytes { return later(format!("over the limit of {} blocks or {} bytes", limits.blocks, limits.bytes)); }

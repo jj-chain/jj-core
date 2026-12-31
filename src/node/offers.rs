@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn a_node_without_a_board() {
         let mut d = test_node(mpsc::channel().0);
-        d.z = Chain::new_(Config::from_rules(&json!({ "network": "n", "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 }), 1));
+        d.z = Chain::new_(Config::from_rules(&json!({ "network": "n", "initialWork": 2, "swapHeight": 1 }), 1));
         let ask = |d: &mut Node, m: &str, p: &str, b: &Value| { let r = d.request(m, p, b.to_string().as_bytes()); (r.code_, serde_json::from_slice::<Value>(&r.body).unwrap()) };
         let o = Offer { network: "n".into(), maker: account_from_seed([1; 32]).address, slot: 0, sells: false, jj: UNIT, least: UNIT, coin: "NIM-test".into(), other: 70, made: local_time(), until: local_time() + 3_600_000 };
         let takes = format!("/takes/{}", o.maker);
@@ -212,7 +212,7 @@ mod tests {
         let a = account_from_seed([1; 32]);
         let ask = |d: &mut Node, m: &str, p: &str, b: &Value| { let r = d.request(m, p, b.to_string().as_bytes()); (r.code_, serde_json::from_slice::<Value>(&r.body).unwrap()) };
         assert_eq!(ask(&mut d, "GET", "/offers", &json!({})), (400, json!({ "hata": "swaps" })), "a network without locked swaps has no board");
-        d.z = Chain::new_(Config::from_rules(&json!({ "network": "n", "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 }), 1));
+        d.z = Chain::new_(Config::from_rules(&json!({ "network": "n", "initialWork": 2, "swapHeight": 1 }), 1));
         let o = |jj: i64| Offer { network: "n".into(), maker: a.address.clone(), slot: 0, sells: true, jj, least: jj, coin: "NIM-test".into(), other: 70, made: local_time(), until: local_time() + 3_600_000 };
         let p = o(UNIT).post(&a, OFFER_BITS).json();
         assert_eq!(ask(&mut d, "POST", "/offer", &p), (400, json!({ "hata": "balance" })));

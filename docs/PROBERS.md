@@ -23,8 +23,8 @@ On the public test network all three probers are run by the project. **That give
 
 ## Interval
 
-`jjnet prober --interval <seconds>` is the time between two rounds; all probers of a network use the same. The default is 900. **A network without finality v2
-sets 300 explicitly.** No consensus rule knows the interval: a score moves with each record, so the pace of the records is the pace of the scores.
+`jjnet prober --interval <seconds>` is the time between two rounds; all probers of a network use the same. The default is 900. No consensus
+rule knows the interval: a score moves with each record, so the pace of the records is the pace of the scores.
 
 | | Good or failed rounds | 300 s | 900 s |
 |---|---|---|---|
@@ -34,9 +34,7 @@ sets 300 explicitly.** No consensus rule knows the interval: a score moves with 
 | Single results in the chain, per day, 5 nodes and 3 probers | | 7 MB | 2.4 MB |
 | Compact records (`proberRecordHeight`), the same network | | 0.3 MB | 0.1 MB |
 
-- **Finality v2:** the member set changes once per epoch (about 12 hours) and drops members that do not vote, so the slower pace changes almost nothing.
-- **Before finality v2** the members of each block are the nodes that are scored at that moment. A dead member counts until its score has fallen, and more than two thirds of the members must sign. In a small
-  set, for example one of three, no block becomes final in that time. Hence 300 s.
+- **Finality:** the member set changes once per epoch (about 12 hours) and drops members that do not vote, so the slower pace changes almost nothing.
 - **Rewards:** a dead node keeps its part of the service share for the same time. On the other hand a restart of some minutes costs a node nothing.
 - A shorter interval is for tests. At 20 s, the earlier default, three probers write 105 MB of single results a day for 5 nodes, and more than 5 nodes no longer fit in the blocks of the built-in miner.
   With compact records it is 4.7 MB, but a prober can write one record per block: an interval below the block time piles up rounds.
@@ -146,8 +144,6 @@ What the log says:
 
 With one own node nobody contradicts it. Every 20 rounds, and when 5 of them wait, the log says `the next number in the chain is N, and M rounds wait`. Compare N now and then with `mined` in
 `/probe-list/<address>` of a node elsewhere.
-
-On a network that gets block times at a later height (`timedHeight`), a node below that height does not count as up to date. A prober there waits until the height is reached.
 
 ## Compact records (`proberRecordHeight`)
 

@@ -163,7 +163,7 @@ impl Talk {
 impl Desk<'_> {
     fn me(&self) -> &str { &self.keys.jj.address }
     fn chain(&self, coin: &str) -> Outcome<Box<dyn crate::other::Other>> { other_chain(self.pick, coin, Some((self.seed, self.no))) }
-    fn with<T>(&self, other: &dyn crate::other::Other, f: impl FnOnce(&World) -> Outcome<T>) -> Outcome<T> { f(&World { jj: &NodeAt(self.node_), network: self.net.signs()?.unwrap_or(""), other, now: now_(), save: &|k| keep_swap(self.keystore, k) }) }
+    fn with<T>(&self, other: &dyn crate::other::Other, f: impl FnOnce(&World) -> Outcome<T>) -> Outcome<T> { f(&World { jj: &NodeAt(self.node_), network: self.net.signs()?, other, now: now_(), save: &|k| keep_swap(self.keystore, k) }) }
     fn amounts(&self, jj_: i64, other: i64, coin: &str) -> Outcome<(String, String)> { Ok((format!("{} JJ", jj(jj_)), format!("{} {}", amount_text(other, open_coin(coin)?.unit), coin))) }
 
     /// Where coins of the other chain arrive
@@ -183,7 +183,7 @@ impl Desk<'_> {
         self.tell_maker(offer, amount)
     }
     pub(super) fn tell_maker(&self, offer: Posted, amount: i64) -> Outcome<()> {
-        self.net.for_swaps()?;
+        self.net.name()?;
         let o = offer.offer.clone();
         let other = o.for_part(amount).ok_or("the offer does not allow this part")?;
         let chain = self.chain(&o.coin)?;
@@ -229,7 +229,7 @@ impl Desk<'_> {
     /// Ok: how many things are still open
     pub(super) fn round(&self, talk: &mut Talk, watch: bool) -> Outcome<usize> {
         let (me, now) = (self.me(), now_());
-        let network = self.net.signs()?.unwrap_or("");
+        let network = self.net.signs()?;
         let (mut open, mut fresh, mut alive) = (0, 0, HashSet::new());
         let kept = read_swaps(self.keystore)?;
         let answer = crate::client::request("GET", &format!("{}/takes/{}", self.node_, me), None, 5000).and_then(|(_, b)| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
@@ -398,13 +398,13 @@ impl Desk<'_> {
         self.accept(q, q.fee)
     }
     /// What locking JJ costs now
-    pub(super) fn lock_fee(&self) -> Outcome<i64> { swap_run::fee_now(&NodeAt(self.node_), self.net.signs()?.unwrap_or(""), chosen_fee(self.pick)?) }
+    pub(super) fn lock_fee(&self) -> Outcome<i64> { swap_run::fee_now(&NodeAt(self.node_), self.net.signs()?, chosen_fee(self.pick)?) }
     /// The most that taking the JJ normally costs, once the own coins are locked
     pub(super) fn claim_most(&self, jj: i64) -> Outcome<i64> { Ok(swap_run::claim_most(chosen_fee(self.pick)?, jj)) }
     /// After the yes: the next step of this swap. What it locks is checked here once more. `fee`: the one in the terms that were agreed to; for locking coins the most that the
     /// claim may cost. No other is paid
     pub(super) fn accept(&self, q: &Question, fee: Option<i64>) -> Outcome<()> {
-        self.net.for_swaps()?;
+        self.net.name()?;
         // the answer to a take goes over the board. The node may have come back without one since the question was asked: then nobody would hear of the lock
         if q.take.is_some() { ask_board(self.node_).map_err(|e| format!("Nothing was done: {e}"))?; }
         match (&q.step, &q.take) {

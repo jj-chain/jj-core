@@ -328,9 +328,8 @@ fn fetch(w: &dyn Way, all: &Mutex<Fetching>, peer: &str, begin: Instant, (want, 
         let whole = each_block(&answer, run, |b| {
             // a run goes further down than needed: what is known already is not looked at
             if n > 0 && y <= ground { return true; }
-            // the hash with a finality records field (v2) or without it (as before); add_block decides which one the height needs
             let hash = hex::encode(next);
-            let good = b["hash"].as_str() == Some(&hash) && height_of(&b) == Some(y) && (crate::chain::block_hash(&b) == hash || block_hash_legacy(&b) == hash);
+            let good = b["hash"].as_str() == Some(&hash) && height_of(&b) == Some(y) && crate::chain::block_hash(&b) == hash;
             let text = if good { b.to_string() } else { String::new() };
             let Some(prev) = before(&b).filter(|_| good && text.len() <= (limits.size)(y)) else { bad = true; return false };
             let mut a = all.lock().unwrap();

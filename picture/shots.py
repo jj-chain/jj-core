@@ -79,7 +79,7 @@ def node_is(**more):
 
 
 def answer(path, body):
-    rules = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    rules = {'network': NET, 'minFee': 100000}
     if NODE.get('opening'):
         return 503, {'hata': 'opening'}
     if path == '/rules':

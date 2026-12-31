@@ -32,27 +32,39 @@ other's mail and messages, and their probers mark each other's nodes down. If yo
 that somebody wrote in a session as "signature invalid", and does not show what you sent from a session yourself. The same holds if you go back to an older wallet, until the next 30-day period begins; after the update the messages are right again, as long as the nodes hold them (a week).
 
 Upgrade one node at a time. If you run several finality members, wait until one votes again (`/status`
-`finalityV2`: `voteQuarantine` is null, and `voteWarning` is null or only names the height where finality v2 starts) before you stop the next.
+`finalityV2`: `voteQuarantine` is null, and `voteWarning` is null) before you stop the next.
 
 ## From 0.2 to 0.3
 
-**0.3 is a program for new networks. Do not start it in a data directory of 0.2.** It is to follow one form of blocks and transactions, the one that a network has from its first block; the older forms are being taken out of it, step by step. A chain
+**0.3 is a program for new networks. It does not go on with a chain of 0.2.** It is to follow one form of blocks and transactions, the one that a network has from its first block; the older forms are being taken out of it, step by step. A chain
 cannot be converted, because its blocks are signed and hashed in the old form. So for a network of 0.2 stay on 0.2, which still gets fixes, and use 0.3 for a new network, in a data directory of its own.
 
 If 0.3 finds a `rules.json` that it does not follow, it says `RULES INVALID` with the reason and ends with exit code 3. It writes nothing into the directory: put the old program back and the node goes on. The reasons so far:
 
 - The rules name no network (`these rules name no network ...`). `jjnet node --network <name> --block-time <seconds>` in an empty directory starts a network; one without a name cannot be started any more.
-- `timedHeight`, `strictBlockHeight` or `feeHeight` is not 1 (`a network needs ...`). They hold from the first block, so they cannot be added to a running chain.
+- The rules have one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin`, `finalityV2Height` and `finalityV2Start` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`).
+  Every network of 0.2 that has a name has some of them, so this is the sentence that its directory gets. Do not take the keys out of the file: the chain in the directory was made with them. In a new network what they switched on holds from the
+  first block, without a key.
 - A key that this program does not know (`rules: unknown key ...`): a typing mistake, or a file for another program. 0.2 followed such a file and said nothing.
 - `p2pEncryption` is `prefer`. The node-to-node transport is either required or off.
 
-**A network of 0.2 that has a name, and those three heights at 1, is not refused yet:** this version opens its directory, writes into it and goes on with its chain. A later step to 0.3 refuses it.
+0.2 refuses a data directory of 0.3 as well (`a network needs timedHeight 1`), and leaves it as it is. [`tests/e2e/two-versions-test.mjs`](../tests/e2e/two-versions-test.mjs) tries both.
 
 A data directory with a `kural.json` and no `rules.json` is not converted any more; 0.2 does that once at its start. `--p2p-encryption prefer` is refused before anything is written, so take it out of a start script; and `/status` `p2p` has no `plain`. The list of known networks in 0.3 is empty.
+
+**The wallet.** The wallet of 0.3 does nothing with a node of 0.2, and it does not open a keystore that names no network (one made before the networks had names): `OTHER NETWORK`. Such a keystore stays as it is, and 0.2 opens it.
+Only `mnemonic` works with it, in a terminal, so nobody needs the old program to read the 24 words. For a network of 0.3 make a new wallet with `create --network <name>`, with new words: the old ones would give the same keys on both networks.
+The scripts that you have must name the network too: `create` and `restore` without `--network` are refused. The node's option `--fee-height` is gone.
+
+Finish what is under way with the wallet of 0.2 before you put 0.3 in its place on a computer: open swaps, purchases of names (their deposit burns after about a day) and payments that are in no block yet. 0.3 cannot finish them, because their
+network is one of 0.2.
 
 ## The desktop program
 
 For the picture and its rooms on Windows. A node that you run yourself is upgraded as above.
+
+**From 0.2 to 0.3 this is no update.** The new file opens, but it does not start the node of a network of 0.2 (the section above); the reason is in the node's log, which its menu opens. It changes nothing: put the old file back.
+What follows holds between two versions of 0.3.
 
 1. Download the new file and check it ([`RELEASING.md`](RELEASING.md)).
 2. Finish what is under way: a purchase of a name, and a swap in which coins are locked. Wait until every payment is in a block. The node that ends in step 3 loses what still waits, and a payment that
@@ -67,7 +79,8 @@ the node only: look whether yours is still there. The wallet is in the folder `J
 messages written in a session appear as "signature invalid", and one from before the room of messages shows none that you sent to others.
 An older file does not know the payments that are kept in `handed-over.json`: wait until they are in blocks, or do what "The wallet's `handed-over.json`" below says, before you go back.
 
-[`tests/update_trials.py`](../tests/update_trials.py) tries both ways with a build of 24 December 2026, and says at its top what it does not prove.
+[`tests/update_trials.py`](../tests/update_trials.py) puts this version in the place of a build of 24 December 2026, which is of 0.2, and then the old one back: it tries what is said about 0.2 above, and says at its top what
+it does not prove. An update between two versions of 0.3 is not tried yet, because there is only one.
 
 ## Backup
 
@@ -82,7 +95,7 @@ copy them yourself:
 | `finality-halt.json` | a halt after conflicting finals, or your decision about it |
 | `rules.json` | the rules; a chain without them does not start |
 | `join.json` | the checkpoint the node started with and the options kept by `jjnet setup` (not every node has it). Without it the node no longer insists on that block |
-| `zincir.jsonl`, `kilit.json` | the chain and the last finality proof; peers have the chain |
+| `zincir.jsonl` | the chain; peers have it |
 | `hizmet.jsonl`, `zarflar.jsonl`, `dosya/` | sites, mailboxes, mail, messages, files |
 
 **Do not copy `vote-log-marker.json`.** The node tells by it whether the vote log is the one it wrote last. If you copied the whole directory or a disk
@@ -145,28 +158,23 @@ the new rules are refused when the file is read again, and the right ones come f
 - **From H on there is no rollback for one node.** The old rules are another chain. A fault found after H needs a new release that all operators install.
 - A height can be moved or taken back only while it is ahead of the tip, with a new rules file and hash, installed by everyone.
 
-## Activating finality v2
+## Starting a network with finality
 
-The order matters. Do not start a step before the one above it is confirmed.
+Finality runs from the first block on, and nothing switches it on later. The rules file names the first members (`firstMembers`), and it cannot be changed once there is a chain. So this comes before the first block. The order matters.
 
-1. **The release everywhere.** Publish the release that supports the pinned start block (`finalityV2Start`).
-   Every operator installs it with the **old** rules file. An older program drops peers that announce the pin, and would not apply it.
-2. **Check the version, node by node.** Every known node must show the release's number in `/status` `version`, and its operator
-   confirms the commit from `jjnet --version` or the start log; the commit is not public. `peerVersionClaims` on your own node shows peers you may have forgotten. An unknown node is a reason to wait, not to assume.
-3. **Enough members.** At least 5 scored finality members. (The program needs 3; with 3 or 4, one or two silent nodes stop finality.) The goal is at least 3 operators; as long as one runs them all, a final says only that this operator's nodes voted for it.
-4. **The rules file with the pinned start block.** Choose S: an existing, recent block, final under the old rule, whose state has those members.
-   `finalityV2Start` holds its height and hash. The node warns when the set at S has fewer members than `finalityMinMembers`.
-5. **The height in the future.** The same file sets `finalityV2Height` H, with time for every operator to install it. The program refuses a pin
-   without the height, so steps 4 and 5 are one file. Rehearse it on a copy of the chain with `verify-chain`. Publish the file and its rules
-   hash in two places. Operators install it as in "Every upgrade", with `--rules-hash`.
-   **Every member restarts with the new file while the chain is still more than 2E blocks below H** (1440 with the default values, about a day), and
-   stays connected to at least two peers. A node writes its vote-log marker only with `finalityV2Height` in its rules, so an identity from
-   before has none and starts in quarantine. More than 2E below H that ends as soon as the node has synced, because no vote can exist yet. Closer to H all such members
-   would be quarantined together, and finality could not start without `--finality-vote-now`. So choose H well above 2E, for example several days ahead.
-6. **Check again before H:** every known node reports the new `rulesHash` *and* the version of step 2, and every member
-   shows `finalityV2.voteQuarantine` null. Do this while there are still more than 2E blocks to H. If one is missing, move H while it is still ahead.
-7. **After H:** `/status` `finalityV2`: `active`, then the first final voted by the members, then finals at a normal pace, `halted` stays null.
-8. Only then consider `bondHeight`.
+1. **Enough members.** At least 5 nodes. (The program needs 3; with 3 or 4, one or two silent nodes stop finality.) The goal is at least 3 operators; as long as one runs them all, a final says only that this operator's nodes voted for it.
+2. **One address from each, made where the node will run.** Each operator installs the program and runs `jjnet node --data <dir> --print-address`. It makes the node's key in that directory, with the marker of its empty vote log, and prints the
+   address. Only the address goes to whoever writes the rules. Do not move the key to another directory afterwards: without the marker the node withholds its votes, as after a restore.
+3. **The rules file.** `firstMembers` is the list of these addresses. Everybody who takes part should be able to see whose they are. The probers' keys (`probers`) are named in the same file, and at least two of three probers have to
+   run soon after the start: from the third epoch on the members are chosen by their scores, and a first member without one leaves.
+   `jjnet node --data <dir> --network <name> --block-time 60 --first-members <address>,<address>,...` writes a small file of this kind, `ops/testnet/rules.mjs` a whole one. Publish the file and its rules hash in two places.
+4. **Start all of them,** each with `--rules-hash` and `--peers`. The program refuses a file with fewer first members than `finalityMinMembers`, or with one of them twice.
+5. **Look at `/status` `finalityV2`.** Until a block is final, `firstMembers` says how many there are, how many have a vote in the chain, and who is missing. More than two thirds of all of them must vote. `voteQuarantine` must be null on every one: a
+   node that names a height there has a key that came without its marker. If that is a third or more of them, no block becomes final for days, and with three members never. Start it once with `--finality-vote-now`; for a key that has never voted this is safe.
+   Then `final` grows with every block and `halted` stays null.
+6. Only then consider `bondHeight`.
+
+If the first final block is more than an epoch above the first block, it is marked RECOVERY. On a network that has no other users yet, start again with a new name instead.
 
 ## Probers: which node is their own
 
@@ -229,7 +237,7 @@ What the node does (tests: `tests/chain_file.rs`, `blocks_on_disk.rs`, `votelog_
 | `finality-halt.json` present | Stays halted until you decide | README.md, "The limit W" |
 
 These files are replaced in one step (a new version is written beside the old one, synced, and renamed), so a crash leaves the old one or the new one: `rules.json`,
-`kilit.json`, `zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, a prober's `<key file>.state`, the chain file when another chain is adopted, and the wallet's
+`zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, a prober's `<key file>.state`, the chain file when another chain is adopted, and the wallet's
 `name-commits.json`. `kimlik.json`, `noise-key.json`, the prober's key and the keystore are made whole or not at all, and never overwritten. A backup that fails leaves the earlier one of the
 day. A leftover `*.new` is an unfinished version and can be deleted while the node is stopped.
 The wallet's `handed-over.json` is replaced in one step too. An older wallet does not read it. So before you go back to one, run `send-again` for each keystore,
@@ -242,5 +250,5 @@ it, and a newer one takes over a data directory as it is.
 
 If you move the chain file away, keep `oy-kaydi.jsonl`, `vote-log-marker.json`, `finality-halt.json` and `join.json`. A file `zincir.jsonl.left-<height>` holds a branch that the node gave up for its checkpoint
 ([`JOINING.md`](JOINING.md)); the node does not read it, and it is not in the backup. A node without its chain has forgotten which blocks were final, and
-follows what its peers show it. Start it with peers you trust, and with finality v2 compare a recent final block with another operator, or
+follows what its peers show it. Start it with peers you trust, and compare a recent final block with another operator, or
 pass it as `--finality-checkpoint`.

@@ -15,7 +15,7 @@ use std::time::Instant;
 const PORT: u16 = 40_123;
 const GOOD: &str = "http://192.0.2.1:7801";
 const EVIL: &str = "http://192.0.2.66:7801";
-fn rules() -> Value { json!({ "timedHeight": 1, "blockTime": 1000, "p2pEncryption": "require", "network": "join-1", "strictBlockHeight": 1, "feeHeight": 1 }) }
+fn rules() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "join-1" }) }
 fn altered() -> Value { let mut r = rules(); r["p2pEncryption"] = json!("off"); r }
 /// what the nodes at these addresses answer; nothing goes over the network
 fn fetch(url: &str) -> Option<Value> { match url { GOOD => Some(rules()), EVIL => Some(altered()), _ => None } }
@@ -288,7 +288,7 @@ fn what_the_program_says_to_the_page_is_keys_and_values() {
         for c in ask(body)["checks"].as_array().unwrap() { assert!(known(&c["what"]) && known(&c["key"]) && c.get("text").is_none(), "{c}"); }
     }
     for body in [json!({ "kind": "new", "dir": dir }), json!({ "kind": "new", "network": "a", "blockTime": "60", "dir": "x" }), json!({ "kind": "rules", "peers": GOOD, "dir": dir }), json!({ "kind": "catalogue", "network": "x", "dir": dir }),
-        json!({ "kind": "rules", "rulesFile": "{\"finalityV2Height\":5}", "peers": "192.0.2.9:1", "dir": dir }), json!({ "kind": "new", "network": "a", "blockTime": "60", "dir": std::env::current_exe().unwrap().to_string_lossy() })] {
+        json!({ "kind": "rules", "rulesFile": "{\"network\":\"n\",\"finalityV2Height\":5}", "peers": "192.0.2.9:1", "dir": dir }), json!({ "kind": "new", "network": "a", "blockTime": "60", "dir": std::env::current_exe().unwrap().to_string_lossy() })] {
         let e = ask(body.clone())["problem"].clone();
         assert!(known(&e["key"]) && e["values"].is_array() && e.as_object().unwrap().len() == 3, "{body}: {e}");
     }

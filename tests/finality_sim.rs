@@ -2219,7 +2219,7 @@ fn restored_world(forgotten_to: i64, same_chain: bool, e: i64, tip_rule: bool) -
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(LOG_FILE), backup.iter().map(|l| vote_log_line(l) + "\n").collect::<String>()).unwrap();
     let mut log = VoteLog::open(Some(&dir), &a[0].address, ROOT, tip_rule).0;
-    log.synced(synced, 0, e, false, 1);
+    log.synced(synced, 0, e, false);
     let floor = match log.guard() { Guard::Floor(_, f) => *f, _ => synced };
     let (mut first, mut pairs) = (0, 0);
     for h in synced..=n {
