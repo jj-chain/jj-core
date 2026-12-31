@@ -87,3 +87,5 @@ docker volume rm jj-prober jj-seed          # the keys too: the seed gets a new 
 docker network rm jj-testnet
 docker rmi jj-testnet
 ```
+
+A version up to 0.2.0 ends on `docker stop` only if its container was started with `--init`, as above. Without it the node runs on until Docker ends it by force. Later ones end by themselves in both cases.

@@ -60,7 +60,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/history.rs` | `jjnet history`: what came into and went out of the wallet's own accounts. |
 | `src/client.rs` | A small HTTP client for talking to a node. |
 | `src/strict.rs` | Reads JSON that says one thing only: a text in which a key stands twice is refused. |
-| `src/stop.rs`, `src/version.rs`, `src/picture.rs` | `jjnet stop`; the version and commit that `jjnet --version` prints; the start of the desktop program. |
+| `src/stop.rs`, `src/ending.rs`, `src/version.rs`, `src/picture.rs` | `jjnet stop`; how a node and a prober end when the system asks (SIGTERM, Ctrl+C; Unix); the version and commit that `jjnet --version` prints; the start of the desktop program. |
 | `src/node/`, `src/wallet_cli/`, `src/prober/` | Parts of `src/node.rs`, `src/wallet_cli.rs` and `src/prober.rs`. |
 | `src/lib.rs` | The list of all these modules. |
 | `src/bin/` | `jjnet` (node and wallet in one program) and small tools, such as `verify-chain`, which checks a chain file from its first block without a node. |
@@ -116,7 +116,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   again: `jjnet folder --data <dir>` shows the new digest, `jjnet folder-yes <dir> <digest> own` says yes to it. Take it out in the same way.
 - `--offers 0`: the node carries no offers (PROTOCOL.md, "Offers"). It takes blocks with swaps like any other. To keep it in the folder, write `"offers": "0"` as above.
 - `jjnet folder --data <dir>` says what the node in a folder will do when it is started (network, whether it mines, for whom, with whom it speaks, and how many blocks of a chain it brings along), as one line of JSON. It starts nothing. `digest` is of all that decides this; `jjnet folder-yes <dir> <digest>` writes down that somebody was shown it and said yes, and refuses if the folder is another by then. It also refuses a folder with more in it than `rules.json`, `join.json` and `zincir.jsonl`: the other files are a node's own (`more` names them), and a folder from somebody else must not bring them. `own` behind the digest says that it is your own node. A node in a folder of somebody else belongs started with `--check-entry 1`: then the rules and the checkpoint are checked as at a first start, and a checkpoint or `fromGenesis` in the folder's own `join.json` counts for nothing. With this option the node starts only in a folder that is in the list as it is now.
-- `jjnet stop --data <dir>` ends a node. One that `jjnet supervisor` keeps running is ended with `jjnet supervisor stop`.
+- `jjnet stop --data <dir>` ends a node. One that `jjnet supervisor` keeps running is ended with `jjnet supervisor stop`. On Linux and macOS a node also ends between two writes on SIGTERM and Ctrl+C; a second signal ends it at once.
 - `jjnet supervisor` starts the node and starts it again when it ends or no longer answers, and copies its data once a day (the last 7 days are kept). `status` shows how it goes, `backup` makes today's copy now.
   Its jobs are in `bekci.json` (PROTOCOL.md, "Supervisor config"); without that file there is one, `jjnet mine`. Backups: [`docs/UPGRADING.md`](docs/UPGRADING.md).
 - More nodes join with `--peers http://127.0.0.1:7801`, the same `--network`, and the network's rules: either a copy of

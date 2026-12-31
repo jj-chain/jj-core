@@ -16,6 +16,7 @@ pub mod pin;
 pub mod pmap;
 pub mod setup;
 pub mod stop;                 // jjnet stop
+mod ending;                   // SIGTERM and Ctrl+C
 pub mod strict;
 pub mod sshsig;
 pub mod own_console;
