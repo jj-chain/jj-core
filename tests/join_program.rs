@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
-fn rules() -> Value { json!({ "timedHeight": 1, "blockTime": 200, "window": 20, "initialWork": 256, "p2pEncryption": "require", "network": "join-1", "strictBlockHeight": 1, "feeHeight": 1 }) }
+fn rules() -> Value { json!({ "blockTime": 200, "window": 20, "initialWork": 256, "p2pEncryption": "require", "network": "join-1" }) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 /// A port whose gateway port (10 above) is free too. No number is given out twice in one run, so a test keeps its own, also while nobody listens there
 fn free_port() -> u16 {
@@ -83,11 +83,14 @@ fn a_folder_with_rules_that_are_refused_is_not_touched() {
     }
     let d = Dir::new("old");
     let with = |k: &str, v: Value| { let mut r = rules(); r[k] = v; r };
+    let old = "RULES INVALID: these rules are of a network of jjnet 0.2 (they have timedHeight). This program does not open it; use jjnet 0.2 for that network";
     let unnamed = "RULES INVALID: these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
     for (i, (rules, says, whole)) in [
         // the network that was there first
-        (json!({ "timedHeight": 3000, "blockTime": 60000, "window": 20, "initialWork": 65536, "scoreHeight": 3100, "feeHeight": 5000 }), unnamed, true),
-        (json!({ "timedHeight": 3000, "blockTime": 60000 }), unnamed, false),
+        (json!({ "timedHeight": 3000, "blockTime": 60000, "window": 20, "initialWork": 65536, "scoreHeight": 3100, "feeHeight": 5000 }), old, true),
+        // one with a name and all that jjnet 0.2 asked for
+        (json!({ "network": "join-1", "timedHeight": 1, "strictBlockHeight": 1, "blockLimitHeight": 1, "blockTime": 1000 }), old, true),
+        (json!({ "blockTime": 60000 }), unnamed, false),
         (with("p2pEncryption", json!("prefer")), "RULES INVALID: rules: p2pEncryption must be \"require\" or \"off\", not \"prefer\"", true),
         (with("aRuleOfALaterProgram", json!(1)), "RULES INVALID: rules: unknown key 'aRuleOfALaterProgram'", true),
     ].into_iter().enumerate() {
@@ -113,7 +116,7 @@ fn a_folder_with_rules_that_are_refused_is_not_touched() {
     let (code, out) = jjnet(&["node", "--port", &free_port().to_string(), "--data", &dir], &d.0);
     assert!(code == 3 && out.contains("RULES MISSING") && !Path::new(&dir).join("rules.json").exists() && !Path::new(&dir).join("zincir.jsonl").exists(), "{out}");
     // rules without a name from a peer, by their hash: refused too, and not kept. The folder is not as before then (the node has made its key), so the node does not say that it is
-    let r = json!({ "timedHeight": 3000, "blockTime": 60000 });
+    let r = json!({ "blockTime": 60000 });
     let (hash, peer) = (jj_core::rules::hash(&r), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
     let from = format!("http://{}", peer.local_addr().unwrap());
     std::thread::spawn(move || for mut s in peer.incoming().flatten() {
@@ -590,9 +593,9 @@ fn a_chain_in_a_foreign_folder_does_not_skip_the_first_checks() {
     let n = Node::known(&d, port, &dir, &k, &[], None, &[("mine", "0")]);
     until("running", 20, || n.height() > 0);
 }
-/// a named network has times, the strict block form and the fee rule from block 1: a new one gets them, and rules without them start nothing
+/// a new network gets no key of jjnet 0.2, and rules with one of them start nothing
 #[test]
-fn a_named_network_starts_only_with_the_three_rules() {
+fn a_network_starts_only_without_the_keys_of_jjnet_0_2() {
     let d = Dir::new("three");
     let start = |dir: &Path, more: &[&str]| {
         let port = free_port().to_string();
@@ -611,19 +614,15 @@ fn a_named_network_starts_only_with_the_three_rules() {
     let _ = p.kill(); let _ = p.wait();
     assert!(runs, "the new network runs");
     let r: Value = serde_json::from_slice(&std::fs::read(made.join("rules.json")).unwrap()).unwrap();
-    for k in ["timedHeight", "strictBlockHeight", "feeHeight"] { assert_eq!(r[k], 1, "{k}"); }
-    // options that contradict it: refused, and no rules file stays that would stop the next start too
-    let not = d.0.join("not");
-    refused(&mut start(&not, &["--network", "three-1", "--block-time", "1", "--fee-height", "5"]), "needs feeHeight 1 (it is 5)");
-    assert!(!not.join("rules.json").exists());
-    // a rules file without one of them
-    for k in ["timedHeight", "strictBlockHeight", "feeHeight"] {
+    const OLD: [&str; 8] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight"];
+    for k in OLD { assert!(r.get(k).is_none(), "{k}"); }
+    for k in OLD {
         let dir = d.0.join(k);
         std::fs::create_dir_all(&dir).unwrap();
         let mut old = r.clone();
-        old.as_object_mut().unwrap().remove(k);
+        old[k] = json!(1);
         std::fs::write(dir.join("rules.json"), old.to_string()).unwrap();
-        refused(&mut start(&dir, &[]), &format!("needs {k} 1 (it is not set)"));
+        refused(&mut start(&dir, &[]), &format!("these rules are of a network of jjnet 0.2 (they have {k})"));
     }
 }
 /// `finality-halt.json` can hold a decision, and the block in it limits the chain like a checkpoint. In a folder of somebody else it is not our decision

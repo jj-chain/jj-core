@@ -34,7 +34,7 @@ const CHECK: i64 = 1;
 
 /// the rules the proof of work of a stored block depends on, besides the blocks themselves
 fn pow_rules(root: &str, c: &Config) -> String {
-    json!([CHECK, root, c.timed_height, c.randomx_height, c.randomx_version == 2, c.randomx_epoch.unwrap_or(RX_EPOCH), c.randomx_lag.unwrap_or(RX_LAG)]).to_string()
+    json!([CHECK, root, c.randomx_height, c.randomx_version == 2, c.randomx_epoch.unwrap_or(RX_EPOCH), c.randomx_lag.unwrap_or(RX_LAG)]).to_string()
 }
 
 pub struct Verified {

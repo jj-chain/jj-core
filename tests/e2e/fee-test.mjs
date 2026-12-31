@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { wallet, transferTx, nameTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
+import { wallet, transferTx, buyName, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { siteManifest } from './lib/mailbox.mjs';
 import { freePorts, started } from './lib/ports.mjs';
 
@@ -24,7 +24,7 @@ const get = async (p) => { try { const r = await fetch(U + p, { signal: AbortSig
 const post = async (p, body) => { try { const r = await fetch(U + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) }); return await r.json(); } catch { return null; } };
 const until = async (cond, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await cond()) return Date.now() - t; await sleep(300); } return -1; };
 const NET = 'fee-1', [PORT] = await freePorts(1), U = 'http://127.0.0.1:' + PORT;
-const COMMON = ['--port', String(PORT), '--name', 'fee', '--data', data, '--difficulty', '8', '--rate', '4000', '--fee-height', '1', '--site-grace', '5', '--cleanup-interval', '1'];
+const COMMON = ['--port', String(PORT), '--name', 'fee', '--data', data, '--difficulty', '8', '--rate', '4000', '--site-grace', '5', '--cleanup-interval', '1'];
 const start = async (extra) => { mkdirSync(data, { recursive: true }); proc = spawn(NODE, [...COMMON, ...extra], { stdio: 'ignore' }); await started(proc, PORT, async () => !!(await get('/tip')), 60000); };
 const stop = async () => { proc?.kill(); proc = null; await sleep(900); };
 const balance = async (w) => (await get('/status'))?.bakiye?.[w.address] || 0;
@@ -63,12 +63,12 @@ try {
   const h0 = (await get('/tip')).yukseklik, ts = await until(async () => (await suspended(s[0])) === true, 60000), h1 = (await get('/tip')).yukseklik;
   check(`stake withdrawn again: no new grace period, site suspended again within ${h1 - h0} blocks (the first time it waited more than 5 blocks)`, ts >= 0 && h1 - h0 <= 3, JSON.stringify([h0, h1, ts]));
   // a name counts in place of the first 1 JJ: an account with a name but no JJ left
-  const nt = await post('/tx', { tx: nameTx(s[1], 'stake-test', await seq(s[1]), NET) });
+  const nt = await buyName(s[1], 'stake-test', NET, { get, post });
   await until(async () => (await get('/name/stake-test'))?.sahip === s[1].address, 40000);
   await pay(s[1], w, (await balance(s[1])) - MIN_FEE);
   await until(async () => (await balance(s[1])) === 0, 40000);
   const y2 = await site(s[1], 'named', 1); await sleep(9000);
-  check('an account with a name publishes a site without holding JJ, and it stays online', nt?.sonuc === null && y2?.tamam === true && (await suspended(s[1])) === false, JSON.stringify([nt, y2, await balance(s[1])]));
+  check('an account with a name publishes a site without holding JJ, and it stays online', nt.commit?.sonuc === null && nt.reveal?.sonuc === null && y2?.tamam === true && (await suspended(s[1])) === false, JSON.stringify([nt, y2, await balance(s[1])]));
 
   console.log('2) full queue');
   await stop(); await start(['--mine', '0', '--queue-limit', '4']);

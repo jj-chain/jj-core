@@ -62,9 +62,9 @@ impl Net {
         let t = signed_for(&self.z.config, &p, vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(node)), ("is", json!("mesaj")), ("basari", json!(ok)), ("sira", json!(self.seq(&p.address)))]);
         self.send(&t);
     }
-    fn pay(&mut self, to: &str, amount: i64) { let t = transfer_tx_(&self.miner, to, amount, MIN_FEE, self.seq(&self.miner.address), Some(&self.z.config.network)); self.send(&t); }
-    fn bond(&mut self, a: &Account) { let t = bond_tx(a, MIN_FEE, self.seq(&a.address), Some(&self.z.config.network)); self.send(&t); }
-    fn unbond(&mut self, a: &Account) { let t = unbond_tx(a, MIN_FEE, self.seq(&a.address), Some(&self.z.config.network)); self.send(&t); }
+    fn pay(&mut self, to: &str, amount: i64) { let t = transfer_tx_(&self.miner, to, amount, MIN_FEE, self.seq(&self.miner.address), &self.z.config.network); self.send(&t); }
+    fn bond(&mut self, a: &Account) { let t = bond_tx(a, MIN_FEE, self.seq(&a.address), &self.z.config.network); self.send(&t); }
+    fn unbond(&mut self, a: &Account) { let t = unbond_tx(a, MIN_FEE, self.seq(&a.address), &self.z.config.network); self.send(&t); }
     /// what the chain says to a tx that must be refused (nothing is queued)
     fn refused(&mut self, t: &Value) -> &'static str { self.z.add_tx(t).expect("must be refused") }
     fn fin(&self) -> &fin::ChainFinality { self.z.finality_v2_tip().unwrap() }
@@ -533,8 +533,6 @@ fn without_the_key_nothing_changes() {
         (n.z.tip.clone(), n.z.state().balance.clone(), n.z.state().supply, n.fin().sets.sets.clone(), n.fin().branch.finals())
     };
     assert_eq!(run(Value::Null), run(json!(1000)));
-    // nor before the fee rule
-    for t in [bond_tx(&acct(100), MIN_FEE, 0, None), unbond_tx(&acct(100), MIN_FEE, 0, None)] { assert_eq!(apply_tx(&mut State::empty(), &t, &net::old(json!({}))), Some("kind")); }
     // a block that carries one is refused with the old error
     let mut n = Net::new(&rules(json!({ "bondHeight": null }), json!({})), 100..104);
     let (mut b, _) = n.z.candidate(&acct(1).address, 10, 0);

@@ -58,7 +58,7 @@ try {
   check('the first block of each links to the root of its network (sha256("JJ ag " + name))', iA?.yukseklik === 1 && iA.onceki === root('test-1') && iB?.yukseklik === 1 && iB.onceki === root('test-b'), JSON.stringify([iA?.onceki, iB?.onceki]));
 
   // ---- txs: a tx carries the name of its network and does not pass on another one
-  check('the rules of a new network: a transaction names it, blocks in their strict form and the fee rule, all from block 1', [rA, rB].every((r) => ['networkSigHeight', 'strictBlockHeight', 'feeHeight', 'timedHeight'].every((k) => r?.[k] === 1)), JSON.stringify([rA?.networkSigHeight, rB?.networkSigHeight]));
+  check('the rules of a new network have no key of a network of 0.2', [rA, rB].every((r) => r && ['timedHeight', 'timeHeight', 'strictBlockHeight', 'blockLimitHeight', 'feeHeight', 'networkSigHeight', 'transferHeight', 'nameCommitHeight'].every((k) => !(k in r))), JSON.stringify([rA, rB]));
   const bs = await until(async () => (await get(u(A) + '/status'))?.bag === w2.address, 40000);
   check(`the node's reward bind tx (network name + work stamp) entered the chain (${(bs / 1000).toFixed(1)} s)`, bs >= 0, JSON.stringify((await get(u(A) + '/status'))?.bag));
   const seq = async (port, c) => (await get(u(port) + '/seq/' + c.address))?.sira ?? 0;

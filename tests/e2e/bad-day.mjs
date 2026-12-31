@@ -61,7 +61,8 @@ class World {
     this.broken = 0;
     const RATE = 4000, shares = Object.values(this.homes).reduce((a, b) => a + b, 0);
     this.rate = (n) => RATE * this.homes[n] / shares;
-    this.rules = JSON.stringify({ network: 'bad-day', networkSigHeight: 1, difficulty: 8, timedHeight: 1, blockTime: this.block, window: 20, initialWork: Math.round(RATE * this.block / 1000), feeHeight: 1, strictBlockHeight: 1 });
+    // the program from before the fixes is of 0.1.0: it asks for two more keys, which this one refuses
+    this.rules = JSON.stringify({ network: 'bad-day', difficulty: 8, blockTime: this.block, window: 20, initialWork: Math.round(RATE * this.block / 1000), ...(OLD ? { networkSigHeight: 1, feeHeight: 1, timedHeight: 1, strictBlockHeight: 1 } : {}) });
     this.ways = Object.keys(this.homes).map((n, i) => this.lineOf(n, PORTS[1 + HOMES + i]));
   }
   /** the way of one home to the seed */

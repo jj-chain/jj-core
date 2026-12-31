@@ -84,7 +84,7 @@ fn main() {
     let expiry = number("--expiry", 0);
     let mut prune = number("--prune", 0);
     let miner = option("--miner").unwrap_or_else(|| "302a300506032b65700321001111111111111111111111111111111111111111111111111111111111111111".into());
-    let config = Config { difficulty: 4, timed_height: Some(1), block_time: Some(number("--block-time", 60_000) as f64), randomx_height: Some(1), randomx_version: version, randomx_epoch: Some(number("--epoch", 2048)), randomx_lag: Some(number("--lag", 64)), randomx_initial_work: Some(number("--initial-work", 1000) as f64), ..Default::default() };
+    let config = Config { difficulty: 4, block_time: Some(number("--block-time", 60_000) as f64), randomx_height: Some(1), randomx_version: version, randomx_epoch: Some(number("--epoch", 2048)), randomx_lag: Some(number("--lag", 64)), randomx_initial_work: Some(number("--initial-work", 1000) as f64), ..Default::default() };
     let v2 = version == 2;
     let mut z = Chain::new_(config.clone());
     let mut candidates: HashMap<u64, (Value, String)> = HashMap::new();

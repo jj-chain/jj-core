@@ -17,11 +17,14 @@
 // connection(), public_key_of (IPv6 /64 grouping). Those are covered end to end by tests/e2e/p2p-robustness-test.mjs.
 // Run: cargo test --release --test fuzz_smoke
 use jj_core::bridge::{bind_decode, bind_text, eth_address, eth_sign, is_bridge_name, sol_address, sol_sign};
-use jj_core::chain::{apply_tx, block_hash, find_work, payouts_sorted, sig_valid, tx_fee, Chain, Config, Name, State, MIN_FEE, UNIT};
+use jj_core::chain::{apply_tx, block_hash, find_work, name_commit_hash, payouts_sorted, sig_valid, tx_fee, Chain, Commit, Config, Name, State, MIN_FEE, UNIT};
 use jj_core::services::{base64_decode, base64_encode, content_type_ok, parse_percent, read_address, verify_mailbox_manifest, verify_site, write_address, FILE_LIMIT, SITE_FILE_COUNT, SITE_LIMIT};
-use jj_core::wallet::{account_from_seed, derive_mailbox, mailbox_manifest, name_tx, open_envelope, open_keystore, seal_envelope, site_manifest, transfer_tx, transfer_tx_, Account};
+use jj_core::wallet::{account_from_seed, derive_mailbox, mailbox_manifest, name_commit_tx, name_reveal_tx, name_tx, open_envelope, open_keystore, seal_envelope, site_manifest, transfer_tx, transfer_tx_, Account};
 use serde_json::{json, Map, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+#[path = "common/net.rs"]
+mod net;
+use net::NET;
 
 const N: usize = 20_000;
 const SPKI: &str = "302a300506032b6570032100";
@@ -158,7 +161,7 @@ fn mutate_json_text(v: &Value, r: &mut Rng) -> Option<Value> {
     serde_json::from_slice(&b).ok()
 }
 fn sum_ok(d: &State) -> Result<(), String> {
-    let total: i64 = d.balance.values().sum::<i64>() + d.swaps.total();
+    let total: i64 = d.balance.values().sum::<i64>() + d.swaps.total() + d.commits.values().map(|c| c.deposit).sum::<i64>();
     if total != d.supply { return Err(format!("supply {} != sum of balances {}", d.supply, total)); }
     if let Some((a, b)) = d.balance.iter().find(|(_, b)| **b < 0) { return Err(format!("negative balance {} for {}", b, a)); }
     Ok(())
@@ -167,7 +170,7 @@ fn sum_ok(d: &State) -> Result<(), String> {
 /// After a single apply_tx (outside a block) the fee has left the sender's balance but is paid to the miner only by the
 /// block, so supply exceeds the balances by exactly the fee collected: either 0 (no fee charged) or the tx's fee.
 fn sum_ok_with_fee(d: &State, t: &Value) -> Result<(), String> {
-    let total: i64 = d.balance.values().sum::<i64>() + d.swaps.total();
+    let total: i64 = d.balance.values().sum::<i64>() + d.swaps.total() + d.commits.values().map(|c| c.deposit).sum::<i64>();
     let held = d.supply - total;
     if held != 0 && held != tx_fee(t) { return Err(format!("supply {} - sum of balances {} = {}, expected 0 or the fee {}", d.supply, total, held, tx_fee(t))); }
     if let Some((a, b)) = d.balance.iter().find(|(_, b)| **b < 0) { return Err(format!("negative balance {} for {}", b, a)); }
@@ -343,28 +346,28 @@ fn apply_tx_never_applies_a_mutated_tx_and_keeps_supply() {
     for x in &a { base.balance.insert(x.address.clone(), 1000 * UNIT); }
     base.supply = 4000 * UNIT;
     base.names.insert("beta", Name { owner: a[1].address.clone(), expiry: 1_000_000, reg: -1, prev_end: -1 });
-    let plain = Config { difficulty: 1, probers: vec![prober.address.clone()], transfer_height: Some(1), network: "fuzznet".into(), ..Default::default() };
-    let strict = Config { fee_height: Some(1), ..plain.clone() };
-    let named = Config { network_sig_height: Some(1), ..plain.clone() };
-    let probe = |net: Option<&str>| { let mut f = vec![("tur", json!("deneme")), ("gon", json!(prober.address)), ("dugum", json!(a[1].address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(0))]; if let Some(n) = net { f.push(("ag", json!(n))); } prober.signed(f) };
-    let txs = |net: Option<&str>| vec![
-        transfer_tx_(&a[0], &a[1].address, 5 * UNIT, MIN_FEE, 0, net),
-        name_tx(&a[0], "alpha", 0, net),
-        transfer_tx(&a[1], "beta", &a[2].address, MIN_FEE, 0, net),
-        probe(net),
-    ];
-    let mut cases: Vec<(&Config, Value)> = Vec::new();
-    for t in txs(None) { cases.push((&plain, t.clone())); cases.push((&strict, t)); }
-    for t in txs(Some("fuzznet")) { cases.push((&named, t)); }
+    // a commitment that the first account may reveal now
+    const SALT: &str = "0123456789abcdef0123456789abcdef";
+    base.commits.insert((a[0].address.clone(), name_commit_hash("alpha", SALT, &a[0].address)), Commit { height: 5, deposit: UNIT / 2, used: false });
+    base.supply += UNIT / 2;
+    let plain = Config { difficulty: 1, probers: vec![prober.address.clone()], network: NET.into(), ..Default::default() };
+    let mut cases: Vec<(&Config, Value)> = [
+        transfer_tx_(&a[0], &a[1].address, 5 * UNIT, MIN_FEE, 0, NET),
+        name_commit_tx(&a[0], "gamma", SALT, UNIT, MIN_FEE, 0, NET),
+        name_reveal_tx(&a[0], "alpha", SALT, 0, NET),
+        name_tx(&a[1], "beta", 0, NET),
+        transfer_tx(&a[1], "beta", &a[2].address, MIN_FEE, 0, NET),
+        net::probe(prober, &a[1].address, "mesaj", true, 0),
+        net::bind(&a[2], &a[0].address, 0),
+    ].into_iter().map(|t| (&plain, t)).collect();
     // a lock, and a claim of one that is there (the secret is 07 07 ...)
     base.swaps.lock("ab".repeat(32), jj_core::swap::Lock { from: a[0].address.clone(), to: a[2].address.clone(), amount: UNIT, hash: "4bb06f8e4e3a7715d201d573d0aa423762e55dabd61a2c02278fa56cc6d294e0".into(), height: 1000, time: 0, returns: None });
     base.supply += UNIT;
-    let swaps = Config { swap_height: Some(1), ..strict.clone() };
+    let swaps = Config { swap_height: Some(1), ..plain.clone() };
     for t in [
-            a[1].signed(vec![("tur", json!("takas-kilit")), ("gon", json!(a[1].address)), ("al", json!(a[2].address)), ("miktar", json!(3 * UNIT)), ("ozet", json!("cd".repeat(32))), ("son", json!(500)), ("vakit", json!(1000)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]),
-            a[2].signed(vec![("tur", json!("takas-al")), ("gon", json!(a[2].address)), ("kilit", json!("ab".repeat(32))), ("acar", json!("07".repeat(32))), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]),
+            net::signed(&a[1], vec![("tur", json!("takas-kilit")), ("gon", json!(a[1].address)), ("al", json!(a[2].address)), ("miktar", json!(3 * UNIT)), ("ozet", json!("cd".repeat(32))), ("son", json!(500)), ("vakit", json!(1000)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]),
+            net::signed(&a[2], vec![("tur", json!("takas-al")), ("gon", json!(a[2].address)), ("kilit", json!("ab".repeat(32))), ("acar", json!("07".repeat(32))), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]),
     ] { cases.push((&swaps, t)); }
-    cases.push((&plain, a[2].signed(vec![("tur", json!("bag")), ("gon", json!(a[2].address)), ("odul", json!(a[0].address)), ("sira", json!(0))])));
     for (cfg, t) in &cases {
         let mut d = base.clone();
         assert_eq!(apply_tx(&mut d, t, cfg), None, "template must be valid: {}", t);
@@ -394,7 +397,7 @@ fn a_changed_prober_record_applies_only_in_the_exact_form() {
     let mut r = Rng::new(0x5eed_0018);
     let (prober, mut n) = (acct(4), (1..=4u8).map(|i| acct(i).address).collect::<Vec<_>>());
     n.sort();
-    let cfg = Config { difficulty: 1, probers: vec![prober.address.clone()], fee_height: Some(1), score_height: Some(1), prober_set_height: Some(1), prober_record_height: Some(1), network: "fuzznet".into(), ..Default::default() };
+    let cfg = Config { difficulty: 1, probers: vec![prober.address.clone()], score_height: Some(1), prober_set_height: Some(1), prober_record_height: Some(1), network: "fuzznet".into(), ..Default::default() };
     let mut base = State::empty();
     base.height = 10;
     base.probe_lists.insert(prober.address.clone(), probes::ProbeList { first: 9, last: 9, records: 1, only: false, nodes: std::sync::Arc::new(n[..2].iter().map(|x| probes::Seen { node: x.as_str().into(), height: 9, record: 1 }).collect()) });
@@ -431,8 +434,9 @@ fn block_on(z: &Chain, parent: &str, miner: &str, txs: Vec<Value>) -> Value {
     let height = z.height_at(parent) + 1;
     let fees: i64 = txs.iter().map(tx_fee).sum();
     let payouts: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0 });
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
+    let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": z.config.difficulty, "txler": txs, "odeme": Value::Object(payouts), "nonce": 0, "zaman": z.next_time(parent, 1_700_000_000_000), "is": z.next_work(parent) as i64 });
+    let work = b["is"].as_i64();
+    find_work(&mut b, work, z.config.difficulty, 0, u64::MAX).expect("pow");
     b
 }
 
@@ -441,18 +445,18 @@ fn add_block_keeps_invariants_for_any_accepted_block() {
     let mut r = Rng::new(0x5eed_0008);
     const NOW: i64 = 1_800_000_000_000;
     let (miner, other) = (acct(9), acct(10));
-    // difficulty 0: every hash is "enough", so mutated blocks with a recomputed hash get past the proof of work and reach the tx and payout rules
-    let mut z = Chain::new_(Config { difficulty: 0, ..Default::default() });
+    // difficulty 0: the first four blocks need the work 1, and every hash is "enough" for that, so mutated blocks with a recomputed hash get past the proof of work and reach the tx and payout rules
+    let mut z = Chain::new_(Config { difficulty: 0, network: NET.into(), ..Default::default() });
     let mut templates = Vec::new();
     for h in 0..3 {
-        let txs = if h == 1 { vec![transfer_tx_(&miner, &other.address, UNIT, 0, 0, None)] } else { vec![] };
+        let txs = if h == 1 { vec![transfer_tx_(&miner, &other.address, UNIT, MIN_FEE, 0, NET)] } else { vec![] };
         let tip = z.tip.clone();
         let b = block_on(&z, &tip, &miner.address, txs);
         z.add_block(&b, NOW).expect("template block");
         templates.push(b);
     }
     let tip = z.tip.clone();
-    templates.push(block_on(&z, &tip, &other.address, vec![transfer_tx_(&other, &miner.address, UNIT / 2, 0, 0, None)]));
+    templates.push(block_on(&z, &tip, &other.address, vec![transfer_tx_(&other, &miner.address, UNIT / 2, MIN_FEE, 0, NET)]));
     let mut accepted = 0;
     for _ in 0..N {
         let t = r.pick(&templates).clone();

@@ -36,23 +36,35 @@ Upgrade one node at a time. If you run several finality members, wait until one 
 
 ## From 0.2 to 0.3
 
-**0.3 is a program for new networks. Do not start it in a data directory of 0.2.** It is to follow one form of blocks and transactions, the one that a network has from its first block; the older forms are being taken out of it, step by step. A chain
+**0.3 is a program for new networks. It does not go on with a chain of 0.2.** It is to follow one form of blocks and transactions, the one that a network has from its first block; the older forms are being taken out of it, step by step. A chain
 cannot be converted, because its blocks are signed and hashed in the old form. So for a network of 0.2 stay on 0.2, which still gets fixes, and use 0.3 for a new network, in a data directory of its own.
 
 If 0.3 finds a `rules.json` that it does not follow, it says `RULES INVALID` with the reason and ends with exit code 3. It writes nothing into the directory: put the old program back and the node goes on. The reasons so far:
 
 - The rules name no network (`these rules name no network ...`). `jjnet node --network <name> --block-time <seconds>` in an empty directory starts a network; one without a name cannot be started any more.
-- `timedHeight`, `strictBlockHeight` or `feeHeight` is not 1 (`a network needs ...`). They hold from the first block, so they cannot be added to a running chain.
+- The rules have one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight` and `nameCommitHeight` (`these rules are of a network of jjnet 0.2 (they have timedHeight) ...`).
+  Every network of 0.2 that has a name has some of them, so this is the sentence that its directory gets. Do not take the keys out of the file: the chain in the directory was made with them. In a new network what they switched on holds from the
+  first block, without a key.
 - A key that this program does not know (`rules: unknown key ...`): a typing mistake, or a file for another program. 0.2 followed such a file and said nothing.
 - `p2pEncryption` is `prefer`. The node-to-node transport is either required or off.
 
-**A network of 0.2 that has a name, and those three heights at 1, is not refused yet:** this version opens its directory, writes into it and goes on with its chain. A later step to 0.3 refuses it.
+0.2 refuses a data directory of 0.3 as well (`a network needs timedHeight 1`), and leaves it as it is. [`tests/e2e/two-versions-test.mjs`](../tests/e2e/two-versions-test.mjs) tries both.
 
 A data directory with a `kural.json` and no `rules.json` is not converted any more; 0.2 does that once at its start. `--p2p-encryption prefer` is refused before anything is written, so take it out of a start script; and `/status` `p2p` has no `plain`. The list of known networks in 0.3 is empty.
+
+**The wallet.** The wallet of 0.3 does nothing with a node of 0.2, and it does not open a keystore that names no network (one made before the networks had names): `OTHER NETWORK`. Such a keystore stays as it is, and 0.2 opens it.
+Only `mnemonic` works with it, in a terminal, so nobody needs the old program to read the 24 words. For a network of 0.3 make a new wallet with `create --network <name>`, with new words: the old ones would give the same keys on both networks.
+The scripts that you have must name the network too: `create` and `restore` without `--network` are refused. The node's option `--fee-height` is gone.
+
+Finish what is under way with the wallet of 0.2 before you put 0.3 in its place on a computer: open swaps, purchases of names (their deposit burns after about a day) and payments that are in no block yet. 0.3 cannot finish them, because their
+network is one of 0.2.
 
 ## The desktop program
 
 For the picture and its rooms on Windows. A node that you run yourself is upgraded as above.
+
+**From 0.2 to 0.3 this is no update.** The new file opens, but it does not start the node of a network of 0.2 (the section above); the reason is in the node's log, which its menu opens. It changes nothing: put the old file back.
+What follows holds between two versions of 0.3.
 
 1. Download the new file and check it ([`RELEASING.md`](RELEASING.md)).
 2. Finish what is under way: a purchase of a name, and a swap in which coins are locked. Wait until every payment is in a block. The node that ends in step 3 loses what still waits, and a payment that
@@ -67,7 +79,8 @@ the node only: look whether yours is still there. The wallet is in the folder `J
 messages written in a session appear as "signature invalid", and one from before the room of messages shows none that you sent to others.
 An older file does not know the payments that are kept in `handed-over.json`: wait until they are in blocks, or do what "The wallet's `handed-over.json`" below says, before you go back.
 
-[`tests/update_trials.py`](../tests/update_trials.py) tries both ways with a build of 24 December 2026, and says at its top what it does not prove.
+[`tests/update_trials.py`](../tests/update_trials.py) puts this version in the place of a build of 24 December 2026, which is of 0.2, and then the old one back: it tries what is said about 0.2 above, and says at its top what
+it does not prove. An update between two versions of 0.3 is not tried yet, because there is only one.
 
 ## Backup
 

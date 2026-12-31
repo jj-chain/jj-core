@@ -10,7 +10,7 @@
 // Node::members is private and needs a running node, so this file can only show the Chain side; the node side is documented here.
 // Also node-level and not reachable from Chain: add_sig dedups only per (hash, address); finality_sign signs once per height.
 //
-// Blocks use the old SHA-256 rule with difficulty 1 (no timed rule), so every block adds the same work (2^1) and
+// Blocks have their SHA-256 hash as proof of work, and with a window of 2 the required work never changes: every block adds 2, and
 // "heavier" simply means "more blocks".
 //
 // Run: cargo test --release --test finality_rules -- --nocapture       known defects: ... -- --ignored
@@ -27,7 +27,7 @@ fn miner() -> Account { acct(1) }
 fn members(n: usize) -> Vec<Account> { (0..n).map(|i| acct(100 + i as u8)).collect() }
 fn chain_with(m: &[Account]) -> Chain {
     let list: Vec<String> = m.iter().map(|a| a.address.clone()).collect();
-    Chain::new_(Config::from_rules(&json!({ "finalityMembers": list }), DIFF))
+    Chain::new_(Config::from_rules(&json!({ "finalityMembers": list, "window": 2 }), DIFF))
 }
 /// a finality vote: { adres, imza } with imza = sign("kilit|" + hash)
 fn vote(a: &Account, h: &str) -> Value { json!({ "adres": a.address, "imza": a.sign_(format!("kilit|{}", h).as_bytes()) }) }
@@ -48,8 +48,11 @@ fn block_on(z: &Chain, parent: &str, who: &str) -> Value {
     b.insert("txler".into(), Value::Array(txs));
     b.insert("odeme".into(), Value::Object(payouts));
     b.insert("nonce".into(), json!(0));
+    b.insert("zaman".into(), json!(z.next_time(parent, 0)));
+    let work = z.next_work(parent) as i64;
+    b.insert("is".into(), json!(work));
     let mut b = Value::Object(b);
-    find_work(&mut b, None, z.config.difficulty, 0, u64::MAX).expect("pow");
+    find_work(&mut b, Some(work), z.config.difficulty, 0, u64::MAX).expect("pow");
     b
 }
 fn hash_of(b: &Value) -> String { b["hash"].as_str().unwrap().to_string() }
@@ -103,7 +106,7 @@ fn two_thirds_threshold_is_strictly_more_than_two_thirds() {
 #[test]
 fn no_members_means_no_finality() {
     // without members (rules key absent) nothing can be finalized, whatever is sent
-    let mut z = Chain::new_(Config::from_rules(&json!({}), DIFF));
+    let mut z = Chain::new_(Config::from_rules(&json!({ "window": 2 }), DIFF));
     assert!(z.config.finality_members.is_empty());
     let h = add_on_root(&mut z, &miner().address);
     let m = members(3);

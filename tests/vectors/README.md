@@ -50,3 +50,7 @@ They are used by `tests/crypto_vectors.rs`, and the Noise vector by `tests/p2p_n
 ## Made with `ssh-keygen`
 
 `sshsig.json`: signatures made with `ssh-keygen -Y sign` (OpenSSH) and throwaway keys that were deleted right after. Only public data. It is used by `tests/sshsig_vectors.rs`.
+
+## Stamps that the tests use
+
+`bind-stamps.json`: the work stamps of the reward addresses in `tests/free_tx_queue.rs`, searched once, because each takes about a million hashes. It is no vector: the test makes the file again if it is told to.

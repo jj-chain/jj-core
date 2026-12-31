@@ -31,6 +31,7 @@ mod tests {
     use super::super::tests::{http, test_node};
     use super::*;
     use crate::finality::{Checkpoint, Link, Vote};
+    use crate::wallet::transfer_tx_;
 
     fn get(d: &mut Node, path_: &str) -> (u16, Value) { let r = d.request("GET", path_, b""); (r.code_, serde_json::from_slice(&r.body).unwrap()) }
     fn of(d: &mut Node, address: &str) -> Value { let (code_, v) = get(d, &format!("/balance/{}", address)); assert_eq!(code_, 200, "{}", v); v }
@@ -61,7 +62,7 @@ mod tests {
         assert_eq!(of(&mut d, &a.address), json!({ "yukseklik": 1, "bakiye": mined, "sira": 0, "kilitYuksekligi": 0, "kesin": null }), "nothing is final yet");
         assert_eq!(of(&mut d, &b.address), json!({ "yukseklik": 1, "bakiye": 0, "sira": 0, "kilitYuksekligi": 0, "kesin": null }), "no entry");
         // a waiting payment counts for the next sequence number (as in /seq), not for the balance
-        let tx = a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(5)), ("ucret", json!(MIN_FEE)), ("sira", json!(0))]);
+        let tx = transfer_tx_(&a, &b.address, 5, MIN_FEE, 0, &d.z.config.network);
         assert_eq!(d.z.add_tx(&tx), None);
         let waiting = agrees(&mut d, &a.address);
         assert_eq!((&waiting["bakiye"], &waiting["sira"]), (&json!(mined), &json!(1)));
@@ -92,7 +93,8 @@ mod tests {
         let mut d = test_node(mpsc::channel().0);
         let (a, b, m) = (crate::wallet::account_from_seed([1; 32]), Identity::new_(), Identity::new_());
         d.z.config.finality_members = vec![m.address.clone()];
-        let pay = |amount: i64, seq: i64| a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(amount)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]);
+        let network = d.z.config.network.clone();
+        let pay = |amount: i64, seq: i64| transfer_tx_(&a, &b.address, amount, MIN_FEE, seq, &network);
         for _ in 0..2 { mine(&mut d, &a.address); }
         let (fork, has) = (d.z.tip.clone(), d.z.state().balance[&a.address]);
         let first = block(&d, &fork, &[]);
@@ -118,7 +120,8 @@ mod tests {
     fn a_waiting_transaction_whose_number_is_used_is_gone_with_the_block() {
         let mut d = test_node(mpsc::channel().0);
         let (a, b) = (crate::wallet::account_from_seed([1; 32]), Identity::new_());
-        let pay = |amount: i64, seq: i64| a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(amount)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]);
+        let network = d.z.config.network.clone();
+        let pay = |amount: i64, seq: i64| transfer_tx_(&a, &b.address, amount, MIN_FEE, seq, &network);
         let shows = |d: &mut Node| {
             let (all, own, seq) = (get(d, "/pending").1, get(d, &format!("/pending/{}", a.address)).1, get(d, &format!("/seq/{}", a.address)).1["sira"].as_i64().unwrap());
             assert_eq!(all, own);
@@ -156,7 +159,8 @@ mod tests {
         let mut d = test_node(mpsc::channel().0);
         let (a, b, none) = (crate::wallet::account_from_seed([1; 32]), crate::wallet::account_from_seed([2; 32]), Identity::new_().address);
         for x in [&a, &b] { mine(&mut d, &x.address); }
-        let pay = |x: &crate::wallet::Account, seq: i64| x.signed(vec![("tur", json!("para")), ("gon", json!(x.address)), ("al", json!(none)), ("miktar", json!(1)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]);
+        let network = d.z.config.network.clone();
+        let pay = |x: &crate::wallet::Account, seq: i64| transfer_tx_(x, &none, 1, MIN_FEE, seq, &network);
         for i in 0..500 { assert_eq!(d.z.add_tx(&pay(&a, i)), None); }
         let own = [pay(&b, 0), pay(&b, 1)];
         for t in &own { assert_eq!(d.z.add_tx(t), None); }
@@ -198,7 +202,7 @@ mod tests {
     #[test]
     fn with_finality_v2_a_recovery_final_does_not_count() {
         let mut d = test_node(mpsc::channel().0);
-        let rules = json!({ "stateDepth": 7, "finalityV2Height": 3, "strictBlockHeight": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) },
+        let rules = json!({ "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) },
             "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
         d.z = Chain::new_(Config::from_rules(&rules, 1));
         let (a, members): (Identity, Vec<Identity>) = (Identity::new_(), (0..4).map(|_| Identity::new_()).collect());

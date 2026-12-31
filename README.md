@@ -134,8 +134,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, run at least 5; the goal is that they belong to at least 3 operators).
   The order of the steps is in [`docs/UPGRADING.md`](docs/UPGRADING.md), "Activating finality v2". Give every operator a `rules.json` with
   `"finalityV2Start": { "height": S, "hash": "<hash of block S>" }`, and a FUTURE
-  `"finalityV2Height": H`, far enough ahead for everyone to restart (days). `"strictBlockHeight"` must be at or below H: if the network does
-  not have it yet, set it to the same H. (What the rules demand: [specification](docs/SPECIFICATION.md), 9.3 and 10.2.) Peers of this release or later without the new keys stay connected until H; older ones drop out at once. Do the same on a new
+  `"finalityV2Height": H`, far enough ahead for everyone to restart (days). (What the rules demand: [specification](docs/SPECIFICATION.md), 9.3 and 10.2.) Peers of this release or later without the new keys stay connected until H; older ones drop out at once. Do the same on a new
   network once it has members. `--finality-v2-height 1` starts a new test chain with finality from its first block, but such a chain
   has no members at first: its first final comes after about 4 epochs and is RECOVERY, and forks from that time keep the limits of RECOVERY.
 - When a node has itself verified two branches with conflicting finals, it either ignores the other branch, with a warning in the log and in `/status`
@@ -266,7 +265,7 @@ them, the wallet says so first.
 
 `create --network <name>` (and `restore --network <name>`) makes a keystore for one network only. With a node of any other network the wallet
 refuses it before it asks for the password. A keystore without a network is one of jjnet 0.2; with a node of this
-program the wallet refuses it with `OTHER NETWORK`. Make a new one from its words with `restore --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
+program the wallet refuses it with `OTHER NETWORK`. Only `mnemonic` shows its words, in a terminal. Make a new one with `create --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
 A program that calls the wallet can add `--expect-network <name>`: then nothing is done if the node or the
 keystore is of another network. The wallet asks the node for its network once per run, and signs with the name in the keystore.
 

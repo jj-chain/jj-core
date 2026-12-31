@@ -4,7 +4,7 @@
 // Run: cargo test --release --test number_forms_nodes
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{find_work, Chain};
+use jj_core::chain::find_work;
 use jj_core::client::{get_json, request};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -16,17 +16,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn numbers() -> Value { json!({ "blockTime": 60_000, "initialWork": 2 }) }
-/// `n` blocks, a minute apart; the height of the fourth is written `4.0` if `spelled`. They are made without the strict form, which would refuse that one
+/// `n` blocks, a minute apart; the height of the fourth is written `4.0` if `spelled`, and the ones after it stand on that one
 fn blocks(n: i64, spelled: bool) -> Vec<Value> {
-    let mut rules = numbers();
-    (rules["timedHeight"], rules["feeHeight"]) = (json!(1), json!(1));
-    let mut z = Chain::new_(net::old(rules));
+    let (mut z, mut below) = (net::chain(numbers()), net::root());
     (1..=n).map(|h| {
         let (mut b, work) = z.candidate("m", 0, 0);
         b["zaman"] = json!(1_700_000_000_000i64 + h * 60_000);
-        if spelled && h == 4 { b["yukseklik"] = json!(4.0); }
         find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
         z.add_block(&b, i64::MAX).unwrap();
+        // no chain takes such a block, so its branch is made of copies of the good one's blocks
+        if spelled && h >= 4 {
+            b["onceki"] = json!(below);
+            if h == 4 { b["yukseklik"] = json!(4.0); }
+            find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        }
+        below = id(&b).to_string();
         b
     }).collect()
 }
@@ -67,7 +71,7 @@ fn a_block_in_another_spelling_is_refused_and_the_node_goes_on() {
     // the spelling is all that is wrong with it: the same blocks with a plain 4 are good
     let mut z = net::chain(numbers());
     for b in &good { assert_eq!(z.add_block(b, i64::MAX), Ok(())); }
-    assert_eq!((z.add_block(&bad[3], i64::MAX), z.add_block(&bad[4], i64::MAX)), (Err("format"), Err("unknown-parent")));
+    assert_eq!((z.add_block(&bad[3], i64::MAX), z.add_block(&bad[4], i64::MAX)), (Err("height"), Err("unknown-parent")));
 
     let dir = std::env::temp_dir().join(format!("jj-number-forms-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -95,7 +99,7 @@ fn a_block_in_another_spelling_is_refused_and_the_node_goes_on() {
     // in a longer, heavier chain that a peer names
     until("the peer has given the block", || given.load(Ordering::SeqCst) > 0);
     // and by itself, on a block that the node has
-    assert_eq!(push(&node, &bad[3]), json!({ "sonuc": "format" }));
+    assert_eq!(push(&node, &bad[3]), json!({ "sonuc": "height" }));
     assert_eq!(tip(&node), Some((7, id(&good[6]).to_string())), "it keeps the chain it has");
     // the honest chain grows, and the node follows
     assert_eq!(push(&honest, &good[7]), json!({ "sonuc": null }));

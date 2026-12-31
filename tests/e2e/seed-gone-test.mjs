@@ -24,7 +24,7 @@ const state = async () => JSON.stringify([await get(A, '/tip'), await get(B, '/t
 // the way to each node: what the others know is the address of its line, which can be cut
 let open = true;
 const lines = [[LINE_A, A], [LINE_B, B]].map(([from, to]) => { const s = net.createServer((a) => { if (!open) return a.destroy(); const b = net.connect(to, '127.0.0.1'); for (const [x, y] of [[a, b], [b, a]]) { x.pipe(y); x.on('error', () => y.destroy()); x.on('close', () => y.destroy()); } }); s.listen(from, '127.0.0.1'); return s; });
-const rules = JSON.stringify({ network: 'seed-gone-test', networkSigHeight: 1, p2pEncryption: 'require', difficulty: 8, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 2000, feeHeight: 1, strictBlockHeight: 1 });
+const rules = JSON.stringify({ network: 'seed-gone-test', p2pEncryption: 'require', difficulty: 8, blockTime: 1000, window: 20, initialWork: 2000 });
 const run = new Map(), folder = (port) => join(temp, part + port);
 const start = (port, extra) => { const d = folder(port); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'rules.json'), rules); const p = spawn(EXE, ['node', '--port', String(port), '--name', 'n' + port, '--data', d, '--peer-interval', '1', '--discovery-interval', '1', '--peer-drop', '4', '--rate', '4000', ...extra]); p.log = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (x) => { p.log += x; }); p.gone = new Promise((r) => p.on('exit', r)); run.set(port, p); };
 const stop = async (port) => { run.get(port).kill(); await run.get(port).gone; };
