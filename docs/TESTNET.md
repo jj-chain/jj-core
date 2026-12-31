@@ -1,7 +1,7 @@
 # The public test network: runbook
 
 For the maintainer and the people who run its machines. **It does not run yet.** This file and [`ops/testnet`](../ops/testnet) are the
-preparation. For people who only want to take part: [`TESTNET-JOIN.md`](TESTNET-JOIN.md).
+preparation. For people who only want to take part: [`TESTNET-JOIN.md`](TESTNET-JOIN.md). How a private one has done since December 2026: [`TEST-RUN-2026-12.md`](TEST-RUN-2026-12.md).
 
 - Its coins have no value, now or later. The network can be reset at any time; then everything on it is gone.
 - It is a network of its own, with its own name. Nothing of it can be used on another network, and nothing is carried over.
