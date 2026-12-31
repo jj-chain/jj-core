@@ -183,7 +183,7 @@ again every `--bind-renew` seconds (600).
 Who holds a `.eth` name. Every step asks contracts on Ethereum about `labelhash = keccak256("ayse")`:
 
 1. The registry of `.eth` in version 2 of ENS (`getState(labelhash)`) comes first; it knows every name. Status "registered": the latest owner it names holds the name, and no other contract is asked.
-2. Status "available": nobody holds it. Never registered: no such name. Ended with an owner less than 28 days ago: not settled, only that owner can renew it. Else: ended.
+2. Status "available": nobody holds it. Never registered: no such name. Ended less than 28 days ago: not settled, only the holder can renew it. That holds for a name that had not moved as well: its end here is 62 days after the one in version 1, so it has the same 90 days. Else: ended.
 3. Status "reserved": the name has not moved to version 2, and the contracts of version 1 decide by steps 4 to 6.
 4. The end at the registrar (`nameExpires(labelhash)`). 0: no such name. Ended less than 90 days ago: not settled, only the holder can renew it. Longer ago: ended.
 5. The owner of the token at the registrar (`ownerOf(labelhash)`) holds the name.

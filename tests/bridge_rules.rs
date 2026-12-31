@@ -342,7 +342,7 @@ fn a_name_in_the_second_version_of_ens_belongs_to_the_owner_there() {
     // available: what version 1 still says does not count
     n.state("ayse", 0, 0, "");
     assert_eq!(n.look(&ENS, "ayse.eth", SELLER), Ok(Verdict::NoName));
-    for (end, owner, is) in [(NOW, BUYER, Verdict::Unsettled), (NOW - 28 * 86_400 + 1, BUYER, Verdict::Unsettled), (NOW - 28 * 86_400, BUYER, Verdict::Expired), (NOW, "", Verdict::Expired)] {
+    for (end, owner, is) in [(NOW, BUYER, Verdict::Unsettled), (NOW - 28 * 86_400 + 1, BUYER, Verdict::Unsettled), (NOW - 28 * 86_400, BUYER, Verdict::Expired), (NOW, "", Verdict::Unsettled), (NOW - 28 * 86_400 + 1, "", Verdict::Unsettled), (NOW - 28 * 86_400, "", Verdict::Expired)] {
         n.state("ayse", 0, end, owner);
         for who in [SELLER, BUYER] { assert_eq!(n.look(&ENS, "ayse.eth", who), Ok(is), "{end} {owner}"); }
     }

@@ -253,7 +253,8 @@ pub fn ens_style_check(rpcs: &[String], system: &EnsStyle, name_: &str, signer: 
             (2, _, None) => return Err(UNREADABLE),
             (2, _, owner) => return Ok(whose(owner)),
             (0, 0, _) => return Ok(Verdict::NoName),
-            (0, end, owner) => return Ok(if owner.is_some() && !is_expired(end.saturating_add(GRACE_SECS_V2), now) { Verdict::Unsettled } else { Verdict::Expired }),
+            // with an owner or without one: a name that had not moved is renewed in this time as well, its end here is 62 days behind the one in version 1
+            (0, end, _) => return Ok(if is_expired(end.saturating_add(GRACE_SECS_V2), now) { Verdict::Expired } else { Verdict::Unsettled }),
             _ => {}
         }
     }
