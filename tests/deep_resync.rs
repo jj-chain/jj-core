@@ -62,7 +62,7 @@ fn blocks(z: &Chain) -> Vec<Value> { z.path_(&z.tip).iter().rev().map(|h| z.bloc
 /// a block that the chain holds without having looked at it, on its tip
 fn put_unchecked(z: &mut Chain, b: &Value) {
     z.contents.put(&id(b), b);
-    let head = jj_core::chain::Block::new(z.height_at(&z.tip) + 1, jj_core::headers::Id::of(&z.tip).unwrap(), None, None, 0.0);
+    let head = jj_core::chain::Block { prev: jj_core::headers::Id::of(&z.tip).unwrap(), height_field: z.height_at(&z.tip) + 1, time: 0, work: 0, total: 0.0 };
     z.blocks.insert(&id(b), head);
 }
 fn copy(z: &Chain) -> Chain { let mut c = chain(&z.config.finality_v2_start.as_ref().unwrap().1); for b in blocks(z) { add(&mut c, &b); } c }

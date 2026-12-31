@@ -7,7 +7,7 @@ blocks made under an old rule stay valid under it, so a historic mistake is a ru
 |---|---|---|
 | **A. Consensus rules** (sections 1 to 12) | when a block is valid, and the state after it | another chain |
 | **B. Which chain a node follows** (sections 13 to 15) | choice between valid blocks, the clock, halts. Two correct nodes can differ for a while | following another branch, or none |
-| **C. Network** (section 16) | how blocks and transactions travel | no contact |
+| **C. Network** (section 15) | how blocks and transactions travel | no contact |
 
 Names and their English meaning: [`PROTOCOL.md`](../PROTOCOL.md). Reasons for default values, what a node keeps and passes on, mail, sites and the
 encrypted transport are there too. Test vectors: [`tests/vectors/spec`](../tests/vectors/spec), one file per subject, named in each section (**Vectors:**).
@@ -22,8 +22,8 @@ valid or invalid is. Where a block breaks several rules, the order of the checks
   [5 Transactions](#5-transactions) · [6 Order of events in a block](#6-order-of-events-in-a-block) · [7 Probers and scores](#7-probers-and-scores) ·
   [8 Rewards](#8-rewards) · [9 Rules file and heights](#9-rules-file-and-heights) · [10 Finality v2: records, sets, finals](#10-finality-v2-records-sets-finals) ·
   [11 Bonds](#11-bonds) · [12 Parameters](#12-parameters)
-- B: [13 Fork choice](#13-fork-choice) · [14 Conflicting finals](#14-conflicting-finals) · [15 Finality v1](#15-finality-v1)
-- C: [16 Exchange](#16-exchange)
+- B: [13 Fork choice](#13-fork-choice) · [14 Conflicting finals](#14-conflicting-finals)
+- C: [15 Exchange](#15-exchange)
 - [17 Not specified](#17-not-specified)
 
 ---
@@ -69,9 +69,7 @@ chain reaches their limits.
 A **plain integer** is a JSON number written as digits with at most a minus sign before them: no point, no exponent, not `-0`, and in the range above. (JSON itself has neither leading zeros nor a plus sign.) **Writers write
 plain integers only.**
 
-- **From `strictBlockHeight` on** a block is invalid if any number in it, at any depth and in its transactions too, is no plain integer (3.5).
-- **Below that height** the value counts, not the spelling: `5`, `5.0` and `5e0` are all 5 in an integer field, and a number above 2^53 - 1 is in none. But the spelling is part of what is hashed and signed, in the
-  compact form of 2.2: `5` stays `5`, `5.0` and `5e0` become `5.0`. No known program has ever written such a number; a chain could still hold one.
+A block is invalid if any number in it, at any depth and in its transactions too, is no plain integer (3.5): `5.0` and `5e0` have the value of `5`, but another text, and the text is what is hashed and signed.
 
 ### 2.2 JSON and its compact form
 
@@ -143,13 +141,13 @@ The root is the `onceki` of the first block: `sha256("JJ ag " || name)`, where t
 | `yukseklik` | integer | height: parent + 1 |
 | `onceki` | string | the `hash` of the parent, or the root |
 | `kazan` | string | who gets the rest of the reward and the fees |
-| `zorluk` | integer | leading zero bits of the hash, in blocks without time (4.1). From `timedHeight` on it has no meaning and is not checked; the program writes the network's difficulty |
+| `zorluk` | integer | any integer: it has no meaning and is compared with nothing. It is hashed. The program writes D (4.4) |
 | `txler` | array | the transactions, in order |
 | `odeme` | object | payouts: address -> units (8) |
 | `nonce` | integer | free; with RandomX 0 to 2^32 - 1 |
 | `oylar` | array | finality records (10.1); absent if there are none; only from H on |
-| `zaman` | integer | time of the block, UNIX time in milliseconds; from `timedHeight` on |
-| `is` | integer | required work (4.4); from `timedHeight` on |
+| `zaman` | integer | time of the block, UNIX time in milliseconds |
+| `is` | integer | required work (4.4) |
 | `hash` | string | 3.3 |
 
 The order of the keys in a block is free. It changes the block's text but neither its hash nor its size. The program writes them in the order of this table.
@@ -177,25 +175,16 @@ value `null` is there and is hashed as `null`. Below H, and on a network without
 
 ### 3.4 Size
 
-The size of a block is the number of bytes of its compact form **with `hash`** and without a line feed. From `blockLimitHeight` on a block has at most `blockMaxTxs`
+The size of a block is the number of bytes of its compact form **with `hash`** and without a line feed. A block has at most `blockMaxTxs`
 transactions and at most `blockMaxBytes` bytes (12), with the values of its own height (`too-large`).
 
 ### 3.5 Strict form
 
-From `strictBlockHeight` on a block is valid only if (`format`)
+A block is valid only if (`format`)
 
-- it has no other fields than those of 3.2, `zaman` and `is` only from `timedHeight` on, `oylar` only from H on;
-- `zorluk` is an integer, `nonce` an integer of at least 0, `kazan` a string, `txler` an array, `odeme` an object, and `oylar`, if there, an array;
+- it has no other fields than those of 3.2, and `oylar` only from H on;
+- `zorluk`, `zaman` and `is` are integers, `nonce` is an integer of at least 0, `kazan` a string, `txler` an array, `odeme` an object, and `oylar`, if there, an array;
 - every number anywhere in the block, also inside the transactions and in fields that no rule reads, is a plain integer (2.1).
-
-Below that height:
-
-- additional fields are ignored and not hashed;
-- `kazan` can be anything. The balance that gets the reward is named by a text: a string is itself, a missing field `undefined`, `null` is `null`, everything else its compact form. That is only the name of the balance: the hashed text has `kazan` as it is in
-  the block, and no `k` if it is missing;
-- a missing `txler`, or one that is no array, counts as empty. An entry of it that is no object makes the block invalid (`tx-sig`);
-- `nonce` can be anything while the proof of work is SHA-256 (4.1), because only the hash covers it. With RandomX it must be an integer from 0 to 2^32 - 1 (`rules`);
-- `zaman` or `is` with the value `null` is there, so below `timedHeight` it makes the block invalid (`rules`).
 
 ### 3.6 Validity
 
@@ -207,14 +196,13 @@ A block is checked in this order. The state before is the state of the parent, w
 | 2 | `yukseklik` is an integer | `height` |
 | 3 | count and size (3.4) | `too-large` |
 | 4 | strict form (3.5) | `format` |
-| 5 | with H set: no `oylar` below H. At or above H, if there is an `oylar`, its form (10.1). Without H the field is ignored | `oylar-height`, `oylar-format` |
-| 6 | below `timedHeight`: neither `zaman` nor `is`; proof of work 4.1 | `rules`, `bad-pow` |
-| 7 | `onceki` is the root or a known valid block | `unknown-parent` |
-| 8 | height is the parent's + 1 | `height` |
-| 9 | from `timedHeight` on: `zaman` and `is` are integers (`rules`); time (4.2: `time-behind`, then `time-ahead`); `is` is the required work of 4.4 (`bad-pow`); with RandomX the range of `nonce` (`rules`); proof of work 4.1 or 4.3 (`bad-pow`) | as named |
-| 10 | every transaction, in order (5 and 6) | `tx-` and the name of section 5 or 7; `unauthorized` becomes `tx-auth` |
-| 11 | `odeme` (8) | `payouts` |
-| 12 | from H on: S is on the block's chain; then the finality records (10) | `v2-start`; `oy-...`, `kanit-...` |
+| 5 | if there is an `oylar`, its form (10.1) | `oylar-format` |
+| 6 | `onceki` is the root or a known valid block | `unknown-parent` |
+| 7 | height is the parent's + 1 | `height` |
+| 8 | time (4.2: `time-behind`, then `time-ahead`); `is` is the required work of 4.4 (`bad-pow`); with RandomX the range of `nonce` (`rules`); proof of work 4.1 or 4.3 (`bad-pow`) | as named |
+| 9 | every transaction, in order (5 and 6) | `tx-` and the name of section 5 or 7; `unauthorized` becomes `tx-auth` |
+| 10 | `odeme` (8) | `payouts` |
+| 11 | from H on: S is on the block's chain; then the finality records (10) | `v2-start`; `oy-...`, `kanit-...` |
 
 **Vectors:** the `chain-*.json` files. Each has the rules, the difficulty, blocks in the order in which they are given to a node, the result of each, and the state after each valid one.
 
@@ -222,24 +210,18 @@ A block is checked in this order. The state before is the state of the parent, w
 
 ### 4.1 SHA-256
 
-**Below `timedHeight`** (always, without that key): `zorluk` is at least the network's difficulty D, and the hash begins with at least `zorluk` zero bits. Work of the block:
-2^`zorluk`. D is the rules key `difficulty`. If a rules file does not have it, D is an option of the program (`--difficulty`, 16 if that is not given either); **then the rules hash does not cover it**, and every node of the network has to be given
-the same value. If `zorluk` is not a whole number (possible only below `strictBlockHeight`), the number of zero bits is compared with it rounded down, and the work is still 2^`zorluk`, computed as a double.
-
-**From `timedHeight` on, below `randomxHeight`**: the hash, read as a 256-bit big-endian number, times `is` is below 2^256. Work of the block: `is`.
+Below `randomxHeight` (always, without that key): the hash, read as a 256-bit big-endian number, times `is` is below 2^256. Work of the block: `is`.
 
 ### 4.2 Time
 
-From `timedHeight` on:
-
-- `zaman` is greater than the parent's `zaman`. The first block with a time, whose parent has none, has no lower limit.
-- `zaman` is at most the node's network clock plus 7,200,000 ms; from `timeHeight` on plus `futureLimit` ms (180,000 if the key is absent).
+- `zaman` is greater than the parent's `zaman`. The first block of a network has no lower limit.
+- `zaman` is at most the node's network clock plus `futureLimit` ms (180,000 if the key is absent).
 
 The second rule depends on the moment. A block that is refused for it can be valid later, so it must not be remembered as invalid. It is not applied to a past chain.
 
 ### 4.3 RandomX
 
-From `randomxHeight` on, if `timedHeight` is reached too. The algorithm is RandomX with the standard parameters: <https://github.com/tevador/RandomX>, commit
+From `randomxHeight` on. The algorithm is RandomX with the standard parameters: <https://github.com/tevador/RandomX>, commit
 `6fe0e390acc28a50bfe7f59603c2a6effae4a7cd`, its `doc/specs.md`. `third_party/RandomX` is that commit (one file has other line ends); `scripts/check-randomx.sh` compares them. `randomxVersion` 2 selects the
 second version of the algorithm (`doc/design_v2.md` and the flag `RANDOMX_FLAG_V2` of the same commit); 1 and an absent key mean version 1.
 
@@ -271,14 +253,17 @@ Work of the block: `is`. **Vectors:** `randomx.json`, `chain-randomx-v1.json`, `
 
 `is` must be equal to the value computed here from the parent p. Let T = `blockTime` in ms (60,000), N = `window` (20).
 
-1. Go back from p and take blocks as long as they have a time (from `timedHeight` on), at most N + 1 blocks. If the new block is a RandomX block, take only blocks at or above `randomxHeight`.
+1. Go back from p and take at most N + 1 blocks. If the new block is a RandomX block, take only blocks at or above `randomxHeight`.
 2. With fewer than 4 blocks: `is` = `initialWork`, or 2^D if that key is absent; for a RandomX block `randomxInitialWork` (1000).
 3. Otherwise let n = number of blocks - 1 and, in doubles,
    - span = max(n * T / 4, min(n * T * 4, time of the newest - time of the oldest)), the products from left to right;
    - total = sum of `is` of the n **newest** blocks, from the newest on (the oldest is not counted);
    - `is` = max(16, floor(total * T / span + 0.5)).
 
-The minimum of 16 does not apply to step 2. **Vectors:** `difficulty.json`.
+The minimum of 16 does not apply to step 2.
+
+D is the rules key `difficulty`. If a rules file does not have it, D is an option of the program (`--difficulty`, 16 if that is not given either); **then the rules hash does not cover it**, and every node of a network without
+`initialWork` has to be given the same value. **Vectors:** `difficulty.json`.
 
 ## 5. Transactions
 
@@ -289,9 +274,9 @@ A transaction is a JSON object. `tur` is its kind, `gon` the sender (2.6), `sira
 | `tur` | Other fields | From | Fee `ucret` | Effect |
 |---|---|---|---|---|
 | `para` | `al` recipient, `miktar` amount, `ucret` | always | yes | payment |
-| `isim` | `isim` name; from `nameCommitHeight` on also `tuz` salt | always | none | registers or renews a name; the price is burned |
-| `isim-niyet` | `ozet` commitment hash, `depozito` deposit, `ucret` | `nameCommitHeight` | yes | commitment to a name |
-| `devir` | `isim` name, `al` new owner, `ucret` | `transferHeight` | yes | gives a name away |
+| `isim` | `isim` name; `tuz` salt, except in a renewal | always | none | registers or renews a name; the price is burned |
+| `isim-niyet` | `ozet` commitment hash, `depozito` deposit, `ucret` | always | yes | commitment to a name |
+| `devir` | `isim` name, `al` new owner, `ucret` | always | yes | gives a name away |
 | `bag` | `odul` address, `damga` stamp | always | none | the sender's shares of rewards go to `odul` |
 | `deneme` | `dugum` node, `is` work kind, `basari` true or false | always, below `proberRecordHeight` | none | one test result |
 | `denemeler` | 7.4 | `proberRecordHeight` | none | the test results of one round |
@@ -306,9 +291,9 @@ A transaction is a JSON object. `tur` is its kind, `gon` the sender (2.6), `sira
 In this order, with h the height of the block. `denemeler` has checks of its own (7.4).
 
 1. It is an object (`sig`). From `proberRecordHeight` on `deneme` is invalid (`kind`).
-2. From `feeHeight` on: the kind is one of 5.1 that exists at h (`kind`). It has no other fields than `tur`, `gon`, `sira`, `imza`, those of 5.1 and `ag` (`format`). Its
+2. The kind is one of 5.1 that exists at h (`kind`). It has no other fields than `tur`, `gon`, `sira`, `imza`, those of 5.1 and `ag` (`format`). Its
    compact form with `imza` has at most 700 UTF-16 code units (`format`).
-3. Network (`network`). `ag`, if there, is exactly the name, and from `networkSigHeight` on it must be there.
+3. `ag` is there and is exactly the network's name (`network`).
 4. The signature (2.3, 2.5) with the key of `gon` (`sig`).
 5. `sira` is a number equal to the sender's sequence number in the state (`seq`). It begins at 0, counts all kinds together, and grows by 1 with every valid transaction.
 6. The checks of the kind (below).
@@ -317,10 +302,10 @@ In this order, with h the height of the block. `denemeler` has checks of its own
 
 ### 5.3 Payments and reward addresses
 
-**`para`.** `miktar` is an integer above 0, `ucret` one of at least 0 (`amount`). From `feeHeight` on: `al` is an address (`recipient`), `ucret` >= minFee (`fee`). The balance is at least
+**`para`.** `miktar` is an integer above 0, `ucret` one of at least 0 (`amount`). `al` is an address (`recipient`), `ucret` >= minFee (`fee`). The balance is at least
 `miktar` + `ucret` (`balance`). Sender - (`miktar` + `ucret`), then recipient + `miktar`. A payment to oneself is valid.
 
-**`bag`.** `odul` is an address (`reward`). From `feeHeight` on: `damga` is an integer of at least 0, and `sha256` of the signed text (2.3) begins with at least 20 zero bits (`stamp`). A later `bag` replaces
+**`bag`.** `odul` is an address (`reward`). `damga` is an integer of at least 0, and `sha256` of the signed text (2.3) begins with at least 20 zero bits (`stamp`). A later `bag` replaces
 the earlier one; there is none that removes it. Anybody can send it, not only nodes.
 
 ### 5.4 Names
@@ -334,17 +319,14 @@ A name has 1 to 32 characters `a` to `z`, `0` to `9` and `-`, and begins and end
 The state keeps for a name: owner, `expiry` (the last height at which it is registered), `reg` (height at which the present ownership began) and `prevEnd` (last height of the ownership
 before). A registration lasts Y = 525,600 blocks. The price leaves the supply.
 
-**`isim` below `nameCommitHeight`.** A name is held while `expiry` >= h. If somebody else holds it: `name-taken`. The balance must cover the price (`balance`). Held by the sender: `expiry` + Y, otherwise
-`expiry` = h + Y and the sender is the owner. `reg` and `prevEnd` are set to -1 in both cases.
-
-**`devir`** (the same at all heights). `isim` is a name and `al` an address (`format`); `ucret` >= minFee, also below `feeHeight` (`fee`); the sender is the owner and `expiry` >= h (`name-owner`); the balance covers the fee (`balance`).
+**`devir`.** `isim` is a name and `al` an address (`format`); `ucret` >= minFee (`fee`); the sender is the owner and `expiry` >= h (`name-owner`); the balance covers the fee (`balance`).
 The owner changes; `expiry`, `reg` and `prevEnd` stay. **A name in its grace cannot be transferred.**
 
-#### Names with commitments, from `nameCommitHeight` on
+A new name is bought in two steps: `isim-niyet` puts a commitment on the chain that does not say which name it is, and `isim` with `tuz` opens it some blocks later.
 
 All parameters below are read at the height h of the block with the transaction.
 
-**End of an ownership.** End(name) = `expiry`, plus `nameGraceBlocks` if `expiry` >= `nameCommitHeight`. A name is *taken* at h if h <= End. (In the grace it still resolves and only its owner can renew it.)
+**End of an ownership.** End(name) = `expiry` + `nameGraceBlocks`. A name is *taken* at h if h <= End. (In the grace it still resolves and only its owner can renew it.)
 
 **`isim-niyet`.** `ozet` is 64 lower-case hexadecimal characters (`format`). It should be `sha256("JJ isim|" || name || "|" || salt || "|" || address of the sender)`; the chain cannot check that.
 `depozito` is an integer of at least 0 (`amount`); `ucret` >= minFee (`fee`); the state has no commitment with this sender and `ozet`, used or not (`commit-exists`); the sender has fewer than
@@ -371,16 +353,12 @@ In the last two lines the balance changes by D - P and P is burned. In every val
 
 **Vectors:** `names.json`, `chain-names.json`, `chain-basic.json`.
 
-### 5.5 Below `feeHeight`
+### 5.5 One form
 
-These transactions are in old chains, so their rules stay. Nothing but the following is different:
+All this holds from the first block, without a rules key. Networks of jjnet 0.2 could begin with looser rules: payments without a fee or with other fields, transactions without `ag`, `bag` without a stamp, names in one step, no `devir`.
+Such a transaction is invalid here, with the error of the check above that it does not meet.
 
-- The kind is checked after signature and sequence number. Any other field may be there, and there is no limit of size.
-- `para`: `ucret` may be 0, but must be there. `al` can be any JSON value or absent; the balance that gets the amount is named by a text: a string is itself, an absent field `undefined`, `null` is `null`, everything else its compact form.
-- `deneme`: the node is named in the same way from `dugum`. `basari` counts as failed if it is absent, `null`, `false`, 0 or the empty string, otherwise as good.
-- `bag` needs no stamp.
-
-**Vectors for 5.1 to 5.5:** `tx-checks.json`.
+**Vectors for 5.1 to 5.4:** `tx-checks.json`.
 
 ### 5.6 Locked swaps
 
@@ -399,7 +377,7 @@ A **lock** has a sender, a recipient, an amount, a hash, an end height and an en
 3. `ozet` is 64 lower-case hexadecimal characters (`format`).
 4. `ucret` >= minFee (`fee`).
 5. `son` is an integer from h + `swapMinBlocks` to h + `swapMaxBlocks` (`swap-end`).
-6. `vakit` is an integer from 0 to `zaman` of the parent + `swapMaxTime`, where a parent without a time counts as 0 (`swap-end`).
+6. `vakit` is an integer from 0 to `zaman` of the parent + `swapMaxTime`, where the root counts as 0 (`swap-end`).
 7. The balance is at least `miktar` + `ucret` (`balance`).
 
 Sender - (`miktar` + `ucret`). The lock is open.
@@ -438,7 +416,7 @@ With h the height of the block and "before" the state of its parent:
 3. Scores and lists of probers that are not allowed at h are removed (7.3).
 4. The payouts, computed from the state **before** and the fees of the block (8), are compared with `odeme` and added to the balances. So nobody can spend in a block what the block pays.
    Supply + sum of the payouts - sum of the fees.
-5. From `nameCommitHeight` on: old commitments go, their deposits are burned (5.4).
+5. Old commitments go, their deposits are burned (5.4).
 6. From S on: the finality records, then justified and final checkpoints, then, in a snapshot block, the set of a new epoch (10). Candidates for activity votes come from the state **before**,
    candidates for the set from the state after step 5.
 7. From `bondHeight` on: every `kanit` of the block slashes its identity's bond, then the bonds whose time is over return to the balances (11).
@@ -473,7 +451,7 @@ At the end of every block from `proberSetHeight` on, the scores and the list (7.
 
 ### 7.4 Records
 
-**`deneme`** (below `proberRecordHeight`): the sender is allowed (`unauthorized`), `is` is a work kind (`work`), and from `feeHeight` on `dugum` is an address and `basari` a boolean (`format`).
+**`deneme`** (below `proberRecordHeight`): the sender is allowed (`unauthorized`), `is` is a work kind (`work`), `dugum` is an address and `basari` a boolean (`format`).
 
 **`denemeler`** (from `proberRecordHeight` on):
 
@@ -490,7 +468,7 @@ At the end of every block from `proberSetHeight` on, the scores and the list (7.
 | `sonuc` | one byte per numbered node as two lower-case hexadecimal characters, from number 0 on. The last byte is not `00`; nodes behind it have no result. Empty if no numbered node has one |
 | `yeni` | nodes that are not in the list: address and byte, 90 characters each, by ascending address, each address once. The byte is not `00`. Empty if there are none |
 | `sira` | the prober's next sequence number |
-| `ag` | the network's name; always there, also below `networkSigHeight` |
+| `ag` | the network's name |
 
 The byte of a node has two bits per work kind, from the highest: `mesaj`, `site`, `mail`, `isim`. `00` not tested, `01` failed, `10` good, `11` is invalid. Example: `mesaj` good, `site` failed, `mail`
 not tested, `isim` good is binary `10 01 00 10`, hexadecimal `92`.
@@ -554,30 +532,22 @@ parameter at height h is that of the entry with the largest height <= h that nam
 | Key | Type, unit | If absent | Effect |
 |---|---|---|---|
 | `network` | string | refused; so is the empty string | root (3.1), `ag` (5.2). The program makes and asks for names of 1 to 32 characters `a-z 0-9 -` only; another text in a file is not refused |
-| `networkSigHeight` | height | never | every transaction needs `ag` |
-| `difficulty` | integer, 0 to 52 | an option of the program | D (4.1), and the first required work if `initialWork` is absent (4.4). It has no height, so all nodes of a network need it at once |
-| `timedHeight` | height | never | `zaman`, `is`, required work instead of `zorluk` |
-| `timeHeight` | height | never | the limit for times ahead of the clock is `futureLimit` instead of 2 hours. (Not `timedHeight`.) |
-| `futureLimit` | integer, ms | 180,000 | see `timeHeight` |
+| `difficulty` | integer, 0 to 52 | an option of the program | D: the first required work is 2^D if `initialWork` is absent (4.4). It has no height, so all nodes of a network need it at once |
+| `futureLimit` | integer, ms | 180,000 | how far the time of a block may be ahead of the clock (4.2) |
 | `blockTime` | integer from 1, **ms** | 60,000 | T in 4.4. (The option `--block-time` of a new network is in seconds.) |
 | `window` | integer from 1 to 1,000,000 | 20 | N in 4.4 |
 | `initialWork` | integer from 1 | 2^D | 4.4. If it is there, D has no part in the first required work; the two need not agree |
-| `randomxHeight` | height | never | RandomX; works only together with `timedHeight` |
+| `randomxHeight` | height | never | RandomX |
 | `randomxVersion` | 1 or 2 | 1 | 4.3 |
 | `randomxEpoch` | integer | 2048 | P in 4.3; 0 counts as absent |
 | `randomxLag` | integer | 64 | G in 4.3 |
 | `randomxInitialWork` | integer from 1 | 1000 | 4.4. Independent of D and `initialWork`: a RandomX hash costs far more than a SHA-256 |
-| `feeHeight` | height | never | the strict rules for transactions: fields, size, fees, stamp |
 | `minFee` | integer, units | 100,000 | least fee |
-| `transferHeight` | height | never | `devir` |
-| `nameCommitHeight` | height | never | commitments, deposits and grace of names |
 | `scoreHeight` | height | never | scores start at 0.5 instead of 0.7 |
 | `probers` | list of addresses with the prefix of 2.6; another text is refused, here and in `proberSchedule` | empty | 7 |
 | `proberSchedule` | list | empty | 7 |
 | `proberSetHeight` | height | never | one score per prober, median |
 | `proberRecordHeight` | height | never | `denemeler` instead of `deneme` |
-| `blockLimitHeight` | height | never | count and size of blocks |
-| `strictBlockHeight` | height | never | strict form of blocks |
 | `finalityV2Height` | height | never | H |
 | `finalityV2Start` | `{ "height": S, "hash": <64 hex> }` | 10.2 | S |
 | `bondHeight` | height | never | bonds |
@@ -587,26 +557,28 @@ parameter at height h is that of the entry with the largest height <= h that nam
 
 An address in `probers` and `proberSchedule` has the full form of 2.6, prefix included.
 
-Not consensus, but known keys: `finalityMin`, an integer from 0 on (section 15); `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused. `finalityMembers` has no effect, whatever it is.
+**Keys of older networks.** A file with one of the keys `timedHeight`, `timeHeight`, `strictBlockHeight`, `blockLimitHeight`, `feeHeight`, `networkSigHeight`, `transferHeight`, `nameCommitHeight`, `finalityMembers`, `finalityMin` is refused, whatever the value is, and the error says that it is of a network of jjnet 0.2.
+What they switched on holds here from the first block.
+
+Not consensus, but known keys: `p2pEncryption`, `off` or `require`; `seeds`, a list of texts (both PROTOCOL.md). Other values are refused.
 
 ### 9.3 Rules that do not fit together
 
 A rules file is refused, at any height and not only at the present one, unless:
 
 - every parameter value is in its range, and `finalityCheckpointEvery` is 1;
-- it has a `network` name, and `timedHeight`, `strictBlockHeight` and `feeHeight` are 1;
+- it has a `network` name;
 - at height 0 and at the height of every entry of `params`, `nameCommitMinAge` < `nameCommitMaxAge`; and **the largest `nameCommitMaxAge` is below the smallest `nameGraceBlocks`**, where the defaults and every entry count, also those that never
   apply together. Lowering the grace below 1441 is therefore impossible;
-- with H: H >= 1; `finalityV2Start` is absent if H = 1, and otherwise there with exactly its two keys, 1 <= S < H and 64 lower-case hexadecimal characters; `strictBlockHeight` <= H; every `finalityEpochBlocks` (default
+- with H: H >= 1; `finalityV2Start` is absent if H = 1, and otherwise there with exactly its two keys, 1 <= S < H and 64 lower-case hexadecimal characters; every `finalityEpochBlocks` (default
   and entries) > `stateDepth`; neither `finalityEpochBlocks` nor `finalitySpanEpochs` changes in an entry at or above H compared with height H - 1; `finalitySpanEpochs` >= 2 and
   `finalityInactivityBlocks` >= `finalityEpochBlocks` at height 0 and at every entry. Without H there is no `finalityV2Start`;
 - with `bondHeight`: H <= `bondHeight`; at `bondHeight` and at every later entry `bondUnbondBlocks` >= 4 * `finalityEpochBlocks` and `bondGraceEpochs` <= `bondGraceMax`;
-- with `swapHeight`: `timedHeight`, `feeHeight` and `strictBlockHeight` <= `swapHeight`; `network` has at most 32 UTF-16 code units, so that a claim with the longest secret fits into a transaction; at `swapHeight` and at every later entry `swapMinBlocks` <= `swapMaxBlocks` and `swapMin` >= minFee;
+- with `swapHeight`: `network` has at most 32 UTF-16 code units, so that a claim with the longest secret fits into a transaction; at `swapHeight` and at every later entry `swapMinBlocks` <= `swapMaxBlocks` and `swapMin` >= minFee;
 - with `proberSetHeight`: `scoreHeight` <= `proberSetHeight`;
-- with `proberRecordHeight`: `proberSetHeight` <= `proberRecordHeight`; and, at that height and at every later change of `params`, of `proberSchedule` or by `blockLimitHeight`, if `blockLimitHeight` is in force there: number of different probers
+- with `proberRecordHeight`: `proberSetHeight` <= `proberRecordHeight`; and, at that height and at every later change of `params` or of `proberSchedule`: number of different probers
   * (2 * `proberNodesMax` + 2000) <= floor(`blockMaxBytes` / 4).
 
-`strictBlockHeight` at or below H is needed because RandomX covers the value of the nonce and the hash its spelling (`5` or `5.0`). Without the strict form one proof of work has several block hashes, and the hash decides who may join a member set (10.3).
 **Vectors:** `rules.json`.
 
 ## 10. Finality v2: records, sets, finals
@@ -763,13 +735,13 @@ Values that `params` can change from a height on (9.1). All are integers. Reason
 
 | Name | Default | Range | Unit | Used from | Section |
 |---|---|---|---|---|---|
-| `blockMaxTxs` | 1000 | 1 to 100000 | transactions | `blockLimitHeight` | 3.4 |
-| `blockMaxBytes` | 1000000 | 10000 to 100000000 | bytes | `blockLimitHeight` | 3.4 |
-| `nameCommitMinAge` | 3 | 1 to 10000 | blocks | `nameCommitHeight` | 5.4 |
-| `nameCommitMaxAge` | 1440 | 2 to 1000000 | blocks | `nameCommitHeight` | 5.4 |
-| `nameDepositBps` | 1000 | 0 to 10000 | 1/10000 of the price | `nameCommitHeight` | 5.4 |
-| `nameCommitsPerSender` | 20 | 1 to 1000 | commitments | `nameCommitHeight` | 5.4 |
-| `nameGraceBlocks` | 10080 | 0 to 1000000 | blocks | `nameCommitHeight` | 5.4 |
+| `blockMaxTxs` | 1000 | 1 to 100000 | transactions | block 1 | 3.4 |
+| `blockMaxBytes` | 1000000 | 10000 to 100000000 | bytes | block 1 | 3.4 |
+| `nameCommitMinAge` | 3 | 1 to 10000 | blocks | block 1 | 5.4 |
+| `nameCommitMaxAge` | 1440 | 2 to 1000000 | blocks | block 1 | 5.4 |
+| `nameDepositBps` | 1000 | 0 to 10000 | 1/10000 of the price | block 1 | 5.4 |
+| `nameCommitsPerSender` | 20 | 1 to 1000 | commitments | block 1 | 5.4 |
+| `nameGraceBlocks` | 10080 | 0 to 1000000 | blocks | block 1 | 5.4 |
 | `proberNodesMax` | 5000 | 1 to 20000 | nodes | `proberRecordHeight` | 7.4 |
 | `proberNodeIdle` | 10080 | 1 to 1000000 | blocks | `proberRecordHeight` | 7.4 |
 | `proberNodeIdleRounds` | 50 | 2 to 100000 | records | `proberRecordHeight` | 7.4 |
@@ -805,12 +777,12 @@ Nothing in this part makes a block invalid. It decides between valid ones. Nodes
 
 The total work of a block is the sum of the work (4.1, 4.3) of all blocks from the first one to it, added from the first on as doubles and compared as doubles. The root has 0.
 
-A node keeps the state of blocks down to `stateDepth` blocks below its tip, or down to the last final of section 15 if that is higher. States are kept from the height `tip - stateDepth` on, that one included. That is the least a node keeps. It can keep the state of a lower block on a side branch a little longer, and then accepts a block on it, so nodes can differ about a fork at this limit. A block whose parent has no state is refused as `unknown-parent`. That is no judgement of the block, and nothing is remembered against it. So in the ordinary way it changes only to branches that fork
+A node keeps the state of blocks down to `stateDepth` blocks below its tip. States are kept from the height `tip - stateDepth` on, that one included. That is the least a node keeps. It can keep the state of a lower block on a side branch a little longer, and then accepts a block on it, so nodes can differ about a fork at this limit. A block whose parent has no state is refused as `unknown-parent`. That is no judgement of the block, and nothing is remembered against it. So in the ordinary way it changes only to branches that fork
 within this depth. A deeper fork needs a deep resync (PROTOCOL.md, "Conflicting finals") or a new start.
 
 ### 13.2 Without finality v2, and before it
 
-A new valid block becomes the tip if its total work is **greater** than that of the tip and its chain contains the last final of section 15. On a tie the block that came first stays, so two nodes can keep different tips until the next block.
+A new valid block becomes the tip if its total work is **greater** than that of the tip. Nothing is final here. On a tie the block that came first stays, so two nodes can keep different tips until the next block.
 
 With H set, while neither the tip nor the new block has a height of H - 1 or more: a chain that has another block than S at S's height never becomes the tip, and a tip on such a chain is left for the first block of a chain with S, whatever its work.
 
@@ -820,7 +792,7 @@ As soon as the tip or the new block is at height H - 1 or above, the node choose
 
 1. **Leaves:** blocks at height H - 1 or above with S on their chain, whose state is kept and that have no known child with a kept state; and the tip.
 2. Branches that section 14 ignores are out. If it halts the node, the tip stays.
-3. **Eligible** are the tip, and every leaf whose chain contains the last final of section 15 and that the **depth rule** allows.
+3. **Eligible** are the tip, and every leaf that the **depth rule** allows.
 4. F = the highest final of the eligible leaves (at equal height the smaller hash). Only leaves whose chain contains F remain.
 5. J = the highest justified checkpoint of these (at equal height the smaller hash). Only leaves on whose **own** chain J is justified remain. It is not enough that the chain contains the block J.
 6. Of these the one with the most total work is the tip; on a tie the one with the **smaller hash** (as text).
@@ -861,22 +833,11 @@ In step 2 neither branch is the tip's: the one the tip lies on above their fork 
 From a halt on the tip does not move, not even to its own child, as long as the node knows both branches. Blocks are still checked and stored. A halted node neither mines nor votes until an operator names a block that the chain must contain (`--finality-checkpoint`). Near the limit W clocks and tips differ, so of two honest nodes one can halt and the other refuse the branch. What a node remembers, reports and loads in these cases
 is in PROTOCOL.md, "Conflicting finals". **Vectors:** `chain-halt.json`, `chain-ignored.json`.
 
-## 15. Finality v1
-
-In force below H, or always without H. It is not needed to check a chain file: its votes are in no block.
-
-- **Members** of a block b: the nodes with an effective `mesaj` score of at least 0.6 in the state of b's parent. With fewer than `finalityMin` of them (3 if absent) b cannot become final.
-- A vote is a signature (2.5) of the text `kilit|<hash of b>`. A node signs the first block it has as its tip at a height, and no second one at that height.
-- b is final when valid votes * 3 > members * 2, each member counted once.
-- A node then makes b's chain its tip if the tip's chain does not contain b, whatever the work. It never leaves the highest final by work. Only a final at a greater height replaces it, also one on another branch.
-
-Once the tip is at height H - 1 or above these votes have no effect any more; an earlier final still holds.
-
 ---
 
 # Part C. Network
 
-## 16. Exchange
+## 15. Exchange
 
 HTTP with JSON bodies, between nodes inside the encrypted transport of PROTOCOL.md, "Node-to-node transport (Noise)". Hashes in paths are 64 lower-case hexadecimal characters.
 
@@ -890,18 +851,16 @@ HTTP with JSON bodies, between nodes inside the encrypted transport of PROTOCOL.
 | `GET /time` | `{ "saat": <UNIX ms>, "version": <text>, "needed": <ms> or null }` |
 | `GET /peers`, `GET /pending` | array of addresses; array of waiting transactions (at most 500) |
 | `GET /pending/<address>` | array of all waiting transactions of this sender, in the order of the queue |
-| `GET /finality-votes?after=<height>` | the newest final blocks of section 15 above the height with their signatures, at most 4: `[{ "ozet", "yukseklik", "imzalar": [{ "adres", "imza" }] }]` |
 | `GET /votes-of?voter=<address>` | `oy` records of one voter, at most 64 |
 | `GET /probe-list/<address>` | what a prober needs for its next record (PROTOCOL.md, "Prober records") |
 | `POST /block` `{ "blok": <block> }` | gives a block; `{ "sonuc": null }` or an error name |
 | `POST /tx` `{ "tx": <transaction> }` | gives a transaction; the same answer |
-| `POST /finality` `{ "ozet", "adres", "imza" }` | a vote of section 15 |
 | `POST /vote`, `POST /evidence` | an `oy` or a `kanit` record of 10.1 |
 
-**A pushed block has a limit of its own:** a node reads a `POST /block` body of at most `blockMaxBytes` + 4,096 bytes (the largest value in force at or after `blockLimitHeight`), at least 262,144 (256 KB) and at most 9,437,184. Without
-`blockLimitHeight`, and with older programs always, it is 256 KB. A larger valid block is refused there (`too-large`, HTTP 400) and arrives only when the other node sees the new tip and fetches it, so it spreads more slowly.
+**A pushed block has a limit of its own:** a node reads a `POST /block` body of at most `blockMaxBytes` + 4,096 bytes (the largest value of all heights), at least 262,144 (256 KB) and at most 9,437,184. A larger valid block is
+refused there (`too-large`, HTTP 400) and arrives only when the other node sees the new tip and fetches it, so it spreads more slowly.
 
-**Transactions with numbers that are no plain integers** (2.1) are not taken into a node's queue (`format`) and not put into the blocks it builds, at any height. Below `strictBlockHeight` a block that holds one is still valid.
+**Transactions with numbers that are no plain integers** (2.1) are not taken into a node's queue (`format`) and not put into the blocks it builds. A block that holds one is invalid (3.5).
 
 A `POST` between nodes also carries `kimden`, the sender's own address `http://<host>:<port>`. A node that gets a block with an unknown parent asks the sender for the parents, one by one, down to a block whose state it has, checks their hashes on the way, and
 then adds them from below. A node that requires encryption asks only a sender whose request came encrypted. All of this is node behaviour and can change without a change of the rules.

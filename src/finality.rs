@@ -1069,7 +1069,7 @@ pub fn reorg_allowed<T: BlockTree + ?Sized>(tree: &T, current: &BranchState, can
 pub fn honest_fork_choice<T: BlockTree + ?Sized>(tree: &T, leaves: &[(Checkpoint, &BranchState)], work: &dyn Fn(&Checkpoint) -> f64, ours: Option<&Ours>) -> Result<Option<(usize, Checkpoint)>, Box<Conflict>> {
     honest_fork_choice_among(tree, leaves, work, &|_| true, ours)
 }
-/// `honest_fork_choice` where only the leaves for which `eligible(i)` holds can be chosen (a node's depth rule, its V1 final);
+/// `honest_fork_choice` where only the leaves for which `eligible(i)` holds can be chosen (a node's depth rule);
 /// conflicting finals are still looked for among ALL leaves. This is the one fork choice of a node: tip, next block, votes.
 /// Ok(None): no leaf that is not ignored is eligible.
 pub fn honest_fork_choice_among<T: BlockTree + ?Sized>(tree: &T, leaves: &[(Checkpoint, &BranchState)], work: &dyn Fn(&Checkpoint) -> f64, eligible: &dyn Fn(usize) -> bool, ours: Option<&Ours>) -> Result<Option<(usize, Checkpoint)>, Box<Conflict>> {

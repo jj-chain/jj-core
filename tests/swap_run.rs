@@ -21,7 +21,7 @@ const NIM: u64 = 100_000;
 struct Node { z: RefCell<Chain>, now: Cell<i64>, hides: Cell<i64> }
 impl Node {
     fn new() -> Node {
-        let r = json!({ "network": "jj-x", "networkSigHeight": 1, "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 });
+        let r = json!({ "network": "jj-x", "initialWork": 2, "swapHeight": 1 });
         Node { z: RefCell::new(Chain::new_(Config::from_rules(&r, 1))), now: Cell::new(1_800_000_000_000), hides: Cell::new(0) }
     }
     fn block(&self, miner: &str) {
@@ -658,7 +658,7 @@ fn test_coins_and_real_ones_are_kept_apart() {
 fn an_address_with_something_waiting_is_refused() {
     let b = Both::new("NIM");
     let a = b.asked();
-    let t = jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, 5, MIN_FEE, 0, Some("jj-x"));
+    let t = jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, 5, MIN_FEE, 0, "jj-x");
     assert_eq!(b.jj.send(&t).unwrap()["sonuc"], json!(null));
     assert!(b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap_err().contains("waiting"));
 }

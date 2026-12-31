@@ -152,7 +152,6 @@ and the rules. A record for a wrong list is refused by the chain. What a wrong w
 | `JJ site imzasi\nsite: {}\n{}` | text of a signature that a site asks the wallet for: the name of the site, then the text |
 | `JJ baglama\nisim: {}\nadres: {}\nzaman: {}` | name-bridge binding text, signed by an external wallet (Ethereum, Solana) |
 | `JJ ag {}` | root hash input of a named network |
-| `kilit\|{}` | finality vote text, signed by a finality member |
 | `kilit2\|{}\|{}\|{}\|{}\|{}` | finality v2 vote text (chain root, target height, target hash, source height, source hash), signed by a member |
 | `JJ dugum listesi\|{}` | digest input of a prober's node list (specification, 7.4) |
 | `JJ RandomX tohum 0` | RandomX key of the first epoch |
@@ -446,7 +445,6 @@ Node.
 | `join.json` | the entry checkpoint, the decision to start without one, node options kept by `jjnet setup`, and the branch given up for the checkpoint (`{ checkpoint: { height, hash }, fromGenesis, node: { port, peers, mine, network, block-time }, left }`) |
 | `zincir.jsonl.torn-<offset>` | a half-written last line cut off the chain file after a crash (the newest 5) |
 | `zincir.jsonl.damaged` | a damaged chain file put aside by `jjnet repair-chain` |
-| `kilit.json` | latest finality proof |
 | `oy-kaydi.jsonl` | finality v2 vote log: every vote the node signed, fsynced before it is sent |
 | `vote-log-marker.json` | count and hash of the vote log this node wrote last (`{ address, count, hash, seen, state, why, floor }`); never in a backup |
 | `verified-chain.json` | which first part of the chain file this node has verified (`{ bytes, sha256, refused, mac }`, keyed with its identity); never in a backup |
@@ -616,7 +614,6 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `kesin` | confirmed |
 | `kesinOdul` | confirmed reward |
 | `kilit` | finality |
-| `kilitEnAz` | finality minimum |
 | `kilitUyesi` | finality member |
 | `kilitYuksekligi` | finalized height |
 | `kimden` | from |
@@ -726,9 +723,8 @@ These names are used in transaction and block bodies, data files, the keystore, 
 
 ## Rules file
 
-`rules.json` uses English keys. Every key with its type, unit, default and effect, and the combinations that are refused: [specification](docs/SPECIFICATION.md), section 9. Every network has a name (`network`), and
-`timedHeight`, `strictBlockHeight` and `feeHeight` are 1. A file with a key that is not in that table is refused. Networks of jjnet 0.2 without a name, and data directories that still
-have only a `kural.json`, belong to jjnet 0.2 ([`docs/UPGRADING.md`](docs/UPGRADING.md)).
+`rules.json` uses English keys. Every key with its type, unit, default and effect, and the combinations that are refused: [specification](docs/SPECIFICATION.md), section 9. Every network has a name (`network`).
+A file with a key that is not in that table is refused. Files without a name, files with a key of an older network (listed there too), and data directories that still have only a `kural.json`, belong to jjnet 0.2 ([`docs/UPGRADING.md`](docs/UPGRADING.md)).
 
 Rules keys that are not consensus parameters:
 
@@ -754,7 +750,7 @@ A node starts with, in this order:
 3. A new data directory with `--network` and `--block-time`: the options make the rules of a new chain. No peer is asked.
 
 Otherwise the node does not start (`RULES MISSING`), whatever its peers serve. `--network` alone is not enough: it fixes the network root, not the rules. A `rules.json` that this program does not follow
-does not start either (`RULES INVALID`, exit code 3): one with a malformed value or an unknown key (it names the key), without a name for the network, or without `timedHeight`, `strictBlockHeight` and `feeHeight` at 1. A file that is there is looked at before the node writes
+does not start either (`RULES INVALID`, exit code 3): one with a malformed value or an unknown key (it names the key), with a key of a network of jjnet 0.2 (it names that too), or without a name for the network. A file that is there is looked at before the node writes
 anything, so a data directory of another program stays as it is. Rules that come by `--rules-hash` are refused in the same way and are not kept, but by then the node has made its key in the directory. A data directory that has a chain but no `rules.json` does not start, unless `--rules-hash` is given.
 
 **Canonical form and hash.** The canonical form is the rules object as compact JSON (specification, 2.2): no spaces, keys in the order the file carries them, non-ASCII characters as UTF-8, integers in plain decimal. It is
@@ -830,7 +826,7 @@ than 30 days counts, with a warning that says to get a newer release or checkpoi
 - A peer whose chain, asked for by this node, has another block there is dropped until a restart. A block that somebody pushes cannot cause that.
 - The node does not mine before C is stored. `/status` shows `entryCheckpoint`: `{ height, hash, reached }`.
 - A chain file from before C was known is loaded as it is. If its chain reaches C's height without C, the node does not start (`CHECKPOINT CONFLICT`). If it ends
-  below, the node goes on to C; when C arrives, a branch that does not lead to it ends, also one that the old finality rule or finality v2 had made final.
+  below, the node goes on to C; when C arrives, a branch that does not lead to it ends, also one that finality v2 had made final.
   With finality v2, a fork too deep for the ordinary sync is loaded by a deep resync, as one ordered by the operator. Without finality v2 such a
   node has to start again without its chain file.
 
@@ -880,12 +876,6 @@ Node settings only; no consensus effect (`src/peers.rs`).
 
 Node behaviour only; no consensus effect.
 
-- **Finality signatures, v1** (`POST /finality`, and `/finality-votes` of peers). A signature for a block the node has is kept and passed on
-  only if the signer is a member for that block (message score in the state before the block at or above the threshold) and the signature
-  over `kilit|<hash>` is valid. If the block is not there yet, a valid signature waits and is judged when the block arrives; until then
-  it is not passed on. Waiting signatures are limited (`src/early_sigs.rs`): members at the node's tip have room of their own, for 64
-  missing blocks each; all other addresses share room for 128 blocks with 128 signatures each, oldest block out first. A signature that
-  found no room comes back with `/finality-votes` once its block is final.
 - **Time of mail and messages.** With `kimden` (node to node) `zaman` is the time the record was first seen, so its lifetime (30 days for
   mail, 7 for messages) does not start again at every node. A time later than the receiving node's clock becomes the time of arrival;
   a record past its lifetime is refused (`expired`). Without `kimden` the node sets the time itself. The time is not part of what makes
@@ -901,8 +891,6 @@ Node behaviour only; no consensus effect.
 
 Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. A block whose time is too far ahead of the node's clock (`time-ahead`) says nothing about the peer the first two times; the third different one, without a good block between them and with less than 10 minutes from one to the next, counts like a block that was not given, and so does each after it. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but two in a row, of which one was slow and the other slow or missing, in either order, lead to the same pause, unless this peer gave a good block within the last 3 minutes and no other peer that is in no pause itself did. While all peers are slow or silent, each has 15 seconds. So a peer whose tip takes more than 6 seconds, over a line with about 0.75 seconds or more each way, is followed only while no quicker one answers. If the node does not know a tip, it goes back from there until a block follows on one that it has, and then takes them all in order. The first 10 blocks come one by one (`GET /block/<hash>`), then in runs: `GET /blocks/<hash>?most=<n>`
 gives this block and those below it, at most `n` (1 to 500; without `most` 500) and about 4 MB. A node that does not know `most` sends its 500. The number follows the speed of the line, so that an answer takes about 20 seconds. It is halved after an answer that did not come; after two of them in a row the next 100 blocks come one by one, and after each further loss twice as many as before, up to 4000. A single request is repeated up to 4 times. If the newest block itself is asked for and has not come after 6 seconds, with name, connection and handshake, the peer has its turn (below) for it, with the time that a large answer has.
-
-**Votes** (`/finality-votes`) are asked for by themselves, from one peer every 2 seconds, chosen by chance. It has 10 seconds for the list and the blocks named in it together; a block that needs longer comes by way of the tips. A peer that took 5 seconds or more is left out for 60 seconds, as long as a peer that is not left out has given a valid signature within the last 3 minutes.
 
 **Turns.** Nothing of a chain can be checked before it meets a block that the node has, so an invented one looks like a real one until then. Peers therefore fetch in turns. After 120 seconds, and the answer that is under way, the next peer that names an unknown block has its turn, first the one whose last turn is the longest ago, or that has waited the longest if it had none; if none waits, the same peer goes on. A peer under a new address, or one that left the list and came back, stands behind all that wait already. Meanwhile the tips of all peers are asked for as always. An honest peer beside k others that invent chains needs about k + 1 times as long, however long those chains are. A connection that broke costs 5 seconds. A peer whose chain is refused, or that sends a wrong block, is not asked for blocks for as long as its turn took, 5 seconds to 10 minutes, and for 5 seconds if no other peer waits. A block that one peer sent may turn out bad in the turn of another one, because the hash does not cover all that can stand in a block: then everything the first one sent is dropped, it is not asked for blocks for 10 minutes, and the block is fetched again from the peer whose turn it is.
 
@@ -943,10 +931,10 @@ gets 400 `{ "hata": "address" }`. The answer is below 400 bytes whatever the num
 | `yukseklik` | height of the node's tip |
 | `bakiye` | balance at the tip; 0 for an address without an entry |
 | `sira` | next sequence number, the node's waiting transactions counted (as in `/seq/<address>`) |
-| `kilitYuksekligi` | height of the last final block, the same number as `yukseklik` in `/confirmed`. With finality v2 the highest block marked `kilit`; a RECOVERY final does not count. 0 (v2: null) if there is none |
+| `kilitYuksekligi` | height of the last final block, the same number as `yukseklik` in `/confirmed`: the highest block marked `kilit`; a RECOVERY final does not count. null if there is none, 0 without finality v2 |
 | `kesin` | balance in the state of that block; 0 for an address without an entry there; null if there is no such state: nothing is final yet, or the final block is so far back that its state is no longer kept |
 
-`kesin` can be above `bakiye` (JJ spent since). Once finality v2 has started, `kilitYuksekligi` in `/status` stays at the last v1 final.
+`kesin` can be above `bakiye` (JJ spent since). `kilitYuksekligi` in `/status` is the same height, but 0 if there is none.
 
 In `/status` the node's identity, `adres`, stands before all lists: a prober reads the answer of a node that it only measures up to there and no further.
 
@@ -1243,13 +1231,13 @@ Transport only; no consensus effect (`src/p2p.rs`).
 
 ## Block size
 
-**How large a pushed block may be** (node). A node reads a `POST /block` of at most `blockMaxBytes` + 4,096 bytes: the largest value in force at or after `blockLimitHeight`, but at least 262,144 bytes (256 KB) and at most
-9,437,184 (9 MB). Without `blockLimitHeight` it is 256 KB. It refuses a larger one (`too-large`) and fetches the block when it sees the peer's new tip, so such a block spreads more slowly. The log says so at most once in
-10 minutes: `BLOCK TOO LARGE TO BE PUSHED`, with the size and the number of further ones. Older programs stop at 256 KB whatever the rules say.
+**How large a pushed block may be** (node). A node reads a `POST /block` of at most `blockMaxBytes` + 4,096 bytes: the largest value of all heights, but at least 262,144 bytes (256 KB) and at most
+9,437,184 (9 MB). It refuses a larger one (`too-large`) and fetches the block when it sees the peer's new tip, so such a block spreads more slowly. The log says so at most once in
+10 minutes: `BLOCK TOO LARGE TO BE PUSHED`, with the size and the number of further ones.
 
 Consensus: [specification](docs/SPECIFICATION.md), 2.2 (compact form), 3.4 (what is measured) and 3.5 (strict form).
 
-From `strictBlockHeight` on, a block contains only the fields the block hash covers (plus, inside `txler`, transaction
+A block contains only the fields the block hash covers (plus, inside `txler`, transaction
 bodies, which their signatures cover). The measured bytes are therefore all hashed or signed content: a copy inflated with
 extra fields is rejected by the strict form before its size matters.
 
@@ -1258,11 +1246,11 @@ extra fields is rejected by the strict form before its size matters.
 The time rules are in the [specification](docs/SPECIFICATION.md), 4.2 and 4.4. This section records what they allow (measured by `tests/time_games.rs`, a model of 3000
 blocks with a fixed hash rate; work relative to the equilibrium).
 
-| Game | Untimed rule | Timed, before `timeHeight` (2 h ahead) | Timed, from `timeHeight` (3 min ahead) |
-|---|---|---|---|
-| Push time ahead (any share of blocks) | impossible (no time field) | work falls once to 0.050, overshoots to at most 2.25, back to 1.00; chain clock up to 2 h ahead; the 2 h gained once | work dips once to 0.853, at most 1.015, back to 1.00; chain clock at most 3 min ahead; the 3 min gained once |
-| Parent + 1 ms (share p) | impossible | p <= 0.5: work at most 1.053; p = 0.75: 1.186; p = 0.9: 2.091 then a dip to 0.881; never faster than the target | same as before `timeHeight` |
-| Every miner at parent + 1 ms | impossible | work grows without bound, the chain stalls until one honest block | same |
+| Game | `futureLimit` 180,000 (3 minutes, the default) | For comparison: 7,200,000 (2 hours) |
+|---|---|---|
+| Push time ahead (any share of blocks) | work dips once to 0.853, at most 1.015, back to 1.00; chain clock at most 3 min ahead; the 3 min gained once | work falls once to 0.050, overshoots to at most 2.25, back to 1.00; chain clock up to 2 h ahead; the 2 h gained once |
+| Parent + 1 ms (share p) | p <= 0.5: work at most 1.053; p = 0.75: 1.186; p = 0.9: 2.091 then a dip to 0.881; never faster than the target | the same |
+| Every miner at parent + 1 ms | work grows without bound, the chain stalls until one honest block | the same |
 
 The difficulty window is a sliding 20 blocks and its span is newest minus oldest, clamped to 1/4..4 times 20 min, so a
 timestamp can only shift the span by the future limit; "later than the parent" keeps time from going back.
@@ -1295,13 +1283,13 @@ How a schedule is read and which ones are refused: [specification](docs/SPECIFIC
 
 | Name | Default | Unit | Range | Active from | Why this default |
 |---|---|---|---|---|---|
-| `blockMaxTxs` | 1000 | txs per block | 1 to 100000 | `blockLimitHeight` | 5x the largest block seen on the private chain (200 txs), small enough that a block verifies in well under a second. |
-| `blockMaxBytes` | 1000000 | bytes of compact block JSON | 10000 to 100000000 | `blockLimitHeight` | 12x the largest block seen (78602 bytes), and the size a slow link still relays within one block interval. |
-| `nameCommitMinAge` | 3 | blocks | 1 to 10000 | `nameCommitHeight` | A reveal needs its commitment this deep, so a name seen in the queue cannot be answered with a fresh commitment in the next blocks. |
-| `nameCommitMaxAge` | 1440 | blocks | 2 to 1000000 | `nameCommitHeight` | About one day: an unrevealed commitment's deposit burns after this, so keeping a standing ambush costs a deposit per day. |
-| `nameDepositBps` | 1000 | basis points of the name price | 0 to 10000 | `nameCommitHeight` | 10%: a day of ambush costs a tenth of the price (about 36 times the price per year); more would reveal the price class, less would make ambushes cheap. |
-| `nameCommitsPerSender` | 20 | open commitments | 1 to 1000 | `nameCommitHeight` | Bounds cheap commitment piling by one sender. |
-| `nameGraceBlocks` | 10080 | blocks | 0 to 1000000 | `nameCommitHeight` (names expiring at or after it) | About a week after expiry in which the name still resolves and only its owner can renew it. |
+| `blockMaxTxs` | 1000 | txs per block | 1 to 100000 | block 1 | 5x the largest block seen on the private chain (200 txs), small enough that a block verifies in well under a second. |
+| `blockMaxBytes` | 1000000 | bytes of compact block JSON | 10000 to 100000000 | block 1 | 12x the largest block seen (78602 bytes), and the size a slow link still relays within one block interval. |
+| `nameCommitMinAge` | 3 | blocks | 1 to 10000 | block 1 | A reveal needs its commitment this deep, so a name seen in the queue cannot be answered with a fresh commitment in the next blocks. |
+| `nameCommitMaxAge` | 1440 | blocks | 2 to 1000000 | block 1 | About one day: an unrevealed commitment's deposit burns after this, so keeping a standing ambush costs a deposit per day. |
+| `nameDepositBps` | 1000 | basis points of the name price | 0 to 10000 | block 1 | 10%: a day of ambush costs a tenth of the price (about 36 times the price per year); more would reveal the price class, less would make ambushes cheap. |
+| `nameCommitsPerSender` | 20 | open commitments | 1 to 1000 | block 1 | Bounds cheap commitment piling by one sender. |
+| `nameGraceBlocks` | 10080 | blocks | 0 to 1000000 | block 1 | About a week after expiry in which the name still resolves and only its owner can renew it. |
 | `proberNodesMax` | 5000 | nodes in the list of one prober | 1 to 20000 | `proberRecordHeight` | Far above what the payout list of a block has room for; it bounds the state, and with it the size of a record (2 bytes per node and 2000 more). |
 | `proberNodeIdle` | 10080 | blocks | 1 to 1000000 | `proberRecordHeight` | About a week without a result of a prober, after which that prober's scores for the node are deleted. In normal operation this is the limit that decides: a week is 672 rounds at 900 s, 2016 at 300 s. |
 | `proberNodeIdleRounds` | 50 | records of the prober | 2 to 100000 | `proberRecordHeight` | The time must have passed in the prober's own work too. It decides after a silence: a prober that returns after weeks needs 50 records (12.5 hours at 900 s, 4 at 300 s) before anything goes. More than the 39 records that a first round with a full list of new nodes takes (5000 nodes, about 129 in a record). Not 1, or the first record after a silence would delete. |
@@ -1449,13 +1437,13 @@ writes each payment (`para`, `devir`, and their raised versions) to `handed-over
   The second step of a name and the steps of an open swap have an end by the clock and are never stopped, also not in a later run (`name-register` for a name whose purchase was begun): they hand over once more right before they ask for the number, and if they take the number of a kept payment, they say so. A step that was signed earlier and is handed over again says it only if the node has not used its number yet. If the node
   answers the second step of a name with `seq`, the number is read once more and tried once.
 - **One run at a time.** From the question for the number until the node's answer a run holds `handed-over.lock`, so two runs do not take the same number. The steps that are never stopped do not hold it.
-- **The file** is `{"payments":[{"network","signed","asked","turn","tip","block","hash","other","closed","txs"}]}`: the network's name (empty: the one without a name), when it was signed and when the user last asked for it (UNIX ms), `turn`, a count that is higher for what was asked for later, `tip`, the height of the node at the signing, the height and the hash of the block in which it was seen, or, with `other`, another transaction with its number; `closed`, when it was seen that it is over (with a block: it was paid there, or with `other` it did not go; without one: nobody knows), and the signed
+- **The file** is `{"payments":[{"network","signed","asked","turn","tip","block","hash","other","closed","txs"}]}`: the network's name, when it was signed and when the user last asked for it (UNIX ms), `turn`, a count that is higher for what was asked for later, `tip`, the height of the node at the signing, the height and the hash of the block in which it was seen, or, with `other`, another transaction with its number; `closed`, when it was seen that it is over (with a block: it was paid there, or with `other` it did not go; without one: nobody knows), and the signed
   transactions, the lowest fee first. It lies next to the keystore, or next to the identity file for `--identity`. Every signature is checked when it is read; a file with anything else in it is not used and not changed, and no command sends, except those of an open swap and the second step of a name: these have an end by the clock, so they go on without the file, with a line. To begin a swap (`offer-take`, `swap-lock`, the yes to a new lock in `swaps` and `swap-room`) is to send, and stops. Entries of
   another network or wallet are left alone, but those that are over leave the file after seven days too. A keystore that is used on two computers has a file on each, and neither knows of the other's.
 
 ### Raising the fee of a waiting transaction
 
-Node behaviour, not a block validity rule; each node decides for its own queue. From `feeHeight` on, a transaction sent with `POST /tx` takes the place of a waiting one with the same sender and the same `sira` if
+Node behaviour, not a block validity rule; each node decides for its own queue. A transaction sent with `POST /tx` takes the place of a waiting one with the same sender and the same `sira` if
 
 1. both pay a fee, and they are the same in everything but `ucret` and the signature (`replace-terms`),
 2. it pays at least a quarter more (rounded up), and at least `minFee` more (`replace-fee`),

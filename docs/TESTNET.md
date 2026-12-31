@@ -6,10 +6,9 @@ preparation. For people who only want to take part: [`TESTNET-JOIN.md`](TESTNET-
 - Its coins have no value, now or later. The network can be reset at any time; then everything on it is gone.
 - It is a network of its own, with its own name. Nothing of it can be used on another network, and nothing is carried over.
 - Every rule is active from block 1, except finality v2 and bonds. Finality v2 comes when at least 5 members are scored, bonds after that.
-- **Known limit until then:** finality before v2 does not hold against members that contradict themselves. A second final block at the same height is
-  taken, and a final block on another branch can replace an earlier one, also if every member followed its own node. So do not treat a block as
-  irrevocable. The rules that `rules.mjs` makes have no finality v2 (`finalityV2Height` is not in them).
-- **What is said to people outside:** each named network of the project starts without finality v2. Until it is on, nobody outside is told that a block is final, whatever the program shows. It is switched on
+- **Until then no block is final.** The rules that `rules.mjs` makes have no finality v2 (`finalityV2Height` is not in them), and there is no other finality: a heavier branch
+  can replace any block down to `stateDepth`.
+- **What is said to people outside:** each named network of the project starts without finality v2. Until it is on, nobody outside is told that a block is final. It is switched on
   as [`UPGRADING.md`](UPGRADING.md), "Activating finality v2", says, as soon as at least 5 members are scored. An invitation to rely on anything in the network waits for that; an invitation to try it does not.
 - Each node and each prober gets a machine that does nothing else. `setup.sh` refuses a machine on which something else listens.
 
@@ -36,7 +35,7 @@ backup and the health check run as the user `jj-testnet`, without a shell or any
 |---|---|---|
 | 1 node | the rules load, blocks are mined, others can join and sync, the public port holds, restart, backup, update | any finality: the program needs 3 scored members. No partition, no loss of a machine. If it is off, the network is off |
 | 1 node + 2 or 3 probers | scores, the middle of three columns | the same. All probers take the word of the one node. **With only one prober running, nobody gets a score:** the two silent ones count as 0.5, below the threshold |
-| 3 nodes + probers | finality before v2 | finality with one machine down: all 3 must sign |
+| 3 nodes + probers | that finality v2 starts and goes on | finality with one machine down: all 3 must sign |
 | 5 nodes, all run by the project, + probers | that finality v2 and bonds work as programmed; one lost member, partitions | any independence. One person holds every vote and every score |
 | 5 nodes of 3 operators + probers of several operators | the same, and that no single operator decides alone | that strangers behave like this when the coins are worth something |
 

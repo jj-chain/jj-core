@@ -52,7 +52,7 @@ fn block_on(z: &Chain, miner: &str, txs: Vec<Value>) -> Value { net::block_on(z,
 #[test]
 fn block_limit_follows_the_schedule() {
     let (a, b, m) = (account_from_seed([1; 32]), account_from_seed([2; 32]), account_from_seed([3; 32]));
-    let mut z = Chain::new_(config(json!({ "blockLimitHeight": 1, "params": [{ "height": 3, "values": { "blockMaxTxs": 5 } }] })));
+    let mut z = Chain::new_(config(json!({ "params": [{ "height": 3, "values": { "blockMaxTxs": 5 } }] })));
     let first = block_on(&z, &a.address, vec![]);
     z.add_block(&first, i64::MAX).unwrap();                                                   // height 1: a's reward
     let txs: Vec<Value> = (0..12).map(|s| transfer_tx_(&a, &b.address, 1, MIN_FEE, s, NET)).collect();

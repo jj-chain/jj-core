@@ -562,6 +562,40 @@ fn conflicting_finals_halt_until_an_operator_checkpoint() {
     assert_eq!(a.tip, c6, "the chosen chain is followed");
 }
 
+/// Under the rule before v2 a second final block moved the tip, at the height of the first one or above it. Here the node keeps its tip, whatever the work, and halts; those
+/// who voted on both sides have signed the evidence against themselves
+#[test]
+fn a_second_final_block_never_moves_the_tip() {
+    let m = members();
+    let r: Vec<&Account> = m.iter().collect();
+    for above in [false, true] {
+        let mut z = chain(&rules(Some(3), json!({})));
+        let b = base(&mut z);
+        let s = cp(&z, &b[1]);
+        let a3 = add(&mut z, &b[1], None).unwrap();
+        let t3 = cp(&z, &a3);
+        let a4 = add(&mut z, &a3, Some(votes(&r[..3], &s, &t3))).unwrap();
+        let t4 = cp(&z, &a4);
+        let a5 = add(&mut z, &a4, Some(votes(&r[..3], &t3, &t4))).unwrap();         // block 3 is final here
+        // the other branch: its first final is its block 3 as well, or its block 4
+        let w = acct(2).address;
+        let c = grow_by(&mut z, &b[1], if above { 2 } else { 1 }, &w);
+        let t = cp(&z, c.last().unwrap());
+        let next = add_by(&mut z, &t.hash, Some(votes(&r[1..4], &s, &t)), &w).unwrap();
+        let tn = cp(&z, &next);
+        let decided = add_by(&mut z, &next, Some(votes(&r[1..4], &t, &tn)), &w).unwrap();
+        let end = grow_by(&mut z, &decided, 2, &w).pop().unwrap();
+        assert_eq!((fin_of(&z, &a5).branch.highest_final(), fin_of(&z, &end).branch.highest_final()), (t3, t.clone()));
+        assert!(t.height == if above { 4 } else { 3 } && z.work_at(&end) > z.work_at(&a5));
+        assert_eq!(z.tip, a5);
+        let Some(Err(conflict)) = z.vote_choice() else { panic!("no halt") };
+        let mut both: Vec<String> = z.conflict_evidence(&conflict).iter().map(|e| e.voter().to_string()).collect();
+        both.sort();
+        let mut want = vec![m[1].address.clone(), m[2].address.clone()];
+        want.sort();
+        assert_eq!(both, want);
+    }
+}
 #[test]
 fn who_may_vote() {
     // members of the epoch set may; a scored candidate outside the set may (activity vote); an unknown key may not

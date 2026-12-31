@@ -19,7 +19,7 @@
 //!          --fee-exact <JJ>: the same, but never raised. If the node asks for more, nothing is sent.
 //!          --second-payment: `send` and a gateway payment, although the same payment (recipient and amount) is in no block yet: one more.
 //!          --instead <id>: `send`, a new payment in the place of that kept one, which the node does not have: only one of the two can be paid.
-//!          --expect-network <name>: nothing is done unless the node and the keystore are of this network; UNNAMED stands for the chain without a name.
+//!          --expect-network <name>: nothing is done unless the node and the keystore are of this network.
 //! Recipient: jj1... address, .jj name (alice or alice.jj) or another network's name bound to JJ (example.eth).
 //! SECRET RULE: the password and the words are never written on the command line; the password is asked (hidden in the terminal) or piped in.
 use net::Net;
@@ -68,7 +68,7 @@ fn give(node_: &str, path_: &str, body: &Value) -> Outcome<Value> {
 }
 const NOT_KNOWN: &str = "NOT KNOWN: the node did not answer after it was given this. It may have been sent: look at the history before you try again.";
 /// The reasons of the chain and of its queue for a transaction of a name (chain.rs: `apply_tx`, `name_reveal`, `admit_tx`)
-const REFUSALS: [&str; 20] = ["network", "sig", "seq", "kind", "format", "amount", "fee", "balance", "name-format", "name-taken", "name-owner", "name-commit", "commit-exists", "too-many-commits", "deposit-low",
+const REFUSALS: [&str; 19] = ["network", "sig", "seq", "kind", "format", "amount", "fee", "balance", "name-format", "name-owner", "name-commit", "commit-exists", "too-many-commits", "deposit-low",
     "queue-full", "queue-per-sender", "replace-terms", "replace-fee", "replace-balance"];
 enum Given { Taken, Refused(String), NotSent, NotKnown }
 /// Hands over a transaction of a name. Refused is only what the node says with one of the reasons above; an error page, a time-out of something in between or
@@ -247,8 +247,6 @@ fn network_fee(input: &mut Input, pick: &HashMap<String, String>, minimum: i64) 
 }
 /// the minimum fee the node announces
 fn rules_fee(rules: &Value) -> i64 { rules["minFee"].as_i64().unwrap_or(MIN_FEE) }
-/// the same for a payment, which is free on a network without the fee rule
-fn rules_transfer_fee(rules: &Value) -> i64 { if rules["feeHeight"].as_i64().unwrap_or(0) != 0 { rules_fee(rules) } else { 0 } }
 /// A warning if the node is reached over plain HTTP on another machine. Any name but `localhost` counts as another machine.
 fn plain_http_warning(node_: &str) -> Option<String> {
     let server = node_.strip_prefix("http://")?.split('/').next().unwrap_or("");
@@ -553,7 +551,7 @@ fn read_balances(node_: &str, addresses: &[&str]) -> Option<(Value, Option<Value
         _ => Some((get_json(&format!("{}/status", node_))?, get_json(&format!("{}/confirmed", node_)))),
     }
 }
-// ---------------------------------------------------------------- name commit-reveal (rules `nameCommitHeight`)
+// ---------------------------------------------------------------- names (commit and reveal)
 /// A line about work that is under way. Whoever started this program and read its lines may be gone; `println!` would end the work there, between the two steps of a name
 macro_rules! say { ($($x:tt)*) => {{ use std::io::Write; let _ = writeln!(std::io::stdout(), $($x)*); }} }
 /// The addresses of a keystore, account 0 first
@@ -828,7 +826,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     let read_keystore = || -> Outcome<Value> {
         if !keystore_path.exists() { return Err(format!("no keystore: {}  (first run: create --network <name of the network>)", keystore_path.display())); }
         let k: Value = serde_json::from_str(&std::fs::read_to_string(&keystore_path).map_err(|e| e.to_string())?).map_err(|_| "keystore file is broken".to_string())?;
-        if offline { net.offline(&k)? } else { net.keystore(&k)? }
+        // the words of a keystore of jjnet 0.2 can still be read out: nobody needs the old program to save them
+        let words_of_old = command == "mnemonic" && k.get("network").map_or(true, |n| n.is_null()) && !pick.contains_key("expect-network");
+        if words_of_old {} else if offline { net.offline(&k)? } else { net.keystore(&k)? }
         Ok(k)
     };
     let unreachable_ = || format!("cannot reach node: {}", node_);
@@ -855,7 +855,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     let handed = handed::Handed::beside(pick.get("identity").filter(|p| !p.is_empty()).map(PathBuf::from).as_ref().unwrap_or(&keystore_path));
     let hand_over_kept = |chosen: Option<&str>| -> Outcome<Vec<handed::Seen>> {
         let own = if pick.contains_key("identity") { vec![node_identity()?.address] } else { accounts_of(&read_keystore()?).into_iter().map(String::from).collect() };
-        handed.go_on(&node_, net.rules()?, net.name()?.unwrap_or(""), &own.iter().map(|a| a.as_str()).collect::<Vec<_>>(), true, chosen)
+        handed.go_on(&node_, net.rules()?, net.name()?, &own.iter().map(|a| a.as_str()).collect::<Vec<_>>(), true, chosen)
     };
     // and it does not begin with a node that would give out a number again which is in a block already
     let hand_over_first = || -> Outcome<Vec<handed::Seen>> {
@@ -866,22 +866,22 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     };
     // the same for a command that only shows: whatever is wrong with the file is said, and the command goes on
     let hand_over_and_show = |k: &Value| {
-        let r = net.rules().and_then(|r| handed.go_on(&node_, r, net.name()?.unwrap_or(""), &accounts_of(k), false, None));
+        let r = net.rules().and_then(|r| handed.go_on(&node_, r, net.name()?, &accounts_of(k), false, None));
         r.unwrap_or_else(|e| { eprintln!("WARNING: {}", e); Vec::new() })
     };
     // the same for the commands that go on with an open swap: a swap has an end by the clock, so nothing here holds it up. Without the file they go on, with a line
     let first_ = |then: &str| {
-        let r = read_keystore().and_then(|k| handed.go_on(&node_, net.rules()?, net.name()?.unwrap_or(""), &accounts_of(&k), false, None));
+        let r = read_keystore().and_then(|k| handed.go_on(&node_, net.rules()?, net.name()?, &accounts_of(&k), false, None));
         if let Err(e) = r { handed.once(format!("WARNING: {e}{then}")); }
     };
     let first = || first_(" The swaps go on without it.");
     // to begin a swap is to send: nothing is locked yet, and no time runs
     let begin = || hand_over_first().map(|_| ());
     // the same right before something is signed that is not kept: its number, which nobody else takes as long as this is held
-    let number_of = |from: &str, kept: &[handed::Seen]| handed.number(&node_, net.name()?.unwrap_or(""), from, kept);
+    let number_of = |from: &str, kept: &[handed::Seen]| handed.number(&node_, net.name()?, from, kept);
     let number = || { let kept = hand_over_first()?; let k = read_keystore()?; number_of(k["adresler"][no as usize].as_str().unwrap_or(""), &kept) };
     // a step that cannot wait is about to take this number
-    let takes = |from: &str, n: i64| handed.takes(net.name().ok().flatten().unwrap_or(""), from, n);
+    let takes = |from: &str, n: i64| handed.takes(net.name().unwrap_or(""), from, n);
     // announces our current epoch mailbox if the network does not have it yet, and gives the keys to read with
     let prepare_mailbox = |t: &[u8], h: &Account| post::open_mailbox(&node_, t, h);
 
@@ -893,8 +893,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             println!("{}", *zeroize::Zeroizing::new(new_mnemonic()));
         }
         "create" | "restore" => {
-            let network = pick.get("network").filter(|n| !n.is_empty());
-            if let Some(n) = network { if !crate::join::name_ok(n) { return Err(format!("--network {}: not a network name (a-z, 0-9 and -, at most 32)", n)); } }
+            let network = pick.get("network").filter(|n| !n.is_empty()).ok_or_else(|| format!("a keystore belongs to one network, so say which: {command} --network <name of the network> (rules.json in the folder of a node names the one that it runs)"))?;
+            if !crate::join::name_ok(network) { return Err(format!("--network {}: not a network name (a-z, 0-9 and -, at most 32)", network)); }
             if keystore_path.exists() { return Err(format!("this computer already has a JJ keystore: {}  (it is never overwritten)", keystore_path.display())); }
             let mut ready: Option<zeroize::Zeroizing<String>> = None;
             if command == "restore" {
@@ -923,8 +923,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             if p1.chars().count() < 8 { return Err("the password must be at least 8 characters".into()); }
             if input.ask("Type the password again: ", true) != p1 { return Err("the two passwords do not match".into()); }
             let mnemonic = ready.unwrap_or_else(|| zeroize::Zeroizing::new(new_mnemonic()));
-            let mut k = write_keystore(&mnemonic, &p1, 5).map_err(String::from)?;
-            if let Some(n) = network { k["network"] = json!(n); }
+            let k = write_keystore(&mnemonic, &p1, 5, network).map_err(String::from)?;
             if let Some(parent_) = keystore_path.parent() { std::fs::create_dir_all(parent_).map_err(|e| e.to_string())?; }
             crate::chain_file::create(&keystore_path, serde_json::to_string_pretty(&k).unwrap().as_bytes()).map_err(|e| e.to_string())?;       // NEVER overwrites an existing keystore
             if command == "restore" || words.is_some() {
@@ -1015,10 +1014,10 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let meant = second_payment(&mut input, &pick, &kept, &from, &recipient, amount, net.rules()?)?;
             let h = if pick.contains_key("identity") { node_identity()? } else { unlock(&mut input)?.1 };
             let rules_r = net.rules()?;
-            // on a network with the fee rule every transfer pays a small fee (it goes to the block's miner); --fee <JJ> pays more, to get ahead when the network is busy
-            let fee = network_fee(&mut input, &pick, rules_transfer_fee(rules_r))?;
+            // every transfer pays a small fee (it goes to the block's miner); --fee <JJ> pays more, to get ahead when the network is busy
+            let fee = network_fee(&mut input, &pick, rules_fee(rules_r))?;
             let network = net.signs()?;
-            let r = handed.send(&node_, network.unwrap_or(""), &h.address, &kept, &meant, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
+            let r = handed.send(&node_, network, &h.address, &kept, &meant, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
             if !r["sonuc"].is_null() { return Err(format!("node rejected the transaction: {}", if r["sonuc"] == "balance" { format!("insufficient balance (amount + {} JJ fee needed)", jj(fee)) } else { r["sonuc"].to_string() })); }
             println!("sent: {} JJ -> {}{}  (processed in the next block)", jj(amount), short(&recipient), if fee != 0 { format!("  (fee {} JJ)", jj(fee)) } else { String::new() });
         }
@@ -1029,13 +1028,13 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let list = get_json(&format!("{}/pending", node_)).ok_or_else(unreachable_)?;
             let network = net.signs()?;         // one of another network, signed with the same words there, is not signed again here
             // the node only shows what waits. It is signed again only if this account signed it before: a node that lies about the recipient or the amount gets nothing
-            let own = |t: &&Value| t["gon"] == h.address.as_str() && tx_fee(t) > 0 && wanted.map_or(true, |s| t["sira"] == s) && signed_by_sender(t) && t.get("ag").map(|a| a.as_str().unwrap_or("?")) == network;
+            let own = |t: &&Value| t["gon"] == h.address.as_str() && tx_fee(t) > 0 && wanted.map_or(true, |s| t["sira"] == s) && signed_by_sender(t) && t["ag"] == network;
             let Some(old) = list.as_array().and_then(|l| l.iter().filter(own).min_by_key(|t| full(t.get("sira")))) else {
                 return Err("no waiting transaction of this account with a fee was found. It may be in a block already (see: balance). Nothing was sent.".into());
             };
             let rules_r = net.rules()?;
             let fee = network_fee(&mut input, &pick, replacement_fee(tx_fee(old), rules_fee(rules_r)))?;
-            let r = handed.raise(&node_, network.unwrap_or(""), old, h.with_fee(old, fee))?;
+            let r = handed.raise(&node_, network, old, h.with_fee(old, fee))?;
             if !r["sonuc"].is_null() {
                 return Err(match r["sonuc"].as_str().unwrap_or("") {
                     "replace-balance" => format!("the balance does not cover the new fee ({} JJ) together with everything else this account has waiting. The old transaction still waits.", jj(fee)),
@@ -1085,12 +1084,12 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let coin = open_coin(remaining.get(2).map(|x| x.as_str()).unwrap_or(""))?;
             let (amount, other) = (part(1, UNIT)?, part(3, coin.unit)?);
             read_keystore()?;
-            net.for_swaps()?;
+            net.name()?;
             let hours = pick.get("hours").and_then(|x| x.parse::<i64>().ok()).filter(|h| (1..=72).contains(h)).unwrap_or(6);
             let (t, h) = unlock(&mut input)?;
             let keys = swap_run::Keys::from_seed(&t, h);
             let chain = other_chain(&pick, coin.coin, Some((&t, no)))?;
-            let kept = swap_run::ask(&keys, &*chain, net.signs()?.unwrap_or(""), amount, other, now_() + hours * 3_600_000);
+            let kept = swap_run::ask(&keys, &*chain, net.signs()?, amount, other, now_() + hours * 3_600_000);
             keep_swap(&keystore_path, &kept)?;
             println!("You want {} JJ and will pay {} {}. Your {} address for this: {}", jj(amount), amount_text(other, coin.unit), coin.coin, coin.coin, kept.ask.pays_from);
             println!("Put the {} there before you pay. Send this text to the seller (valid until {}):\n\n{}", coin.coin, date_text(kept.ask.until), kept.ask.text(&keys.jj));
@@ -1099,7 +1098,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         "offers" if pick.contains_key("data") => println!("{}", room::board_data(&node_, &net)?),
         "offers" => {
             let v = takes::ask_board(&node_)?;
-            let (network, want) = (net.name()?.unwrap_or(""), remaining.get(1).map(|x| x.as_str()));
+            let (network, want) = (net.name()?, remaining.get(1).map(|x| x.as_str()));
             // a node is not believed: signature, work and end are checked here again
             let mut l: Vec<Offer> = v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).map(|p| p.offer).filter(|o| !o.cancels() && o.network == network && o.until > now_() && want.map_or(true, |c| c == o.coin)).collect();
             l.sort_by(crate::offers::best_first);
@@ -1124,7 +1123,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let usage = "usage: offer-post sell|buy <JJ amount> <NIM-test or XRP-test> <its amount for all of it> [--least <JJ>] [--hours 24] [--slot 0]";
             let slot = match pick.get("slot") { None => 0, Some(x) => x.parse::<i64>().ok().filter(|n| (0..crate::offers::SLOTS).contains(n)).ok_or("--slot must be a number from 0 to 9")? };
             let made = now_();
-            let mut o = Offer { network: net.name()?.unwrap_or("").into(), maker: String::new(), slot, sells: false, jj: 0, least: 0, coin: "NIM-test".into(), other: 0, made, until: made + crate::offers::LIFE_MS };
+            let mut o = Offer { network: net.name()?.into(), maker: String::new(), slot, sells: false, jj: 0, least: 0, coin: "NIM-test".into(), other: 0, made, until: made + crate::offers::LIFE_MS };
             if command == "offer-post" {
                 o.sells = match remaining.get(1).map(|x| x.as_str()) { Some("sell") => true, Some("buy") => false, _ => return Err(usage.into()) };
                 let part = |i: usize, unit: i64| remaining.get(i).and_then(|x| units(x, unit)).ok_or(usage);
@@ -1135,20 +1134,20 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 let hours = match pick.get("hours") { None => 24, Some(x) => x.parse::<i64>().ok().filter(|h| (1..=24).contains(h)).ok_or("--hours must be a number from 1 to 24")? };
                 o.until = made + hours * 3_600_000;
                 read_keystore()?;
-                net.for_swaps()?;
+                net.name()?;
                 // before the password, and before the offer that stood in this place stops counting
                 let v = takes::ask_board(&node_).map_err(|e| format!("{e}. Nothing was posted."))?;
                 if let Some((_, text)) = takes::alone(&v) { println!("{text} While that is so, only people who ask this node see your offer."); }
             } else if matches!(takes::ask_board(&node_), Err(e) if e == takes::NO_OFFERS) {
                 // the cancellation cannot go out here. What this wallet can do by itself it does: the offer counts no more for it, whoever takes it elsewhere
                 o.maker = read_keystore()?["adresler"][no as usize].as_str().ok_or("no such account in the keystore")?.into();
-                o.network = net.signs()?.unwrap_or("").into();
+                o.network = net.signs()?.into();
                 takes::remember(&keystore_path, &o)?;
                 return Err(format!("this node carries no offers, so the cancellation did not go out. Other nodes may show the offer in place {slot} until its end; to take it off there, cancel it through a node that carries offers (--node). This wallet does not agree to it any more."));
             }
             let (_, h) = unlock(&mut input)?;
             o.maker = h.address.clone();
-            o.network = net.signs()?.unwrap_or("").into();
+            o.network = net.signs()?.into();
             let p = o.post(&h, crate::offers::OFFER_BITS);
             takes::remember(&keystore_path, &p.offer)?;
             takes::post_offer(&node_, &p)?;
@@ -1158,7 +1157,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         "offer-take" => {
             let usage = "usage: offer-take <address of the maker> [<JJ amount>] [--slot 0] [--account 0]   (what there is: offers)";
             let who = remaining.get(1).ok_or(usage)?;
-            let network = net.for_swaps()?;
+            let network = net.name()?;
             let maker = find_address(who, &node_)?;
             let v = takes::ask_board(&node_)?;
             hand_over_first()?;
@@ -1183,9 +1182,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let a = Ask::from_text(&remaining[1..].concat()).ok_or("that is not a complete request of a buyer (it begins with jj-takas-istek). Nothing was done.")?;
             let coin = open_coin(&a.coin)?;
             read_keystore()?;
-            net.for_swaps()?;
+            net.name()?;
             hand_over_first()?;
-            let fee = swap_run::fee_now(&NodeAt(&node_), net.signs()?.unwrap_or(""), chosen_fee(&pick)?)?;
+            let fee = swap_run::fee_now(&NodeAt(&node_), net.signs()?, chosen_fee(&pick)?)?;
             println!("You give:  {} JJ, to {}\nYou pay:   {} JJ network fee\nYou get:   {} {}", jj(a.jj), write_address(&a.buyer).unwrap_or_default(), jj(fee), amount_text(a.other, coin.unit), a.coin);
             if coin.fee > 0 { println!("{}", other_fee(coin)); }
             println!("Your JJ are locked first, for about {} hours. If the other person does nothing, they return by themselves. Leave the program on (command: swaps --watch 1).", crate::deal::JJ_LOCK_MS / 3_600_000);
@@ -1195,13 +1194,13 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let chain = other_chain(&pick, &a.coin, Some((&t, no)))?;
             // held until the lock has gone
             let number = number()?;
-            let kept = swap_run::lock(&a, &keys, &World { jj: &NodeAt(&node_), network: net.signs()?.unwrap_or(""), other: &*chain, now: now_(), save: &|k| keep_swap(&keystore_path, k) }, Some(fee), Some(number.next))?;
+            let kept = swap_run::lock(&a, &keys, &World { jj: &NodeAt(&node_), network: net.signs()?, other: &*chain, now: now_(), save: &|k| keep_swap(&keystore_path, k) }, Some(fee), Some(number.next))?;
             println!("The JJ are being locked. They come back by themselves if the swap does not happen. Send this answer to the buyer:\n\n{}", kept.deal.as_ref().unwrap().text(&keys.jj));
         }
         "swap-pay" => {
             let d = Deal::from_text(&remaining[1..].concat()).ok_or("that is not a complete answer of a seller (it begins with jj-takas-soz). Nothing was done.")?;
             let coin = open_coin(&d.ask.coin)?;
-            net.for_swaps()?;
+            net.name()?;
             first();
             let mut kept = read_swaps(&keystore_path)?.into_iter().find(|k| k.ask == d.ask && k.salt.is_none()).ok_or("this answer does not belong to a request of this wallet, or something in it was changed. Nothing was done.")?;
             let most = swap_run::claim_most(chosen_fee(&pick)?, d.ask.jj);
@@ -1212,7 +1211,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let keys = swap_run::Keys::from_seed(&t, h);
             if !input.ask(&format!("Type yes to lock the {}: ", d.ask.coin), false).trim().eq_ignore_ascii_case("yes") { return Err("nothing was paid.".into()); }
             let chain = other_chain(&pick, &d.ask.coin, Some((&t, no)))?;
-            swap_run::pay(&mut kept, d, &keys, &World { jj: &NodeAt(&node_), network: net.signs()?.unwrap_or(""), other: &*chain, now: now_(), save: &|k| keep_swap(&keystore_path, k) }, most)?;
+            swap_run::pay(&mut kept, d, &keys, &World { jj: &NodeAt(&node_), network: net.signs()?, other: &*chain, now: now_(), save: &|k| keep_swap(&keystore_path, k) }, most)?;
             println!("The coins are being locked. Now leave this running until the swap is complete: swaps --watch 1");
         }
         "swaps" if pick.contains_key("data") => println!("{}", room::open_swaps(&keystore_path, &node_, &pick)?),
@@ -1272,7 +1271,6 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let again = |finish: bool| name_command(&pick, &name_, no as usize, finish);
             let kept_in = || format!("(the commitment is kept in {}; run {} again)", path.display(), again(true));
             let rules_r = net.rules()?;
-            let commit_height = rules_r["nameCommitHeight"].as_i64().unwrap_or(0);
             let renewal = action == NameAction::Renew;
             let waits = names::already_sent(&node_, &h.address, &name_)?;
             let sent_already = || format!("the registration of {}.jj is sent already and waits for the next block. Nothing was sent.", name_);
@@ -1290,7 +1288,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let state = begun.as_ref().map(|x| x.1.state);
             if state == Some(State::Sent { block: None }) { return Err(sent_already()); }
             if finish && begun.is_none() { return Err(format!("no unfinished purchase of {}.jj by account {} is kept here. Nothing was sent.", name_, no)); }
-            let ask = commit_height != 0 && begun.as_ref().map_or(false, |x| x.1.ask);
+            let ask = begun.as_ref().map_or(false, |x| x.1.ask);
             let belongs = |owner: &str, expiry: i64, free_from: i64| if free_from - 1 > expiry {
                 format!("{}.jj belongs to {}: it expires at block {}, stays in grace (only its owner can renew it) until block {}, and is free from block {}", name_, short(owner), expiry, free_from - 1, free_from)
             } else {
@@ -1312,7 +1310,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     return Err(belongs(owner, *expiry, *free_from));
                 }
             }
-            if commit_height != 0 && !renewal && tip_height(&node_)? + 1 >= commit_height {
+            if !renewal {
                 if matches!(state, Some(State::Sent { .. })) { return Err(format!("the registration of {}.jj is in a block already. Nothing was sent.", name_)); }
                 // The second step. It has no fee and locks nothing. false: the chain has no commitment that it opens now. That it was handed
                 // over is noted; the entry stays: a reveal is the first to leave a full queue, and then it is sent again from there. If a note cannot be written the
@@ -1497,7 +1495,6 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 post::mailbox_note(&own);
                 return Ok(());
             }
-            if finish { return Err("this chain takes no second step for names now. Nothing was sent.".into()); }
             // a renewal is paid each time it is sent
             if waits.is_none() { return Err(format!("not known whether a registration of {}.jj waits already: more transactions wait than this node shows. Nothing was sent. Try again later.", name_)); }
             let number = number_of(&h.address, &kept_payments()?)?;
@@ -1550,7 +1547,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let unlocked = unlock(&mut input);
             for l in input.lines_.iter_mut().flatten() { zeroize::Zeroize::zeroize(l); }
             let (t, h) = unlocked?;
-            session::open(&node_, net.signs()?.unwrap_or(""), t, h).map_err(|(code, e)| as_data.code(code, e))?;
+            session::open(&node_, net.signs()?, t, h).map_err(|(code, e)| as_data.code(code, e))?;
         }
         "msg-read" => {
             let (t, h) = unlock(&mut input)?;
@@ -1558,7 +1555,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             drop(t);
             let web = post::Web::new(&node_);
             let old_form = pick.get("as").map(String::as_str) == Some("json");       // one line with what came in, for the window of today; `lines` has all
-            let mut r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form, network: net.name()?.unwrap_or("") }, now_(), post::READ_AT_MOST, crate::messages::TIME).ok_or_else(unreachable_)?;
+            let mut r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form, network: net.name()? }, now_(), post::READ_AT_MOST, crate::messages::TIME).ok_or_else(unreachable_)?;
             // The window of today takes a list for all there is, and marks everything as read. So what broke off is none; only the limits in size and count are a note
             if old_form && (r.unanswered || own.incomplete) { return Err(unreachable_()); }
             if old_form && own.clock_off { return Err(format!("{}: messages would be missing. Set the clock and try again.", post::CLOCK)); }
@@ -1668,9 +1665,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     let (_, h) = unlock(&mut input)?;
                     if recipient == h.address { return Err("the recipient is your own account".into()); }
                     let rules_r = net.rules()?;
-                    let fee = network_fee(&mut input, &pick, rules_transfer_fee(rules_r))?;
+                    let fee = network_fee(&mut input, &pick, rules_fee(rules_r))?;
                     let network = net.signs()?;
-                    let r = handed.send(&node_, network.unwrap_or(""), &h.address, &kept, &meant, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
+                    let r = handed.send(&node_, network, &h.address, &kept, &meant, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
                     if !r["sonuc"].is_null() { return Err(if r["sonuc"] == "balance" { format!("insufficient balance (amount + {} JJ fee needed)", jj(fee)) } else { format!("node rejected the payment: {}", r["sonuc"]) }); }
                     json!({ "tamam": true, "alici": recipient, "aliciJj": write_address(&recipient), "miktar": amount, "ucret": fee })
                 }
@@ -1741,7 +1738,6 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let k = get_json(&format!("{}/name/{}", node_, name_)).ok_or_else(unreachable_)?;
             let owner = k["sahip"].as_str().filter(|a| is_address(a)).ok_or_else(|| format!("{}.jj is not registered", name_))?.to_string();
             let rules_r = net.rules()?;
-            if rules_r["transferHeight"].as_i64().unwrap_or(0) == 0 { return Err("this network has no name-transfer rule".into()); }
             let recipient = find_address(&remaining[2], &node_)?;
             let kept = hand_over_first()?;
             let (_, h) = unlock(&mut input)?;
@@ -1749,8 +1745,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             if recipient == h.address { return Err("the name is already on this account".into()); }
             let fee = network_fee(&mut input, &pick, rules_fee(rules_r))?;
             let network = net.signs()?;
-            let r = handed.send(&node_, network.unwrap_or(""), &h.address, &kept, &Default::default(), |seq| transfer_tx(&h, &name_, &recipient, fee, seq, network))?;
-            if !r["sonuc"].is_null() { return Err(format!("node rejected it: {}", if r["sonuc"] == "kind" { format!("the name-transfer rule is not active yet (height {})", rules_r["transferHeight"].as_i64().unwrap_or(0)) } else { r["sonuc"].to_string() })); }
+            let r = handed.send(&node_, network, &h.address, &kept, &Default::default(), |seq| transfer_tx(&h, &name_, &recipient, fee, seq, network))?;
+            if !r["sonuc"].is_null() { return Err(format!("node rejected it: {}", r["sonuc"])); }
             println!("{}.jj transferred -> {}  (fee {} JJ; processed in the next block)", name_, short(&recipient), jj(fee));
         }
         "site-publish" => {         // publishes a folder (index.html + images, styles, code) or a single html file, signed by the wallet

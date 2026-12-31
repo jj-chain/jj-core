@@ -4,7 +4,7 @@
 // E = 8, L = 16, K = 3, stateDepth 7. Run: cargo test --release --test start_checkpoint
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{block_hash, find_work, payouts_sorted, rx_blob, tx_fee, work_ok, Chain};
+use jj_core::chain::{block_hash, find_work, payouts_sorted, rx_blob, tx_fee, work_enough, Chain};
 use jj_core::finality::{self as fin, Checkpoint, ConflictCase, Link, Vote};
 use jj_core::rules::{compare, Verdict};
 use jj_core::wallet::{account_from_seed, Account};
@@ -14,24 +14,25 @@ const E: i64 = 8;
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn group(n: u8) -> Vec<Account> { (100..100 + n).map(acct).collect() }
 fn rules(h: Option<i64>, s: Option<(i64, &str)>) -> Value {
-    let mut r = json!({ "probers": [acct(9).address], "stateDepth": 7, "params": [{ "height": 0, "values": { "finalityEpochBlocks": E, "finalityInactivityBlocks": 2 * E } }] });
-    if let Some(h) = h { r["finalityV2Height"] = json!(h); r["strictBlockHeight"] = json!(h); }
+    let mut r = json!({ "probers": [acct(9).address], "stateDepth": 7, "blockTime": 1, "initialWork": 16, "params": [{ "height": 0, "values": { "finalityEpochBlocks": E, "finalityInactivityBlocks": 2 * E } }] });
+    if let Some(h) = h { r["finalityV2Height"] = json!(h); }
     if let Some((h, x)) = s { r["finalityV2Start"] = json!({ "height": h, "hash": x }); }
     r
 }
 fn chain(h: Option<i64>, s: Option<(i64, &str)>) -> Chain {
-    Chain::new_(net::old(rules(h, s)))
+    net::chain(rules(h, s))
 }
 fn probes(m: &[Account], first: i64) -> Vec<Value> {
     let p = acct(9);
-    m.iter().zip(first..).map(|(a, i)| p.signed(vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(a.address)), ("is", json!("mesaj")), ("basari", json!(true)), ("sira", json!(i))])).collect()
+    m.iter().zip(first..).map(|(a, i)| net::probe(&p, &a.address, "mesaj", true, i)).collect()
 }
 fn block(z: &Chain, parent: &str, txs: Vec<Value>, who: u8) -> Value {
     let (h, who) = (z.height_at(parent) + 1, acct(who).address);
     let fees: i64 = txs.iter().map(tx_fee).sum();
     let pay: Map<String, Value> = payouts_sorted(&z.states[parent], &z.config, h, &who, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
-    let mut b = json!({ "yukseklik": h, "onceki": parent, "kazan": who, "zorluk": 1, "txler": txs, "odeme": pay, "nonce": 0 });
-    find_work(&mut b, None, 1, 0, u64::MAX).unwrap();
+    let mut b = json!({ "yukseklik": h, "onceki": parent, "kazan": who, "zorluk": 1, "txler": txs, "odeme": pay, "nonce": 0, "zaman": z.next_time(parent, 0), "is": z.next_work(parent) as i64 });
+    let work = b["is"].as_i64();
+    find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
     b
 }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
@@ -283,8 +284,8 @@ fn the_operator_is_warned_about_a_start_without_enough_members_and_about_h_1() {
 }
 
 #[test]
-fn two_spellings_of_one_nonce_are_not_both_accepted_from_h_on() {
-    // S = 2, H = 5 = strictBlockHeight. `n` and `n.0` are the same nonce: equal RandomX blobs, so one proof of work, but two block hashes.
+fn two_spellings_of_one_nonce_are_not_both_accepted() {
+    // S = 2, H = 5. `n` and `n.0` are the same nonce: equal RandomX blobs, so one proof of work, but two block hashes.
     let c = common(&group(4), 5);
     for height in [4usize, 5, 6] {
         let mut z = chain(Some(5), Some((2, id(&c[1]))));
@@ -294,13 +295,12 @@ fn two_spellings_of_one_nonce_are_not_both_accepted_from_h_on() {
         let (int, float) = (0u32..).find_map(|n| {
             let mut spell = |v: Value| { b["nonce"] = v; let h = block_hash(&b); b["hash"] = json!(h); b.clone() };
             let (x, y) = (spell(json!(n)), spell(json!(n as f64)));
-            (work_ok(id(&x), 1) && work_ok(id(&y), 1)).then_some((x, y))
+            (work_enough(id(&x), 16) && work_enough(id(&y), 16)).then_some((x, y))
         }).unwrap();
         assert_ne!(id(&int), id(&float));
         let n = int["nonce"].as_u64().unwrap() as u32;
         assert_eq!(float["nonce"].as_f64(), Some(n as f64));
         for v2 in [false, true] { assert_eq!(rx_blob(&int, v2, n), rx_blob(&float, v2, n)); }
-        let want = if height < 5 { Ok(()) } else { Err("format") };
-        assert_eq!((add(&mut z, &float), add(&mut z, &int)), (want, Ok(())), "height {height}");
+        assert_eq!((add(&mut z, &float), add(&mut z, &int)), (Err("format"), Ok(())), "height {height}");
     }
 }

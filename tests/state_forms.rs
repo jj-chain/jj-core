@@ -71,26 +71,23 @@ fn neither_many_nor_chosen_keys_need_a_deep_stack() {
 /// the height of the chain's root here, far enough up for names to run out
 const ROOT: i64 = 600_000;
 const DEPTH: usize = 20;
+/// how long an expired name stays taken
+const GRACE: i64 = 1441;
 fn acct(n: u8) -> &'static Account { static ALL: OnceLock<Vec<Account>> = OnceLock::new(); &ALL.get_or_init(|| (0..40).map(|n| account_from_seed([n; 32])).collect())[n as usize] }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 #[derive(Clone, Copy, PartialEq)]
-enum Finality { Off, V1, V2 }
+enum Finality { Off, V2 }
 fn rules(finality: Finality) -> Value {
     let h = |n: i64| ROOT + n;
     let p = |l: std::ops::Range<u8>| l.map(|n| acct(n).address.clone()).collect::<Vec<_>>();
-    let mut r = json!({ "stateDepth": DEPTH, "probers": p(1..3), "blockLimitHeight": h(5), "transferHeight": h(10), "scoreHeight": h(20), "strictBlockHeight": h(30), "feeHeight": h(40),
+    // the time of a block decides how heavy the ones after it are
+    let mut r = json!({ "stateDepth": DEPTH, "blockTime": 1000, "initialWork": 16, "window": 10, "probers": p(1..3), "scoreHeight": h(20),
         "proberSetHeight": h(60), "proberSchedule": [{ "height": h(90), "probers": p(1..4) }, { "height": h(170), "probers": p(2..5) }, { "height": h(230), "probers": p(1..5) }, { "height": h(330), "probers": p(1..4) }],
-        "nameCommitHeight": h(80), "proberRecordHeight": h(110),
-        "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 12, "nameGraceBlocks": 1441, "nameCommitsPerSender": 3, "proberNodeIdle": 15, "proberNodeIdleRounds": 4, "finalityEpochBlocks": DEPTH + 2,
+        "proberRecordHeight": h(110),
+        "params": [{ "height": 0, "values": { "nameCommitMinAge": 1, "nameCommitMaxAge": 12, "nameGraceBlocks": GRACE, "nameCommitsPerSender": 3, "proberNodeIdle": 15, "proberNodeIdleRounds": 4, "finalityEpochBlocks": DEPTH + 2,
             "finalityInactivityBlocks": 2 * DEPTH + 4, "finalitySpanEpochs": 2, "bondAmount": UNIT, "bondUnbondBlocks": 4 * DEPTH + 8, "bondGraceEpochs": 1, "bondGraceMax": 3 } }, { "height": h(200), "values": { "nameCommitMaxAge": 9, "bondSlashBps": 3000 } }] });
     match finality {
         Finality::Off => {}
-        Finality::V1 => {
-            // a network with a name has these three from its first block; the time of a block decides here how heavy the ones after it are
-            for k in ["timedHeight", "strictBlockHeight", "feeHeight"] { r[k] = 1.into(); }
-            (r["blockTime"], r["initialWork"], r["window"]) = (1000.into(), 16.into(), 10.into());
-            r["network"] = "two-1".into(); r["networkSigHeight"] = h(50).into(); r["finalityMembers"] = json!(p(20..24));
-        }
         Finality::V2 => { r["finalityV2Height"] = h(130).into(); r["finalityV2Start"] = json!({ "height": h(125), "hash": "0".repeat(64) }); r["bondHeight"] = h(140).into(); }
     }
     r
@@ -101,7 +98,8 @@ fn first_state() -> State {
     d.height = ROOT;
     for i in 0..300 { d.balance.insert(format!("302a300506032b6570032100{}", sha(&format!("address {i}"))), i); d.supply += i; }
     for n in 1..30 { d.balance.insert(acct(n).address.clone(), 3000 * UNIT); d.supply += 3000 * UNIT; }
-    for i in 0..20 { d.names.insert(name(i), Name { owner: acct(10 + i as u8 % 6).address.clone(), expiry: ROOT + 8 * i as i64, reg: -1, prev_end: -1 }); }
+    // the grace of every second one ends, so that somebody else can take it; the others run out and their owners can renew them
+    for i in 0..20 { let expiry = ROOT + 8 * i as i64 - if i % 2 == 0 { GRACE } else { 0 }; d.names.insert(name(i), Name { owner: acct(10 + i as u8 % 6).address.clone(), expiry, reg: expiry - NAME_YEAR, prev_end: -1 }); }
     d
 }
 fn name(i: usize) -> String { format!("somename{i}") }
@@ -162,16 +160,13 @@ impl History {
                 let ok = good(r, &n);
                 sign(&p, vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", json!(n)), ("is", json!(probes::WORKS[r.below(4)])), ("basari", json!(ok)), ("sira", json!(seq(&p)))])
             }
-            10 if !fee_on_at(c, d.height) || (self.stamps > 0 && r.one_in(if net.is_some() { 6 } else { 60 })) => {
+            10 if self.stamps > 0 && r.one_in(if net.is_some() { 6 } else { 60 }) => {
                 let k = if r.one_in(2) { acct(20 + r.below(4) as u8) } else { who };
                 let make = |n: u64| { let mut f = vec![("tur", json!("bag")), ("gon", json!(k.address)), ("odul", json!(other.address)), ("sira", json!(seq(&k))), ("damga", json!(n))]; if let Some(a) = net { f.push(("ag", json!(a))); } f };
-                let mut n = 0;
-                if fee_on_at(c, d.height) {
-                    self.stamps -= 1;
-                    let text = make(987_654_321_987).into_iter().map(|(k, v)| (k.to_string(), v)).collect::<Map<_, _>>(); let text = Value::Object(text).to_string();
-                    let (a, b) = text.split_once("987654321987").unwrap();
-                    while !work_ok(&sha(&format!("{a}{n}{b}")), BIND_BITS as i64) { n += 1; }
-                }
+                self.stamps -= 1;
+                let text = make(987_654_321_987).into_iter().map(|(k, v)| (k.to_string(), v)).collect::<Map<_, _>>(); let text = Value::Object(text).to_string();
+                let (a, b) = text.split_once("987654321987").unwrap();
+                let n = (0u64..).find(|n| work_ok(&sha(&format!("{a}{n}{b}")), BIND_BITS as i64)).unwrap();
                 k.signed(make(n))
             }
             10 | 11 => {
@@ -248,17 +243,16 @@ impl History {
         let mut b = json!({ "yukseklik": d.height, "onceki": parent, "kazan": miner, "zorluk": weight, "txler": txs, "odeme": pay, "nonce": 0 });
         let l = self.records(z, parent);
         if !l.is_empty() { b[fin::RECORDS_FIELD] = Value::Array(l); }
-        let work = z.timed(d.height).then(|| z.next_work(parent) as i64);
-        if let Some(i) = work {
-            b["zaman"] = json!(z.next_time(parent, 0) + 1500 - 150 * weight + self.dice.below(50) as i64);
-            b["is"] = json!(i);
-        }
-        find_work(&mut b, work, weight, 0, u64::MAX).unwrap();
+        let work = z.next_work(parent) as i64;
+        b["zaman"] = json!(z.next_time(parent, 0) + 1500 - 150 * weight + self.dice.below(50) as i64);
+        b["is"] = json!(work);
+        find_work(&mut b, Some(work), 1, 0, u64::MAX).unwrap();
         b
     }
     /// Gives the block to the chain and to the second opinion, and compares.
     fn add(&mut self, z: &mut Chain, b: &Value) -> Result<(), &'static str> {
-        // the start checkpoint is the first block at its height (a real network knows it beforehand)
+        // the start checkpoint is the first block at its height that the chain takes (a real network knows it beforehand; see `history`)
+        let start = z.config.finality_v2_start.clone();
         if let Some(s) = z.config.finality_v2_start.as_mut().filter(|s| s.1.starts_with("00000000") && b["yukseklik"] == s.0) { s.1 = id(b).into(); }
         let told = z.add_block(b, i64::MAX);
         let parent = b["onceki"].as_str().unwrap();
@@ -278,6 +272,7 @@ impl History {
             (Err("settled" | "ignored-branch" | "v2-start" | "unknown-parent"), _) => self.note("branch refused"),          // not for its state
             (Err(e), p) => { assert_eq!(Some(e), p.err()); self.note("block refused"); }
         }
+        if told.is_err() { z.config.finality_v2_start = start; }
         self.compare(z);
         told
     }
@@ -326,7 +321,7 @@ impl History {
                 self.note("deep branch attached");
                 self.file = z.path_(&z.tip).iter().rev().map(|h| self.blocks[h].clone()).collect();
                 self.gap = false;
-                self.restart(z, true);
+                self.restart(z);
             }
             // not chosen, and it forks off below the states a start keeps
             Ok(()) => self.gap = true,
@@ -335,7 +330,7 @@ impl History {
         self.compare(z);
     }
     /// The blocks as they come back from the chain file
-    fn restart(&mut self, z: &mut Chain, same_tip: bool) {
+    fn restart(&mut self, z: &mut Chain) {
         let file = std::env::temp_dir().join(format!("jj-forms-{}-{:?}.jsonl", std::process::id(), std::thread::current().id()));
         std::fs::write(&file, self.file.iter().map(|b| format!("{b}\n")).collect::<String>()).unwrap();
         let mut new = empty(&z.config);
@@ -344,7 +339,7 @@ impl History {
         self.compare(&new);
         assert!(new.states.len() > 1);
         self.note("restart");
-        if !same_tip || self.gap { return; }
+        if self.gap { return; }
         assert_eq!((&new.tip, new.work_at(&new.tip)), (&z.tip, z.work_at(&z.tip)));
         new.pending = std::mem::take(&mut z.pending);
         *z = new;
@@ -352,21 +347,25 @@ impl History {
 }
 /// One history up to `blocks` blocks above the root. Returns what happened in it.
 fn history(finality: Finality, seed: u64, blocks: i64) -> BTreeMap<String, usize> {
-    let config = net::old(rules(finality));
+    let config = net::config(rules(finality));
     let mut z = empty(&config);
     let root = z.root.clone();
-    let mut h = History { dice: Dice(seed), plain: HashMap::from([(root, Plain::of(&first_state()))]), blocks: HashMap::new(), file: vec![], promised: vec![], votes: HashMap::new(), awake: 10, stamps: if finality == Finality::V1 { 4 } else { 1 }, gap: false, seen: BTreeMap::new() };
+    let mut h = History { dice: Dice(seed), plain: HashMap::from([(root, Plain::of(&first_state()))]), blocks: HashMap::new(), file: vec![], promised: vec![], votes: HashMap::new(), awake: 10, stamps: 1, gap: false, seen: BTreeMap::new() };
     let mut rival: Option<String> = None;                                      // the tip of a branch that grows until it wins, is left behind or, kept out by a final block, is far ahead
     let mut tries = 0;
     while z.height_at(&z.tip) < ROOT + blocks {
         tries += 1;
         assert!(tries < 6 * blocks, "the chain stands still at {}", z.height_at(&z.tip));
         let height = z.height_at(&z.tip);
+        // Around the start checkpoint there is one branch: a network takes a block for it that no heavier branch can push out any more. A chain that has left
+        // it stands still there, as it must (`start_checkpoint.rs`)
+        let one = config.finality_v2_start.as_ref().map_or(false, |s| (s.0 - 5..s.0 + DEPTH as i64).contains(&height));
         if h.dice.one_in(60) { h.awake = [10, 10, 9, 5][h.dice.below(4)]; }
         if rival.as_ref().map_or(true, |x| !z.states.contains_key(x) || (height - z.height_at(x)).abs() > DEPTH as i64) { rival = None; }
-        if rival.is_none() && h.dice.one_in(14) { let back = 1 + h.dice.below(DEPTH); rival = z.path_(&z.tip).get(back).filter(|x| z.states.contains_key(*x)).cloned(); }
+        if one { rival = None; }
+        if !one && rival.is_none() && h.dice.one_in(14) { let back = 1 + h.dice.below(DEPTH); rival = z.path_(&z.tip).get(back).filter(|x| z.states.contains_key(*x)).cloned(); }
         let racing = rival.is_some() && !h.dice.one_in(4);
-        let parent = if racing { rival.clone().unwrap() } else if h.dice.one_in(12) { let mut l: Vec<&String> = z.states.keys().collect(); l.sort(); l[h.dice.below(l.len())].clone() } else { z.tip.clone() };
+        let parent = if racing { rival.clone().unwrap() } else if !one && h.dice.one_in(12) { let mut l: Vec<&String> = z.states.keys().collect(); l.sort(); l[h.dice.below(l.len())].clone() } else { z.tip.clone() };
         let broken = h.dice.one_in(15);
         let weight = if racing { 4 } else { 1 + h.dice.below(2) as i64 };
         let b = h.block(&z, &parent, weight, broken);
@@ -381,30 +380,21 @@ fn history(finality: Finality, seed: u64, blocks: i64) -> BTreeMap<String, usize
             *most = left.max(*most);
         }
         if h.dice.one_in(6) { h.queue(&mut z); }
-        if finality == Finality::V1 && h.dice.one_in(25) {
-            let at = z.path_(&z.tip).get(h.dice.below(DEPTH)).cloned().unwrap_or(z.tip.clone());
-            let sigs: Vec<Value> = (20..23).map(acct).map(|a| json!({ "adres": a.address, "imza": a.sign_(format!("kilit|{at}").as_bytes()) })).collect();
-            if z.finality(&at, &json!(sigs)) { h.note("v1 final"); }
-            h.compare(&z);
-        }
-        if h.dice.one_in(90) { let (back, n) = (1 + h.dice.below(if finality == Finality::Off { 3 * DEPTH } else { DEPTH - 1 }), 5 + h.dice.below(30)); h.attach(&mut z, back, n); }
-        if h.dice.one_in(90) { h.restart(&mut z, finality != Finality::V1); }
+        if !one && h.dice.one_in(90) { let (back, n) = (1 + h.dice.below(if finality == Finality::Off { 3 * DEPTH } else { DEPTH - 1 }), 5 + h.dice.below(30)); h.attach(&mut z, back, n); }
+        if h.dice.one_in(90) { h.restart(&mut z); }
     }
     h.seen
 }
-fn fee_on_at(c: &Config, height: i64) -> bool { c.fee_height.map_or(false, |f| height >= f) }
 fn histories(finality: Finality, seeds: std::ops::Range<u64>, blocks: i64, wanted: &[&str]) {
     let mut all: BTreeMap<String, usize> = BTreeMap::new();
     for s in seeds { for (k, n) in history(finality, 0x9E37_79B9 + s * 7_919, blocks) { let x = all.entry(k.clone()).or_default(); if k == "deepest reorg" { *x = n.max(*x); } else { *x += n; } } }
     println!("{all:?}");
-    let common = ["para", "deneme", "denemeler", "bag", "isim", "devir", "isim-niyet", "reorg", "branch attached", "restart", "scores deleted", "name taken over", "block refused", "refused balance", "refused name-commit", "refused name-taken"];
+    let common = ["para", "deneme", "denemeler", "bag", "isim", "devir", "isim-niyet", "reorg", "branch attached", "restart", "scores deleted", "name taken over", "block refused", "refused balance", "refused name-commit", "refused name-owner", "refused network"];
     let missing: HashSet<&str> = common.iter().chain(wanted).copied().filter(|k| !all.contains_key(*k)).collect();
     assert!(missing.is_empty(), "never happened: {missing:?}");
     assert!(all["deepest reorg"] >= DEPTH / 2, "{}", all["deepest reorg"]);
 }
 #[test]
 fn random_histories_have_the_same_states_in_both_forms() { histories(Finality::Off, 0..3, 420, &["deep branch attached"]); }
-#[test]
-fn also_with_finals_of_the_old_rule_on_a_named_network() { histories(Finality::V1, 0..2, 380, &["v1 final", "refused network"]); }
 #[test]
 fn also_with_finality_v2_and_bonds() { histories(Finality::V2, 0..2, 420, &["uye-ol", "uye-cik", "evidence", "bond returned", "finals", "bonds required"]); }

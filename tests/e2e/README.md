@@ -58,7 +58,7 @@ node tests/e2e/<name>.mjs
 | `finality-v2-partition-test.mjs` | Finality v2 during and after short partitions, and the removal of a member that votes twice for one height. | |
 | `finality-v2-long-partition-test.mjs` | What each side of a partition longer than an epoch does, during the cut and after it. | |
 | `finality-v2-resync-test.mjs` | A node that was cut off for long loads the chain of the others as a whole, or refuses if the cut was too long. | |
-| `rx-finality-test.mjs` | Finality goes on when a chain switches from SHA-256 to RandomX. | |
+| `rx-finality-test.mjs` | Finality v2 goes on when a chain switches from SHA-256 to RandomX. | |
 | `prober-record-test.mjs` | Compact prober records keep every round once and in order while the prober runs across the height at which they start. | |
 
 ### Wallet, mail, sites and offers
@@ -94,7 +94,7 @@ node tests/e2e/<name>.mjs
 
 | Suite | What it checks | Options |
 |---|---|---|
-| `two-versions-test.mjs` | A network keeps one chain while its nodes are upgraded one after the other, and on the way back. | `--old <jjnet>` (required), `--new <jjnet>`: the programs of the earlier and of the newer version; without `--new` it takes the one in `target/release` |
+| `two-versions-test.mjs` | A network keeps one chain while its nodes are upgraded one after the other, and on the way back. With an earlier version of 0.2: each program refuses the folder and the rules of the other, and changes nothing in it. | `--old <jjnet>` (required), `--new <jjnet>`: the programs of the earlier and of the newer version; without `--new` it takes the one in `target/release` |
 
 ## When they run
 

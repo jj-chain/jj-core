@@ -22,10 +22,10 @@ Read the rules of the network you use (`GET /rules`, or `kural` in `/status`) be
 | Finality v2: votes, slashing evidence, RECOVERY marks, halt rule | `finalityV2Height` |
 | Bonds for finality members | `bondHeight` |
 | One score per prober, median of all probers | `proberSetHeight` |
-| Names are registered through a hidden commitment first | `nameCommitHeight` |
-| Limits on transactions and bytes per block | `blockLimitHeight` |
-| A block holds only fields that its hash covers | `strictBlockHeight` |
 | Node-to-node encryption is mandatory | `p2pEncryption: "require"` |
+
+Every network has, from its first block and without a key: a time and an adjusted difficulty in every block, limits on transactions and bytes per block, blocks that hold only fields that their hash covers,
+a fee and the network's name in every transaction, and names that are registered through a hidden commitment first.
 
 Finality v2 and bonds have only been active on test networks.
 
@@ -61,15 +61,14 @@ the cryptographic primitives themselves.
 ## Consensus and proof of work
 
 **Transactions.** Signatures are checked strictly: canonical keys, no weak keys, one form of signature. Each address has a sequence
-number, so a transaction runs once. On a named network with `networkSigHeight` every transaction carries the network's name and
-cannot be replayed on another one.
+number, so a transaction runs once. Every transaction carries the network's name and cannot be replayed on another one.
 
 **RandomX.** From `randomxHeight` on, blocks are mined with RandomX. It is made for ordinary CPUs. That keeps special hardware out,
 but not rented servers or botnets. Monero uses RandomX too, so far more suitable hash power than JJ has exists elsewhere.
 **On a small network a majority is cheap.** Until a block is final, treat its transactions as reversible.
 
 **Difficulty and timestamps.** Difficulty follows the last 20 blocks. Their time counts as at least a quarter and at most four times
-the target. A block must be later than its parent and at most 3 minutes ahead of the network clock (2 hours before `timeHeight`).
+the target. A block must be later than its parent and at most 3 minutes ahead of the network clock (`futureLimit`).
 Moving time forward therefore gains a few minutes, once. Miners who stamp every block just after its parent raise the difficulty and
 slow the chain until honest blocks return. The measured limits are in PROTOCOL.md, "Timestamp games and the node clock".
 
@@ -77,18 +76,14 @@ slow the chain until honest blocks return. The measured limits are in PROTOCOL.m
 median is further away, the node stops producing blocks and warns. Dishonest peers can move a node's clock by up to 10 minutes or
 stop it from mining, not more.
 
-**Block limits.** With `blockLimitHeight`, a block holds by default at most 1000 transactions and 1,000,000 bytes.
+**Block limits.** A block holds by default at most 1000 transactions and 1,000,000 bytes.
 
 **Accepted.** Miners see the queue and choose the order. A majority can censor. There is one implementation, so a bug in it is a bug
 in every node.
 
 ## Finality
 
-### The rule before finality v2
-
-Nodes with a high enough message score sign the first block they see at each height. A block with signatures of more than two thirds
-of them counts as final. There is no penalty for signing two branches and no argument that conflicting finals are impossible. Treat
-it as a helpful sign, not as settlement.
+Below `finalityV2Height`, and on a network without that key, no block is final: a heavier branch can replace any block down to `stateDepth`.
 
 ### Finality v2
 
@@ -234,11 +229,9 @@ The prober list is part of the rules. If a key is lost or misused, operators mus
 
 ## Names
 
-- With `nameCommitHeight`, a new name needs a hidden commitment with a deposit first, so reacting to a registration in the queue is too
-  late. Without it, a registration is visible before it is in a block, and someone else can take the name.
+- A new name needs a hidden commitment with a deposit first, so reacting to a registration in the queue is too late.
 - A majority of the hash power can hold back a registration until its own commitment for the name is usable. Accepted.
-- A name expires after 525,600 blocks (about a year). With `nameCommitHeight` only the owner can renew it for another 10,080 blocks
-  (about a week). After that anyone can take it, and mail, sites and payments for the name follow the new owner.
+- A name expires after 525,600 blocks (about a year). Only the owner can renew it for another 10,080 blocks (about a week). After that anyone can take it, and mail, sites and payments for the name follow the new owner.
 - Names may look alike (`rn` and `m`, `0` and `o`). Nobody checks identities or trademarks. For larger amounts, compare the `jj1...`
   address.
 

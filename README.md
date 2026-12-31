@@ -50,7 +50,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/finality.rs`, `src/votelog.rs`, `src/bond.rs` | Finality v2: its rules, the log of the votes that this node signed, the bonds of the members. |
 | `src/rules.rs` | Where the rules of a node come from, and how the rules of a peer are compared with them. |
 | `src/chain_file.rs`, `src/appends.rs`, `src/verified.rs` | Files that must be whole after a crash; the files that only grow; which part of the chain file this node has verified before. |
-| `src/resync.rs`, `src/final_claims.rs`, `src/early_sigs.rs` | Loading a fork that is deeper than `stateDepth`; finals that peers claim; finality signatures that arrive before their block. |
+| `src/resync.rs`, `src/final_claims.rs` | Loading a fork that is deeper than `stateDepth`; finals that peers claim. |
 | `src/p2p.rs`, `src/peers.rs`, `src/names.rs` | The encrypted transport between nodes; which peers a node chooses; looking up the name of a peer. |
 | `src/randomx.rs` | The bindings to the RandomX library. |
 | `src/probes.rs` | The compact records of the probers. |
@@ -134,8 +134,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, run at least 5; the goal is that they belong to at least 3 operators).
   The order of the steps is in [`docs/UPGRADING.md`](docs/UPGRADING.md), "Activating finality v2". Give every operator a `rules.json` with
   `"finalityV2Start": { "height": S, "hash": "<hash of block S>" }`, and a FUTURE
-  `"finalityV2Height": H`, far enough ahead for everyone to restart (days). `"strictBlockHeight"` must be at or below H: if the network does
-  not have it yet, set it to the same H. (What the rules demand: [specification](docs/SPECIFICATION.md), 9.3 and 10.2.) Peers of this release or later without the new keys stay connected until H; older ones drop out at once. Do the same on a new
+  `"finalityV2Height": H`, far enough ahead for everyone to restart (days). (What the rules demand: [specification](docs/SPECIFICATION.md), 9.3 and 10.2.) Peers of this release or later without the new keys stay connected until H; older ones drop out at once. Do the same on a new
   network once it has members. `--finality-v2-height 1` starts a new test chain with finality from its first block, but such a chain
   has no members at first: its first final comes after about 4 epochs and is RECOVERY, and forks from that time keep the limits of RECOVERY.
 - When a node has itself verified two branches with conflicting finals, it either ignores the other branch, with a warning in the log and in `/status`
@@ -175,14 +174,14 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
     before using bonds (PROTOCOL.md, "Bonded membership", has the numbers).
   - `--finality-vote-now` skips the quarantine. Dangerous with a bond: use it once, only if you know that no vote was forgotten
     or accept the loss, and never leave it in a start script.
-- Probers (`jjnet prober`) test every 900 s by default. **On a network without finality v2 start them with `--interval 300`**:
+- Probers (`jjnet prober`) test every 900 s by default:
 
   | | 300 s | 900 s |
   |---|---|---|
   | A new node is scored as a member after | 10 minutes | 30 minutes |
   | A dead node loses its membership and its part of the rewards after | 25 minutes | 75 minutes |
 
-  Before finality v2 a dead member of a small set holds up finality for that time. [`docs/PROBERS.md`](docs/PROBERS.md), "Interval", has the reasons.
+  [`docs/PROBERS.md`](docs/PROBERS.md), "Interval", has the reasons.
 - Bonded membership (rules key `bondHeight`): a member also needs a bond. Send JJ to the node's own address (`adres` in `/status`), then
   `jjnet bond --identity <data>/kimlik.json --expect-network <name>`; `jjnet unbond --identity ...` asks for it back. `/status` shows the bond under
   `finalityV2.bonds`. Never run one identity in two nodes of a network: conflicting votes cost half the bond.
@@ -266,7 +265,7 @@ them, the wallet says so first.
 
 `create --network <name>` (and `restore --network <name>`) makes a keystore for one network only. With a node of any other network the wallet
 refuses it before it asks for the password. A keystore without a network is one of jjnet 0.2; with a node of this
-program the wallet refuses it with `OTHER NETWORK`. Make a new one from its words with `restore --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
+program the wallet refuses it with `OTHER NETWORK`. Only `mnemonic` shows its words, in a terminal. Make a new one with `create --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
 A program that calls the wallet can add `--expect-network <name>`: then nothing is done if the node or the
 keystore is of another network. The wallet asks the node for its network once per run, and signs with the name in the keystore.
 

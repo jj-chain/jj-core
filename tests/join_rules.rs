@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 const DAY: i64 = 86_400_000;
 /// 2026-12-15
 const NOW: i64 = 20_802 * DAY;
-fn rules() -> Value { json!({ "timedHeight": 1, "blockTime": 1000, "p2pEncryption": "require", "network": "join-1", "strictBlockHeight": 1, "feeHeight": 1 }) }
+fn rules() -> Value { json!({ "blockTime": 1000, "p2pEncryption": "require", "network": "join-1" }) }
 fn cp(height: i64, digit: &str, date: &str) -> Checkpoint { checkpoint("join-1", &rules(), height, &digit.repeat(64), date) }
 fn first(r: &Value) -> Given<'_> { Given { rules: r, file: None, from_genesis: false, record: None, chain_exists: false, now_ms: NOW } }
 fn pinned(e: Entry) -> Option<(i64, char)> { e.pin.map(|p| (p.height, p.hash.chars().next().unwrap())) }
@@ -213,7 +213,7 @@ fn an_old_checkpoint_counts_with_a_warning_and_never_replaces_a_newer_one() {
 fn other_networks_and_running_nodes_start_as_before() {
     let (k, r) = (Key::throwaway(), rules());
     // unknown to the catalogue: nothing is required and nothing is added
-    for rules in [r.clone(), json!({}), json!({ "timedHeight": 1 })] {
+    for rules in [r.clone(), json!({}), json!({})] {
         for chain_exists in [false, true] { assert_eq!(entry(&Trust::shipped(), &Given { chain_exists, ..first(&rules) }).unwrap(), Entry::default()); }
     }
     // a node that has a chain is not asked for a checkpoint; its network's seeds are known
@@ -242,18 +242,24 @@ fn join_json_keeps_the_decision() {
 
 // ---------------------------------------------------------------- the chain
 const MINER: [&str; 2] = ["302a300506032b6570032100aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "302a300506032b6570032100bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"];
+/// the time between two blocks, in ms. The blocks of a branch that is fast need more and more work each, those of a slow one less
+const FAST: i64 = 1;
+const EVEN: i64 = 1000;
+const SLOW: i64 = 10_000;
 fn chain(v2: bool) -> Chain {
-    let r = if v2 { json!({ "stateDepth": 7, "finalityV2Height": 1, "strictBlockHeight": 1, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] }) } else { json!({ "stateDepth": 7 }) };
-    Chain::new_(net::old(r))
+    let r = if v2 { json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024, "finalityV2Height": 1, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] }) } else { json!({ "stateDepth": 7, "blockTime": EVEN, "initialWork": 1024 }) };
+    net::chain(r)
 }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
-/// `n` blocks on the tip, each with `bits` of work
-fn grow(z: &mut Chain, n: usize, who: usize, bits: i64) -> Vec<Value> {
+/// `n` blocks on the tip, each `gap` ms after the one before
+fn grow(z: &mut Chain, n: usize, who: usize, gap: i64) -> Vec<Value> {
     (0..n).map(|_| {
         let h = z.height_at(&z.tip) + 1;
         let pay: Map<String, Value> = payouts_sorted(z.state(), &z.config, h, MINER[who], 0).into_iter().map(|(k, v)| (k, json!(v))).collect();
-        let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": MINER[who], "zorluk": bits, "txler": [], "odeme": pay, "nonce": 0 });
-        find_work(&mut b, None, bits, 0, u64::MAX).unwrap();
+        let mut b = json!({ "yukseklik": h, "onceki": z.tip, "kazan": MINER[who], "zorluk": 1, "txler": [], "odeme": pay, "nonce": 0,
+            "zaman": z.blocks.get(&z.tip).map_or(1_700_000_000_000, |p| p.time + gap), "is": z.next_work(&z.tip) as i64 });
+        let work = b["is"].as_i64();
+        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
         z.add_block(&b, i64::MAX).unwrap();
         b
     }).collect()
@@ -265,7 +271,7 @@ fn add_all(z: &mut Chain, l: &[Value]) -> Vec<&'static str> { l.iter().filter_ma
 fn a_new_node_cannot_settle_on_another_chain_first() {
     for v2 in [false, true] {
         // the right chain; and another one, from the first block on, longer and with far more work
-        let (right, wrong) = (grow(&mut chain(v2), 12, 0, 1), grow(&mut chain(v2), 20, 1, 6));
+        let (right, wrong) = (grow(&mut chain(v2), 12, 0, EVEN), grow(&mut chain(v2), 20, 1, FAST));
         let (height, hash) = (6, id(&right[5]));
         // --finality-checkpoint alone: the block is not known yet, so nothing is excluded. The node takes the wrong chain, drops the old
         // states, and can never load the right one
@@ -296,9 +302,9 @@ fn a_new_node_cannot_settle_on_another_chain_first() {
 #[test]
 fn forks_above_the_checkpoint_are_settled_as_always() {
     let (mut a, mut b) = (chain(false), chain(false));
-    let common = grow(&mut a, 4, 0, 1);
+    let common = grow(&mut a, 4, 0, EVEN);
     add_all(&mut b, &common);
-    let (light, heavy) = (grow(&mut a, 3, 0, 1), grow(&mut b, 3, 1, 4));
+    let (light, heavy) = (grow(&mut a, 3, 0, EVEN), grow(&mut b, 3, 1, FAST));
     let mut z = chain(false);
     let mut p = Pin::new(4, id(&common[3]));
     p.learn(path_to(&common, 4, id(&common[3])).unwrap());
@@ -310,7 +316,7 @@ fn forks_above_the_checkpoint_are_settled_as_always() {
 }
 #[test]
 fn the_way_to_the_checkpoint_cannot_be_forged() {
-    let l = grow(&mut chain(false), 6, 0, 1);
+    let l = grow(&mut chain(false), 6, 0, EVEN);
     let c = id(&l[4]);
     assert_eq!(path_to(&l, 5, c).unwrap().len(), 5);
     assert_eq!(path_to(&l, 4, c), None, "the signed height must be the block's");
@@ -325,7 +331,7 @@ fn the_way_to_the_checkpoint_cannot_be_forged() {
 #[test]
 fn a_node_that_stopped_half_way_goes_on_to_the_checkpoint() {
     // blocks 1 to 4 were stored; a later start (or a higher checkpoint) finds them without the checkpoint block
-    let l = grow(&mut chain(false), 10, 0, 1);
+    let l = grow(&mut chain(false), 10, 0, EVEN);
     let mut z = chain(false);
     add_all(&mut z, &l[..4]);
     z.pin = Some(Pin::new(8, id(&l[7])));
@@ -339,9 +345,9 @@ fn branch(from: &Chain, l: &[Value]) -> Branch { Branch { blocks: l.to_vec(), st
 fn a_whole_branch_from_a_deep_resync_is_held_to_the_checkpoint_too() {
     // common to height 3; then the right chain, and a heavier one
     let (mut right, mut wrong) = (chain(false), chain(false));
-    let common = grow(&mut right, 3, 0, 1);
+    let common = grow(&mut right, 3, 0, EVEN);
     add_all(&mut wrong, &common);
-    let (r, w) = (grow(&mut right, 8, 0, 1), grow(&mut wrong, 8, 1, 6));
+    let (r, w) = (grow(&mut right, 8, 0, EVEN), grow(&mut wrong, 8, 1, FAST));
     let node = |reached: bool| { let mut z = chain(false); add_all(&mut z, &common); if reached { add_all(&mut z, &r); } z.pin = Some(Pin::new(6, id(&r[2]))); z };
     // not reached: only the branch that brings the block, whole
     let mut z = node(false);
@@ -356,7 +362,7 @@ fn a_whole_branch_from_a_deep_resync_is_held_to_the_checkpoint_too() {
     let mut z = node(true);
     assert_eq!(z.attach(branch(&wrong, &w)), Err("checkpoint"));
     let mut above = chain(false); add_all(&mut above, &common); add_all(&mut above, &r[..4]);
-    let a = grow(&mut above, 5, 1, 6);
+    let a = grow(&mut above, 5, 1, FAST);
     z.attach(branch(&above, &a)).unwrap();
     assert_eq!(z.tip, id(&a[4]));
     // the operator's --finality-checkpoint on a chain without the entry checkpoint does not open the way to it
@@ -366,15 +372,14 @@ fn a_whole_branch_from_a_deep_resync_is_held_to_the_checkpoint_too() {
 }
 #[test]
 fn another_branch_in_an_old_chain_file_ends_when_the_checkpoint_is_reached() {
-    // the file was written before the checkpoint existed: it follows a heavier branch from height 4 on, even final by the old rule
+    // the file was written before the checkpoint existed: it follows a heavier branch from height 4 on
     for whole in [false, true] {
         let (mut right, mut wrong) = (chain(false), chain(false));
-        let common = grow(&mut right, 3, 0, 1);
+        let common = grow(&mut right, 3, 0, EVEN);
         add_all(&mut wrong, &common);
-        let (r, w) = (grow(&mut right, 5, 0, 1), grow(&mut wrong, 2, 1, 8));
+        let (r, w) = (grow(&mut right, 5, 0, SLOW), grow(&mut wrong, 2, 1, FAST));
         let mut z = chain(false);
         add_all(&mut z, &common); add_all(&mut z, &w);
-        z.finality_tip = Some(id(&w[0]).into()); z.finalized_height = 4;
         z.pin = Some(Pin::new(6, id(&r[2])));
         assert_eq!(z.tip, id(&w[1]));
         assert!(z.take_left().is_none());
@@ -383,7 +388,7 @@ fn another_branch_in_an_old_chain_file_ends_when_the_checkpoint_is_reached() {
             assert!(add_all(&mut z, &r[..2]).is_empty() && z.tip == id(&w[1]), "by work alone it would stay there");
             assert!(add_all(&mut z, &r[2..]).is_empty());
         }
-        assert_eq!((z.tip.as_str(), z.finality_tip.as_ref()), (id(&r[4]), None), "whole {whole}");
+        assert_eq!(z.tip, id(&r[4]), "whole {whole}");
         assert!(w.iter().all(|b| !z.states.contains_key(id(b))));
         // what was given up, for the log, /status and the side file
         let left = z.take_left().unwrap();
@@ -393,7 +398,7 @@ fn another_branch_in_an_old_chain_file_ends_when_the_checkpoint_is_reached() {
         assert!(z.take_left().is_none(), "said once");
         // nothing can be built on the other branch any more
         let mut more = chain(false); add_all(&mut more, &common); add_all(&mut more, &w);
-        let next = grow(&mut more, 2, 1, 8);
+        let next = grow(&mut more, 2, 1, FAST);
         assert!(add_all(&mut z, &next).len() == 2 && z.tip == id(&r[4]));
     }
 }
@@ -411,7 +416,7 @@ fn a_backup_takes_the_checkpoint_along() {
 #[test]
 fn a_branch_left_by_work_on_the_way_to_the_checkpoint_is_reported_too() {
     let (mut right, mut wrong) = (chain(false), chain(false));
-    let (r, w) = (grow(&mut right, 8, 0, 4), grow(&mut wrong, 3, 1, 4));
+    let (r, w) = (grow(&mut right, 8, 0, EVEN), grow(&mut wrong, 3, 1, EVEN));
     let mut z = chain(false);
     add_all(&mut z, &w);
     z.pin = Some(Pin::new(6, id(&r[5])).following(&z.tip.clone()));
@@ -433,9 +438,9 @@ fn the_blocks_of_a_branch_that_was_left_go_into_a_file_beside_the_chain_file() {
     let d = Dir::new("aside");
     let file = d.0.join("zincir.jsonl");
     let (mut right, mut wrong) = (chain(false), chain(false));
-    let common = grow(&mut right, 3, 0, 1);
+    let common = grow(&mut right, 3, 0, EVEN);
     add_all(&mut wrong, &common);
-    let (r, w) = (grow(&mut right, 5, 0, 1), grow(&mut wrong, 4, 1, 8));
+    let (r, w) = (grow(&mut right, 5, 0, SLOW), grow(&mut wrong, 4, 1, FAST));
     // as they arrived: the wrong branch first, then the right chain
     let lines = |l: &[&[Value]]| l.concat().iter().map(|b| format!("{b}\n")).collect::<String>();
     std::fs::write(&file, lines(&[&common, &w, &r])).unwrap();
@@ -447,7 +452,7 @@ fn the_blocks_of_a_branch_that_was_left_go_into_a_file_beside_the_chain_file() {
     z.pin = Some(p);
     let mut aside = Aside::default();
     let mut other = 0;
-    for b in &all { if let Err(why) = z.add_block(b, i64::MAX) { if !aside.note(b, why, b["onceki"].as_str().and_then(|p| z.work_of(p)), 256.0) { other += 1; } } }
+    for b in &all { if let Err(why) = z.add_block(b, i64::MAX) { if !aside.note(b, why, b["onceki"].as_str().and_then(|p| z.work_of(p)), b["is"].as_i64().unwrap() as f64) { other += 1; } } }
     assert_eq!((z.tip.as_str(), other), (id(&r[4]), 0));
     let left = aside.left(z.work_at(&z.tip)).unwrap();
     assert_eq!((left.tip.as_str(), left.height, left.after, left.blocks.len()), (id(&w[3]), 7, 3, 4));

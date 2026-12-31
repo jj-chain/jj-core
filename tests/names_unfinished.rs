@@ -31,9 +31,9 @@ unsafe impl Send for World {}
 impl World {
     fn mine(&mut self, txs: Vec<Value>) -> i64 {
         for t in &txs { assert_eq!(self.z.add_tx(t), None, "{t}"); }
-        let (mut b, _) = self.z.candidate(&self.miner, 200, 0);
+        let (mut b, work) = self.z.candidate(&self.miner, 200, 0);
         assert_eq!(b["txler"].as_array().unwrap().len(), txs.len(), "every transaction is in the block");
-        find_work(&mut b, None, self.z.config.difficulty, 0, u64::MAX).expect("pow");
+        find_work(&mut b, work, self.z.config.difficulty, 0, u64::MAX).expect("pow");
         self.z.add_block(&b, i64::MAX).expect("the block is accepted");
         self.height()
     }
@@ -121,8 +121,8 @@ struct Run(Option<Child>, bool);
 impl Run { fn kill(&mut self) { self.0.as_mut().unwrap().kill().unwrap(); self.1 = true; } }
 impl Drop for Run { fn drop(&mut self) { if let Some(p) = &mut self.0 { let _ = p.kill(); let _ = p.wait(); } } }
 fn salt(n: u8) -> String { hex::encode([n; 16]) }
-fn commit(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_commit_tx(a, name, &salt(n), 2 * UNIT, MIN_FEE, seq, Some(NET)) }
-fn reveal(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_reveal_tx(a, name, &salt(n), seq, Some(NET)) }
+fn commit(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_commit_tx(a, name, &salt(n), 2 * UNIT, MIN_FEE, seq, NET) }
+fn reveal(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_reveal_tx(a, name, &salt(n), seq, NET) }
 /// as an earlier version wrote it
 fn entry(name: &str, n: u8, tx: &Value) -> Value { json!({ "isim": name, "tuz": salt(n), "depozito": tx["depozito"], "imza": tx["imza"] }) }
 impl Setup {
@@ -131,11 +131,11 @@ impl Setup {
         let dir = std::env::temp_dir().join(format!("jj-names-unfinished-{}-{}", std::process::id(), NO.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
         let words = jj_core::wallet::new_mnemonic();
-        let mut k = write_keystore(&words, PASSWORD, 2).unwrap();
-        k["network"] = json!(NET);
+        let k = write_keystore(&words, PASSWORD, 2, NET).unwrap();
         std::fs::write(dir.join("k.json"), k.to_string()).unwrap();
         let me: Vec<Account> = (0..2).map(|n| account(&seed(&words, ""), n)).collect();
-        let rules = json!({ "network": NET, "networkSigHeight": 1, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
+        // (with a window of 2 the required work never changes, however fast the blocks come)
+        let rules = json!({ "network": NET, "window": 2, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
         let z = Chain::new_(Config::from_rules(&rules, 1));
         let w = Arc::new(Mutex::new(World { z, rules, miner: me[0].address.clone(), waiting: Vec::new(), given: 0, mines: false, oldest: 0, shift: 0, mute: None, next: None, tip_asked: false, later: Vec::new(), crowd: 0, echo: false, shut: false, below: false, odd: "", asks: Vec::new(), rounds: 0, then: None }));
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -404,7 +404,7 @@ fn an_entry_of_another_network_or_another_wallet_is_not_shown_and_not_lost() {
     let s = Setup::new();
     let (a, b) = (&s.me[0], account_from_seed([2; 32]));
     s.fund(a, 3);
-    let there = |name: &str, n: u8, network: &str| { let mut e = entry(name, n, &name_commit_tx(a, name, &salt(n), UNIT, MIN_FEE, 0, Some("other-test-1"))); e["ag"] = json!(network); e };
+    let there = |name: &str, n: u8, network: &str| { let mut e = entry(name, n, &name_commit_tx(a, name, &salt(n), UNIT, MIN_FEE, 0, "other-test-1")); e["ag"] = json!(network); e };
     let foreign = entry("carol", 3, &commit(&b, "carol", 3, 0));
     s.keep(&[(a, "alice", there("alice", 1, "other-test-1")), (a, "bobby", there("bobby", 2, "")), (&b, "carol", foreign.clone())]);
     let before = s.kept();
@@ -850,7 +850,7 @@ fn a_node_that_starts_anew_between_the_two_steps() {
 #[test]
 fn a_name_that_somebody_got_while_the_node_said_nothing() {
     let b = account_from_seed([2; 32]);
-    // --finish asks for the name before the password, after it, with the look, and before the second step; after the look it asks twice for the height, and a block that came earlier would be seen
+    // --finish asks for the name before the password, after it, with the look, and before the second step; after the look it asks once for the height, and a block that came earlier would be seen
     let gone: fn(&mut World) = |w| { let l = std::mem::take(&mut w.later); w.mine(l); };
     for (what, then) in [
         ("before the second step", (|w| { let l = std::mem::take(&mut w.later); w.mine(l); w.mute = Some(("/name/", 2, "silent")); }) as fn(&mut World)),
@@ -868,7 +868,7 @@ fn a_name_that_somebody_got_while_the_node_said_nothing() {
         let s = Setup::new();
         s.fund(&b, 3);
         begun(&s, true);
-        { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 2, f)))); w.next = Some(then); }
+        { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 1, f)))); w.next = Some(then); }
         let before = s.w.lock().unwrap().balance(&s.me[0]);
         let o = s.run(&["name-register", "alice", "--finish"]);
         assert!(!o.ok && !o.all.contains("step 2/2"), "{what}: {}", o.all);
@@ -906,7 +906,7 @@ fn a_name_that_somebody_got_while_the_node_said_nothing() {
         let mute: fn(&mut World) = |w| w.mute = Some(("/", 9999, "silent"));
         { let mut w = s.w.lock().unwrap();
             // as above: after the look, before the owner is asked for
-            if sent { w.then = Some(("/tx", 1, mute)); } else { w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 2, f)))); w.next = Some(|w| w.mute = Some(("/name/", 9999, "silent"))); } }
+            if sent { w.then = Some(("/tx", 1, mute)); } else { w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 1, f)))); w.next = Some(|w| w.mute = Some(("/name/", 9999, "silent"))); } }
         if sent { s.w.lock().unwrap().mute = Some(("/seq/", 1, "silent")); }
         let o = s.end_within(s.start(&["name-register", "alice", "--finish"]), 180);
         assert!(!o.ok && !o.all.contains("step 2/2") && s.w.lock().unwrap().given == usize::from(sent), "{}", o.all);
@@ -916,7 +916,7 @@ fn a_name_that_somebody_got_while_the_node_said_nothing() {
     let s = Setup::new();
     s.fund(&b, 3);
     begun(&s, true);
-    { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 2, f)))); w.next = Some(gone); }
+    { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 1, f)))); w.next = Some(gone); }
     let o = s.run(&["name-register", "alice", "--finish"]);
     assert!(!o.ok && o.all.contains("alice.jj was registered first by") && !o.all.contains("asked again"), "{}", o.all);
 }
