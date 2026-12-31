@@ -138,7 +138,7 @@ the rounds wait, and no page, no name and no mail is asked for. Own nodes that a
 own node. **A failure is written only when an own node passed the very same question in the same round:** `/status` for an entry that gives none or another identity, else the request of the kind; for `mail`, with two or more own nodes, one at which it was not left has to have it.
 
 An entry of `--nodes` has one identity, also after a restart: the first `adres` that it gives, if it has the form of an identity. In a round in which it gives another one or none, everything of it counts
-as failed, if an own node is up to date. Two entries with one identity are one node and have one result. Every answer has a time and a size. What was cut is not measured, and neither is `mesaj` of a node whose store is `full`. A kind that goes on being cut or `full` while the own node in use can be measured counts as failed.
+as failed, if an own node is up to date. Two entries with one identity are one node and have one result. Every answer has a time and a size. What was cut is not measured, and neither is `mesaj` of a node whose store is `full` or that asks for a stamp with more bits. `mesaj` is asked for in one round of four, by chance, as long as an entry does it well ([`docs/PROBERS.md`](docs/PROBERS.md), "Who is asked for `mesaj`"). A kind that goes on being cut or `full` while the own node in use can be measured counts as failed.
 A run of the program has one network, that of the first own node that it can use.
 
 A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`

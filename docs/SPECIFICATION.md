@@ -465,6 +465,9 @@ one addition. A score that does not exist starts at 0.5 from `scoreHeight` on an
 
 A node counts with an effective score of at least 0.6 (the nearest double): for a share of the reward (8), and with `mesaj` as a candidate for finality (10.3, 15).
 
+No rule says how often a prober writes a result; the program's behaviour is this (`docs/PROBERS.md`, "Interval"). At 900 s a round a new node reaches 0.6 with its third good result, within 45 minutes, and one that was away for a day after 9, 2 hours 15 minutes. One with a full score that stops is below 0.6 after 5
+rounds, 75 minutes. With `mesaj` it is after 8 rounds on average, 2 hours: as long as its results are good it is asked for that in one round of four, by chance, and in each round after the first failure.
+
 ### 7.3 Probers that come and go
 
 At the first height of `proberSetHeight`, before the transactions, every allowed prober gets the old single score of each node as its own, and the single scores are gone. If no prober is allowed at that height, the old

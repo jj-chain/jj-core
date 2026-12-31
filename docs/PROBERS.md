@@ -30,6 +30,7 @@ sets 300 explicitly.** No consensus rule knows the interval: a score moves with 
 |---|---|---|---|
 | A new node reaches 0.6 and counts as a member | 3 good | 10 minutes | 30 minutes |
 | A node with a full score stops and falls below 0.6 | 5 failed | 25 minutes | 75 minutes |
+| The same for `mesaj`, on average (see "Who is asked for `mesaj`") | 5 failed, in 8 rounds | 40 minutes | 2 hours |
 | A node that was away for a day or more is back at 0.6 | 9 good | 45 minutes | 2 hours 15 minutes |
 | Single results in the chain, per day, 5 nodes and 3 probers | | 7 MB | 2.4 MB |
 | Compact records (`proberRecordHeight`), the same network | | 0.3 MB | 0.1 MB |
@@ -59,7 +60,7 @@ address their operator has told you, and compare the identity with what the oper
 - With no own node in use no failure is written, only what was good.
 
 **What counts as a failure:** that a node said no or something wrong, or that it said nothing in the time that a request has. What was cut, because it was longer than an answer may be, took longer, or had more open brackets or a longer number than an answer may have, is **not measured**.
-The same if the node says that its store of envelopes is `full`: others can have filled it. A kind that goes on being cut or `full` while the own node in use can be measured counts as failed; the log says when that begins and ends.
+The same if the node says that its store of envelopes is `full`, or that it takes one only with more zero bits in its stamp than it was given (`stamp` with `bits`): others can have filled it. A kind that goes on being cut or `full` while the own node in use can be measured counts as failed; the log says when that begins and ends.
 For `mail` the prober cannot see that a store is full, because it leaves the mail at its own node only: a node that has no room for the mail when it is passed on fails `mail`.
 
 **Entries that are given by a name.** What counts is what the system says about a name that leads nowhere:
@@ -70,7 +71,12 @@ For `mail` the prober cannot see that a store is full, because it leaves the mai
   address: that shows that names can be looked up. Otherwise it is not measured. So on these systems a list with one single name never fails that entry when its name is gone. Give such an entry by its address.
 - No place or no thread in the prober to look a name up: not measured.
 
-A probe leaves an envelope at each entry, the nodes pass it on to each other, and each keeps it for a week. The probers of a network leave entries × probers × rounds of them: 672 rounds a week at 900 s, 2016 at 300 s. With three probers keep the list below about 30 entries at 300 s, and below
+**Who is asked for `mesaj`.** An entry whose last 9 results of `mesaj` in this run of the prober were good is asked in one round of four, drawn by chance for each entry. Every other one is asked in each round: a new one, one that comes
+back, one that failed or was not measured because of its own answer. After 9 good results a score is at 0.6 or above, wherever it began, so nobody reaches 0.6 later than by a result in each round. One that stops is asked after four rounds
+on average, and from then on in each round. The chance comes from the random numbers of the prober's computer, not from anything in the chain, and it is not told to anybody: a node cannot reckon in which rounds it is asked. The own nodes get an envelope in every
+round, because without their answer nobody can fail; a result of theirs is written only in the rounds that are drawn for them too. Two entries of one node are asked in the same rounds.
+
+A probe leaves an envelope at each entry that is asked, the nodes pass it on to each other, and each keeps it for a week. While all entries do well, the probers of a network leave about a quarter of entries × probers × rounds of them; in bad times it can be all: 672 rounds a week at 900 s, 2016 at 300 s. With three probers keep the list below about 30 entries at 300 s, and below
 90 at 900 s; with more probers accordingly shorter. Above that the stores of the nodes get full of probes, `mesaj` is not measured, and messages of others are refused too.
 
 - Of an answer only the fields that are needed are kept. It may have 1 MB, a file of a site 9 MB, `/probe-list` 3 MB, and `/status` of an own node, `/sites`, `/name-list` and the mail under a tag 32 MB and ten seconds.
