@@ -859,7 +859,8 @@ than 30 days counts, with a warning that says to get a newer release or checkpoi
 - A peer whose chain, asked for by this node, has another block there is dropped until a restart. A block that somebody pushes cannot cause that.
 - The node does not mine before C is stored. `/status` shows `entryCheckpoint`: `{ height, hash, reached }`.
 - A chain file from before C was known is loaded as it is. If its chain reaches C's height without C, the node does not start (`CHECKPOINT CONFLICT`). If it ends
-  below, the node goes on to C; when C arrives, a branch that does not lead to it ends, also one that the old finality rule or finality v2 had made final.
+  below, the node goes on to C; when C arrives, every branch that does not lead to it ends, also one that the old finality rule or finality v2 had made final,
+  and also one that the node never followed.
   With finality v2, a fork too deep for the ordinary sync is loaded by a deep resync, as one ordered by the operator. Without finality v2 such a
   node has to start again without its chain file.
 
@@ -868,7 +869,8 @@ chain there, the node logs `BRANCH LEFT`, and `/status` `entryCheckpoint` gets `
 block, number of blocks). It stays there over restarts. The blocks move to `zincir.jsonl.left-<after + 1>`, which is on disk before they leave the chain file. Lighter
 side branches stay in the chain file and are passed over.
 
-`--finality-checkpoint` is another thing: it decides between branches above a fork that the node has loaded, and excludes nothing until its block is there. Both
+`--finality-checkpoint` is another thing: it decides between branches above a fork that the node has loaded, and excludes nothing until its block is there.
+From then on the node follows only the chain of that block, whatever the work of another branch is, also while the other one is still below the block's height. Both
 can be given. The entry checkpoint comes first: a block named by `--finality-checkpoint` that lies on a chain without it is never followed.
 
 ## Peer selection

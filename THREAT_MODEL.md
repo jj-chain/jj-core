@@ -164,6 +164,10 @@ final older than two epochs (about a day): a branch that forks below one is refu
 RECOVERY and meet later than that stay split until operators choose. Near the limit one honest node can halt while another only warns. A
 node that joins and first meets a private branch can stay on it if it learns of the public chain too late. README.md has the steps.
 
+**Several branches and no finals.** A node does not go over to a branch that left its own more than an epoch below its tip, however heavy that branch is, unless it has a new final that is not RECOVERY. So when nothing becomes final for longer than an
+epoch while several branches grow, nodes that know the same blocks can stay on different ones. The operator sees the warning that finality stands still (`no finality for ... blocks`, `/status` `finalityV2.warning`), and at one height another block hash than
+other operators have. The node does not say that it knows a heavier branch. Agree with the other operators on one chain, and restart the nodes that are on another one with `--finality-checkpoint <hash of a block of that chain above the fork>`.
+
 **Start checkpoint.** The rules name one existing block S and a later height from which finality v2 applies (`finalityV2Start`,
 `finalityV2Height`). From that height on, a chain without S is invalid. The first two epochs use the members at S, so whoever picks S
 also picks them. Operators should check the block and its members before they install the rules file. Starting a new network at
