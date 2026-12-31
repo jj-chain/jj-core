@@ -28,7 +28,7 @@ place() {                                   # place <source> <mode> <destination
 conf() { sed -n "s/^$1=//p" "$CONF_READ" | tail -1 | tr -d '\r'; }
 is() { [[ $2 =~ ^($3)$ ]] || die "$CONF_READ: $1='$2' is not valid"; }
 
-read_conf() {                               # read_conf <file>: every value is checked before it is used
+read_conf() {                               # read_conf <file> [without-rules]: every value is checked before it is used. without-rules: NETWORK and RULES_HASH may both be empty
   CONF_READ=$1
   [ -r "$CONF_READ" ] || die "cannot read $CONF_READ"
   local url='([0-9a-f]{88}@)?http://[A-Za-z0-9.-]+:[0-9]+' ip='[0-9a-fA-F.:]+(/[0-9]+)?'
@@ -38,8 +38,10 @@ read_conf() {                               # read_conf <file>: every value is c
   is SSH_PORT "$SSH_PORT" '[0-9]{1,5}'
   is SSH_FROM "$SSH_FROM" "($ip(,$ip)*)?"
   if [ "$ROLE" = node ]; then
-    is NETWORK "$NETWORK" '[a-z0-9-]{1,32}'
-    is RULES_HASH "$RULES_HASH" '[0-9a-f]{64}'
+    if [ "${2:-}" != without-rules ] || [ -n "$NETWORK$RULES_HASH" ]; then
+      is NETWORK "$NETWORK" '[a-z0-9-]{1,32}'
+      is RULES_HASH "$RULES_HASH" '[0-9a-f]{64}'
+    fi
     is NODE_NAME "$(conf NODE_NAME)" '[A-Za-z0-9._-]{1,32}'
     is PUBLIC_HOST "$PUBLIC_HOST" '[A-Za-z0-9.-]{1,60}'
     is PUBLIC_PORT "$PUBLIC_PORT" '[0-9]{4,5}'

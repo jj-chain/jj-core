@@ -89,7 +89,9 @@ fn result_does_not_depend_on_tx_order() {
     mine(&mut a, &m.address, txs.clone()).unwrap();
     let mut b = chain(rules);
     mine(&mut b, &m.address, txs.into_iter().rev().collect()).unwrap();
-    assert_eq!(format!("{:?}", a.state()), format!("{:?}", b.state()));
+    // all of the state but the part of finality, which names the tip: the two blocks have different hashes
+    let state = |z: &Chain| { let mut s = z.state().clone(); s.finality = None; format!("{:?}", s) };
+    assert_eq!(state(&a), state(&b));
 }
 
 // ---------------------------------------------------------------- 3 probers, 1 malicious: it cannot decide membership

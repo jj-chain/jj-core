@@ -148,7 +148,7 @@ impl Node {
         let claimed = self.final_claims.unverified(local_time()).into_iter().filter(|(p, c)| !stored(&c.hash) && self.sync_floor.contains_key(p)).map(|x| x.0).collect();
         // the entry checkpoint is not reached, and the ordinary sync found its chain forking too deep below ours: loaded as one the operator named
         let pin = self.z.pin.as_ref().filter(|_| self.z.awaits_pin() && !self.sync_floor.is_empty()).map(|p| p.hash.clone());
-        Want { halted: self.halted.is_some(), entry: pin.is_some(), checkpoint: pin.or_else(|| self.z.checkpoint.clone().filter(|c| !stored(c))).filter(|_| self.z.config.finality_v2_height.is_some()), claimed, clock: self.now_() - local_time(), config: self.z.config.clone() }
+        Want { halted: self.halted.is_some(), entry: pin.is_some(), checkpoint: pin.or_else(|| self.z.checkpoint.clone().filter(|c| !stored(c))), claimed, clock: self.now_() - local_time(), config: self.z.config.clone() }
     }
     pub(super) fn resync_note(&mut self, text: &str) { self.write_(&format!("DEEP RESYNC: {}", text)); self.resync_last = Some(json!({ "time": local_time(), "text": text })); }
     /// Blocks that are not in the file of the new chain but may still be asked for, the likeliest first: the branch that is left (its tip was `old_tip`), for

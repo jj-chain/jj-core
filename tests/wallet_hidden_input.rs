@@ -28,7 +28,7 @@ impl Session {
         let (master, slave) = unsafe { (File::from_raw_fd(m), File::from_raw_fd(s)) };
         let end = || Stdio::from(slave.try_clone().unwrap());
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-        c.args([command, "--keystore"]).arg(dir.join("keystore.json")).env("JJ_DATA", &dir).env_remove("JJ_INPUT");
+        c.args([command, "--network", "tests", "--keystore"]).arg(dir.join("keystore.json")).env("JJ_DATA", &dir).env_remove("JJ_INPUT");
         c.stdin(end()).stderr(end()).stdout(if piped_stdout { Stdio::null() } else { end() });
         unsafe { c.pre_exec(|| if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }); }
         let child = c.spawn().unwrap();

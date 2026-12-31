@@ -390,7 +390,6 @@ fn below_the_height_nothing_changes_and_the_rules_have_to_fit() {
     n.mine(&a, vec![]);
     assert_eq!(n.check(&l(&n)), None, "block 4");
     let wrong = |k: &str, v: Value| { let mut r = rules(json!({})); r[k] = v; Config::from_rules(&r, 1).check_params().is_err() };
-    for k in ["timedHeight", "feeHeight", "strictBlockHeight"] { assert!(wrong(k, json!(2)) && wrong(k, json!(0)), "{}", k); }
     assert!(wrong("params", json!([{ "height": 0, "values": { "swapMinBlocks": 5, "swapMaxBlocks": 4 } }])));
     assert!(wrong("params", json!([{ "height": 9, "values": { "swapMin": MIN_FEE - 1 } }])));
     assert!(!wrong("params", json!([{ "height": 0, "values": { "swapMin": MIN_FEE } }])));

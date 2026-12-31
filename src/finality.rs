@@ -1,7 +1,7 @@
-//! Block finality, version 4 (rules key `finalityV2Height`, CONSENSUS-FIXES.md section 4): Casper-FFG-style finality where
+//! Block finality, version 4 (CONSENSUS-FIXES.md section 4): Casper-FFG-style finality where
 //! every block is a checkpoint and the member set changes per EPOCH of `finalityEpochBlocks` (E) blocks. `Chain::add_block`
-//! calls `ChainFinality::extend` for every block from the start block on (records in the block field `oylar`), and the tip
-//! rule calls `reorg_allowed`; without `finalityV2Height` none of it runs. The node's voting is part 4 (`honest_fork_choice`,
+//! calls `ChainFinality::extend` for every block (records in the block field `oylar`), and the tip
+//! rule calls `reorg_allowed`. The node's voting is part 4 (`honest_fork_choice`,
 //! `honest_vote`, `Chain::vote_choice`).
 //!
 //! - A vote is the text `kilit2|<root>|<h_t>|<t>|<h_s>|<s>` signed (ed25519) by a member: source s at height h_s, target t at height
@@ -9,12 +9,13 @@
 //!   A vote for another root neither counts nor is evidence here, so one identity that votes honestly on two networks is slashable on
 //!   neither. A block with such a record is invalid (`oy-root`, `kanit-root`). No live network ran finality v2 with the earlier text
 //!   without the root, so that form is simply not a vote text: there is no compatibility path.
-//! - Start: the start checkpoint S is one block for every branch: the network's root when H = finalityV2Height is 1, otherwise the block the
-//!   rules name (`finalityV2Start`, below H). From H on a chain without it is invalid. S is justified and final without votes. Voting,
-//!   epochs, inactivity and the RECOVERY distance count from H: a vote's target is at or above H, its source is S or at or above H.
+//! - Start: the start checkpoint S is one block for every branch: the network's root (height 0). It is justified and final without votes. A vote's target is a
+//!   block, so at or above H = 1; its source is S or a block. Voting, epochs, inactivity and the RECOVERY distance count from H. (H is a field of `Rules`,
+//!   `first`, because the simulator also runs chains that begin higher; a network has no other value than 1.)
 //! - Epochs: epoch 0 is [H, H + E), epoch e is [H + e * E, H + (e + 1) * E) (`Rules::epoch`). The set of epoch e, S(e), is computed from the
 //!   state of the snapshot block (`Rules::snapshot`): S for epochs 0 and 1, H + (e - 1) * E for e >= 2, on the same chain. (Block H
-//!   would not do for epoch 1: branches that fork between S and H have different blocks there.) The set is: candidates (score), minus exclusions
+//!   would not do for epoch 1: branches can have different blocks there already.) S(0) = S(1) is the set that the rules name (`firstMembers`), because nobody has
+//!   a score at the root; without that key it is empty, and nothing is final before epoch 2. Every later set is: candidates (score), minus exclusions
 //!   (`kanit`), minus members with no `oy` record in the L blocks ending at the snapshot (inactivity), and the change from S(e - 1)
 //!   is limited to at most delta joins AND at most delta leaves per epoch, so up to 2 delta changes (`next_epoch_set`; the
 //!   excess waits for later epochs; the order is `change_order`: bond height for bonded joiners, then a hash of snapshot block and address).
@@ -255,7 +256,7 @@ impl Checks {
 /// The tunable values for one block, from the parameter schedule (`chain::PARAMS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
-    /// H, the first height that votes can target: epochs, inactivity and the RECOVERY distance count from here
+    /// H, the first height that votes can target: epochs, inactivity and the RECOVERY distance count from here. 1 on every network
     pub first: i64,
     /// E: `finalityEpochBlocks`
     pub epoch_blocks: i64,
@@ -279,7 +280,7 @@ impl Rules {
     /// the rules for a block at `height`
     pub fn at(config: &Config, height: i64) -> Rules {
         Rules {
-            first: config.finality_v2_height.unwrap_or(0),
+            first: 1,
             epoch_blocks: config.param("finalityEpochBlocks", height),
             every: config.param("finalityCheckpointEvery", height),
             inactivity_blocks: config.param("finalityInactivityBlocks", height),
@@ -396,7 +397,7 @@ impl std::fmt::Debug for History {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("History") }
 }
 
-/// Justified and final checkpoints of ONE branch, as a function of its blocks from the start block (H - 1) up to `tip`.
+/// Justified and final checkpoints of ONE branch, as a function of its blocks from the start block up to `tip`.
 /// Every justified and final checkpoint of a branch lies on the branch, so both are kept by height.
 ///
 /// Window (version 4): the consensus maps keep only what can still matter, i.e. what lies at or above the branch's highest
@@ -1039,7 +1040,7 @@ pub fn share_block_at<T: BlockTree + ?Sized>(tree: &T, a: &Checkpoint, b: &Check
     if height <= 0 { return true; }
     match (tree.ancestor_at(&a.hash, height), tree.ancestor_at(&b.hash, height)) { (Some(x), Some(y)) => x == y, _ => false }
 }
-/// The depth rule (fork choice from finalityV2Height on): may a node whose current tip has branch state `current` switch to
+/// The depth rule (fork choice): may a node whose current tip has branch state `current` switch to
 /// the chain of `candidate` (whose branch state is `candidate_state`)? Never to a chain without the current branch's highest
 /// final F. Below tip - E (the candidate does not share the current chain's block at tip - E) only when the candidate is
 /// better in finality without RECOVERY: its highest final is above F and none of its finals above F is RECOVERY. That is
@@ -1069,7 +1070,7 @@ pub fn reorg_allowed<T: BlockTree + ?Sized>(tree: &T, current: &BranchState, can
 pub fn honest_fork_choice<T: BlockTree + ?Sized>(tree: &T, leaves: &[(Checkpoint, &BranchState)], work: &dyn Fn(&Checkpoint) -> f64, ours: Option<&Ours>) -> Result<Option<(usize, Checkpoint)>, Box<Conflict>> {
     honest_fork_choice_among(tree, leaves, work, &|_| true, ours)
 }
-/// `honest_fork_choice` where only the leaves for which `eligible(i)` holds can be chosen (a node's depth rule, its V1 final);
+/// `honest_fork_choice` where only the leaves for which `eligible(i)` holds can be chosen (a node's depth rule);
 /// conflicting finals are still looked for among ALL leaves. This is the one fork choice of a node: tip, next block, votes.
 /// Ok(None): no leaf that is not ignored is eligible.
 pub fn honest_fork_choice_among<T: BlockTree + ?Sized>(tree: &T, leaves: &[(Checkpoint, &BranchState)], work: &dyn Fn(&Checkpoint) -> f64, eligible: &dyn Fn(usize) -> bool, ours: Option<&Ours>) -> Result<Option<(usize, Checkpoint)>, Box<Conflict>> {

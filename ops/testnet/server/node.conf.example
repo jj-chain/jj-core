@@ -4,7 +4,8 @@
 # node: a node with an open port (seed or finality member). prober: only a prober, no node, no open port except SSH
 ROLE=node
 
-# Name and rules of the network, both from the announcement. Compare the hash in two places
+# Name and rules of the network, both from the announcement. Compare the hash in two places. Both stay empty only on a first member of a
+# NEW network, until the rules file is made: it names the address that "setup.sh install" shows then (docs/TESTNET.md, "Phase 1")
 NETWORK=
 RULES_HASH=
 
@@ -23,7 +24,7 @@ MINING_THREADS=1
 MINING_RATE=3000
 
 # prober only: the public addresses of all nodes to test, comma-separated, and the seconds between two rounds. Each round is
-# one record in the chain of every node. 300 until finality v2 is active, so that a dead node stops counting after 25 minutes; 900 after that
+# one record in the chain of every node. 300 in phase 1 (docs/TESTNET.md), so that a dead node stops counting after 25 minutes; 900 after that
 # The prober takes the word of the FIRST node for what the others are measured by and for what is in the chain: put one there
 # that you run or trust, and on each prober of the network a different one (docs/PROBERS.md, "Its own nodes")
 PROBE_NODES=

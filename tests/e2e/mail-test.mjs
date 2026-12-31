@@ -46,7 +46,7 @@ try {
   const oldMail = newMail(false, 300000);
   mkdirSync(dirOf(A), { recursive: true });
   writeFileSync(join(dirOf(A), 'hizmet.jsonl'), JSON.stringify({ t: 'mail', e: oldMail.etiket, zarf: oldMail.zarf, zaman: Date.now() - 3600000 }) + '\n');
-  start(A, ['--network', 'mail-1', '--block-time', '1', '--fee-height', '1']); await ready(A);
+  start(A, ['--network', 'mail-1', '--block-time', '1']); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--mine', '0']); await ready(B);
   check('A loaded the old unstamped mail from its disk', await hasMail(A, oldMail));
   check('unstamped mail and messages are not accepted on this network (it requires a stamp)', (await post(u(A) + '/mail', newMail(false))).hata === 'stamp' && (await post(u(A) + '/envelope', newEnvelope(false))).hata === 'stamp');

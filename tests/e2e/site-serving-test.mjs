@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, sign as edSign } from 'node:crypto';
-import { wallet, transferTx, nameTx, nameTransferTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
+import { wallet, transferTx, buyName, nameTransferTx, UNIT, MIN_FEE } from './lib/protocol.mjs';
 import { fileType } from './lib/mailbox.mjs';
 import { writeAddress } from './lib/address.mjs';
 import { freePorts } from './lib/ports.mjs';
@@ -79,16 +79,15 @@ try {
   const wA = wallet(), wB = wallet(), wC = wallet(), nobody = wallet();
   const jjA = writeAddress(wA.address), jjB = writeAddress(wB.address), jjC = writeAddress(wC.address), jjNobody = writeAddress(nobody.address);
   mkdirSync(data, { recursive: true });
-  // feeHeight 1: the node is strict (site stake, stray-file cleanup); transferHeight 1: names can be transferred
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'sites-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'sites-1', blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
   proc = spawn(NODE, ['--port', String(PORT), '--name', 'sites', '--data', data, '--difficulty', '8', '--rate', '4000', '--reward', wA.address, '--file-hold', '3', '--cleanup-interval', '1'], { stdio: 'ignore' });
   await until(async () => !!(await get('/tip')), 60000);
   await until(async () => (await balance(wA)) >= 30 * UNIT, 120000);
   await pay(wA, wB, 5 * UNIT); await sleep(200); await pay(wA, wC, 3 * UNIT);
   const funded = await until(async () => (await balance(wB)) >= 5 * UNIT && (await balance(wC)) >= 3 * UNIT, 60000);
-  const n1 = await post('/tx', { tx: nameTx(wA, 'alpha1', await seq(wA), 'sites-1') }), n2 = await post('/tx', { tx: nameTx(wB, 'beta22', await seq(wB), 'sites-1') });
+  const [n1, n2] = await Promise.all([buyName(wA, 'alpha1', 'sites-1', { get, post }), buyName(wB, 'beta22', 'sites-1', { get, post })]);
   const named = await until(async () => (await get('/name/alpha1'))?.sahip === wA.address && (await get('/name/beta22'))?.sahip === wB.address, 60000);
-  check('setup: B and C got JJ for the site stake, A registered alpha1 and B registered beta22', funded >= 0 && named >= 0 && n1?.sonuc === null && n2?.sonuc === null, JSON.stringify([n1, n2]));
+  check('setup: B and C got JJ for the site stake, A registered alpha1 and B registered beta22', funded >= 0 && named >= 0 && [n1, n2].every((n) => n.commit?.sonuc === null && n.reveal?.sonuc === null), JSON.stringify([n1, n2]));
 
   const MARK_A = 'A-' + randomBytes(6).toString('hex'), MARK_B = 'B-' + randomBytes(6).toString('hex'), SECRET_B = 'B-SECRET-' + randomBytes(8).toString('hex');
   const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(48)]);
@@ -111,7 +110,7 @@ try {
   const HA = `alpha1.jj.localhost:${SP}`, HB = `beta22.jj.localhost:${SP}`;
   const KEY = readFileSync(join(data, 'kapi-anahtari.txt'), 'utf8').trim(), SEED = JSON.parse(readFileSync(join(data, 'kimlik.json'), 'utf8')).gizli.slice(32);
   const aBodies = new Set(Object.values(A).map((b) => b.toString('latin1')));
-  const leaks = (r) => r.text.includes(SECRET_B) || r.text.includes(MARK_B) || r.text.includes(KEY) || r.text.includes(SEED) || r.text.includes('"gizli"') || r.text.includes('"onceki"') || r.text.includes('feeHeight');
+  const leaks = (r) => r.text.includes(SECRET_B) || r.text.includes(MARK_B) || r.text.includes(KEY) || r.text.includes(SEED) || r.text.includes('"gizli"') || r.text.includes('"onceki"') || r.text.includes('scoreHeight');
   const isA = (r) => r.code === 200 && aBodies.has(r.buf.toString('latin1'));
 
   console.log('serving and content types');

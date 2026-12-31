@@ -27,7 +27,7 @@ pub const TX_KINDS: &[(&str, &str)] = &[
     ("denemeler", "probe results of one round (written by a prober; from proberRecordHeight on)"),
 ];
 
-/// Finality v2 record kinds (`tur` field of the records in a block's `oylar` field; from `finalityV2Height` on).
+/// Finality v2 record kinds (`tur` field of the records in a block's `oylar` field).
 pub const FINALITY_RECORD_KINDS: &[(&str, &str)] = &[
     ("oy", "finality vote record (one signed vote)"),
     ("kanit", "slashing evidence record (two signed votes of one member)"),
@@ -42,7 +42,6 @@ pub const SIGNED_TEXTS: &[(&str, &str)] = &[
     ("JJ site imzasi\nsite: {}\n{}", "text of a signature that a site asks the wallet for: the name of the site, then the text"),
     ("JJ baglama\nisim: {}\nadres: {}\nzaman: {}", "name-bridge binding text, signed by an external wallet (Ethereum, Solana)"),
     ("JJ ag {}", "root hash input of a named network"),
-    ("kilit|{}", "finality vote text, signed by a finality member"),
     ("kilit2|{}|{}|{}|{}|{}", "finality v2 vote text (chain root, target height, target hash, source height, source hash), signed by a member"),
     ("JJ dugum listesi|{}", "digest input of a prober's node list (the addresses in the order of their numbers), in its records"),
     ("JJ RandomX tohum 0", "RandomX key of the first epoch"),
@@ -171,7 +170,6 @@ pub const DATA_FIELDS: &[(&str, &str)] = &[
     ("kesin", "confirmed"),
     ("kesinOdul", "confirmed reward"),
     ("kilit", "finality"),
-    ("kilitEnAz", "finality minimum"),
     ("kilitUyesi", "finality member"),
     ("kilitYuksekligi", "finalized height"),
     ("kimden", "from"),
@@ -237,7 +235,7 @@ pub const DATA_FIELDS: &[(&str, &str)] = &[
     ("oy", "vote text of an oy record"),
     ("oy1", "first vote text of a kanit record"),
     ("oy2", "second vote text of a kanit record"),
-    ("oylar", "finality records of a block (oy and kanit), from finalityV2Height on; hashed as v"),
+    ("oylar", "finality records of a block (oy and kanit); hashed as v"),
     ("tuz", "salt"),
     ("txler", "transactions"),
     ("ucret", "fee"),
@@ -271,7 +269,7 @@ pub const GATEWAY_VALUES: &[(&str, &str)] = &[
 /// File names inside an existing data directory (node, wallet and supervisor). Renaming them would orphan existing data.
 pub const DATA_FILES: &[(&str, &str)] = &[
     ("zincir.jsonl", "chain"), ("zincir.jsonl.torn-<offset>", "a half-written last line cut off the chain file after a crash (the newest 5)"),
-    ("zincir.jsonl.damaged", "a damaged chain file put aside by `jjnet repair-chain`"), ("kilit.json", "latest finality proof"), ("kimlik.json", "node identity key"), ("hizmet.jsonl", "sites, mailboxes, mail, binds"),
+    ("zincir.jsonl.damaged", "a damaged chain file put aside by `jjnet repair-chain`"), ("kimlik.json", "node identity key"), ("hizmet.jsonl", "sites, mailboxes, mail, binds"),
     ("zarflar.jsonl", "message envelopes"), ("saat.json", "clock correction"), ("dosya", "site files (directory)"), ("kapi-anahtari.txt", "wallet gateway key"),
     ("cuzdan.json", "keystore"), ("cuzdan-parola-unutuldu.json", "old keystore kept after a restore"), ("deneyici.json", "prober key"),
     ("bekci.json", "supervisor config"), ("bekci.txt", "supervisor log"), ("kazici.txt", "mining node log"), ("zincir", "default data directory of the node"),

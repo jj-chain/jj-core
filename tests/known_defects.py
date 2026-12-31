@@ -5,12 +5,8 @@ import re
 import subprocess
 import sys
 
-# The old finality rule, which networks use until `finalityV2Height`. Not mended: finality v2 takes its place
-KNOWN = {
-    'finality_rules::double_vote_same_height_conflicting_lock_refused',
-    'finality_rules::conflicting_lock_same_height_does_not_move_tip',
-    'finality_rules::conflicting_lock_greater_height_refused',
-}
+# None now. A test of a defect that is known and not mended yet is named here as program::test
+KNOWN = set()
 LIST = 'KNOWN in tests/known_defects.py'
 
 
@@ -49,6 +45,8 @@ def wrong(lines, code, known=KNOWN):
         found.append(f'{n} fails, and it is none of the known defects ({LIST}): mend it. Alone it runs with: cargo test --release {where} -- --ignored --exact "{name}"')
     if not results and code:
         return found + [f'cargo test ended with {code} before a test ran']
+    if not results:
+        found.append('no test marked as ignored ran, or no line of them was understood')
     for n in sorted(known - failed):
         found.append(f'{n} does not fail any more: take it out of {LIST}, and its #[ignore] off' if n in results else f'{n} stands in {LIST} and did not run: if it is gone, take it out there')
     # cargo ends with 101 for a failed test, and also when something does not compile
@@ -111,7 +109,7 @@ def own_trial():
         (run(bad, end=False), 101, [end, count]), (run(good, end=False, of='tests/b.rs', again=1) + run(bad), 101, [end, programs]),
         (run(bad) + run(good, end=False, of='tests/b.rs') + run(of='jj_core'), 101, [end]),
         # cargo's own end
-        ([], 101, [code_]), (run(bad), 1, [code_]), (run(bad), 0, [code_]),
+        ([], 101, [code_]), ([], 0, ['no test marked', gone]), (run(bad), 1, [code_]), (run(bad), 0, [code_]),
         # doc-tests of one file, and one test name in two programs of one name: what failed stays
         (run(bad) + run(doc.format('x', 12, 'FAILED'), doc.format('y', 14, 'ok'), of='jj_core'), 101, ['doc::src/lib.rs - chain::x (line 12) fails']),
         (run(bad) + run(other, of='tests/b.rs') + run('test other ... ok', of='src/bin/b.rs'), 101, [new]),
