@@ -131,8 +131,8 @@ fn keystore_key(password: &str, salt: &[u8], n: u64, r: u32, p: u32) -> Result<[
     scrypt::scrypt(password.as_bytes(), salt, &config, &mut o).map_err(|_| "keystore is broken")?;
     Ok(o)
 }
-/// Keystore record (same format as the `cuzdan.json` written by the original JavaScript wallet)
-pub fn write_keystore(mnemonic: &str, password: &str, count_: u32) -> Result<Value, &'static str> {
+/// Keystore record (same format as the `cuzdan.json` written by the original JavaScript wallet). It names the one network that its keys are for
+pub fn write_keystore(mnemonic: &str, password: &str, count_: u32, network: &str) -> Result<Value, &'static str> {
     to_bytes_(mnemonic)?;
     let r = random32();
     let (salt, iv) = (&r[..16], &r[16..28]);
@@ -141,7 +141,7 @@ pub fn write_keystore(mnemonic: &str, password: &str, count_: u32) -> Result<Val
     let (data, tag) = c.split_at(c.len() - 16);
     let t = seed(mnemonic, "");
     Ok(json!({ "surum": 1, "ag": "JJ", "yol": "m/44'/19018'/N'/0'/0'", "kdf": { "ad": "scrypt", "N": KEYSTORE_SCRYPT_N, "r": KEYSTORE_SCRYPT_R, "p": KEYSTORE_SCRYPT_P, "tuz": hex::encode(salt) },
-        "sifre": { "ad": "aes-256-gcm", "iv": hex::encode(iv), "veri": hex::encode(data), "etiket": hex::encode(tag) }, "adresler": (0..count_).map(|i| account(&t, i).address).collect::<Vec<_>>() }))
+        "sifre": { "ad": "aes-256-gcm", "iv": hex::encode(iv), "veri": hex::encode(data), "etiket": hex::encode(tag) }, "adresler": (0..count_).map(|i| account(&t, i).address).collect::<Vec<_>>(), "network": network }))
 }
 /// -> the 24 words; error if the password is wrong
 pub fn open_keystore(keystore: &Value, password: &str) -> Result<String, &'static str> {
@@ -507,44 +507,44 @@ pub fn open_mail(envelope: &Value, secret: &StaticSecret) -> Option<MailItem> {
 pub fn prepare_stamp(what: &str, bit: i64) -> u64 {
     (0u64..).find(|n| work_ok(&sha(&format!("{}|{}", what, n)), bit)).unwrap()
 }
-/// On a named network appends the network name to the tx (before signing). On an unnamed network adds nothing.
-pub fn add_network<'a>(mut fields: Vec<(&'a str, Value)>, network: Option<&str>) -> Vec<(&'a str, Value)> {
-    if let Some(a) = network { fields.push(("ag", json!(a))); }
+/// Appends the name of the network to the tx (before signing): every transaction carries it
+pub fn add_network<'a>(mut fields: Vec<(&'a str, Value)>, network: &str) -> Vec<(&'a str, Value)> {
+    fields.push(("ag", json!(network)));
     fields
 }
-pub fn transfer_tx_(h: &Account, get_json: &str, amount: i64, fee: i64, seq: i64, network: Option<&str>) -> Value {
+pub fn transfer_tx_(h: &Account, get_json: &str, amount: i64, fee: i64, seq: i64, network: &str) -> Value {
     h.signed(add_network(vec![("tur", json!("para")), ("gon", json!(h.address)), ("al", json!(get_json)), ("miktar", json!(amount)), ("ucret", json!(fee)), ("sira", json!(seq))], network))
 }
-pub fn name_tx(h: &Account, name_: &str, seq: i64, network: Option<&str>) -> Value {
+pub fn name_tx(h: &Account, name_: &str, seq: i64, network: &str) -> Value {
     h.signed(add_network(vec![("tur", json!("isim")), ("gon", json!(h.address)), ("isim", json!(name_)), ("sira", json!(seq))], network))
 }
-pub fn transfer_tx(h: &Account, name_: &str, get_json: &str, fee: i64, seq: i64, network: Option<&str>) -> Value {
+pub fn transfer_tx(h: &Account, name_: &str, get_json: &str, fee: i64, seq: i64, network: &str) -> Value {
     h.signed(add_network(vec![("tur", json!("devir")), ("gon", json!(h.address)), ("isim", json!(name_)), ("al", json!(get_json)), ("ucret", json!(fee)), ("sira", json!(seq))], network))
 }
 /// Bonded finality membership (from `bondHeight` on): `uye-ol` locks the network's `bondAmount` for this identity, `uye-cik` starts the
 /// unbonding. The sender must be the identity that signs the node's votes.
-pub fn bond_tx(h: &Account, fee: i64, seq: i64, network: Option<&str>) -> Value { member_tx(h, "uye-ol", fee, seq, network) }
-pub fn unbond_tx(h: &Account, fee: i64, seq: i64, network: Option<&str>) -> Value { member_tx(h, "uye-cik", fee, seq, network) }
-fn member_tx(h: &Account, kind: &str, fee: i64, seq: i64, network: Option<&str>) -> Value {
+pub fn bond_tx(h: &Account, fee: i64, seq: i64, network: &str) -> Value { member_tx(h, "uye-ol", fee, seq, network) }
+pub fn unbond_tx(h: &Account, fee: i64, seq: i64, network: &str) -> Value { member_tx(h, "uye-cik", fee, seq, network) }
+fn member_tx(h: &Account, kind: &str, fee: i64, seq: i64, network: &str) -> Value {
     h.signed(add_network(vec![("tur", json!(kind)), ("gon", json!(h.address)), ("sira", json!(seq)), ("ucret", json!(fee))], network))
 }
 /// Random salt for a name commitment: 16 bytes as 32 lowercase hex chars
 pub fn new_name_salt() -> String {
     hex::encode(&random32()[..16])
 }
-/// Name commitment (`isim-niyet`, commit-reveal rule): carries only the hash of name, salt and sender, and locks `deposit` (counted toward
+/// Name commitment (`isim-niyet`): carries only the hash of name, salt and sender, and locks `deposit` (counted toward
 /// the price at the reveal, excess refunded; burned if not revealed in time). The fee goes to the miner.
-pub fn name_commit_tx(h: &Account, name_: &str, salt: &str, deposit: i64, fee: i64, seq: i64, network: Option<&str>) -> Value {
+pub fn name_commit_tx(h: &Account, name_: &str, salt: &str, deposit: i64, fee: i64, seq: i64, network: &str) -> Value {
     h.signed(add_network(vec![("tur", json!("isim-niyet")), ("gon", json!(h.address)), ("ozet", json!(name_commit_hash(name_, salt, &h.address))), ("depozito", json!(deposit)), ("sira", json!(seq)), ("ucret", json!(fee))], network))
 }
-/// Name reveal: a name registration carrying the salt of an earlier commitment (needed for a new name under the commit-reveal rule)
-pub fn name_reveal_tx(h: &Account, name_: &str, salt: &str, seq: i64, network: Option<&str>) -> Value {
+/// Name reveal: a name registration carrying the salt of an earlier commitment (needed for a new name)
+pub fn name_reveal_tx(h: &Account, name_: &str, salt: &str, seq: i64, network: &str) -> Value {
     h.signed(add_network(vec![("tur", json!("isim")), ("gon", json!(h.address)), ("isim", json!(name_)), ("sira", json!(seq)), ("tuz", json!(salt))], network))
 }
 /// What `name-register` does with a name, decided from the node's /name/<name> answer (it names an owner while the name is live or in grace)
 #[derive(Debug, PartialEq)]
 pub enum NameAction {
-    /// free: register (in two steps under the commit-reveal rule)
+    /// free: register (in two steps)
     Register,
     /// ours (live or in grace): plain renewal, no commitment needed
     Renew,

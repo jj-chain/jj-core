@@ -3,9 +3,8 @@
 // with --discovery 0, so its peer list stays exactly --peers (the first discovery round would otherwise copy the relays' peer
 // lists within a second and connect the members directly), and killing relays cuts the network:
 //   2/2  {A,B} | {C,D}: kill X and Z (Y keeps C-D)          3/1  {A,B,C} | {D}: kill Y and Z (X keeps A,B-C)
-// Small test-chain values: E = 40, L = 40, K = 2, stateDepth 30, one block per second; finality v2 starts from a block of the
-// running chain at a future height H (lib/finality-start.mjs); partitions last
-// well under E blocks. Scenarios:
+// Small test-chain values: E = 40, L = 40, K = 2, stateDepth 30, one block per second; the rules name the four members
+// as first members (lib/first-members.mjs); partitions last well under E blocks. Scenarios:
 //   1. 2/2 for less than E: no side finalizes (2 of 4 < 2/3), blocks keep flowing; after the merge finality resumes on one
 //      chain and all agree.
 //   2. 3/1: the 3 side keeps finalizing; D rejoins, follows, and its vote log stays free of double and surrounding votes.
@@ -20,8 +19,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
-import { pinFinalityStart } from './lib/finality-start.mjs';
 import { freePorts } from './lib/ports.mjs';
+import { addresses, allScored } from './lib/first-members.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -36,17 +35,17 @@ const D = (port) => 'http://127.0.0.1:' + port;
 const until = async (condition, s) => { for (let i = 0; i < s * 4; i++) { if (await condition()) return true; await sleep(250); } return false; };
 
 const E = 40;
-let H = 0;                                        // finalityV2Height, set once the start block is known
 const [A, B, C, Dd, X, Y, Z] = await freePorts(7);
 const MEMBERS = [A, B, C, Dd];
 const PEERS = { [A]: [B, X, Z], [B]: [A, X, Z], [C]: [X, Y], [Dd]: [Y, Z], [X]: [A, B, C], [Y]: [C, Dd], [Z]: [A, B, Dd] };
 const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address'], { encoding: 'utf8' }).stdout.trim();
 const rewards = new Map(MEMBERS.map((p) => [p, wallet().address]));
+const FIRST = addresses(JJNET, MEMBERS.map((p) => join(temp, 'd' + p)));
 const start = (port) => {
   const relay = !MEMBERS.includes(port);
   const args = ['--port', String(port), '--name', 'p' + port, '--peers', PEERS[port].map(D).join(','), '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
     '--data', join(temp, 'd' + port), '--network', 'finality-2', '--block-time', '1', '--finality-epoch-blocks', String(E),
-    '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2', '--state-depth', '30', '--discovery', '0'];
+    '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2', '--state-depth', '30', '--discovery', '0', '--first-members', FIRST.join(',')];
   if (relay) args.push('--mine', '0'); else args.push('--reward', rewards.get(port));
   const p = spawn(NODE, args, { stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d)); p.stderr.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
@@ -80,11 +79,8 @@ try {
   for (const p of [X, Y, Z, ...MEMBERS]) start(p);
   await until(async () => (await status([...MEMBERS, X, Y, Z])).every((s) => s), 30);
   const pr = spawn(JJNET, ['prober', '--nodes', MEMBERS.map(D).join(','), '--key', proberKey, '--interval', '2'], { stdio: 'ignore' }); processes.set('prober', pr);
-  const pin = await pinFinalityStart({ ports: [X, Y, Z, ...MEMBERS], members: MEMBERS, get, url: D, dataDir: (p) => join(temp, 'd' + p), stop, start });
-  if (!pin) throw new Error('the start block could not be set');
-  H = pin.H;
   let st = [];
-  const up = await until(async () => { st = await status(MEMBERS); return st.every((s) => s?.finalityV2?.active && fin(s) >= H + 3 && s.finalityV2.epochSetSize === 4); }, 70);
+  const up = await until(async () => { st = await status(MEMBERS); return st.every((s) => s?.finalityV2?.active && fin(s) >= 4 && s.finalityV2.epochSetSize === 4) && allScored(st); }, 90);
   check(`start: four members, v2 finality on every node (finals ${st.map(fin)})`, up, JSON.stringify(st.map((s) => s?.finalityV2)));
 
   // ---- 1. a 2/2 partition shorter than E
@@ -136,17 +132,17 @@ try {
   const text = `kilit2|${last.root}|${last.ht}|${other}|${last.hs}|${last.s}`;
   const r = await post(D(B) + '/vote', { adres: address, oy: text, imza: edSign(null, Buffer.from(text), privateKey).toString('hex') });
   check('the second vote of A (same target height, another target) is posted to B', r !== null, JSON.stringify(r));
-  // Evidence in block b counts at the first snapshot H + kE at or above b, which gives the set of epoch k + 1, starting one E later: up to
+  // Evidence in block b counts at the first snapshot 1 + kE at or above b, which gives the set of epoch k + 1, starting one E later: up to
   // 2E blocks in all. So this waits for that height, not for a number of seconds.
   const evidenceBlock = async () => {
     let h = (await get(D(B) + '/tip'))?.tepe;
-    for (let i = 0; h && i < 3 * E; i++) { const x = await get(`${D(B)}/block/${h}`); if (!x || x.yukseklik < H) return null; if (x.oylar?.some((k) => k.tur === 'kanit')) return x.yukseklik; h = x.onceki; }
+    for (let i = 0; h && i < 3 * E; i++) { const x = await get(`${D(B)}/block/${h}`); if (!x) return null; if (x.oylar?.some((k) => k.tur === 'kanit')) return x.yukseklik; h = x.onceki; }
     return null;
   };
   let at = null;
   await until(async () => (at = await evidenceBlock()) !== null, 30);
   check(`the evidence entered a block (height ${at})`, at !== null);
-  const epoch = Math.ceil((at - H) / E) + 1, from = H + epoch * E;
+  const epoch = Math.ceil((at - 1) / E) + 1, from = 1 + epoch * E;
   const tooEarly = [];
   const reached = await until(async () => {
     st = await status([B, C, Dd]);

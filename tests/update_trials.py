@@ -5,18 +5,18 @@ v0.2.0 is older still, has no window, and cannot be fetched without a secret.
 The window and the mouse make: the wallet from 24 words, the language, a setting of the icon, the names and the payments; and they show the amount and the names. Commands of the file that is
 in place make and read: the messages, the offers and the swap that is asked for (the windows use others for these: the desk and the room of messages are not opened here). The trial itself writes
 the folder of the node, its rules and the list of folders, in the form of the setup: the setup of the older file does not run.
+The network of the folder is one of jjnet 0.2, and the new file is of 0.3: it has no network in common with the older one. An update that goes on with the same chain comes back
+to this trial when there is a build of 0.3 to start from.
 What it proves:
-- the new file, opened by a double-click in the place of the older one, asks nothing, speaks the same language, and starts the same node, which goes on from the same block. The amount and the
-  name are in the window as before, the password opens the same wallet, and its message and the open swap are there. Then it pays, buys a name, sends messages and makes an offer;
-- nothing in the folder has gone, the wallet, the keys and the book of offers are the same, and the files that grow begin with what the older file wrote;
-- the older file goes on where the new one stopped, with all of that, pays once more, and leaves the folder in the same order;
-- neither node computes again the proof of work that the other one has verified: it begins just where the statement ends that the other one left. What came after its last statement (every 100
-  blocks) it does verify, by design;
-- what does not hold by design: a message that the new file wrote in a session (`msg-room`, which signs with a permitted key) is "signature invalid" in the older one (docs/UPGRADING.md); one by
-  `msg-send`, which signs with the key of the account, is good in both. What went from here to somebody else the older file does not show at all, in a session or not: it knows no copies.
+- the new file, opened by a double-click in the place of the older one, does not start the node of that folder. The reason is in the node's log, with the version that can open it. The program
+  asks nothing, stays open, speaks the same language, keeps what was switched on, and closes. The wallet has the same address;
+- nothing in the folder of the node has changed but its log, and the wallet, the keys, the book of offers and every setting are the same;
+- the older file goes on where it stopped: the same block, the same statement of what its node verified, the amount, the name, the message and the open swap. Then it pays once more.
 What it does not prove:
 - any other older version, its setup, or settings that a still older one wrote;
-- a real network: the chain here is a throwaway one, the node has no peers and signs no finality votes. That node upgrades hold in a network is tried by tests/e2e/two-versions-test.mjs;
+- that the window says why its node does not run: it says only that the node cannot be reached, and its menu opens the log;
+- a real network: the chain here is a throwaway one, the node has no peers and signs no finality votes. What the nodes of the two versions do with each other's folders is tried by
+  tests/e2e/two-versions-test.mjs;
 - "start with Windows" switched on, and a new file with another name or in another place;
 - a file that is replaced while it runs, or in the middle of a purchase or of a swap with coins in a lock;
 - the board of offers across an exchange: it is in the memory of the node only, and ends with it. What stays is the wallet's book of its own offers;
@@ -31,7 +31,6 @@ import pathlib
 import re
 import shutil
 import socket
-import subprocess
 import sys
 import threading
 import time
@@ -42,11 +41,12 @@ import picture_trials as t  # it stops here on any other computer
 c, JJ, OLDER = t.c, 100_000_000, '90189a2'
 older_file = pathlib.Path([a for a in sys.argv[1:] if not a.startswith('--')][1]).resolve()
 new_file = t.work / 'new.exe'
-FIRST, SECOND = 'older-name', 'newer-name'
+NAME = 'older-name'
 REAL = 'rpc.testnet.nimiqwatch.com'  # whom the window asks about the open swap: it is a finished file and cannot be told another
 KEYSTORE = t.home / 'cuzdanlar' / f'{t.NET}.json'
 BOOK = 'JJ/cuzdanlar/takas/my-offers'
-OLD, NEW, ROOM, SENT, AWAY = 'by the older file', 'by the new file', 'in a session', 'to somebody else', 'to somebody else in a session'
+MESSAGE = 'by the older file'
+REFUSED = 'RULES INVALID: these rules are of a network of jjnet 0.2 (they have timedHeight). This program does not open it; use jjnet 0.2 for that network. Nothing was changed'
 
 
 class Own(t.Node):
@@ -138,43 +138,9 @@ class Update:
         """{which: whether its signature counts}, of those that this trial sent"""
         text, out = self.wallet('msg-read'), {}
         for head, body in re.findall(r'^(\S.*)\n  (.+)$', text, re.M):
-            if body in (OLD, NEW, ROOM, SENT, AWAY):
+            if body == MESSAGE:
                 out[body] = 'SIGNATURE INVALID' not in head
         return out
-
-    def in_a_session(self, *messages):
-        """(to whom, text): as a window does it, through one program that is given the password once and signs with a permitted key"""
-        o = {'parola': t.PASSWORD, 'kalan': ['msg-room'], 'sec': {'keystore': str(KEYSTORE), 'node': f'http://127.0.0.1:{self.node.port}'}}
-        p = subprocess.Popen([str(t.exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=t.NO_WINDOW, env={**os.environ, 'JJ_INPUT': 'json'})
-        end = threading.Timer(120, p.stdin.close)  # the one that was started ends at once, and the one that it leaves in the room ends with this pipe
-        end.start()
-        said = []
-        try:
-            def says(x):
-                p.stdin.write(json.dumps(x).encode() + b'\n')
-                p.stdin.flush()
-
-            def hears():
-                """is it good? A refusal is the last word"""
-                said.append(json.loads(p.stdout.readline()))
-                return 'hata' not in said[-1]
-
-            says(o)
-            good = hears()
-            for n, (whom, text) in enumerate(messages, 1):
-                if good:
-                    says({'nr': n, 'is': 'gonder', 'kime': t.raw[whom], 'metin': text})
-                    good = hears() and hears()  # that the node holds it, and what became of the copy
-            if good:
-                says({'nr': 99, 'is': 'bitir'})
-                hears()
-        except (OSError, ValueError) as e:  # it ended before it had answered, or 120 s are over: an empty line, a closed pipe
-            said.append({'hata': repr(e)})
-        finally:
-            end.cancel()
-            p.stdin.close()
-            p.wait(30)
-        c.said(not [x for x in said if x.get('hata')], 'messages go out in a session', f'{said}')
 
     def offers(self, amount):
         """(on the board, in the wallet's book)"""
@@ -194,7 +160,7 @@ class Update:
         said = re.findall(r'chain file: (.*)', (t.home / 'own' / 'dugum.txt').read_text(encoding='utf-8', errors='replace'))
         new, self.starts = said[self.starts:], len(said)
         found = re.fullmatch(r'the first (\d+) lines were verified by this node before.*\n(\d+) lines read, the proof of work of (\d+) blocks computed.*', '\n'.join(new))
-        c.said(found and tuple(map(int, found.groups())) == (covered, lines, lines - covered), 'its node takes over just what the statement of the other one covers, and computes what came after',
+        c.said(found and tuple(map(int, found.groups())) == (covered, lines, lines - covered), 'its node takes over just what its statement covers, and computes what came after',
                f'the statement covers {covered} of {lines} lines; it says {new}')
 
     def amount(self, p):
@@ -231,10 +197,10 @@ class Update:
             t.says(p, f'the name {x}', f'{x}.jj')
         t.leave(p, o)
 
-    def opens(self, which, height, tip, least=100):
+    def opens(self, which, height, tip):
         """a double-click; its node goes on from this block, and nothing is asked"""
         covered, lines = self.stated()
-        c.said(covered >= least, 'the other file has left a statement of its own of what its node verified', f'{covered} of {lines} lines, at least {least}')
+        c.said(covered >= 100, 'there is a statement of what its node verified', f'{covered} of {lines} lines')
         p = double_click()
         first = t.step(p, 'its own node runs', self.node.status, 90)
         # before its chain is read it says only that it opens. It has no peer and mines nothing: what it has now is what lay in the folder
@@ -310,7 +276,7 @@ class Update:
         t.leave(p, o)
         self.node.mines(True, self.mine)
         t.by_block(p, self.node, 'the wallet has 20 JJ', lambda: self.node.has(self.mine) >= 20 * JJ)
-        self.buys(p, FIRST)
+        self.buys(p, NAME)
         i = t.icon(p)
         sways = lambda: t.user.GetWindowLongPtrW(t.user.GetDlgItem(i, t.ICON + 7), -21)  # noqa: E731  (tray.h: 6 on, 5 off)
         at_first = sways()
@@ -318,44 +284,40 @@ class Update:
         t.step(p, 'a setting is not as it is at first', lambda: {at_first, sways()} == {5, 6})
         self.kept = self.looks(p)
         self.wallet('mailbox-open')
-        self.wallet('msg-send', self.mine, OLD)
+        self.wallet('msg-send', self.mine, MESSAGE)
         self.wallet('offer-post', 'sell', '2', 'NIM-test', '10')
         self.offers(2 * JJ)
         self.wallet('swap-ask', '1', 'NIM-test', '5')
         self.node.mines(True, self.miner)
         t.step(p, 'the chain has more than 100 blocks: its node has stated what it verified', lambda: self.node.height() > 105, 330)  # less than what t.watch takes for a standstill
         self.rest, self.had = self.node.rests(), self.seen()
-        c.said(self.had['address'] == self.mine and self.had['names'] == [f'{FIRST}.jj'] and len(self.had['swap']) == 1 and self.messages() == {OLD: True}, 'the older file has it all', f'{self.had}')
+        c.said(self.had['address'] == self.mine and self.had['names'] == [f'{NAME}.jj'] and len(self.had['swap']) == 1 and self.messages() == {MESSAGE: True}, 'the older file has it all', f'{self.had}')
         self.closes(p)
         self.before, self.set_ = files(), settings()
         wanted = (f'JJ/cuzdanlar/{t.NET}.json', BOOK, 'JJ/yasayan-resim.ini', 'JJ/own/zincir.jsonl', 'JJ/own/kimlik.json', 'JJ/own/verified-chain.json')
         c.said(all(x in self.before for x in wanted), 'and has left its files', f'{sorted(self.before)}')
 
     def new(self):
+        """its network is of 0.2: the new file says so and leaves it as it is"""
         put(new_file)
-        self.found = self.stated()[1]
-        p = self.opens('new', *self.rest)
+        log = t.home / 'own' / 'dugum.txt'
+        had = log.stat().st_size
+        p = double_click()
+        t.step(p, 'its node ends, and the log says which version opens this folder', lambda: REFUSED in log.read_bytes()[had:].decode('utf-8', 'replace'), 90)
+        time.sleep(16)  # as long as a question about the folder, or a second start of its node, would take
+        c.said(not self.node.status(), 'no node runs')
+        there = [x for x in c.windows(p.pid) if x != c.main and (x.startswith('JJ') or x == t.DIALOG)]
+        c.said(not there, 'the new file asks nothing', f'{there}: {t.inside(p)}')
+        t.answers(p, 'it stays open')
         c.said(self.looks(p) == self.kept, 'its language and what was switched on are as they were', f'{self.kept} {self.looks(p)}')
-        now = self.seen()
-        c.said(now == self.had, 'the same address, balance and name, and with the password the open swap', f'{self.had} {now}')
-        c.said(self.messages() == {OLD: True}, 'and the message is there')
-        self.shows(p, [FIRST])
-        # up to here it was only opened and looked at
-        self.unharmed('after a look', self.before, self.set_, book=True)
-        self.pays(p, *{'tr': ('1,5', 150_000_000), 'en': ('1.5', 150_000_000)}[t.language])
-        self.buys(p, SECOND)
-        self.wallet('msg-send', self.mine, NEW)
-        self.wallet('mailbox-open', keystore=t.work / 'other.json')  # a session writes only to who knows sessions
-        self.wallet('msg-send', self.other, SENT)
-        self.in_a_session((self.mine, ROOM), (self.other, AWAY))
-        self.wallet('offer-cancel')
-        self.wallet('offer-post', 'sell', '3', 'NIM-test', '10')
-        self.offers(3 * JJ)
-        self.rest, self.had = self.node.rests(), self.seen()
-        c.said(self.had['names'] == sorted([f'{FIRST}.jj', f'{SECOND}.jj']) and self.messages() == dict.fromkeys((OLD, NEW, ROOM, SENT, AWAY), True), 'the new file has added to it', f'{self.had} {self.messages()}')
-        self.closes(p)
-        self.unharmed('after it was used', self.before, self.set_)
-        self.left, self.set_left = files(), settings()
+        c.said(self.wallet('address', '0').strip() == self.mine, 'the wallet has the same address')
+        t.press(p, t.icon(p), t.ICON + 9, 'close')
+        t.ended(p, 'it closes', 60)
+        c.said(t.wait(lambda: not running(), 30), 'nothing of it runs on', f'{running()}')
+        self.unharmed('after the new file', self.before, self.set_, book=True)
+        now, own = files(), lambda x: x.startswith('JJ/own/') and x != 'JJ/own/dugum.txt'  # noqa: E731
+        other = sorted(x for x in {*filter(own, now), *filter(own, self.before)} if now.get(x) != self.before.get(x))
+        c.said(not other, 'in the folder of the node only its log is another one', f'{other}')
         t.trial('what the new file logged', t.nothing_swallowed)
 
     def unharmed(self, when, before, set_, book=False):
@@ -374,20 +336,19 @@ class Update:
     def back(self):
         """nobody who goes back has lost anything"""
         put(older_file)
-        p = self.opens('older', *self.rest, least=self.found)  # only the new one can have stated so many: the older one stopped before
+        p = self.opens('older', *self.rest)
         c.said(self.looks(p) == self.kept, 'its language and what was switched on are as they were', f'{self.kept}')
         now = self.seen()
-        c.said(now == self.had, 'the older file sees the same address, balance, names and open swap', f'{self.had} {now}')
-        # what was written in a session is "signature invalid" here (docs/UPGRADING.md), and what went from here to somebody else is not shown at all
-        c.said((got := self.messages()) == {OLD: True, NEW: True, ROOM: False}, 'the messages by the key of the account are good, the one of a session is not, and what went to somebody else is not shown', f'{got}')
-        self.shows(p, [FIRST, SECOND])
-        self.unharmed('after a look of the older file', self.left, self.set_left, book=True)
+        c.said(now == self.had, 'the older file sees the same address, balance, name and open swap', f'{self.had} {now}')
+        c.said(self.messages() == {MESSAGE: True}, 'and the message is there')
+        self.shows(p, [NAME])
+        self.unharmed('after a look of the older file', self.before, self.set_, book=True)
         self.pays(p, *{'tr': ('2,5', 250_000_000), 'en': ('2.5', 250_000_000)}[t.language])
         self.wallet('offer-cancel')
         self.closes(p)
-        self.unharmed('after the older file was used again', self.left, self.set_left)
+        self.unharmed('after the older file was used again', self.before, self.set_)
         chain = 'JJ/own/zincir.jsonl'
-        c.said(len(files()[chain]) > len(self.left[chain]), 'and it has added blocks')
+        c.said(len(files()[chain]) > len(self.before[chain]), 'and it has added blocks')
 
 
 def all_trials():
@@ -435,9 +396,10 @@ def all_trials():
 
 if __name__ == '__main__':
     begun = time.time()
-    print(f'This shows: a folder used by the older file (a build of {OLDER}; there is no published release) goes on under the new one, and under the older one again. The wallet, names, payments and settings\n'
+    print(f'This shows: a folder used by the older file (a build of {OLDER}; there is no published release) is refused by the new one, which changes nothing in it, and goes on under the older one. The wallet, the name, payments and settings\n'
           'are made in the window, messages, offers and the open swap by commands, and the folder of the node by this trial in the form of the setup. It does not show:\n'
           '- any other older version, its setup, settings of a still older one, or a node with peers or with finality votes;\n'
+          '- an update that goes on with the same chain: these two versions have no network in common;\n'
           '- "start with Windows" switched on, or a new file with another name or in another place;\n'
           '- an update while the program runs, in the middle of a purchase or of a swap with coins in a lock;\n'
           '- the board of offers, which ends with the node, and drafts of messages: neither version keeps any on the disk.', flush=True)

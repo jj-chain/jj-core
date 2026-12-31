@@ -1,4 +1,4 @@
-// Peers that name a tip, and votes, and never give the block: each request for it costs the full wait. The honest peer beside them must still be asked often.
+// Peers that name a tip and never give the block: each request for it costs the full wait. The honest peer beside them must still be asked often.
 // Run: cargo test --release --test silent_peers   (about 2 minutes)
 use jj_core::client::get_json;
 use serde_json::{json, Value};
@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TIP: &str = "ab";
-/// when this one was asked for the block of its tip; how often for its votes, and for a block of a vote
+/// when this one was asked for its tip, and for the block of it
 #[derive(Default)]
-struct Asked { tips: Mutex<Vec<Instant>>, refused: bool, tip_block: Mutex<Vec<Instant>>, votes: AtomicUsize, vote_block: AtomicUsize }
+struct Asked { tips: Mutex<Vec<Instant>>, refused: bool, tip_block: Mutex<Vec<Instant>> }
 impl Asked { fn times(&self) -> Vec<Instant> { self.tip_block.lock().unwrap().clone() } }
 fn liar() -> (String, Arc<Asked>) { liar_(false) }
 /// `refused`: it gives something for the block of its tip at once, which no node takes
@@ -33,9 +33,8 @@ fn answer(mut s: TcpStream, a: &Asked) -> Option<()> {
     BufReader::new(s.try_clone().ok()?).read_line(&mut first).ok()?;
     let path = first.split(' ').nth(1)?.to_string();
     let v = if path == "/tip" { a.tips.lock().unwrap().push(Instant::now()); json!({ "tepe": TIP.repeat(32), "yukseklik": 10_000_000 }) }
-        else if path.starts_with("/finality-votes") { a.votes.fetch_add(1, Ordering::SeqCst); Value::Array((0..50).map(|i| json!({ "ozet": format!("{i:064x}"), "imzalar": [] })).collect()) }
         else if path.starts_with("/block/") {
-            if path.contains(TIP) { a.tip_block.lock().unwrap().push(Instant::now()); if a.refused { return give(&mut s, &json!({ "hash": TIP.repeat(32) }).to_string()); } } else { a.vote_block.fetch_add(1, Ordering::SeqCst); }
+            if path.contains(TIP) { a.tip_block.lock().unwrap().push(Instant::now()); if a.refused { return give(&mut s, &json!({ "hash": TIP.repeat(32) }).to_string()); } }
             std::thread::sleep(Duration::from_secs(30)); // the connection stays open, and nothing comes
             return None;
         } else { return write!(s, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").ok(); }.to_string();
@@ -130,9 +129,6 @@ fn several_liars_do_not_keep_a_node_from_the_honest_chain() {
         assert!(t.len() >= 2 && a.tips.lock().unwrap().iter().any(|x| *x > t[1] + Duration::from_secs(5)), "not asked for its tip any more");
         assert!(t.windows(2).skip(1).all(|w| w[1] - w[0] >= Duration::from_secs(55)), "asked again after {:?}", t.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>());
     }
-    // votes: after the first block that does not come, the others of that list are not asked for
-    let (blocks, lists) = (liars.iter().map(|l| l.1.vote_block.load(Ordering::SeqCst)).sum::<usize>(), liars.iter().map(|l| l.1.votes.load(Ordering::SeqCst)).sum::<usize>());
-    assert!(lists >= 3 && blocks <= lists, "{lists} lists, {blocks} blocks");
 }
 
 /// Four peers name their tip each time, and take four seconds over it: whoever answers at once is asked in between all the same, and the slow ones still count
@@ -264,45 +260,6 @@ fn a_peer_without_blocks_is_not_dropped() {
     until("it is dropped", 40, || !has(&node, &peer));
 }
 
-/// A peer votes for blocks whose chain the node does not have, and gives what is below them one by one, each after two seconds. The search takes its time; the
-/// node goes on asking for votes meanwhile, and in the end it has the chain
-#[test]
-fn votes_for_blocks_without_a_chain_do_not_hold_the_node() {
-    let mut n = Net::new("orphans");
-    let other = n.start("o", &["--discovery", "0", "--block-time", "1"]);
-    until("the other chain has blocks", 90, || height(&other) >= Some(14));
-    let (mut chain, mut hash) = (Vec::new(), get_json(&format!("{other}/tip")).unwrap()["tepe"].as_str().unwrap().to_string());
-    while let Some(b) = get_json(&format!("{other}/block/{hash}")).filter(|b| b["yukseklik"].as_i64() > Some(0)) {
-        let below = b["onceki"].as_str().unwrap().to_string();
-        chain.push((hash, b));
-        hash = below;
-    }
-    let top = chain[0].1["yukseklik"].as_i64();
-    assert!(chain.len() >= 10, "{} blocks", chain.len());
-    std::fs::create_dir_all(n.dir.join("v")).unwrap();
-    std::fs::copy(n.dir.join("o").join("rules.json"), n.dir.join("v").join("rules.json")).unwrap();
-    let lists = Arc::new(Mutex::new(Vec::new()));
-    let l = lists.clone();
-    let votes = Value::Array(chain.iter().step_by(2).map(|(h, b)| json!({ "ozet": h, "yukseklik": b["yukseklik"], "imzalar": [] })).collect()).to_string();
-    let peer = fake(move |mut s| {
-        let mut line = String::new();
-        let _ = BufReader::new(s.try_clone().unwrap()).read_line(&mut line);
-        let v = if line.contains(" /finality-votes") { l.lock().unwrap().push(Instant::now()); Some(votes.clone()) }
-            else { chain.iter().position(|(h, _)| line.contains(&format!("/block/{h} "))).map(|i| { if i > 0 { std::thread::sleep(Duration::from_secs(2)); } chain[i].1.to_string() }) };
-        let _ = match v {
-            Some(v) => write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}", v.len()),
-            None => write!(s, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"),
-        };
-    });
-    let node = n.start("v", &["--discovery", "0", "--mine", "0", "--peers", &peer]);
-    until("the node opens", 30, || height(&node).is_some());
-    until("it has the chain", 90, || height(&node) == top);
-    let lists = lists.lock().unwrap();
-    let gaps: Vec<_> = lists.windows(2).map(|w| w[1] - w[0]).collect();
-    println!("until it had the chain, between two lists: {gaps:?}");
-    assert!(gaps.len() >= 3 && gaps.iter().all(|g| *g < Duration::from_secs(12)), "{gaps:?}");
-}
-
 /// A line to `to` with `one_way` in each direction and `rate` bytes a second; a new connection costs a way there and back before the first word. `requests`
 /// counts the connections. Nothing goes through before `open`
 fn far(to: &str, one_way: Duration, rate: usize, open: Arc<AtomicBool>, requests: Arc<AtomicUsize>) -> String {
@@ -340,7 +297,7 @@ fn long_chain(net: &Net, rules_of: &str, name: &str, n: usize, txs: usize) {
     let (miner, now) = (jj_core::wallet::account_from_seed([7; 32]), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
     let (other, mut lines) = (jj_core::services::Identity::new_().address, String::new());
     for i in 0..n {
-        if i + 1 == n { for s in 0..txs { assert_eq!(z.add_tx(&jj_core::wallet::transfer_tx_(&miner, &other, 1, jj_core::chain::MIN_FEE, s as i64, Some(&z.config.network))), None); } }
+        if i + 1 == n { for s in 0..txs { assert_eq!(z.add_tx(&jj_core::wallet::transfer_tx_(&miner, &other, 1, jj_core::chain::MIN_FEE, s as i64, &z.config.network)), None); } }
         let b = z.decode_(&miner.address, txs, now - (n - i) as i64 * 1000);
         z.add_block(&b, now).unwrap();
         lines += &format!("{b}\n");
@@ -363,7 +320,8 @@ fn an_invented_chain_does_not_keep_a_node_from_the_honest_one() {
     until("the honest node opens", 60, || height(&honest) == Some(40));
     let (mut below, mut chain) = ("0".repeat(64), std::collections::HashMap::new());
     for i in 1..=5000 {
-        let mut b = json!({ "yukseklik": i, "onceki": below, "kazan": "x", "zorluk": 8, "txler": [], "odeme": {}, "nonce": 0 });
+        // of the right form: any other is refused at once, and the node has its turn with the honest peer much earlier
+        let mut b = json!({ "yukseklik": i, "onceki": below, "kazan": "x", "zorluk": 0, "txler": [], "odeme": {}, "nonce": 0, "zaman": i, "is": 8 });
         below = jj_core::chain::block_hash(&b);
         b["hash"] = below.clone().into();
         chain.insert(below.clone(), b.to_string());

@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+/// what the node says that it runs, if a test does not say otherwise
+const NET: &str = "tests";
 const PASSWORD: &str = "throwaway password";
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
 
@@ -39,7 +41,7 @@ fn serve(mut s: TcpStream, f: &Shared) -> Option<()> {
     let (code, reply) = match path.as_str() {
         "/time" => (200, { let mut o = json!({ "saat": f.clock.unwrap_or_else(now) }); if !f.older { o["needed"] = json!(f.peers); } o }),
         "/status" => (200, { let mut o = json!({ "bakiye": vec!["a".repeat(100); f.accounts] }); if let Some(n) = f.peers { o["clockWarning"] = json!({ "needed": n }); } o }),
-        "/rules" => (200, match f.network { Some(n) => json!({ "network": n }), None => json!({}) }),
+        "/rules" => (200, match f.network { Some(n) => json!({ "network": n }), None => json!({ "network": NET }) }),
         "/mailbox-of" if post => { let more = f.silent_after_box.clone(); f.silent.extend(more); if f.takes_boxes { let (owner, version) = verify_mailbox_manifest(&b["beyan"]).unwrap(); if mailbox_replaces(f.boxes.get(&owner).map(|m| verify_mailbox_manifest(m).unwrap().1), version) { f.boxes.insert(owner, b["beyan"].clone()); } } (200, json!({ "tamam": f.takes_boxes })) }
         "/envelope" if post => {
             f.posted += 1;
@@ -73,7 +75,7 @@ fn net(name: &str) -> (Net, Wallet, Wallet) {
     let wallet = |n: &str| {
         let words = new_mnemonic();
         let file = dir.join(n);
-        std::fs::write(&file, write_keystore(&words, PASSWORD, 1).unwrap().to_string()).unwrap();
+        std::fs::write(&file, write_keystore(&words, PASSWORD, 1, NET).unwrap().to_string()).unwrap();
         Wallet { file, seed: seed(&words, ""), address: account(&seed(&words, ""), 0).address }
     };
     let (a, b) = (wallet("a.json"), wallet("b.json"));
@@ -251,7 +253,7 @@ fn a_program_is_told_why_not() {
     assert_eq!(send(&[("expect-network", "jj-x")], PASSWORD), "ag");
     assert_eq!(send(&[("node", "http://127.0.0.1:1")], PASSWORD), "dugum");
     n.fake().network = Some("jj-other");
-    assert_eq!(send(&[], PASSWORD), "ag", "the keystore is for the chain without a name");
+    assert_eq!(send(&[], PASSWORD), "ag", "the keystore is for this network");
     n.fake().network = None;
     n.fake().clock = Some(now() - 2 * 3_600_000);
     // and by such a clock no mailbox is announced: it would have the key of another time
@@ -355,8 +357,8 @@ impl Net {
     /// The second process alone, with a record made here: a permission that lasts for `left` ms more. So the ends by the clock can be seen without waiting for an hour
     fn room(&self, w: &Wallet, left: i64) -> std::process::Child {
         let (h, key, epoch) = (account(&w.seed, 0), jj_core::services::random32(), epoch_of(now(), EPOCH_MS));
-        let permission = jj_core::messages::Permission::give(&h, &account_from_seed(key), "", now() - 3_600_000 + left);
-        let mut record = json!({ "dugum": self.node, "ag": "", "adres": h.address, "izin": permission.record(), "donem": epoch, "kutu": "yeni", "eksik": false, "eskiAnahtar": false }).to_string();
+        let permission = jj_core::messages::Permission::give(&h, &account_from_seed(key), NET, now() - 3_600_000 + left);
+        let mut record = json!({ "dugum": self.node, "ag": NET, "adres": h.address, "izin": permission.record(), "donem": epoch, "kutu": "yeni", "eksik": false, "eskiAnahtar": false }).to_string();
         for secret in [key, derive_epoch_mailbox(&w.seed, 0, epoch).0.to_bytes(), derive_epoch_mailbox(&w.seed, 0, epoch - 1).0.to_bytes()] { record += &format!("\n{}", secret.iter().map(|b| format!("{b:02x}")).collect::<String>()); }
         let (read_end, mut write_end) = std::io::pipe().unwrap();
         #[cfg(windows)]

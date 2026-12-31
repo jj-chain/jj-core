@@ -31,7 +31,7 @@ docker volume create jj-prober
 docker run --rm -v jj-prober:/data jj-testnet prober --key /data/prober.json --address
 ```
 
-With the three addresses, make and check the rules as in TESTNET.md, "Phase 1", step 4. Then put the file into the seed's volume:
+With the three addresses, make and check the rules as in TESTNET.md, "Phase 1", step 4; with one seed `--first-members none`. Then put the file into the seed's volume:
 
 ```
 docker volume create jj-seed
@@ -57,7 +57,7 @@ docker run -d --name jj-prober $COMMON --cpus 0.25 --memory 256m --memory-swap 2
 - `--mine 0`: many providers forbid mining. Somebody has to mine elsewhere.
 - Memory: without mining the node keeps at most two RandomX keys, about 540 MB from block 2,113 on. 1 GB is not enough for a node that mines (815 MB for a moment at each key change). The 256 MB of the prober are an estimate.
 - Several probers on one host count as several columns, but the host decides them all, and with one seed all of them take the word of the same node. Two of three here means: this host alone decides every score.
-- A node that others cannot reach gets no score. Finality needs three scored nodes, so a network with one seed has none yet.
+- A node that others cannot reach gets no score. Finality needs three members, so a network with one seed has none: any block can still be replaced by a heavier branch.
 
 A miner at home, which needs no open port. `<identity>` is the seed's `adres` in `/status`:
 
@@ -65,7 +65,7 @@ A miner at home, which needs no open port. `<identity>` is the seed's `adres` in
 jjnet node --port 7951 --data <folder> --network <name> --rules-hash <hash> --peers <identity>@http://<host>:7821 --p2p-encryption require --mining-thread 1
 ```
 
-Before finality v2, let only one such miner run as long as the miners know each other only through this seed. If the seed is away for more than about 300 blocks (5 hours) while two of them mine, their chains stay apart for good.
+Without finality, let only one such miner run as long as the miners know each other only through this seed. If the seed is away for more than about 300 blocks (5 hours) while two of them mine, their chains stay apart for good.
 
 ## Check
 

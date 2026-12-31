@@ -59,7 +59,7 @@ pub(super) fn board_data(node_: &str, net: &Net) -> Outcome<Value> {
     Ok(json!({ "type": "offers", "offers": l.iter().filter_map(|p| offer_data(&p.offer).ok()).collect::<Vec<_>>(), "why": why }))
 }
 fn standing(v: &Value, net: &Net) -> Outcome<Vec<Posted>> {
-    let network = net.name()?.unwrap_or("");
+    let network = net.name()?;
     Ok(v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).filter(|p| !p.offer.cancels() && p.offer.network == network && p.offer.until > now_()).collect())
 }
 /// Without the password: which swaps are open, and whether one of them needs the program now

@@ -1,11 +1,11 @@
 # Probers: who runs them and how they are changed
 
-Probers are the keys that write probe records (`deneme`, or `denemeler` from `proberRecordHeight` on). Their results set the work scores, and those scores decide who receives a reward share and which nodes are finality candidates. This document is the operating procedure for probers. The consensus rules themselves are in `src/chain.rs` and PROTOCOL.md (`probers`, `proberSchedule`, `proberSetHeight`, `proberRecordHeight`, `scoreHeight`; "Prober records").
+Probers are the keys that write probe records (`denemeler`). Their results set the work scores, and those scores decide who receives a reward share and which nodes are finality candidates. This document is the operating procedure for probers. The consensus rules themselves are in `src/chain.rs` and PROTOCOL.md (`probers`, `proberSchedule`; "Prober records").
 
 ## What the rules guarantee, and what they do not
-- From `proberSetHeight` on, every authorised prober has its own score column, and the effective score is the lower median of the authorised probers' columns. A single dishonest prober out of three cannot make a node a member, nor drop an honest one. Two out of three can.
+- Every authorised prober has its own score column, and the effective score is the lower median of the authorised probers' columns. A single dishonest prober out of three cannot make a node a member, nor drop an honest one. Two out of three can.
 - The rules cannot tell who runs a key. Three keys held by one person give no protection at all. **Independence comes only from this procedure, not from the code.**
-- The rules require `proberSetHeight` ≥ `scoreHeight`. Below `scoreHeight` the start score is 0.7, which is above the threshold, so silent probers would count every node as a member.
+- The start score is 0.5, below the threshold of 0.6. A node counts only after good results of a majority of the probers; a silent prober makes nobody a member.
 
 ## The set
 - **Size:** three probers. That is the smallest set in which one fault is tolerated. A larger set is better once more independent operators exist; keep the count odd.
@@ -23,23 +23,19 @@ On the public test network all three probers are run by the project. **That give
 
 ## Interval
 
-`jjnet prober --interval <seconds>` is the time between two rounds; all probers of a network use the same. The default is 900. **A network without finality v2
-sets 300 explicitly.** No consensus rule knows the interval: a score moves with each record, so the pace of the records is the pace of the scores.
+`jjnet prober --interval <seconds>` is the time between two rounds; all probers of a network use the same. The default is 900. No consensus
+rule knows the interval: a score moves with each record, so the pace of the records is the pace of the scores.
 
 | | Good or failed rounds | 300 s | 900 s |
 |---|---|---|---|
 | A new node reaches 0.6 and counts as a member | 3 good | 10 minutes | 30 minutes |
 | A node with a full score stops and falls below 0.6 | 5 failed | 25 minutes | 75 minutes |
 | A node that was away for a day or more is back at 0.6 | 9 good | 45 minutes | 2 hours 15 minutes |
-| Single results in the chain, per day, 5 nodes and 3 probers | | 7 MB | 2.4 MB |
-| Compact records (`proberRecordHeight`), the same network | | 0.3 MB | 0.1 MB |
+| Records in the chain, per day, 5 nodes and 3 probers | | 0.3 MB | 0.1 MB |
 
-- **Finality v2:** the member set changes once per epoch (about 12 hours) and drops members that do not vote, so the slower pace changes almost nothing.
-- **Before finality v2** the members of each block are the nodes that are scored at that moment. A dead member counts until its score has fallen, and more than two thirds of the members must sign. In a small
-  set, for example one of three, no block becomes final in that time. Hence 300 s.
+- **Finality:** the member set changes once per epoch (about 12 hours) and drops members that do not vote, so the slower pace changes almost nothing.
 - **Rewards:** a dead node keeps its part of the service share for the same time. On the other hand a restart of some minutes costs a node nothing.
-- A shorter interval is for tests. At 20 s, the earlier default, three probers write 105 MB of single results a day for 5 nodes, and more than 5 nodes no longer fit in the blocks of the built-in miner.
-  With compact records it is 4.7 MB, but a prober can write one record per block: an interval below the block time piles up rounds.
+- A shorter interval is for tests. At 20 s three probers write 4.7 MB a day for 5 nodes. A prober can write one record per block: an interval below the block time piles up rounds.
 
 ## Its own nodes
 
@@ -92,7 +88,7 @@ lost; name a next number far ahead, to which the round is then bound; name anoth
 between the prober and its own node can do the same. What it cannot do: have one round counted twice, or make an entry that does `mesaj` fail it.
 
 The program keeps a small state in `<key file>.state`: the prober's address, and for each network by its name the highest next number that it believed and the identity of each entry. After a restart an own node that
-names a lower number is so believed after 60 looks only, as in the run before, and each round says that it waits. The number is kept only on a network with `proberRecordHeight`. The start names what was kept. If the file cannot be read or
+names a lower number is so believed after 60 looks only, as in the run before, and each round says that it waits. The start names what was kept. If the file cannot be read or
 belongs to another key, the prober does not start and says why.
 
 - **To let one entry change its identity:** stop the prober, take the line of this address out of `entries` in the file (each entry has a line of its own, once this version has written the file; behind the last one there is no comma), start the prober, and compare the new line `<node> is measured as <identity>` with what the operator says.
@@ -113,24 +109,23 @@ What the log says:
 | `WARNING: of its own nodes only <node> has the mail, where it was left` | nobody fails `mail` in this round. The own nodes do not pass mail on to each other, or the other one has no room: look at both |
 | `WARNING: its own node <node>: it does not take …; it does not name …` | what the own node in use does not take or give in this round (its pages, the probe mail, the names, and in a line of its own the probe page or a page for the next round), each with the reason, and what is not asked for because of it. A page that is not named any more: it was replaced since the round before. `full`: its store of mail has no room |
 | `WARNING: <node> said a round ago that the next number in the chain is N, and <node> says M now` | one of the two is on another branch, or says something wrong |
-| `WARNING: the rules of <node> are others than those that are used` | an own node has another rules file: `proberRecordHeight` or `network` differs |
-| `WARNING: <node> says that block N takes records` (or `single results`)`, and its rules say something else` | it is not believed, and gets no rounds |
+| `WARNING: the rules of <node> name another network than the one that is used` | an own node has another rules file: `network` differs |
 | `kept from before, network "<name>": …` | at the start: what the state file holds, see above |
 | `<node> is measured as <identity>` | once for each entry |
 | `WARNING: <node> is measured as <identity>, like <node>: they count as one node` | two entries gave the same identity. If you do not know why, take one of them out |
 | `WARNING: the network is "<name>" and not "<name>", as was said before` | at the start no own node could be used, and one that is behind named another network. The rounds from that time are dropped |
 | `WARNING: the rounds wait: <node> names N as the next number in the chain, and M was believed before …` | in each round. The own node is on another branch or syncing, or the file is of a network that began anew |
 | `WARNING: <node>: names N …: after 60 looks the node is believed` | it was below what was seen before, and no other own node was up to date |
-| `WARNING: <node>: … below the height for records` | nothing is written until that height is there again. If it never came (one wrong answer named it), start the prober anew |
 | `WARNING: <node>: a round was refused: unauthorized` (or `format`) | the round is given up. `unauthorized`: the key is not in the rules. `format`: another program or other rules |
-| `WARNING: <node>: a round was refused: <why>; it is tried again`, `a result was refused: …`, `a round was sent N times and not answered` | once in a round. `kind`: the wrong form, so an old rules file or an old program. `network`: another network's name |
+| `WARNING: <node>: a round was refused: <why>; it is tried again`, `a round was sent N times and not answered` | once in a round. `network`: another network's name |
 | `WARNING: <node>: the list is full`, `… have no room at its number any more` | the results that are named there are not written |
 | `WARNING: 100 rounds wait for the chain; the oldest is given up` | the network stands still, or the own node does not pass the records on |
 | `WARNING: <node> gives the identity …`, `… no identity (adres)` | all of it counts as failed for the identity that is kept, or it is not measured if it never gave one. If its operator made a new identity, see above |
 | `WARNING: cannot write <file>` | the state file, see above. The prober goes on and tries it again; after a restart it knows less |
-| `WARNING: no answer, and it is not known who they are: <node>, …`, `WARNING: no /status that can be used, and …`, `WARNING: a name that leads nowhere, and …` | in the first round and then every 20 rounds. These entries have not said who they are since the state file was made: the first ones say nothing, the others say something that is no `/status`. They get no results, not even failures. A score from before stands still, and with `proberRecordHeight` it goes after a week (see "Nodes that are no longer tested"). Look whether the address is right and a JJ node runs there |
+| `WARNING: no answer, and it is not known who they are: <node>, …`, `WARNING: no /status that can be used, and …`, `WARNING: a name that leads nowhere, and …` | in the first round and then every 20 rounds. These entries have not said who they are since the state file was made: the first ones say nothing, the others say something that is no `/status`. They get no results, not even failures. A score from before stands still, and it goes after a week (see "Nodes that are no longer tested"). Look whether the address is right and a JJ node runs there |
 | `WARNING: its own node <node> does not do <kind> itself (<why>)` | nobody is measured by this kind in this round, see "The principle". If it stays, look at that node; for `mesaj` its store of envelopes can be full, and then it is probably the same at the others |
 | `WARNING: <kind> has not been measured for N rounds: scores of nodes that are up stand still` | from the 12th round in a row on, in each round until the kind is measured again. The other lines of the round say why |
+| `WARNING: no node of its own has named its network since the start: this round is not written` | no own node has answered yet, or its rules name no network |
 | `WARNING: nothing was measured in this round: nothing is written` | no record for this round. The other lines say why |
 | `WARNING: the prober itself could not look up the names of <node>, …` | the prober's computer had no place or no thread for it. Not measured in this round, and no word about these nodes |
 | `WARNING: the names of <node>, … led nowhere, and it is not known whether they are gone or cannot be looked up here` | not measured in this round, see "Entries that are given by a name". If it stays, look at the name server of this computer, then at the names |
@@ -142,51 +137,45 @@ What the log says:
 | `WARNING: none of its own nodes gives the file <hash>` | no `site` in this round. An own node names a page that it does not have, or its line is too slow for it (30 seconds) |
 | `WARNING: none of its own nodes has the mail any more` | an own node had it before the others were asked, and none has it after that. Nobody fails `mail` in this round |
 | `FAILED: <node> <kind>, …` | the results of this round that are failures |
-| `WARNING: … this round is not written`, `… the rest of this round is not written` | on a network without `proberRecordHeight`, where nothing waits: no own node is up to date, it does not say the next number, or it refused a result or did not answer. Also when no own node has answered since the start |
 
 With one own node nobody contradicts it. Every 20 rounds, and when 5 of them wait, the log says `the next number in the chain is N, and M rounds wait`. Compare N now and then with `mined` in
 `/probe-list/<address>` of a node elsewhere.
 
-On a network that gets block times at a later height (`timedHeight`), a node below that height does not count as up to date. A prober there waits until the height is reached.
+## Records
 
-## Compact records (`proberRecordHeight`)
+A prober writes one record per round with the results for all its nodes. A round in which nothing was measured has none. Three probers at 900 s, measured (`tests/prober_records.rs`, `what_a_record_costs`):
 
-From that height on a prober writes one record per round with the results for all its nodes, instead of one transaction per node and kind. A round in which nothing was measured has none. The same results give the same
-scores, to the last bit. Three probers at 900 s, measured (`tests/prober_records.rs`, `what_a_record_costs`):
-
-| Nodes | Single results, per day | Compact records, per day | One record |
-|---|---|---|---|
-| 5 | 2.4 MB | 104 KB | 359 bytes |
-| 50 | 23.6 MB | 130 KB | 449 bytes |
-| 500 | 236 MB, more than the built-in miner's blocks take | 389 KB | 1,349 bytes |
+| Nodes | Records, per day | One record |
+|---|---|---|
+| 5 | 104 KB | 359 bytes |
+| 50 | 130 KB | 449 bytes |
+| 500 | 389 KB | 1,349 bytes |
 
 A node costs 90 bytes more in the first record that names it. What an operator notices:
 
-- **The program follows the rules by itself.** It asks its node which form the next block takes. At the height it starts over by itself: results that are in no
-  block by then are given up, with one line that says how many, and records begin with the next round. A program from before this rule writes nothing that counts after the height; update it before.
 - **Rounds wait for the chain.** A record waits until the one before it is in a block, and all wait while no node of its own is up to date (see above). The program keeps up to 100 rounds in memory, in order, and warns when it gives up the oldest. A stop of
   the program loses those that wait.
-- **A round counts as a whole.** A miner that leaves the record out delays all its results. The single results no longer have signatures of their own; the record has.
+- **A round counts as a whole.** A miner that leaves the record out delays all its results. The single results have no signatures of their own; the record has.
 - **A prober numbers its own nodes,** up to 5000 (`proberNodesMax`). With more than about 125 new nodes at once the first round takes several blocks.
 - **A node that a prober no longer tests** loses that prober's scores and its number after a week (`proberNodeIdle`, 10080 blocks), if the prober has written at least 50 records since
   (`proberNodeIdleRounds`). See below.
-- One key, one running program. Two with the same key always disturbed each other; now they also lose rounds.
+- One key, one running program. Two with the same key disturb each other and lose rounds.
 
 ### Nodes that are no longer tested
 
-Below `proberRecordHeight` a score that nobody renews stays for ever, and so do a membership and a reward share that rest on it. From that height on:
+A score that nobody renews does not stay for ever, nor do a membership and a reward share that rest on it:
 
 | What happens | Scores of the node |
 |---|---|
 | One of three probers takes it off its list | after a week that prober counts with 0.5; the two others decide, nothing changes as long as they agree |
 | Two of three take it off | after a week it is no longer a member and gets no share |
 | All take it off | after a week it has left the state. Tested again, it starts like a new node |
-| It is dead but still on the lists | failed results bring it below 0.6 within five rounds, as before. This is the fast way |
+| It is dead but still on the lists | failed results bring it below 0.6 within five rounds. This is the fast way |
 | A prober is silent, for whatever reason | nothing is deleted: its scores stand still. Two silent probers of three push nobody out, not even a node that the third one has given up |
 | A silent prober comes back | it goes on from its old scores. Nothing is deleted before it has written 50 records, 12.5 hours at 900 s; so put back its whole `--nodes` list first |
 
 - **A restart of the program while a node is down.** The identity of each entry is kept in the state file, so a node that is down at a restart goes on failing. Only an entry that has not answered since the file was made has no results.
-- A prober that joined the set or that wrote single results before the height can have scores for nodes it never tests. They go a week and 50 records after its first record.
+- A prober that joined the set has scores for nodes that it may never test, from the start it was given. They go a week and 50 records after its first record.
 - Any kind of result counts as a test, and all kinds go together.
 - `--interval` above about 3 hours would make the 50 records the slower limit.
 
@@ -212,7 +201,7 @@ Use the same schedule change, with notice. Ideally the replacement operator is r
 
 ## Checks before a schedule change
 - Every key in the new list has signed a test probe record on the test network.
-- `proberSetHeight` ≥ `scoreHeight` still holds (and `proberRecordHeight` ≥ `proberSetHeight`), and the rules file passes the node's load checks (`rules invalid` otherwise).
+- The rules file passes the node's load checks (`RULES INVALID` otherwise): the records of all probers of the new list must have room in a quarter of a block.
 - The change is announced together with H, the old list and the new list.
 
 ## Later

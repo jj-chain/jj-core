@@ -77,7 +77,7 @@ try {
   const jjA = rc('alice.json', 'address').output.trim(), inA = rc('alice.json', 'address', '--internal', '1').output.trim();
   const jjB = rc('bob.json', 'address').output.trim(), inB = rc('bob.json', 'address', '--internal', '1').output.trim();
   for (const d of [data, data2, data3]) mkdirSync(d, { recursive: true });
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-2', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-2', blockTime: 1000, window: 20, initialWork: 256 }));
   // no --reward: node 1 mines to its own identity, then hands JJ to Alice with its test faucet (/pay)
   processes.push(spawn(JJNET, ['node', '--port', String(P1), '--data', data, '--difficulty', '8', '--rate', '4000', '--gateway-wait', '15', '--faucet', '1'], { stdio: 'ignore' }));
   processes.push(spawn(JJNET, ['node', '--port', String(P2), '--data', data2, '--network', 'gateway-3', '--block-time', '1', '--mine', '0'], { stdio: 'ignore' }));
@@ -143,10 +143,10 @@ try {
   check('a site page cannot make the node pay: a cross-site text/plain POST to the node port\'s /pay moves no JJ (#6)', (await balance(thief.address)) === 0, JSON.stringify({ answer: csrf.body, got: await balance(thief.address) }));
   // the same holds for everything else on that port: a page posts nothing and reads no address or balance
   const simple = { 'content-type': 'text/plain;charset=UTF-8', origin: ORIGIN };
-  const fromPage = await Promise.all([['/tx', { tx: { tur: 'para' } }], ['/peer', { kimden: 'http://127.0.0.1:9' }], ['/bind', { bag: {} }], ['/mail', {}], ['/finality', {}]].map(([p, b]) => post(D + p, JSON.stringify(b), simple)));
+  const fromPage = await Promise.all([['/tx', { tx: { tur: 'para' } }], ['/peer', { kimden: 'http://127.0.0.1:9' }], ['/bind', { bag: {} }], ['/mail', {}], ['/vote', {}]].map(([p, b]) => post(D + p, JSON.stringify(b), simple)));
   const corsOf = async (p) => (await fetch(D + p, { headers: { origin: ORIGIN } })).headers.get('access-control-allow-origin');
   const cors = [await corsOf('/status'), await corsOf('/confirmed'), await corsOf('/tip')];
-  check('a site page cannot post to the node port (403 for /tx, /peer, /bind, /mail, /finality), and /status and /confirmed carry no CORS header (/tip does)', fromPage.every((r) => r.code === 403) && cors[0] === null && cors[1] === null && cors[2] === '*', JSON.stringify([fromPage.map((r) => r.code), cors]));
+  check('a site page cannot post to the node port (403 for /tx, /peer, /bind, /mail, /vote), and /status and /confirmed carry no CORS header (/tip does)', fromPage.every((r) => r.code === 403) && cors[0] === null && cors[1] === null && cors[2] === '*', JSON.stringify([fromPage.map((r) => r.code), cors]));
   console.log('         (waiting for the unapproved payment to time out, 13 s)');
   await sleep(13000);
   const timedOut = (await poll(unapproved.body?.no)).body;

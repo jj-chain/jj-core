@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on as next, NAME};
+use net::{block_on as next, NET};
 
 struct Dir(PathBuf);
 impl Dir {
@@ -56,7 +56,7 @@ fn empty() -> Chain { net::chain(json!({})) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 fn height(z: &Chain) -> i64 { z.height_at(&z.tip) }
 fn pay(z: &Chain, at: &str, from: &Identity, to: &str, amount: i64) -> Value {
-    let mut t = json!({ "tur": "para", "gon": from.address, "al": to, "miktar": amount, "ucret": 100_000, "sira": z.states[at].seq.get(&from.address).copied().unwrap_or(0), "ag": NAME });
+    let mut t = json!({ "tur": "para", "gon": from.address, "al": to, "miktar": amount, "ucret": 100_000, "sira": z.states[at].seq.get(&from.address).copied().unwrap_or(0), "ag": NET });
     t["imza"] = from.sign_(t.to_string().as_bytes()).into();
     t
 }
@@ -117,7 +117,7 @@ fn both_ways_of_keeping_blocks_give_the_same_chain() {
                 for (h, _) in m.blocks.iter() { assert_eq!(m.block(&h).as_deref(), f.z.block(&h).as_deref()); }
                 f.room = usize::MAX; f.flush();
                 let (again, said) = Disk::start(&d.chain(), 3);
-                assert_eq!((said, &again.z.tip, again.z.blocks.len(), again.z.finalized_height), (None, &m.tip, m.blocks.len(), m.finalized_height));
+                assert_eq!((said, &again.z.tip, again.z.blocks.len()), (None, &m.tip, m.blocks.len()));
                 let pending = std::mem::take(&mut f.z.pending);
                 f = again; f.z.pending = pending;
                 let (places, held, cached, _) = f.store.size();

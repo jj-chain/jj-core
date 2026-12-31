@@ -85,7 +85,7 @@ fn only_the_fee_can_change() {
     assert_eq!(admit(&mut z, &old), None);
     let high = 50 * MIN_FEE;
     let bond = signed(&a, vec![("tur", json!("uye-cik")), ("gon", json!(a.address)), ("ucret", json!(high)), ("sira", json!(0))]);
-    let named = transfer_tx_(&a, &b.address, UNIT, high, 0, Some("jj-other"));
+    let named = transfer_tx_(&a, &b.address, UNIT, high, 0, "jj-other");
     for t in [pay_to(&a, &a, UNIT, high, 0), pay_to(&a, &b, UNIT - 1, high, 0), pay_to(&a, &b, UNIT + 1, high, 0), bond, named] {
         assert_eq!(admit(&mut z, &t), Some("replace-terms"), "{}", t);
     }
@@ -180,7 +180,7 @@ fn a_longer_fee_cannot_pass_the_size_limit() {
     let a = acct(1);
     let mut z = net::chain(json!({ "network": "n".repeat(TX_SIZE) }));
     mine(&mut z, &a.address, vec![]);
-    let with = |fee: i64, name: &str| transfer_tx_(&a, &acct(2).address, 1000, fee, 0, Some(name));
+    let with = |fee: i64, name: &str| transfer_tx_(&a, &acct(2).address, 1000, fee, 0, name);
     let long = |t: &Value| t.to_string().encode_utf16().count();
     let name = "n".repeat(TX_SIZE - long(&with(999_999, "")));
     let mut rules = net::chain(json!({ "network": name }));

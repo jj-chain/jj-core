@@ -258,7 +258,7 @@ pub(super) fn room(number: &str) -> ! {
             Some("burada") => shared.say(&[json!({ "to": to, "tamam": true }).to_string()]),
             Some("bitir") => shared.end("istek"),
             // the node may be another one by now, behind the same address
-            Some("oku" | "gonder") => match Net::new(&g.node_, Some(&if g.network.is_empty() { net::UNNAMED.into() } else { g.network.clone() })).and_then(|n| n.name().map(|_| ())) {
+            Some("oku" | "gonder") => match Net::new(&g.node_, Some(&g.network)).and_then(|n| n.name().map(|_| ())) {
                 Err(e) if e.starts_with("OTHER NETWORK") => shared.end("ag"),
                 Err(_) => failed("dugum"),
                 Ok(()) if v["is"] == "oku" => {

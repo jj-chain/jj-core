@@ -4,6 +4,8 @@
 // The live-ish flows (mock RPCs, owner change, re-read, persistence) are covered by tests/e2e/bridge-*.mjs and are not repeated here.
 // Run: cargo test --release --test bridge_signatures
 use ed25519_dalek::{Signer, SigningKey};
+#[path = "common/net.rs"]
+mod net;
 use jj_core::bridge::{
     b58_decode, b58_encode, bind_decode, bind_text, ens_namehash, eth_address, eth_message_hash, eth_signer, is_base_name, is_bridge_name,
     is_eth_name, is_kaia_name, is_sol_name, is_ud_name, keccak, sol_address, sol_name_account, sol_sig_valid, sol_sign,
@@ -427,15 +429,14 @@ fn bridge_name_classification() {
 
 // ---------------------------------------------------------------- 5. `bag` transaction (reward address bind) via chain::apply_tx
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
-/// strict rules (feeHeight reached): field whitelist and work stamp
-fn strict() -> (State, Config) {
+/// a state at the first block, and the rules
+fn fresh() -> (State, Config) {
     let mut d = State::empty();
     d.height = 1;
-    (d, Config { fee_height: Some(1), ..Default::default() })
+    (d, net::config(json!({})))
 }
-fn loose() -> (State, Config) { (State::empty(), Config::default()) }
 fn bag_fields(a: &Account, odul: Value, seq: i64) -> Vec<(&'static str, Value)> {
-    vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", odul), ("sira", json!(seq))]
+    vec![("tur", json!("bag")), ("gon", json!(a.address)), ("odul", odul), ("sira", json!(seq)), ("ag", json!(net::NET))]
 }
 /// leading zero bits of a hex hash
 fn zero_bits(h: &str) -> i64 { (0..=256).take_while(|&b| work_ok(h, b)).last().unwrap_or(0) }
@@ -468,106 +469,92 @@ fn stamps_1_to_2() -> &'static Stamps {
 }
 
 #[test]
-fn bag_reward_must_be_an_address() {
+fn bag_reward_must_be_an_address() {          // looked at before the stamp
     let a = acct(1);
     let jj1 = write_address(&acct(2).address).unwrap();
     let bad = [json!(jj1), json!(acct(2).address.to_uppercase()), json!(&acct(2).address[..87]), json!(format!("{}0", acct(2).address)), json!(""), json!(5), Value::Null];
     for odul in bad {
-        let (mut d, c) = loose();
+        let (mut d, c) = fresh();
         let t = a.signed(bag_fields(&a, odul.clone(), 0));
         assert_eq!(apply_tx(&mut d, &t, &c), Some("reward"), "odul {}", odul);
         assert!(d.reward_address.is_empty());
         assert_eq!(d.seq.get(&a.address), None, "a rejected bag must not use the sequence number");
     }
     // missing odul
-    let (mut d, c) = loose();
-    let t = a.signed(vec![("tur", json!("bag")), ("gon", json!(a.address)), ("sira", json!(0))]);
-    assert_eq!(apply_tx(&mut d, &t, &c), Some("reward"));
-    // also under the strict rules ("reward" is checked before the stamp)
-    let (mut d, c) = strict();
-    let t = a.signed(bag_fields(&a, json!(jj1), 0));
+    let (mut d, c) = fresh();
+    let t = net::signed(&a, vec![("tur", json!("bag")), ("gon", json!(a.address)), ("sira", json!(0))]);
     assert_eq!(apply_tx(&mut d, &t, &c), Some("reward"));
 }
 
 #[test]
-fn bag_before_fee_height_needs_no_stamp() {
-    let (a, r) = (acct(1), acct(2));
-    let (mut d, c) = loose();
-    assert_eq!(apply_tx(&mut d, &a.signed(bag_fields(&a, json!(r.address), 0)), &c), None);
-    assert_eq!(d.reward_address.get(&a.address), Some(&r.address));
-    assert_eq!(d.seq.get(&a.address), Some(&1));
-}
-
-#[test]
-fn bag_strict_missing_or_bad_stamp_rejected() {
+fn bag_missing_or_bad_stamp_rejected() {
     let (a, r) = (acct(1), acct(2));
     let st = stamps_1_to_2();
     // missing stamp
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     assert_eq!(apply_tx(&mut d, &a.signed(bag_fields(&a, json!(r.address), 0)), &c), Some("stamp"), "no damga");
     // stamp that is not a non-negative whole number
     for damga in [json!(-1), json!(-(st.good + 1)), json!(1.5), json!(st.good.to_string()), Value::Null, json!(true)] {
         let mut f = bag_fields(&a, json!(r.address), 0);
         f.push(("damga", damga.clone()));
-        let (mut d, c) = strict();
+        let (mut d, c) = fresh();
         assert_eq!(apply_tx(&mut d, &a.signed(f), &c), Some("stamp"), "damga {}", damga);
     }
     // too weak: the best stamp found below BIND_BITS
     assert!(st.weak_bits >= 10 && st.weak_bits < BIND_BITS as i64, "weak stamp has {} bits", st.weak_bits);
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     assert_eq!(apply_tx(&mut d, &stamped(&a, &r.address, 0, st.weak), &c), Some("stamp"), "{} zero bits < {}", st.weak_bits, BIND_BITS);
     assert!(d.reward_address.is_empty());
     assert_eq!(d.seq.get(&a.address), None);
 }
 
 #[test]
-fn bag_strict_valid_stamp_accepted_and_bound_to_its_body() {
+fn bag_valid_stamp_accepted_and_bound_to_its_body() {
     let (a, r) = (acct(1), acct(2));
     let st = stamps_1_to_2();
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     assert_eq!(apply_tx(&mut d, &stamped(&a, &r.address, 0, st.good), &c), None);
     assert_eq!(d.reward_address.get(&a.address), Some(&r.address));
     assert_eq!(d.seq.get(&a.address), Some(&1));
     // the same tx again: replay is stopped by the sequence number
     assert_eq!(apply_tx(&mut d, &stamped(&a, &r.address, 0, st.good), &c), Some("seq"));
     // the stamp covers the body: moved to another reward address, sender or sequence number it is (almost surely) not enough work
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     assert_eq!(apply_tx(&mut d, &stamped(&a, &acct(3).address, 0, st.good), &c), Some("stamp"), "other odul");
     let b = acct(4);
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     assert_eq!(apply_tx(&mut d, &stamped(&b, &r.address, 0, st.good), &c), Some("stamp"), "other sender");
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     d.seq.insert(a.address.clone(), 1);
     assert_eq!(apply_tx(&mut d, &stamped(&a, &r.address, 1, st.good), &c), Some("stamp"), "other sequence number");
     // a bag tx signed by somebody else is rejected before anything else
     let mut forged = stamped(&a, &r.address, 0, st.good);
     forged["gon"] = json!(b.address);
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     assert_eq!(apply_tx(&mut d, &forged, &c), Some("sig"));
-    // extra fields are refused under the strict rules (fee, recipient ...)
+    // extra fields are refused (fee, recipient ...)
     let mut f = bag_fields(&a, json!(r.address), 0);
     f.push(("ucret", json!(0)));
     f.push(("damga", json!(st.good)));
-    let (mut d, c) = strict();
+    let (mut d, c) = fresh();
     assert_eq!(apply_tx(&mut d, &a.signed(f), &c), Some("format"));
 }
 
 /// One live reward address per node identity: a later bag replaces the earlier one (map keyed by the sender);
-/// several identities may point to the same reward address. Checked under the loose rules (no stamp search needed);
-/// the strict rules only add the stamp, they do not change this.
+/// several identities may point to the same reward address.
 #[test]
 fn bag_one_live_reward_address_per_identity() {
     let (a, b) = (acct(1), acct(5));
     let (r1, r2) = (acct(2).address, acct(3).address);
-    let (mut d, c) = loose();
-    assert_eq!(apply_tx(&mut d, &a.signed(bag_fields(&a, json!(r1), 0)), &c), None);
-    assert_eq!(apply_tx(&mut d, &a.signed(bag_fields(&a, json!(r2), 1)), &c), None);
+    let (mut d, c) = fresh();
+    assert_eq!(apply_tx(&mut d, &net::bind(&a, &r1, 0), &c), None);
+    assert_eq!(apply_tx(&mut d, &net::bind(&a, &r2, 1), &c), None);
     assert_eq!(d.reward_address.get(&a.address), Some(&r2), "the later bind replaces the earlier one");
     assert_eq!(d.reward_address.len(), 1);
-    assert_eq!(apply_tx(&mut d, &b.signed(bag_fields(&b, json!(r2), 0)), &c), None);
+    assert_eq!(apply_tx(&mut d, &net::bind(&b, &r2, 0), &c), None);
     assert_eq!(d.reward_address.len(), 2, "two identities, same reward address: allowed");
     // binding to itself is allowed (undoes a redirect)
-    assert_eq!(apply_tx(&mut d, &a.signed(bag_fields(&a, json!(a.address), 2)), &c), None);
+    assert_eq!(apply_tx(&mut d, &net::bind(&a, &a.address, 2), &c), None);
     assert_eq!(d.reward_address.get(&a.address), Some(&a.address));
     // bag is fee free: balances and supply are untouched
     assert!(d.balance.values().all(|v| *v == 0) && d.supply == 0);

@@ -1,4 +1,4 @@
-//! Compact prober records (tx kind `denemeler`, rules key `proberRecordHeight`; PROTOCOL.md "Prober records"): one signed tx per prober
+//! Prober records (tx kind `denemeler`; PROTOCOL.md "Prober records"): one signed tx per prober
 //! and round with the results for all its nodes. Here: the exact form, the list that gives a prober's nodes their numbers, and the
 //! prober's side (writing a record, and handing rounds over in order). What a record does to the state is in
 //! `chain::apply_tx`.
@@ -41,8 +41,7 @@ fn lower_hex(s: &str) -> bool { s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=
 pub struct ProbeList {
     /// heights of the prober's first and last record, and how many it has written
     pub first: i64, pub last: i64, pub records: i64,
-    /// the prober has scores only for nodes of this list. Before that it can have others: from single results below proberRecordHeight, or
-    /// copied when it joined
+    /// the prober has scores only for nodes of this list. Before that it can have others, copied when it joined (`chain::begin_block`)
     pub only: bool,
     pub nodes: Arc<Vec<Seen>>,
 }
@@ -107,19 +106,17 @@ pub struct Outcome { pub address: String, pub work: &'static str, pub success: b
 pub struct View {
     /// height of the next block
     pub height: i64,
-    /// the next block takes records, not single results
-    pub compact: bool,
     /// the prober's next sequence number in the chain, and how many txs of it wait in the node's queue
     pub mined: i64, pub waiting: i64,
     pub nodes_max: i64,
     pub nodes: Vec<String>,
 }
 impl View {
-    pub fn json(&self) -> Value { json!({ "height": self.height, "compact": self.compact, "mined": self.mined, "waiting": self.waiting, "nodesMax": self.nodes_max, "nodes": self.nodes }) }
+    pub fn json(&self) -> Value { json!({ "height": self.height, "mined": self.mined, "waiting": self.waiting, "nodesMax": self.nodes_max, "nodes": self.nodes }) }
     /// None: something is missing, or a number is none that a chain can have
     pub fn from_json(v: &Value) -> Option<View> {
         let number = |name: &str| v[name].as_i64().filter(|n| (0..1 << 53).contains(n));
-        Some(View { height: number("height")?, compact: v["compact"].as_bool()?, mined: number("mined")?, waiting: number("waiting")?, nodes_max: number("nodesMax")?,
+        Some(View { height: number("height")?, mined: number("mined")?, waiting: number("waiting")?, nodes_max: number("nodesMax")?,
             nodes: v["nodes"].as_array()?.iter().map(|x| x.as_str().map(String::from)).collect::<Option<_>>()? })
     }
 }
@@ -132,7 +129,7 @@ pub fn merge(round: Vec<Outcome>) -> Vec<Outcome> {
 /// A round as a record on the list of `view`. Returns the record (None: nothing fits) and the results that did not fit: new nodes beyond
 /// the size limit, and those for which the list has no room (second list). Two results for one node and kind in a round (two addresses of
 /// one node): the good one counts.
-pub fn write(k: &Account, view: &View, round: &[Outcome], seq: i64, network: Option<&str>) -> (Option<Value>, Vec<Outcome>, Vec<Outcome>) {
+pub fn write(k: &Account, view: &View, round: &[Outcome], seq: i64, network: &str) -> (Option<Value>, Vec<Outcome>, Vec<Outcome>) {
     let mut results: BTreeMap<&str, [Option<bool>; 4]> = BTreeMap::new();
     // an address of another form would make the whole record one that no block takes
     for o in round.iter().filter(|o| is_address(&o.address)) { if let Some(w) = WORKS.iter().position(|w| *w == o.work) { let x = &mut results.entry(&o.address).or_default()[w]; *x = Some(x.unwrap_or(false) || o.success); } }
@@ -142,10 +139,8 @@ pub fn write(k: &Account, view: &View, round: &[Outcome], seq: i64, network: Opt
     let known: HashSet<&str> = view.nodes.iter().map(|n| n.as_str()).collect();
     let mut new: Vec<(&str, u8)> = results.iter().filter(|(n, _)| !known.contains(**n)).map(|(n, r)| (*n, byte(r))).collect();
     let tx = |new: &[(&str, u8)]| {
-        let mut f = vec![("tur", json!(KIND)), ("gon", json!(k.address)), ("liste", json!(list_digest(view.nodes.iter()))), ("sonuc", json!(hex::encode(&numbered))),
-            ("yeni", json!(new.iter().map(|(n, b)| format!("{}{:02x}", n, b)).collect::<String>())), ("sira", json!(seq))];
-        if let Some(a) = network { f.push(("ag", json!(a))); }
-        k.signed(f)
+        k.signed(vec![("tur", json!(KIND)), ("gon", json!(k.address)), ("liste", json!(list_digest(view.nodes.iter()))), ("sonuc", json!(hex::encode(&numbered))),
+            ("yeni", json!(new.iter().map(|(n, b)| format!("{}{:02x}", n, b)).collect::<String>())), ("sira", json!(seq)), ("ag", json!(network))])
     };
     let of = |l: &[(&str, u8)]| { let names: HashSet<&str> = l.iter().map(|x| x.0).collect(); round.iter().filter(|o| names.contains(o.address.as_str())).cloned().collect::<Vec<_>>() };
     let full = new.split_off(new.len().min((view.nodes_max - view.nodes.len() as i64).max(0) as usize));
@@ -157,21 +152,16 @@ pub fn write(k: &Account, view: &View, round: &[Outcome], seq: i64, network: Opt
 pub enum Answer { Taken, Refused(String), Unknown }
 /// `seq`: the sequence number it was signed with. A result is signed under one number only, whatever a node answers.
 struct Item { round: u64, result: Outcome, seq: Option<i64> }
-/// The results that are not in the chain yet, oldest first. With `proberRecordHeight` in the rules the prober hands everything over
-/// through it: single results below the height, one record per block from it on. What a node no longer has (a restart, a list that changed) goes out
-/// again, and a number below the next one in the chain says what does not have to. A result that counts as in the chain is forgotten: if another branch
-/// takes it back, the node puts the tx back into its queue.
-/// The first look at a node says which form this run writes. When the height comes, it starts over like a new run: of the rounds that an earlier look has
-/// seen, what is not in a block is given up. There is no way back in the same run: a branch that is still below the height gets nothing.
-/// Results can be lost: at that new start; by a reorg over the height; by any reorg if the nodes lose their queues before the results are in a block again; at a
+/// The results that are not in the chain yet, oldest first. The prober hands every round over through it: one record per block. What a node no
+/// longer has (a restart, a list that changed) goes out again, and a number below the next one in the chain says what does not have to. A result
+/// that counts as in the chain is forgotten: if another branch takes it back, the node puts the tx back into its queue.
+/// Results can be lost: by a reorg if the nodes lose their queues before the results are in a block again; at a
 /// node that is still syncing, whose next number is an old one (the prober passes over one that says so); and with more than `WAITING` rounds.
 ///
 /// If the chain goes back below the number of a result, that one waits until the numbers before it are used again: by the txs that the node puts back into its queue, or by
 /// rounds that are not signed yet, which then go first.
 #[derive(Default)]
-pub struct Outbox { items: VecDeque<Item>, next_round: u64, compact: Option<bool>, high: i64, mined: i64, behind: u32,
-    /// the round that came since the last look; and how many rounds there were when the last line about a node below the height was said
-    fresh: Option<u64>, said: Option<u64>,
+pub struct Outbox { items: VecDeque<Item>, next_round: u64, high: i64, mined: i64, behind: u32,
     /// how many rounds there were when a refusal was last said
     refusal: Option<u64>,
     /// the height and the next number that the last look saw, if they are below what was seen before
@@ -207,88 +197,54 @@ impl Outbox {
     pub fn push(&mut self, round: Vec<Outcome>) -> bool {
         let number = self.next_round;
         self.next_round += 1;
-        self.fresh = Some(number);
         self.items.extend(merge(round).into_iter().filter(|o| is_address(&o.address)).map(|result| Item { round: number, result, seq: None }));
         let before = self.items.len();
         self.items.retain(|i| i.round + WAITING > number);
         self.items.len() == before
     }
     /// One step: compares with what the node has, and sends what can go now. Returns what the operator should know.
-    pub fn step(&mut self, k: &Account, view: &View, network: Option<&str>, mut send: impl FnMut(&Value) -> Answer) -> Vec<String> {
+    pub fn step(&mut self, k: &Account, view: &View, network: &str, mut send: impl FnMut(&Value) -> Answer) -> Vec<String> {
         let mut notes = Vec::new();
         self.low = None;
-        // a node that is behind knows neither the txs of the last blocks nor, at the height, the form: a round would be lost or written twice
+        // a node that is behind does not know the txs of the last blocks: a round would be written twice
         if self.is_below(view) {
             if self.behind < BEHIND { self.behind += 1; self.low = Some((view.height, view.mined)); return notes; }
             notes.push(format!("{}: after {} looks the node is believed", self.low((view.height, view.mined)), BEHIND));
             self.mined = self.mined.min(view.mined);
         }
         (self.high, self.behind) = (view.height, 0);
-        if self.compact == Some(true) && !view.compact {
-            if self.said.replace(self.next_round) != Some(self.next_round) { notes.push(format!("the next block of the node is {}, below the height for records: nothing is written until it is there again. If that height never came, start the prober anew", view.height)); }
-            return notes;
-        }
         self.mined = view.mined;
-        let fresh = self.fresh.take();
         self.items.retain(|i| i.seq.map_or(true, |s| s >= view.mined));
-        if self.compact.replace(view.compact) == Some(false) && view.compact {
-            // the height passes unseen while nothing waits; a round that no look has seen was never sent, and becomes the first record
-            let old: Vec<u64> = self.items.iter().map(|i| i.round).filter(|r| Some(*r) != fresh).collect();
-            notes.push(format!("the height for records is here; given up, because not in a block: {} results of {} rounds", old.len(), old.iter().collect::<HashSet<_>>().len()));
-            self.items.retain(|i| Some(i.round) == fresh);
-        }
         let refused = |why: &str| (why == "unauthorized" || why == "format").then(|| format!("a round was refused: {}", why));
-        let mut seq = view.mined + view.waiting;
-        if view.compact {
-            // a block takes one record of a prober: the next one waits until this one is in the chain
-            if view.waiting != 0 { return notes; }
-            // what has this number already, or else the first that has none
-            let Some((round, bound)) = self.items.iter().find(|i| i.seq == Some(seq)).or_else(|| self.items.iter().find(|i| i.seq.is_none())).map(|i| (i.round, i.seq)) else { return notes };
-            let results: Vec<Outcome> = self.items.iter().filter(|i| i.round == round && i.seq == bound).map(|i| i.result.clone()).collect();
-            let (tx, later, full) = write(k, view, &results, seq, network);
-            let names = |l: &[Outcome]| l.iter().map(|o| o.address.clone()).collect::<HashSet<_>>();
-            let (later, full) = (names(&later), names(&full));
-            if !full.is_empty() {
-                notes.push(format!("the list is full ({} nodes): the results of {} nodes are not written", view.nodes_max, full.len()));
-                self.items.retain(|i| i.round != round || i.seq != bound || !full.contains(&i.result.address));
-            }
-            // the list was longer when it was signed: they have their number, and there is no room at it any more
-            if bound.is_some() && !later.is_empty() {
-                let of = |i: &Item| i.round == round && i.seq == bound && later.contains(&i.result.address);
-                notes.push(format!("{} results of a round that is written again have no room at its number any more; given up", self.items.iter().filter(|i| of(i)).count()));
-                self.items.retain(|i| !of(i));
-            }
-            let Some(tx) = tx else { return notes };
-            for i in self.items.iter_mut().filter(|i| i.round == round && i.seq == bound && !later.contains(&i.result.address)) { i.seq = Some(seq); }
-            // it is tried again at every look, and said once in a round
-            let answer = send(&tx);
-            let again = match answer {
-                Answer::Taken => { self.unanswered = 0; return notes }
-                Answer::Refused(why) => match refused(&why) { Some(n) => { notes.push(n); self.items.retain(|i| i.round != round); return notes; } None => format!("a round was refused: {}; it is tried again", why) },
-                Answer::Unknown => { self.unanswered += 1; if self.unanswered < UNANSWERED { return notes; } format!("a round was sent {} times and not answered; it is tried again", self.unanswered) }
-            };
-            if self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(again); }
-            return notes;
+        let seq = view.mined + view.waiting;
+        // a block takes one record of a prober: the next one waits until this one is in the chain
+        if view.waiting != 0 { return notes; }
+        // what has this number already, or else the first that has none
+        let Some((round, bound)) = self.items.iter().find(|i| i.seq == Some(seq)).or_else(|| self.items.iter().find(|i| i.seq.is_none())).map(|i| (i.round, i.seq)) else { return notes };
+        let results: Vec<Outcome> = self.items.iter().filter(|i| i.round == round && i.seq == bound).map(|i| i.result.clone()).collect();
+        let (tx, later, full) = write(k, view, &results, seq, network);
+        let names = |l: &[Outcome]| l.iter().map(|o| o.address.clone()).collect::<HashSet<_>>();
+        let (later, full) = (names(&later), names(&full));
+        if !full.is_empty() {
+            notes.push(format!("the list is full ({} nodes): the results of {} nodes are not written", view.nodes_max, full.len()));
+            self.items.retain(|i| i.round != round || i.seq != bound || !full.contains(&i.result.address));
         }
-        let mut given_up = None;
-        while let Some(at) = self.items.iter().position(|i| i.seq == Some(seq)).or_else(|| self.items.iter().position(|i| i.seq.is_none())) {
-            let i = &mut self.items[at];
-            let mut f = vec![("tur", json!("deneme")), ("gon", json!(k.address)), ("dugum", json!(i.result.address)), ("is", json!(i.result.work)), ("basari", json!(i.result.success)), ("sira", json!(seq))];
-            if let Some(a) = network { f.push(("ag", json!(a))); }
-            i.seq = Some(seq);
-            match send(&k.signed(f)) {
-                Answer::Taken => { self.unanswered = 0; seq += 1 }
-                Answer::Unknown => {
-                    self.unanswered += 1;
-                    if self.unanswered >= UNANSWERED && self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(format!("a result was sent {} times and not answered; it is tried again", self.unanswered)); }
-                    break;
-                }
-                Answer::Refused(why) => match refused(&why) { Some(n) => { notes.push(n); given_up = Some(i.round); break; }
-                    None => { if why != "queue-per-sender" && self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(format!("a result was refused: {}; it is tried again", why)); } break; } },
-            }
+        // the list was longer when it was signed: they have their number, and there is no room at it any more
+        if bound.is_some() && !later.is_empty() {
+            let of = |i: &Item| i.round == round && i.seq == bound && later.contains(&i.result.address);
+            notes.push(format!("{} results of a round that is written again have no room at its number any more; given up", self.items.iter().filter(|i| of(i)).count()));
+            self.items.retain(|i| !of(i));
         }
-        // the rest of a refused round: nothing of it was sent after the refusal
-        if let Some(round) = given_up { self.items.retain(|i| i.round != round || i.seq.map_or(false, |s| s < seq)); }
+        let Some(tx) = tx else { return notes };
+        for i in self.items.iter_mut().filter(|i| i.round == round && i.seq == bound && !later.contains(&i.result.address)) { i.seq = Some(seq); }
+        // it is tried again at every look, and said once in a round
+        let answer = send(&tx);
+        let again = match answer {
+            Answer::Taken => { self.unanswered = 0; return notes }
+            Answer::Refused(why) => match refused(&why) { Some(n) => { notes.push(n); self.items.retain(|i| i.round != round); return notes; } None => format!("a round was refused: {}; it is tried again", why) },
+            Answer::Unknown => { self.unanswered += 1; if self.unanswered < UNANSWERED { return notes; } format!("a round was sent {} times and not answered; it is tried again", self.unanswered) }
+        };
+        if self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(again); }
         notes
     }
 }

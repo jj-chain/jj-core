@@ -44,19 +44,20 @@ def look(node, say):
     except Exception as e:
         say("ALARM", f"no answer ({getattr(e, 'reason', e)})")
         return None
-    height, v2 = s["yukseklik"], s.get("finalityV2") or {}
+    height, v2 = s["yukseklik"], s["finalityV2"]
     age = (s["agSaati"] - s["sonZaman"]) / 1000 if s.get("sonZaman") else None
     if age is None: say("warn", "no block yet")
     elif age > TIP_AGE_ALARM: say("ALARM", f"no block for {age / 60:.0f} minutes")
     elif age > TIP_AGE_WARN: say("warn", f"no block for {age / 60:.0f} minutes")
-    if v2.get("active"): final, gap = v2["final"]["height"], v2["noFinalityBlocks"]
-    else: final = s["kilitYuksekligi"]; gap = height - final
+    final, gap = v2["final"]["height"], v2["noFinalityBlocks"]
     if gap > GAP_ALARM: say("ALARM", f"no new final block for {gap} blocks")
     elif gap > GAP_WARN: say("warn", f"no new final block for {gap} blocks")
     if v2.get("halted"): say("ALARM", f"HALTED after conflicting finals: {v2['halted']}")
     if v2.get("recovery"): say("ALARM", "the newest final is marked RECOVERY")
     if v2.get("voteQuarantine"): say("ALARM", f"withholds its votes: {json.dumps(v2['voteQuarantine'])}")
-    elif v2.get("voteWarning") and not v2["voteWarning"].startswith("finality v2 starts at"): say("warn", v2["voteWarning"])
+    elif v2.get("voteWarning"): say("warn", v2["voteWarning"])
+    first = v2.get("firstMembers")                     # only until the first block is final
+    if first and first["missing"]: say("warn", f"{len(first['missing'])} of the {first['count']} first members have no vote in the chain yet: " + ", ".join(a[24:36] for a in first["missing"][:10]))
     for key in ("startWarning", "ignoredBranches", "unverifiedFinals"):
         if v2.get(key): say("ALARM", f"finalityV2.{key}: {json.dumps(v2[key])[:300]}")
     peers = s["esSayisi"]
@@ -70,7 +71,7 @@ def look(node, say):
     for w in s.get("peerWarnings", []): say("warn", f"peers: {w}")
     score = s["puan"].get("mesaj", {}).get(s["adres"])
     if score is not None and score < SCORE_WARN: say("warn", f"message score {score:.2f}; below 0.60 it is no finality member")
-    return {"state": "ok", "height": height, "tip": s["tepe"], "age": age, "final": final, "gap": gap, "rule": "v2" if v2.get("active") else "v1", "peers": peers,
+    return {"state": "ok", "height": height, "tip": s["tepe"], "age": age, "final": final, "gap": gap, "peers": peers,
             "clock": clock, "version": s.get("version", "?"), "rules": s["rulesHash"], "score": score, "claims": s.get("peerVersionClaims") or {}}
 
 def local(data, say):
@@ -124,10 +125,10 @@ def main():
     up = {n: r for n, r in rows.items() if r and r["state"] == "ok"}
     print(time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()))
     width = max(len(n) for n in nodes)
-    print(f"{'node':<{width}}  {'height':>7} {'block age':>9} {'final':>7} {'gap':>4} rule {'peers':>5} {'clock s':>7} score version  rules")
+    print(f"{'node':<{width}}  {'height':>7} {'block age':>9} {'final':>7} {'gap':>4} {'peers':>5} {'clock s':>7} score version  rules")
     for n, r in rows.items():
         if n not in up: print(f"{n:<{width}}  {'loading' if r else 'NO ANSWER'}"); continue
-        print(f"{n:<{width}}  {r['height']:>7} {'-' if r['age'] is None else format(r['age'], '.0f') + ' s':>9} {r['final']:>7} {r['gap']:>4} {r['rule']:<4} {r['peers']:>5} {r['clock']:>7.1f} {'  -  ' if r['score'] is None else format(r['score'], '5.2f')} {r['version']:<8} {r['rules'][:12]}")
+        print(f"{n:<{width}}  {r['height']:>7} {'-' if r['age'] is None else format(r['age'], '.0f') + ' s':>9} {r['final']:>7} {r['gap']:>4} {r['peers']:>5} {r['clock']:>7.1f} {'  -  ' if r['score'] is None else format(r['score'], '5.2f')} {r['version']:<8} {r['rules'][:12]}")
     if up:
         top = max(r["height"] for r in up.values())
         for n, r in up.items():

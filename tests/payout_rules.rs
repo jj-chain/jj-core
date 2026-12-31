@@ -1,15 +1,15 @@
-// Block reward split, node probes and queue order (FEATURES.md "PR 3": F257, F017/F018/F019, F080/F082, F084).
+// Block reward split and queue order (FEATURES.md "PR 3": F257, F080/F082, F084). The probers' records themselves: prober_records.rs.
 // Ideas from monero-project/monero unit_tests (emission / reward checks) and bitcoin/bitcoin mempool eviction tests; no code copied.
 // Payout amounts below were computed independently with the same f64 operations in the same order (pools are floor(reward * share / 10000),
 // a member gets floor(pool * score / sum of qualifying scores), the miner gets the rest plus the fees).
 // Run: cargo test --release --test payout_rules
-use jj_core::chain::{apply_tx, compute_payouts, fee_order, payouts_sorted, reward, Chain, Config, State, HALVING, SHARE, SYSTEM_DIR, THRESHOLD, UNIT};
+use jj_core::chain::{compute_payouts, fee_order, payouts_sorted, reward, scores, Chain, Config, State, HALVING, SHARE, SYSTEM_DIR, THRESHOLD, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "common/net.rs"]
 mod net;
-use net::{block_on, chain, config, old, seal, signed, signed_for, NET};
+use net::{block_on, chain, seal, signed, NET};
 
 // ---------------------------------------------------------------- helpers (each integration test file is its own crate)
 const T0: i64 = 1_800_000_000_000;
@@ -22,22 +22,20 @@ fn mine(z: &mut Chain, miner: &Account, txs: Vec<Value>) -> Value {
     z.add_block(&b, i64::MAX).expect("block must be accepted");
     b
 }
-fn state_with(height: i64, funded: &[(&Account, i64)]) -> State {
-    let mut d = State::empty();
-    d.height = height;
-    for (a, m) in funded { d.balance.insert(a.address.clone(), *m); d.supply += m; }
-    d
-}
+/// the prober of these tests: with one, the score of a node is the one in its column
+fn prober() -> Account { acct(7) }
+fn cfg() -> Config { Config { probers: vec![prober().address], ..Config::default() } }
+fn put(d: &mut State, kind: &str, a: &Account, p: f64) { d.prober_score.entry(kind).or_default().entry(a.address.as_str()).or_default().insert(prober().address.as_str(), p); }
 /// a state whose score table holds exactly these (work kind, node, score) entries
 fn scored(entries: &[(&str, &Account, f64)]) -> State {
     let mut d = State::empty();
-    for (kind, a, p) in entries { d.score.get_mut(*kind).unwrap().insert(a.address.clone(), *p); }
+    for (kind, a, p) in entries { put(&mut d, kind, a, *p); }
     d
 }
-fn probe_fields(p: &Account, node: Value, kind: Value, ok: Value, seq: i64) -> Vec<(&'static str, Value)> {
-    vec![("tur", json!("deneme")), ("gon", json!(p.address)), ("dugum", node), ("is", kind), ("basari", ok), ("sira", json!(seq))]
-}
-fn probe(p: &Account, node: &Account, kind: &str, ok: bool, seq: i64) -> Value { signed(p, probe_fields(p, json!(node.address), json!(kind), json!(ok), seq)) }
+/// The prober's record for the next block: this node passes messages on, or does not
+fn probe(z: &Chain, node: &Account, ok: bool) -> Value { net::record(z, &z.tip, &prober(), &[(node.address.as_str(), "mesaj", ok)]) }
+/// a record with this sequence number, for the order of the queue only
+fn numbered(seq: i64) -> Value { signed(&prober(), vec![("tur", json!("denemeler")), ("gon", json!(prober().address)), ("sira", json!(seq))]) }
 fn sig(t: &Value) -> String { t["imza"].as_str().unwrap().to_string() }
 fn map(entries: &[(&Account, i64)], miner: (&Account, i64)) -> BTreeMap<String, i64> {
     let mut m: BTreeMap<String, i64> = entries.iter().map(|(a, v)| (a.address.clone(), *v)).collect();
@@ -54,7 +52,7 @@ fn share_table_gives_half_to_nodes() {
     assert_eq!(THRESHOLD, 0.6);
     // with nobody qualifying, the miner takes reward + fees
     let m = acct(9);
-    assert_eq!(payouts_sorted(&State::empty(), &Config::default(), 1, &m.address, 7), vec![(m.address.clone(), 5 * UNIT + 7)]);
+    assert_eq!(payouts_sorted(&State::empty(), &cfg(), 1, &m.address, 7), vec![(m.address.clone(), 5 * UNIT + 7)]);
 }
 
 // ---------------------------------------------------------------- F257: the 0.6 threshold (inclusive)
@@ -62,13 +60,13 @@ fn share_table_gives_half_to_nodes() {
 fn threshold_is_inclusive() {
     let (x, y, w, m) = (acct(1), acct(2), acct(3), acct(9));
     let d = scored(&[("mesaj", &x, 0.6), ("mesaj", &y, 0.59), ("site", &w, 0.6)]);
-    assert_eq!(compute_payouts(&d, &Config::default(), 1, &m.address, 0), map(&[(&x, 100_000_000), (&w, 75_000_000)], (&m, 325_000_000)));
+    assert_eq!(compute_payouts(&d, &cfg(), 1, &m.address, 0), map(&[(&x, 100_000_000), (&w, 75_000_000)], (&m, 325_000_000)));
     // one ulp-ish below the threshold: not paid, the pool stays with the miner
     let d = scored(&[("mail", &y, THRESHOLD - 1e-12)]);
-    assert_eq!(compute_payouts(&d, &Config::default(), 1, &m.address, 0), map(&[], (&m, 500_000_000)));
+    assert_eq!(compute_payouts(&d, &cfg(), 1, &m.address, 0), map(&[], (&m, 500_000_000)));
     // a score above 1 is impossible through probes (p * 0.9 + 0.1 <= 1), but the formula only depends on the ratio
     let d = scored(&[("isim", &x, 1.0)]);
-    assert_eq!(compute_payouts(&d, &Config::default(), 1, &m.address, 0), map(&[(&x, 25_000_000)], (&m, 475_000_000)));
+    assert_eq!(compute_payouts(&d, &cfg(), 1, &m.address, 0), map(&[(&x, 25_000_000)], (&m, 475_000_000)));
 }
 
 // ---------------------------------------------------------------- F257: proportional shares, floor rounding, miner gets the rest, order
@@ -77,7 +75,7 @@ fn proportional_shares_with_floor_rounding() {
     let (a, b, c, d_, e, m) = (acct(1), acct(2), acct(3), acct(4), acct(5), acct(9));
     let d = scored(&[("site", &a, 0.75), ("site", &b, 0.625), ("site", &c, 1.0), ("isim", &a, 0.875), ("isim", &d_, 0.875), ("isim", &e, 0.875)]);
     let fees = 123;
-    let list = payouts_sorted(&d, &Config::default(), 1, &m.address, fees);
+    let list = payouts_sorted(&d, &cfg(), 1, &m.address, fees);
     // site pool 75,000,000 split 0.75 : 0.625 : 1.0 -> 23,684,210 + 19,736,842 + 31,578,947 (1 unit left over)
     // isim pool 25,000,000 split three ways -> 8,333,333 each (1 unit left over); a gets both of its shares in one entry
     let got: BTreeMap<String, i64> = list.iter().cloned().collect();
@@ -90,7 +88,7 @@ fn proportional_shares_with_floor_rounding() {
     second.sort();
     let want: Vec<String> = first.into_iter().chain(second).chain([m.address.clone()]).collect();
     assert_eq!(list.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), want);
-    assert_eq!(compute_payouts(&d, &Config::default(), 1, &m.address, fees), got);
+    assert_eq!(compute_payouts(&d, &cfg(), 1, &m.address, fees), got);
 }
 
 // ---------------------------------------------------------------- F257: reward addresses (bag), merging, miner as a member
@@ -100,25 +98,25 @@ fn reward_address_redirects_and_merges() {
     let all = |p: f64| scored(&[("mesaj", &a, p), ("site", &a, p), ("mail", &a, p), ("isim", &a, p)]);
     // a node in all four kinds takes all four pools: exactly half
     let d = all(0.73);
-    assert_eq!(payouts_sorted(&d, &Config::default(), 1, &m.address, 0), vec![(a.address.clone(), 250_000_000), (m.address.clone(), 250_000_000)]);
+    assert_eq!(payouts_sorted(&d, &cfg(), 1, &m.address, 0), vec![(a.address.clone(), 250_000_000), (m.address.clone(), 250_000_000)]);
     // its reward address receives instead
     let mut d = all(0.73);
     d.reward_address.insert(a.address.clone(), r.address.clone());
-    assert_eq!(payouts_sorted(&d, &Config::default(), 1, &m.address, 0), vec![(r.address.clone(), 250_000_000), (m.address.clone(), 250_000_000)]);
+    assert_eq!(payouts_sorted(&d, &cfg(), 1, &m.address, 0), vec![(r.address.clone(), 250_000_000), (m.address.clone(), 250_000_000)]);
     // the miner IS that reward address: one entry
-    assert_eq!(payouts_sorted(&d, &Config::default(), 1, &r.address, 9), vec![(r.address.clone(), 500_000_009)]);
+    assert_eq!(payouts_sorted(&d, &cfg(), 1, &r.address, 9), vec![(r.address.clone(), 500_000_009)]);
     // an empty reward address means "pay the node itself"
     let mut d = all(0.73);
     d.reward_address.insert(a.address.clone(), String::new());
-    assert_eq!(payouts_sorted(&d, &Config::default(), 1, &m.address, 0)[0], (a.address.clone(), 250_000_000));
+    assert_eq!(payouts_sorted(&d, &cfg(), 1, &m.address, 0)[0], (a.address.clone(), 250_000_000));
     // two nodes sending to one reward address: one entry with both shares
     let mut d = scored(&[("mesaj", &a, 1.0), ("mesaj", &b, 1.0)]);
     d.reward_address.insert(a.address.clone(), r.address.clone());
     d.reward_address.insert(b.address.clone(), r.address.clone());
-    assert_eq!(payouts_sorted(&d, &Config::default(), 1, &m.address, 0), vec![(r.address.clone(), 100_000_000), (m.address.clone(), 400_000_000)]);
+    assert_eq!(payouts_sorted(&d, &cfg(), 1, &m.address, 0), vec![(r.address.clone(), 100_000_000), (m.address.clone(), 400_000_000)]);
     // the miner is itself a member: its share and the rest are one entry, at the member's place
     let d = scored(&[("mesaj", &m, 1.0), ("site", &a, 1.0)]);
-    assert_eq!(payouts_sorted(&d, &Config::default(), 1, &m.address, 5), vec![(m.address.clone(), 425_000_005), (a.address.clone(), 75_000_000)]);
+    assert_eq!(payouts_sorted(&d, &cfg(), 1, &m.address, 5), vec![(m.address.clone(), 425_000_005), (a.address.clone(), 75_000_000)]);
 }
 
 // ---------------------------------------------------------------- F257: halving and tail emission scale the pools
@@ -126,10 +124,10 @@ fn reward_address_redirects_and_merges() {
 fn pools_follow_halving_and_tail_emission() {
     let (a, b, c, d_, e, m) = (acct(1), acct(2), acct(3), acct(4), acct(5), acct(9));
     let d = scored(&[("mesaj", &a, 1.0), ("isim", &b, 0.6)]);
-    assert_eq!(compute_payouts(&d, &Config::default(), HALVING, &m.address, 0), map(&[(&a, 50_000_000), (&b, 12_500_000)], (&m, 187_500_000)));
-    assert_eq!(compute_payouts(&d, &Config::default(), HALVING - 1, &m.address, 0), map(&[(&a, 100_000_000), (&b, 25_000_000)], (&m, 375_000_000)));
+    assert_eq!(compute_payouts(&d, &cfg(), HALVING, &m.address, 0), map(&[(&a, 50_000_000), (&b, 12_500_000)], (&m, 187_500_000)));
+    assert_eq!(compute_payouts(&d, &cfg(), HALVING - 1, &m.address, 0), map(&[(&a, 100_000_000), (&b, 25_000_000)], (&m, 375_000_000)));
     let d = scored(&[("mesaj", &a, 1.0), ("site", &b, 0.7), ("site", &c, 0.9), ("mail", &d_, 0.6), ("isim", &e, 1.0)]);
-    assert_eq!(compute_payouts(&d, &Config::default(), 4 * HALVING, &m.address, 5),
+    assert_eq!(compute_payouts(&d, &cfg(), 4 * HALVING, &m.address, 5),
         map(&[(&a, 10_000_000), (&b, 3_281_250), (&c, 4_218_750), (&d_, 5_000_000), (&e, 2_500_000)], (&m, 25_000_005)));
 }
 
@@ -145,14 +143,14 @@ fn payout_sum_and_bounds_on_random_tables() {
         for (kind, _) in SHARE {
             for _ in 0..next(6) {
                 let a = &pool[next(pool.len() as u64) as usize];
-                d.score.get_mut(kind).unwrap().insert(a.address.clone(), 0.3 + next(7001) as f64 / 10_000.0);
+                put(&mut d, kind, a, 0.3 + next(7001) as f64 / 10_000.0);
             }
         }
         for a in &pool { if next(4) == 0 { d.reward_address.insert(a.address.clone(), pool[next(pool.len() as u64) as usize].address.clone()); } }
         let miner = &pool[next(pool.len() as u64) as usize].address;
         let height = heights[next(heights.len() as u64) as usize];
         let fees = next(1_000_000_000) as i64;
-        let list = payouts_sorted(&d, &Config::default(), height, miner, fees);
+        let list = payouts_sorted(&d, &cfg(), height, miner, fees);
         let total = reward(height) as i64;
         let ctx = format!("round {round}, height {height}, fees {fees}");
         assert_eq!(list.iter().map(|x| x.1).sum::<i64>(), total + fees, "{ctx}: sum = reward + fees");
@@ -164,154 +162,62 @@ fn payout_sum_and_bounds_on_random_tables() {
         // payees are exactly: the miner and the (redirected) qualifying nodes
         let mut want: BTreeSet<String> = BTreeSet::new();
         for (kind, _) in SHARE {
-            for (a, p) in &d.score[kind] { if *p >= THRESHOLD { want.insert(d.reward_address.get(a).filter(|s| !s.is_empty()).map_or(a.to_string(), |s| s.clone())); } }
+            for (a, p) in scores(&d, &cfg(), kind) { if p >= THRESHOLD { want.insert(d.reward_address.get(&a).filter(|s| !s.is_empty()).map_or(a.clone(), |s| s.clone())); } }
         }
         want.insert(miner.clone());
         assert_eq!(names.into_iter().cloned().collect::<BTreeSet<_>>(), want, "{ctx}: payee set");
-        assert_eq!(compute_payouts(&d, &Config::default(), height, miner, fees), list.iter().cloned().collect::<BTreeMap<_, _>>());
+        assert_eq!(compute_payouts(&d, &cfg(), height, miner, fees), list.iter().cloned().collect::<BTreeMap<_, _>>());
     }
 }
 
 // ---------------------------------------------------------------- F257 in blocks: payouts use the PARENT's scores
 #[test]
 fn block_payouts_use_parent_scores() {
-    let (a, p, node, m) = (acct(1), acct(2), acct(3), acct(9));
+    let (a, p, node, m) = (acct(1), prober(), acct(3), acct(9));
     let mut z = chain(json!({ "probers": [p.address] }));
+    let score = |z: &Chain| scores(z.state(), &z.config, "mesaj")[&node.address];
     mine(&mut z, &a, vec![]);
-    // block 2 carries the first probe (score 0.7 * 0.9 + 0.1 = 0.73); its own payouts must not include the node yet
+    // two good results: 0.5 -> 0.55 -> 0.595, below 0.6, so nothing is paid
+    for want in [0.55, 0.595] {
+        let r = probe(&z, &node, true);
+        let b = mine(&mut z, &m, vec![r]);
+        assert!(b["odeme"] == json!({ m.address.clone(): 500_000_000 }) && (score(&z) - want).abs() < 1e-12);
+    }
+    // block 4 carries the third one (0.6355); its own payouts must not include the node yet
     let tip = z.tip.clone();
-    let b2 = block_on(&z, &tip, &m.address, vec![probe(&p, &node, "mesaj", true, 0)]);
-    assert_eq!(b2["odeme"], json!({ m.address.clone(): 500_000_000 }));
-    let mut early = b2.clone();
+    let b4 = block_on(&z, &tip, &m.address, vec![probe(&z, &node, true)]);
+    assert_eq!(b4["odeme"], json!({ m.address.clone(): 500_000_000 }));
+    let mut early = b4.clone();
     early["odeme"] = json!({ node.address.clone(): 100_000_000, m.address.clone(): 400_000_000 });
     seal(&mut early);
     assert_eq!(z.add_block(&early, i64::MAX), Err("payouts"));
-    z.add_block(&b2, i64::MAX).unwrap();
-    assert!((z.state().score["mesaj"][&node.address] - 0.73).abs() < 1e-12);
-    // block 3: the node earns the whole message pool; leaving it out is invalid
+    z.add_block(&b4, i64::MAX).unwrap();
+    assert!((score(&z) - 0.6355).abs() < 1e-12);
+    // block 5: the node earns the whole message pool; leaving it out is invalid
     let tip = z.tip.clone();
-    let b3 = block_on(&z, &tip, &m.address, vec![probe(&p, &node, "mesaj", false, 1)]);
-    assert_eq!(b3["odeme"][&node.address], json!(100_000_000));
-    let mut late = b3.clone();
+    let b5 = block_on(&z, &tip, &m.address, vec![probe(&z, &node, false)]);
+    assert_eq!(b5["odeme"][&node.address], json!(100_000_000));
+    let mut late = b5.clone();
     late["odeme"] = json!({ m.address.clone(): 500_000_000 });
     seal(&mut late);
     assert_eq!(z.add_block(&late, i64::MAX), Err("payouts"));
-    z.add_block(&b3, i64::MAX).unwrap();
+    z.add_block(&b5, i64::MAX).unwrap();
     assert_eq!(z.state().balance[&node.address], 100_000_000);
-    // failed probes: 0.73 -> 0.657 (still paid) -> 0.5913 (below 0.6: dropped)
-    let b4 = mine(&mut z, &m, vec![probe(&p, &node, "mesaj", false, 2)]);
-    assert_eq!(b4["odeme"][&node.address], json!(100_000_000), "0.657 still qualifies");
-    assert!((z.state().score["mesaj"][&node.address] - 0.5913).abs() < 1e-12);
-    let b5 = mine(&mut z, &m, vec![]);
-    assert_eq!(b5["odeme"], json!({ m.address.clone(): 500_000_000 }), "0.5913 does not");
-    assert_eq!(z.state().balance[&node.address], 200_000_000);
+    // that failed probe: 0.6355 -> 0.57195, below 0.6: dropped
+    assert!((score(&z) - 0.57195).abs() < 1e-12);
+    let b6 = mine(&mut z, &m, vec![]);
+    assert_eq!(b6["odeme"], json!({ m.address.clone(): 500_000_000 }), "0.57195 does not qualify");
+    assert_eq!(z.state().balance[&node.address], 100_000_000);
     // the prober itself was never paid and never needed a balance
     assert!(z.state().balance.get(&p.address).is_none());
-}
-
-// ---------------------------------------------------------------- F019: only listed probers may send probes
-#[test]
-fn probe_from_non_prober_unauthorized() {
-    let (p, q, node) = (acct(1), acct(2), acct(3));
-    for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
-        let rules = if cfg.fee_height.is_none() { "the old forms" } else { "the rules of today" };
-        let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
-        let mut d = state_with(1, &[(&q, 10 * UNIT)]);
-        let before = (d.balance.clone(), d.seq.clone(), d.score.clone());
-        assert_eq!(apply_tx(&mut d, &probe(&q, &node, "site", true, 0), &cfg), Some("unauthorized"), "{rules}");
-        // the authority check comes before the work-kind check
-        assert_eq!(apply_tx(&mut d, &signed_for(&cfg, &q, probe_fields(&q, json!(node.address), json!("video"), json!(true), 0)), &cfg), Some("unauthorized"));
-        assert_eq!((d.balance.clone(), d.seq.clone(), d.score.clone()), before, "a rejected probe changes nothing");
-        // a probe claiming to come from the prober but signed by someone else
-        let mut forged = probe(&q, &node, "site", true, 0);
-        forged["gon"] = json!(p.address);
-        assert_eq!(apply_tx(&mut d, &forged, &cfg), Some("sig"));
-        // the prober itself: accepted, no balance or fee needed, sequence advances, supply unchanged
-        let mut e = state_with(1, &[]);
-        assert_eq!(apply_tx(&mut e, &probe(&p, &node, "site", true, 0), &cfg), None);
-        assert_eq!((e.seq[&p.address], e.supply, e.balance.len()), (1, 0, 0));
-    }
-    // no probers configured: nobody may probe
-    let cfg = config(json!({}));
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &probe(&p, &node, "site", true, 0), &cfg), Some("unauthorized"));
-}
-
-// ---------------------------------------------------------------- F018: unknown work kind -> "work"
-#[test]
-fn probe_unknown_work_kind() {
-    let (p, node) = (acct(1), acct(3));
-    for cfg in [old(json!({ "probers": [p.address] })), config(json!({ "probers": [p.address] }))] {
-        let rules = if cfg.fee_height.is_none() { "the old forms" } else { "the rules of today" };
-        let probe = |a: &Account, node: &Account, kind: &str, ok: bool, seq: i64| signed_for(&cfg, a, probe_fields(a, json!(node.address), json!(kind), json!(ok), seq));
-        for kind in [json!("video"), json!("Mesaj"), json!("mesaj "), json!(""), json!(1), Value::Null] {
-            let t = signed_for(&cfg, &p, probe_fields(&p, json!(node.address), kind.clone(), json!(true), 0));
-            assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"), "is {kind} under {rules}");
-        }
-        let mut f = probe_fields(&p, json!(node.address), json!("site"), json!(true), 0);
-        f.retain(|x| x.0 != "is");
-        assert_eq!(apply_tx(&mut state_with(1, &[]), &signed_for(&cfg, &p, f), &cfg), Some("work"), "is missing");
-        // the work check comes before the strict format check
-        let t = signed_for(&cfg, &p, probe_fields(&p, json!("x"), json!("video"), json!(1), 0));
-        assert_eq!(apply_tx(&mut state_with(1, &[]), &t, &cfg), Some("work"));
-        for (kind, _) in SHARE { assert_eq!(apply_tx(&mut state_with(1, &[]), &probe(&p, &node, kind, true, 0), &cfg), None, "{kind}"); }
-    }
-}
-
-// ---------------------------------------------------------------- F017: dugum / basari format on the strict rule; JS-like on the loose rule
-#[test]
-fn probe_format_strict_and_loose() {
-    let (p, node) = (acct(1), acct(3));
-    let strict = config(json!({ "probers": [p.address] }));
-    let loose = old(json!({ "probers": [p.address] }));
-    let run = |cfg: &Config, node_v: Value, ok_v: Value| -> (Option<&'static str>, State) {
-        let mut d = state_with(1, &[]);
-        let r = apply_tx(&mut d, &signed_for(cfg, &p, probe_fields(&p, node_v, json!("mail"), ok_v, 0)), cfg);
-        (r, d)
-    };
-    let upper = node.address.to_uppercase();
-    for bad in [json!("x"), json!(upper), json!(&node.address[..87]), json!(5), Value::Null] {
-        assert_eq!(run(&strict, bad.clone(), json!(true)).0, Some("format"), "dugum {bad}");
-    }
-    for bad in [json!(1), json!(0), json!("true"), Value::Null, json!([true])] {
-        assert_eq!(run(&strict, json!(node.address), bad.clone()).0, Some("format"), "basari {bad}");
-    }
-    let mut f = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
-    f.retain(|x| x.0 != "dugum");
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, f), &strict), Some("format"), "dugum missing");
-    let mut g = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
-    g.retain(|x| x.0 != "basari");
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, g.clone()), &strict), Some("format"), "basari missing");
-    let mut h = probe_fields(&p, json!(node.address), json!("mail"), json!(true), 0);
-    h.push(("not", json!("x")));
-    assert_eq!(apply_tx(&mut state_with(1, &[]), &signed(&p, h), &strict), Some("format"), "extra field");
-    // strict and well formed: success and failure
-    let (r, d) = run(&strict, json!(node.address), json!(true));
-    assert_eq!(r, None);
-    assert!((d.score["mail"][&node.address] - 0.73).abs() < 1e-12);
-    let (r, d) = run(&strict, json!(node.address), json!(false));
-    assert_eq!(r, None);
-    assert!((d.score["mail"][&node.address] - 0.63).abs() < 1e-12);
-
-    // loose rule (before feeHeight): any dugum is a key, basari counts by JavaScript truthiness
-    let (r, d) = run(&loose, json!("x"), json!(true));
-    assert_eq!(r, None);
-    assert!(d.score["mail"].contains_key("x"));
-    for (ok_v, want) in [(json!(1), 0.73), (json!("yes"), 0.73), (json!(0), 0.63), (json!(""), 0.63), (Value::Null, 0.63)] {
-        let (r, d) = run(&loose, json!(node.address), ok_v.clone());
-        assert_eq!(r, None, "basari {ok_v}");
-        assert!((d.score["mail"][&node.address] - want).abs() < 1e-12, "basari {ok_v}");
-    }
-    let (r, d) = { let mut d = state_with(1, &[]); let r = apply_tx(&mut d, &p.signed(g), &loose); (r, d) };
-    assert_eq!(r, None, "basari missing on the loose rule = failure");
-    assert!((d.score["mail"][&node.address] - 0.63).abs() < 1e-12);
 }
 
 // ---------------------------------------------------------------- F082: the first SYSTEM_DIR system txs go first, then by fee
 #[test]
 fn fee_order_puts_first_twenty_system_txs_first() {
-    let (a, b, c, d, e, p) = (acct(1), acct(2), acct(3), acct(4), acct(5), acct(7));
+    let (a, b, c, d, e) = (acct(1), acct(2), acct(3), acct(4), acct(5));
     assert_eq!(SYSTEM_DIR, 20);
-    let pr = |s: i64| probe(&p, &a, "site", true, s);
+    let pr = numbered;
     let mut pending = vec![transfer_tx_(&a, &b.address, 1, 300, 0, NET), pr(0), transfer_tx_(&b, &a.address, 1, 500, 0, NET)];
     for s in 1..25 { pending.push(pr(s)); }
     let got: Vec<String> = fee_order(&pending).into_iter().map(sig).collect();
@@ -319,7 +225,7 @@ fn fee_order_puts_first_twenty_system_txs_first() {
     want.push(sig(&pending[2]));
     want.push(sig(&pending[0]));
     want.extend((20..25).map(|s| sig(&pr(s))));
-    assert_eq!(got, want, "20 probes, then fee 500, fee 300, then the remaining 5 probes (fee 0)");
+    assert_eq!(got, want, "20 records, then fee 500, fee 300, then the remaining 5 records (fee 0)");
 
     // a bind (bag) tx of an ordinary user is a system tx too and shares the 20 places; even a huge fee waits behind them
     let bind = signed(&e, vec![("tur", json!("bag")), ("gon", json!(e.address)), ("odul", json!(e.address)), ("sira", json!(0)), ("damga", json!(0))]);
@@ -344,15 +250,15 @@ fn fee_order_puts_first_twenty_system_txs_first() {
     assert_eq!(fee_order(&[]).len(), 0);
 }
 
-// ---------------------------------------------------------------- F080: probes are never evicted; only a sender's last tx can be
+// ---------------------------------------------------------------- F080: records are never evicted; only a sender's last tx can be
 #[test]
-fn remove_cheapest_never_evicts_probes() {
-    let (a, c, d, p, f, g) = (acct(1), acct(3), acct(4), acct(7), acct(5), acct(6));
+fn remove_cheapest_never_evicts_records() {
+    let (a, c, d, f, g) = (acct(1), acct(3), acct(4), acct(5), acct(6));
     let mut z = chain(json!({}));
     let c0 = transfer_tx_(&c, &d.address, 1, 1, 0, NET);
     let c1 = transfer_tx_(&c, &d.address, 1, 1000, 1, NET);
     let d0 = transfer_tx_(&d, &c.address, 1, 500, 0, NET);
-    let (p0, p1) = (probe(&p, &a, "site", true, 0), probe(&p, &a, "mail", false, 1));
+    let (p0, p1) = (numbered(0), numbered(1));
     z.pending = vec![c0.clone(), p0.clone(), c1.clone(), d0.clone(), p1.clone()];
     assert_eq!(z.cheapest_fee(), Some(500), "c's fee-1 tx is not removable while c has a later tx");
     assert_eq!(z.remove_cheapest().map(|t| sig(&t)), Some(sig(&d0)));
@@ -360,7 +266,7 @@ fn remove_cheapest_never_evicts_probes() {
     assert_eq!(z.cheapest_fee(), Some(1));
     assert_eq!(z.remove_cheapest().map(|t| sig(&t)), Some(sig(&c0)));
     assert_eq!(z.cheapest_fee(), None);
-    assert!(z.remove_cheapest().is_none(), "only probes left: nothing can be evicted");
+    assert!(z.remove_cheapest().is_none(), "only records left: nothing can be evicted");
     assert_eq!(z.pending.iter().map(sig).collect::<Vec<_>>(), vec![sig(&p0), sig(&p1)]);
     // equal fees: the latest arrival leaves first
     let (f0, g0) = (transfer_tx_(&f, &a.address, 1, 7, 0, NET), transfer_tx_(&g, &a.address, 1, 7, 0, NET));
@@ -394,9 +300,7 @@ fn next_time_rule() {
     assert_eq!(b["zaman"], json!(T0 + 1));
     seal(&mut b);
     assert_eq!(z.add_block(&b, T0), Ok(()));
-    // an untimed parent gives no lower bound
-    let mut u = Chain::new_(old(json!({ "timedHeight": 2, "initialWork": 4 })));
-    mine(&mut u, &m, vec![]);
-    let t = u.tip.clone();
-    assert_eq!(u.next_time(&t, 7), 7);
+    // the root has no time: no lower bound
+    let u = chain(json!({ "initialWork": 4 }));
+    assert_eq!(u.next_time(&u.root, 7), 7);
 }

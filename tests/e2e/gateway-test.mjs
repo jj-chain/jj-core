@@ -74,7 +74,7 @@ try {
   for (const k of ['alice.json', 'bob.json']) rc(k, 'create', '--network', 'gateway-1');
   const jjA = rc('alice.json', 'address').output.trim(), inA = rc('alice.json', 'address', '--internal', '1').output.trim(), jjB = rc('bob.json', 'address').output.trim();
   mkdirSync(data, { recursive: true });
-  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-1', networkSigHeight: 1, strictBlockHeight: 1, feeHeight: 1, timedHeight: 1, blockTime: 1000, window: 20, initialWork: 256, scoreHeight: 1, transferHeight: 1 }));
+  writeFileSync(join(data, 'rules.json'), JSON.stringify({ network: 'gateway-1', blockTime: 1000, window: 20, initialWork: 256 }));
   processes.push(spawn(JJNET, ['node', '--port', String(PORT), '--data', data, '--difficulty', '8', '--rate', '4000', '--reward', inA, '--gateway-wait', KEEP_OPEN ? '120' : '15'], { stdio: 'ignore' }));
   await started(processes.at(-1), PORT, async () => (await get(D + '/status'))?.bakiye?.[inA] >= 12e8, 60000);
   const siteDir = join(temp, 'mail-site'); mkdirSync(siteDir, { recursive: true }); writeFileSync(join(siteDir, 'index.html'), MAIL_PAGE);

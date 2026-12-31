@@ -15,6 +15,11 @@ pub fn canonical(rules: &Value) -> String { rules.to_string() }
 pub fn hash(rules: &Value) -> String { sha(&canonical(rules)) }
 /// the name of the network. Every network has one; empty: these are no rules that this program follows (`Config::check_params`)
 pub fn network(rules: &Value) -> &str { rules.get("network").and_then(|v| v.as_str()).unwrap_or("") }
+/// `--prober` against rules that are there. Whose records count is a rule, the same for every node and every start, so an option cannot change it. Err: what to tell the operator
+pub fn agrees_on_prober(rules: &Value, option: Option<&String>) -> Result<(), String> {
+    let named = |p: &str| rules.get("probers").and_then(|l| l.as_array()).map_or(false, |l| l.iter().any(|x| x.as_str() == Some(p)));
+    match option { Some(p) if !named(p) => Err(format!("PROBER MISMATCH: the rules of this network do not name the prober {}. Whose records count is a rule; leave --prober out", p)), _ => Ok(()) }
+}
 
 /// What comparing a peer's rules with ours says at a tip
 #[derive(Debug, PartialEq)]
@@ -28,7 +33,6 @@ pub enum Verdict {
 /// The rules as facts: (height from which it applies, key) -> values. None: the key has no height and applies always.
 ///   - a key ending in "Height" with an integer value applies from that height; 0 and null mean unset (Config::from_rules);
 ///   - `params` and every key ending in "Schedule": one fact per entry, from the entry's height;
-///   - `finalityV2Start` applies from `finalityV2Height`, so a rollout ahead of that height is a future difference;
 ///   - anything else, and anything malformed, has no height.
 /// By the names, not by a list: a newer peer announces keys this release does not know yet.
 fn facts(rules: &Value) -> BTreeMap<(Option<i64>, &str), Vec<&Value>> {
@@ -40,9 +44,6 @@ fn facts(rules: &Value) -> BTreeMap<(Option<i64>, &str), Vec<&Value>> {
         } else if key == "params" || key.ends_with("Schedule") {
             let heights: Option<Vec<i64>> = v.as_array().and_then(|l| l.iter().map(|e| e.get("height").and_then(|h| h.as_i64())).collect());
             match heights { Some(hs) => for (h, e) in hs.into_iter().zip(v.as_array().unwrap()) { f.entry((Some(h), key)).or_default().push(e); }, None => { f.insert((None, key), vec![v]); } }
-        } else if key == "finalityV2Start" && !v.is_null() {
-            // says which chain is valid from finalityV2Height on
-            f.insert((rules.get("finalityV2Height").and_then(|h| h.as_i64()).filter(|h| *h != 0), key), vec![v]);
         } else { f.insert((None, key), vec![v]); }
     }
     f
