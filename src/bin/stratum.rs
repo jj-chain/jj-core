@@ -84,7 +84,7 @@ fn main() {
     let expiry = number("--expiry", 0);
     let mut prune = number("--prune", 0);
     let miner = option("--miner").unwrap_or_else(|| "302a300506032b65700321001111111111111111111111111111111111111111111111111111111111111111".into());
-    let config = Config { difficulty: 4, timed_height: Some(1), block_time: Some(number("--block-time", 60_000) as f64), randomx_height: Some(1), randomx_version: version, randomx_epoch: Some(number("--epoch", 2048)), randomx_lag: Some(number("--lag", 64)), randomx_initial_work: Some(number("--initial-work", 1000) as f64), ..Default::default() };
+    let config = Config { block_time: Some(number("--block-time", 60_000) as f64), randomx_version: version, randomx_epoch: Some(number("--epoch", 2048)), randomx_lag: Some(number("--lag", 64)), randomx_initial_work: number("--initial-work", 1000), ..Default::default() };
     let v2 = version == 2;
     let mut z = Chain::new_(config.clone());
     let mut candidates: HashMap<u64, (Value, String)> = HashMap::new();
@@ -95,7 +95,7 @@ fn main() {
         let (b, work) = z.candidate(&miner, 50, now_());
         let height = jj_core::chain::height_of(&b).unwrap_or(0);
         let key = z.rx_key(&z.tip, height).expect("key not found");
-        let target = u64::MAX / work.unwrap_or(1).max(1) as u64;
+        let target = u64::MAX / work.max(1) as u64;
         let i = Work { no: counter, data: hex::encode(rx_blob(&b, v2, 0)), seed: hex::encode(key), target: hex::encode(target.to_le_bytes()), height, algo: if v2 { "rx/2" } else { "rx/0" } };
         candidates.insert(counter, (b, z.tip.clone()));
         candidates.retain(|no, _| *no + 8 > counter);

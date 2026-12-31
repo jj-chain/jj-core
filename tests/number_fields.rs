@@ -1,5 +1,5 @@
 // The numbers of blocks and transactions are read in one way: `chain::full` (and `chain::height_of`), as validation reads them. `as_i64` gives
-// nothing for `5.0`, which is valid below strictBlockHeight, so code that uses it can stop at a block that the chain has taken.
+// nothing for numbers above 2^63 and takes those between 2^53 and there, so code that uses it can say something else of a block than the chain does.
 // A source-level guard, like the one for calls to peers in src/node/peer_http.rs.
 // Run: cargo test --release --test number_fields
 use std::path::Path;
@@ -7,11 +7,7 @@ use std::path::Path;
 const FIELDS: [&str; 10] = ["yukseklik", "zaman", "is", "nonce", "zorluk", "miktar", "ucret", "sira", "damga", "depozito"];
 /// (file, field, how often, why this one is right)
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
-    ("src/chain.rs", "zorluk", 3, "any number at or above the difficulty below strictBlockHeight, an integer in the strict form"),
-    ("src/chain.rs", "nonce", 1, "the strict form itself"),
-    ("src/chain.rs", "sira", 1, "compared as a double with the state's number"),
     ("src/probes.rs", "sira", 1, "a record has one spelling only"),
-    ("src/prober.rs", "sira", 1, "the answer of /seq, written by a node"),
     ("src/node.rs", "zaman", 8, "times of mail, messages and bindings"),
     ("src/node.rs", "is", 1, "the job of the node's own miner threads"),
     ("src/bridge.rs", "zaman", 2, "the time of a binding"),
@@ -22,7 +18,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("src/bin/wallet-tool.rs", "zaman", 1, "input of a test tool"),
     ("src/bin/rx-chain-test.rs", "yukseklik", 1, "blocks the tool has just made"),
     ("src/bin/rx-chain-test.rs", "is", 1, "blocks the tool has just made"),
-    ("src/bin/rx-chain-test.rs", "nonce", 2, "blocks the tool has just made"),
+    ("src/bin/rx-chain-test.rs", "nonce", 1, "blocks the tool has just made"),
 ];
 /// how often `field` is read with as_i64, as_u64 or as_f64, as `x["field"].as_..` or `x.get("field")` with `?.as_..` or `.and_then(|v| v.as_..)`
 fn direct(code: &str, field: &str) -> usize {

@@ -29,11 +29,11 @@ fn main() {
     let t = seed(s("kelimeler"), "");
     let output = match s("is") {
         "derive" => { let (h, (_, mailbox)) = (account(&t, no), derive_mailbox(&t, no)); json!({ "tohum": hex::encode(t), "adres": h.address, "kutu": mailbox, "mailEtiketi": mail_tag(&mailbox), "mesajEtiketi": message_tag(&mailbox, 20000), "kelimeGecerli": to_bytes_(s("kelimeler")).is_ok() }) }
-        "keystore-write" => write_keystore(s("kelimeler"), s("parola"), 5).unwrap_or_else(|n| json!({ "hata": n })),
+        "keystore-write" => write_keystore(s("kelimeler"), s("parola"), 5, s("ag")).unwrap_or_else(|n| json!({ "hata": n })),
         "keystore-open" => match open_keystore(&v["kasa"], s("parola")) { Ok(k) => json!({ "kelimeler": k }), Err(n) => json!({ "hata": n }) },
         "mail-write" => write_mail(&account(&t, no), s("kutu"), s("konu"), s("metin"), v["zaman"].as_i64().unwrap_or(0)).unwrap_or_else(|| json!({ "hata": "mailbox" })),
         "mail-open" => match open_mail(&v["zarf"], &derive_mailbox(&t, no).0) { Some(m) => json!({ "kimden": m.sender, "konu": m.subject, "metin": m.text, "zaman": m.time_, "imzaTamam": m.sig_ok }), None => json!({ "hata": "open-failed" }) },
-        "tx" => transfer_tx_(&account(&t, no), s("al"), v["miktar"].as_i64().unwrap_or(0), v["ucret"].as_i64().unwrap_or(0), v["sira"].as_i64().unwrap_or(0), v["ag"].as_str().filter(|a| !a.is_empty())),
+        "tx" => transfer_tx_(&account(&t, no), s("al"), v["miktar"].as_i64().unwrap_or(0), v["ucret"].as_i64().unwrap_or(0), v["sira"].as_i64().unwrap_or(0), s("ag")),
         "mailbox-manifest" => mailbox_manifest(&account(&t, no), &derive_mailbox(&t, no).1, v["surum"].as_i64().unwrap_or(1)),
         "stamps" => json!(stamps(&v["texts"].as_array().expect("texts").iter().map(|x| x.as_str().expect("a text")).collect::<Vec<_>>(), v["bits"].as_i64().expect("bits"))),
         _ => json!({ "hata": "unknown job" }),

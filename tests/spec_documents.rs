@@ -39,16 +39,16 @@ fn every_rules_key_and_error_name_is_in_the_specification() {
     let names = quoted(&text);
     let chain = read("src/chain.rs");
     // the keys that Config::from_rules reads
-    let body = &chain[chain.find("pub fn from_rules").unwrap()..chain.find("fn v2_start").unwrap()];
+    let body = &chain[chain.find("pub fn from_rules").unwrap()..chain.find("pub fn param(").unwrap()];
     let keys: BTreeSet<String> = body.split("height(\"").skip(1).chain(body.split("k.get(\"").skip(1)).map(|x| x.split('"').next().unwrap().to_string()).collect();
-    assert!(keys.len() > 25, "{:?}", keys);
+    assert!(keys.len() > 10, "{:?}", keys);
     let missing: Vec<&String> = keys.iter().filter(|k| !names.contains(*k)).collect();
     assert!(missing.is_empty(), "rules keys that are not in the specification: {:?}", missing);
     // error names of transactions (as `tx_name` in chain.rs lists them), records and blocks
     let list = &chain[chain.find("fn tx_name").unwrap()..chain.find("pub struct Chain {").unwrap()];
     let mut errors: BTreeSet<String> = list.split('"').skip(1).step_by(2).filter(|x| !x.starts_with("tx")).map(String::from).collect();
     errors.extend(literals(&read("src/finality.rs"), |x| x.starts_with("oy-") || x.starts_with("kanit-") || x == "oylar-format"));
-    errors.extend(["hash", "height", "too-large", "oylar-height", "rules", "bad-pow", "unknown-parent", "time-behind", "time-ahead", "payouts", "v2-start", "settled", "network"].map(String::from));
+    errors.extend(["hash", "height", "too-large", "bad-pow", "unknown-parent", "time-behind", "time-ahead", "payouts", "settled", "network"].map(String::from));
     // never reported: the voter of a kanit stands once in the record, and every block is a checkpoint; the last one is a file name
     for x in ["kanit-voter", "oy-checkpoint", "oy-kaydi.jsonl"] { errors.remove(x); }
     let missing: Vec<&String> = errors.iter().filter(|e| !names.contains(*e)).collect();

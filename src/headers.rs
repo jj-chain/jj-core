@@ -17,21 +17,14 @@ impl Id {
     pub fn bytes(&self) -> [u8; 32] { self.0 }
 }
 
-/// "no such value" in a `Block`; the numbers of blocks stay within 2^53
-const NONE: i64 = i64::MIN;
 pub struct Block {
     pub prev: Id,
     pub height_field: i64,
-    time: i64,
-    work: i64,
+    /// its time (UNIX ms) and its own work
+    pub time: i64,
+    pub work: i64,
     /// the work of its chain up to it
     pub total: f64,
-}
-impl Block {
-    /// `time`, `work`: None for a block from before `timedHeight`
-    pub fn new(height_field: i64, prev: Id, time: Option<i64>, work: Option<i64>, total: f64) -> Block { Block { prev, height_field, time: time.unwrap_or(NONE), work: work.unwrap_or(NONE), total } }
-    pub fn time_(&self) -> Option<i64> { Some(self.time).filter(|x| *x != NONE) }
-    pub fn work(&self) -> Option<i64> { Some(self.work).filter(|x| *x != NONE) }
 }
 
 /// Every known block by its hash, and the root, which is no block but has a height (0)
@@ -64,7 +57,7 @@ impl<Q: AsRef<str> + ?Sized> std::ops::Index<&Q> for Headers { type Output = Blo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chain::{block_hash, find_work, root_hash, Chain, Config};
+    use crate::chain::{block_hash, root_hash, tests::test_chain};
     use serde_json::json;
     #[test]
     fn only_the_one_spelling_of_a_hash_is_a_hash() {
@@ -77,10 +70,10 @@ mod tests {
     fn only_the_root_of_the_network_is_the_first_parent() {
         let root = root_hash("here");
         for (parent, want) in [("0".to_string(), Err("unknown-parent")), ("0".repeat(64), Err("unknown-parent")), (root_hash("there"), Err("unknown-parent")), (root, Ok(()))] {
-            let mut z = Chain::new_(Config::from_rules(&json!({ "network": "here" }), 1));
-            let (mut b, _) = z.candidate("m", 10, 0);
+            let mut z = test_chain(&json!({ "network": "here" }));
+            let (mut b, work) = z.candidate("m", 10, 0);
             b["onceki"] = json!(parent);
-            find_work(&mut b, None, 1, 0, u64::MAX).unwrap();
+            z.rx_find(&mut b, work, 0, 1 << 32).unwrap();
             assert_eq!(b["hash"], block_hash(&b));
             assert_eq!((z.add_header(&b, 0), z.add_block(&b, 0)), (want, if want.is_ok() { Err("exists") } else { want }));
             assert_eq!((z.height_of(&parent), z.work_of(&parent)), if want.is_ok() { (Some(0), Some(0.0)) } else { (None, None) });

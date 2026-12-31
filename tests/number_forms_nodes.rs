@@ -4,7 +4,7 @@
 // Run: cargo test --release --test number_forms_nodes
 #[path = "common/net.rs"]
 mod net;
-use jj_core::chain::{find_work, Chain};
+use jj_core::chain::{block_hash, rx_blob, rx_enough, Chain, Config};
 use jj_core::client::{get_json, request};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -15,18 +15,31 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-fn numbers() -> Value { json!({ "blockTime": 60_000, "initialWork": 2 }) }
-/// `n` blocks, a minute apart; the height of the fourth is written `4.0` if `spelled`. They are made without the strict form, which would refuse that one
+fn numbers() -> Value { json!({ "blockTime": 60_000, "randomxInitialWork": 2 }) }
+/// a chain with the real proof of work, as the nodes have it
+fn chain() -> Chain { Chain::new_(Config::from_rules(&net::rules(numbers()))) }
+/// the proof of work of a block, also of one that no chain would take
+fn find(z: &Chain, b: &mut Value) {
+    b.as_object_mut().unwrap().remove("hash");
+    let (key, work) = (z.rx_key("", 1).expect("the first key"), b["is"].as_i64().unwrap());
+    b["nonce"] = json!((0u32..).find(|n| rx_enough(&z.rx_value(&key, &rx_blob(b, false, *n), false), work)).unwrap());
+    b["hash"] = json!(block_hash(b));
+}
+/// `n` blocks, a minute apart; the height of the fourth is written `4.0` if `spelled`, and the ones after it stand on that one
 fn blocks(n: i64, spelled: bool) -> Vec<Value> {
-    let mut rules = numbers();
-    (rules["timedHeight"], rules["feeHeight"]) = (json!(1), json!(1));
-    let mut z = Chain::new_(net::old(rules));
+    let (mut z, mut below) = (chain(), net::root());
     (1..=n).map(|h| {
-        let (mut b, work) = z.candidate("m", 0, 0);
+        let (mut b, _) = z.candidate("m", 0, 0);
         b["zaman"] = json!(1_700_000_000_000i64 + h * 60_000);
-        if spelled && h == 4 { b["yukseklik"] = json!(4.0); }
-        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        find(&z, &mut b);
         z.add_block(&b, i64::MAX).unwrap();
+        // no chain takes such a block, so its branch is made of copies of the good one's blocks
+        if spelled && h >= 4 {
+            b["onceki"] = json!(below);
+            if h == 4 { b["yukseklik"] = json!(4.0); }
+            find(&z, &mut b);
+        }
+        below = id(&b).to_string();
         b
     }).collect()
 }
@@ -65,9 +78,9 @@ fn a_block_in_another_spelling_is_refused_and_the_node_goes_on() {
     assert_eq!(good[..3], bad[..3], "the two chains part at block 4");
     assert!(bad[3].to_string().contains("\"yukseklik\":4.0,"));
     // the spelling is all that is wrong with it: the same blocks with a plain 4 are good
-    let mut z = net::chain(numbers());
+    let mut z = chain();
     for b in &good { assert_eq!(z.add_block(b, i64::MAX), Ok(())); }
-    assert_eq!((z.add_block(&bad[3], i64::MAX), z.add_block(&bad[4], i64::MAX)), (Err("format"), Err("unknown-parent")));
+    assert_eq!((z.add_block(&bad[3], i64::MAX), z.add_block(&bad[4], i64::MAX)), (Err("height"), Err("unknown-parent")));
 
     let dir = std::env::temp_dir().join(format!("jj-number-forms-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -80,7 +93,7 @@ fn a_block_in_another_spelling_is_refused_and_the_node_goes_on() {
         std::fs::write(d.join("zincir.jsonl"), good[..7].iter().map(|b| format!("{b}\n")).collect::<String>()).unwrap();
         let log = std::fs::File::create(dir.join(format!("{name}.log"))).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-        c.args(["node", "--mine", "0", "--discovery", "0", "--difficulty", "1", "--p2p-encryption", "off", "--peer-interval", "1", "--peers", peers, "--port", &port.to_string(), "--data"]).arg(&d);
+        c.args(["node", "--mine", "0", "--discovery", "0", "--p2p-encryption", "off", "--peer-interval", "1", "--peers", peers, "--port", &port.to_string(), "--data"]).arg(&d);
         let node = Node(c.env("LOCALAPPDATA", &dir).env("XDG_STATE_HOME", &dir).stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap());
         let url = format!("http://127.0.0.1:{port}");
         until("the node opens", || get_json(&format!("{url}/tip")).is_some());
@@ -95,7 +108,7 @@ fn a_block_in_another_spelling_is_refused_and_the_node_goes_on() {
     // in a longer, heavier chain that a peer names
     until("the peer has given the block", || given.load(Ordering::SeqCst) > 0);
     // and by itself, on a block that the node has
-    assert_eq!(push(&node, &bad[3]), json!({ "sonuc": "format" }));
+    assert_eq!(push(&node, &bad[3]), json!({ "sonuc": "height" }));
     assert_eq!(tip(&node), Some((7, id(&good[6]).to_string())), "it keeps the chain it has");
     // the honest chain grows, and the node follows
     assert_eq!(push(&honest, &good[7]), json!({ "sonuc": null }));

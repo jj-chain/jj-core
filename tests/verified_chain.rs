@@ -24,8 +24,8 @@ impl Dir {
 }
 impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
-fn rules() -> Value { net::rules(json!({ "randomxHeight": 1, "randomxInitialWork": 16, "blockTime": 60000 })) }
-fn empty(rules: &Value) -> Chain { Chain::new_(Config::from_rules(rules, 1)) }
+fn rules() -> Value { net::rules(json!({ "blockTime": 60000 })) }
+fn empty(rules: &Value) -> Chain { Chain::new_(Config::from_rules(rules)) }
 /// BLOCKS blocks, a minute apart, mined once for all tests
 fn blocks() -> &'static Vec<Value> {
     static B: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
@@ -41,7 +41,7 @@ fn without_work(b: &Value) -> Value {
     b["hash"] = block_hash(&b).into();
     b
 }
-fn open(d: &Dir) -> Verified { let z = empty(&rules()); Verified::open(&d.chain(), &d.me(), &z.root, &z.config, false).unwrap().unwrap().0 }
+fn open(d: &Dir) -> Verified { let z = empty(&rules()); Verified::open(&d.chain(), &d.me(), &z.root, &z.config, false).unwrap().0 }
 fn statement(d: &Dir) -> Value { serde_json::from_slice(&std::fs::read(d.mark()).unwrap()).unwrap() }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 /// what node::run does with the chain file: (chain, RandomX values computed, refused lines with their reasons)
@@ -49,7 +49,7 @@ fn start_with(d: &Dir, me: &Identity, rules: &Value, recheck: bool) -> (Chain, u
 fn load(d: &Dir, me: &Identity, mut z: Chain, recheck: bool) -> (Chain, u64, Vec<(usize, &'static str)>) {
     check(&d.chain()).unwrap();
     let (text, mut refused) = (d.text(), vec![]);
-    let (mut v, _) = Verified::open(&d.chain(), me, &z.root, &z.config, recheck).unwrap().unwrap();
+    let (mut v, _) = Verified::open(&d.chain(), me, &z.root, &z.config, recheck).unwrap();
     for (n, l) in text.lines().enumerate() { if let Ok(b) = serde_json::from_str::<Value>(l) { if let Err(e) = v.add(&mut z, n, &b, i64::MAX) { refused.push((n, e)); } } }
     assert_eq!(v.write(), None);
     let checks = z.rx_checks.get();
@@ -313,7 +313,7 @@ fn after_the_file_was_replaced_the_statement_is_for_the_new_one() {
     let d = Dir::new("replaced");
     std::fs::write(d.chain(), file_of(&blocks()[..3])).unwrap(); start(&d);
     let z = empty(&rules());
-    let (mut v, _) = Verified::open(&d.chain(), &d.me(), &z.root, &z.config, false).unwrap().unwrap();
+    let (mut v, _) = Verified::open(&d.chain(), &d.me(), &z.root, &z.config, false).unwrap();
     let mut f = NewFile::create(&d.chain()).unwrap();
     for b in blocks() { f.line(b).unwrap(); }
     let content = f.content.clone(); f.commit().unwrap();
@@ -324,14 +324,12 @@ fn after_the_file_was_replaced_the_statement_is_for_the_new_one() {
 }
 
 #[test]
-fn it_is_in_no_backup_and_not_written_without_randomx() {
+fn it_is_in_no_backup() {
     assert!(!BACKUP_FILES.contains(&FILE));
     let (d, b) = (started("backup"), Dir::new("backup-copy"));
     copy_node_data(&d.0, &b.0).unwrap();
     assert!(d.mark().exists() && !b.mark().exists());
     assert_eq!(start(&b).1, BLOCKS as u64, "a restored node verifies its file once");
-    let z = empty(&net::rules(json!({})));
-    assert!(Verified::open(&d.chain(), &d.me(), &z.root, &z.config, false).unwrap().is_none());
 }
 
 #[test]

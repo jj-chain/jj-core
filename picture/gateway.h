@@ -173,13 +173,10 @@ static std::vector<AgNot> notlariOku(const std::string& g, size_t kok) {
   }
   const std::string bas = jsonCoz(V("startWarning")), son = V("final");
   const bool kesinVar = !son.empty() && son[0] == '{' && jsonAdet(jsonAlan(son, 0, "height")) > 0;
-  if (tut(bas, "the finality start block * has * members, fewer than finalityMinMembers *: *"))
-    koy(D(L"Kesinleşme için yeterli üye yok."),
-        D(L"Başlangıç bloğunda ") + Y(1) + D(L" üye var, en az ") + Y(2) + D(L" gerekiyor. Üye sayısı yetene kadar hiçbir ödeme kesinleşmez."));
-  else if (tut(bas, "finalityV2Height is 1: *(around block *)*") && !kesinVar)
+  if (tut(bas, "the rules name no first members (firstMembers)*(around block *)*") && !kesinVar)
     koy(D(L"İlk kesinleşen blok yaklaşık ") + Y(1) + D(L". blokta gelecek."), D(L"Ağ yeni. O zamana kadar hiçbir ödeme kesinleşmiş sayılmaz."));
   else {
-    if (!bas.empty() && bas.rfind("finalityV2Height is 1", 0) != 0) {
+    if (!bas.empty() && bas.rfind("the rules name no first members", 0) != 0) {
       notTaninmadi(bas);
       koy(D(L"Kesinleşme kuralı için bir uyarı var."), D(L"Ayrıntısı düğümün kendi kaydında yazıyor."));
     }
@@ -201,8 +198,6 @@ static std::vector<AgNot> notlariOku(const std::string& g, size_t kok) {
     } else if (!w.empty()) {
       if (w.find("--finality 0") != std::string::npos)
         koy(D(L"Bu düğümde oy verme kapalı."), D(L"Düğüm oy vermeyecek biçimde başlatılmış. Kazmaya ve bakiyene etkisi yok."));
-      else if (tut(w, "finality v2 starts at height *"))
-        koy(D(L"Yeni kesinleşme kuralı ") + Y(0) + D(L". blokta başlıyor."), D(L"O bloğa kadar eski kural geçerli. Senin bir şey yapman gerekmez."));
       else if (w.rfind("no finality votes until the chain", 0) == 0)
         koy(D(L"Zincir güncellenene kadar oy verilmiyor."), D(L"Düğüm eksik blokları alıyor; son bloğa yetişince oy vermeye başlar."));
       else if (tut(w, "finality cannot advance: the epoch set has * members, finalityMinMembers is *;*"))

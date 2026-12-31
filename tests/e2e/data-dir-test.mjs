@@ -1,5 +1,5 @@
-// What a node does at start with a damaged or incomplete data directory (src/chain_file.rs, src/rules.rs), and the warning of a chain that starts
-// finality at block 1. One node at a time on a free port, no peers. Usage: node tests/e2e/data-dir-test.mjs
+// What a node does at start with a damaged or incomplete data directory (src/chain_file.rs, src/rules.rs), its identity
+// before there is a network (`--print-address`), and the warning of rules without first members. One node at a time on a free port, no peers. Usage: node tests/e2e/data-dir-test.mjs
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,7 @@ const until = async (f, s) => { for (let i = 0; i < s * 5; i++) { if (await f())
 const reward = wallet().address;
 const running = new Set();
 const start = (dir, extra = []) => {
-  const n = { out: '', code: null, p: spawn(bin('node'), ['--port', String(PORT), '--name', 'n', '--difficulty', '8', '--rate', '3000', '--reward', reward, '--data', dir, '--discovery', '0', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] }) };
+  const n = { out: '', code: null, p: spawn(bin('node'), ['--port', String(PORT), '--name', 'n', '--randomx-initial-work', '16', '--rate', '3000', '--reward', reward, '--data', dir, '--discovery', '0', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] }) };
   for (const s of [n.p.stdout, n.p.stderr]) s.on('data', (d) => { n.out += d; });
   n.p.on('exit', (c) => { n.code = c; running.delete(n); });
   running.add(n);
@@ -76,17 +76,24 @@ try {
   check('a new network without a name: the node does not start', r.code === 3 && r.out.includes('NETWORK NAME MISSING'), r.out.slice(-600));
   check('neither made up rules or a chain', !existsSync(join(bare, 'rules.json')) && !existsSync(join(bare, 'zincir.jsonl')));
 
-  // 4. finality from block 1
-  n = start(join(temp, 'one'), ['--network', 'folder-2', '--block-time', '1', '--finality-v2-height', '1']);
+  // 4. an identity before there is a network, and the first members of a new one
+  const one = join(temp, 'one'), address = () => spawnSync(bin('jjnet'), ['node', '--data', one, '--print-address'], { encoding: 'utf8', timeout: 60000 });
+  const [a1, a2] = [address(), address()];
+  check('--print-address prints the address of the identity in the folder and ends, twice the same', a1.status === 0 && /^302a300506032b6570032100[0-9a-f]{64}\r?\n$/.test(a1.stdout) && a2.stdout === a1.stdout, JSON.stringify([a1, a2]));
+  check('--print-address makes no rules and no chain', !existsSync(join(one, 'rules.json')) && !existsSync(join(one, 'zincir.jsonl')));
+  r = await refused(one, ['--network', 'folder-2', '--block-time', '1', '--first-members', a1.stdout.trim()]);
+  check('one first member is too few: the node does not start, and writes no rules', r.code === 3 && /RULES INVALID: .*firstMembers has 1 members?/.test(r.out) && !existsSync(join(one, 'rules.json')), r.out.slice(-600));
+  n = start(one, ['--network', 'folder-2', '--block-time', '1']);
   let st = null;
   await until(async () => { st = await get('/status'); return st?.finalityV2; }, 30);
-  check('finalityV2Height 1: runs, with a warning in the log and in /status', /WARNING: finalityV2Height is 1/.test(n.out) && /start without finality v2/.test(st?.finalityV2?.startWarning ?? ''), JSON.stringify(st?.finalityV2));
+  check('the node has that identity', st?.adres === a1.stdout.trim(), st?.adres);
+  check('rules without first members: runs, with a warning in the log and in /status', /WARNING: the rules name no first members/.test(n.out) && /\(firstMembers\)/.test(st?.finalityV2?.startWarning ?? ''), JSON.stringify(st?.finalityV2));
   await stop(n);
 
-  // 5. RandomX: what this node verified before is not computed again at the next start; a file it did not write is (src/verified.rs)
+  // 5. what this node verified before is not computed again at the next start; a file it did not write is (src/verified.rs)
   const rx = join(temp, 'rx'), rxChain = join(rx, 'zincir.jsonl'), said = (n) => (/chain file: (\d+) lines read, the proof of work of (\d+) blocks computed/.exec(n.out) ?? []).slice(1).map(Number);
-  n = start(rx, ['--network', 'folder-3', '--block-time', '1', '--randomx-height', '1', '--randomx-initial-work', '16']);
-  check('a RandomX chain grows', await until(async () => await height() >= 6, 90), n.out.slice(-600));
+  n = start(rx, ['--network', 'folder-3', '--block-time', '1']);
+  check('a chain grows', await until(async () => await height() >= 6, 90), n.out.slice(-600));
   await stop(n);
   const restarted = async (extra = []) => { const before = readFileSync(rxChain, 'utf8').trim().split('\n').length; const n = start(rx, ['--mine', '0', ...extra]); await until(async () => await height() >= 1, 60); await stop(n); return { before, lines: said(n)[0], computed: said(n)[1], out: n.out }; };
   let s = await restarted();

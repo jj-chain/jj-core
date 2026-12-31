@@ -34,7 +34,7 @@ const post = async (url, body) => { try { const r = await fetch(url, { method: '
 const height = async (port) => (await get(u(port) + '/tip')).j?.yukseklik ?? -1;
 const until = async (cond, timeout) => { const t = Date.now(); while (Date.now() - t < timeout) { if (await cond()) return Date.now() - t; await sleep(400); } return -1; };
 // Nodes run with --p2p-encryption off: the attacker servers speak plain HTTP like an old node (see p2p-encryption-test.mjs for Noise).
-const start = (port, extra) => { const d = join(tmp, 'v' + port); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--difficulty', '8', '--network', 'attack-2', '--block-time', '1', '--randomx-height', '3', '--randomx-initial-work', '40', '--discovery-interval', '2', '--p2p-encryption', 'off', ...extra], { stdio: 'ignore' }); procs.push(s); return s; };
+const start = (port, extra) => { const d = join(tmp, 'v' + port); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--network', 'attack-2', '--block-time', '1', '--randomx-initial-work', '40', '--discovery-interval', '2', '--p2p-encryption', 'off', ...extra], { stdio: 'ignore' }); procs.push(s); return s; };
 const w = wallet();
 // A fake block has the form of a block. One with another form is refused at once, and none of these attacks would come to what it is about: each says below that it did.
 const fakeBlock = (prev, h, extra = {}) => { const b = { yukseklik: h, onceki: prev, kazan: w.address, zorluk: 0, txler: [], odeme: { [w.address]: 1 }, nonce: randomBytes(3).readUIntBE(0, 3), zaman: Date.now(), is: 40, ...extra }; b.hash = blockHash(b); return b; };

@@ -65,10 +65,10 @@ fn missing_log_waits_then_votes_above_the_floor_also_after_another_restart() {
     assert!(open(&d).is_waiting(), "a second start does not end it");
     l.learned(vec![link(96, 97)], E);                         // an own vote returned by a peer
     assert!(l.votes() == [link(96, 97)] && l.is_waiting());
-    l.synced(90, 0, E, false, 1);
+    l.synced(90, 0, E, false);
     assert_eq!(*l.guard(), Guard::Floor(match l.guard() { Guard::Floor(w, _) => w.clone(), _ => panic!() }, 97 + 2 * E));
     let mut l = open(&d);                                     // the floor is kept, not computed again from a higher tip
-    l.synced(500, 0, E, false, 1);
+    l.synced(500, 0, E, false);
     assert!(!l.may_vote_from(117) && l.may_vote_from(118) && l.text().contains("117"));
     l.learned(vec![link(98, 99)], E);                         // a later find raises it
     assert!(!l.may_vote_from(119) && l.may_vote_from(120));
@@ -198,7 +198,7 @@ fn the_floor_waits_for_two_peers_or_for_one_with_a_warning() {
     // the warning stays with the floor
     let d = Dir::new("single");
     let mut l = open(&d);
-    l.synced(100, 0, E, true, 1);
+    l.synced(100, 0, E, true);
     assert!(open(&d).text().contains(SINGLE_PEER) && open(&d).quarantine().unwrap().1 == Some(121));
 }
 
@@ -222,11 +222,11 @@ fn an_old_disk_image_is_noticed_by_the_tip() {
     assert!(open(&d).is_waiting());
     // a quarantine that ended although named blocks were missing: they come, and the chain is far above. The floor was too low, so all begins again. A peer that made its
     // block up holds nobody: at a recent tip the node goes on
-    let missing = |name: &str| { let d = Dir::new(name); drop(node_with(&d, 5)); fs::remove_file(d.join(MARKER_FILE)).unwrap(); let mut l = open(&d); assert!(l.is_waiting()); l.synced(100, 5000, E, false, 1); assert!(l.may_vote_from(141 + 2 * E)); (d, l) };
+    let missing = |name: &str| { let d = Dir::new(name); drop(node_with(&d, 5)); fs::remove_file(d.join(MARKER_FILE)).unwrap(); let mut l = open(&d); assert!(l.is_waiting()); l.synced(100, 5000, E, false); assert!(l.may_vote_from(141 + 2 * E)); (d, l) };
     let (_d, mut l) = missing("image4");
     assert_eq!((l.at_tip(110, false, E), l.at_tip(100 + 2 * E, false, E)), (AtTip::CatchingUp, AtTip::CatchingUp));
     assert!(matches!(l.at_tip(101 + 2 * E, false, E), AtTip::Restored(_)) && l.is_waiting());
-    l.synced(5000, 0, E, false, 1);
+    l.synced(5000, 0, E, false);
     assert!(!l.may_vote_from(5000 + 2 * E) && l.may_vote_from(5001 + 2 * E) && l.at_tip(5001, false, E) == AtTip::Go);
     let (_d, mut l) = missing("image5");
     assert_eq!((l.at_tip(101, true, E), l.at_tip(5000, false, E)), (AtTip::Go, AtTip::Go));
@@ -237,7 +237,7 @@ fn an_old_disk_image_is_noticed_by_the_tip() {
     drop(l);
     let mut l = open(&d);
     assert!(l.learned(vec![link(50, 51)], E).is_some() && l.is_waiting());
-    l.synced(100, 0, E, false, 1);
+    l.synced(100, 0, E, false);
     assert_eq!((l.at_tip(110, false, E), l.at_tip(100 + 2 * E, false, E)), (AtTip::CatchingUp, AtTip::CatchingUp));
     assert!(matches!(l.at_tip(101 + 2 * E, false, E), AtTip::Restored(_)));
     // the operator override skips this too; a new identity has nothing to compare with, also while it downloads the chain
@@ -292,24 +292,6 @@ fn a_planned_restart_of_all_members_quarantines_nobody() {
         assert!(l.may_vote_from(89) && l.quarantine().is_none());
     }
 }
-
-/// Identities from a version without the marker, all restarted together to switch finality on: H = `first`, the start checkpoint S = 50
-/// is the first source of everybody. With H above B + 2E no vote can exist yet, so the quarantine ends at the sync. A floor that stayed
-/// would never be passed: S is below it, and nothing above S gets justified while all wait.
-#[test]
-fn no_quarantine_while_finality_starts_more_than_2e_above_everything_seen() {
-    let s = 50;
-    for (first, own, reported, free) in [(141, None, 0, true), (140, None, 0, false), (141, None, 70, false), (200, Some(130), 0, false), (1, None, 0, false)] {
-        let d = Dir::new(&format!("first{}-{}-{}", first, reported, own.unwrap_or(0)));
-        let mut l = open(&d);
-        assert!(l.is_waiting() && !l.may_vote_from(s));
-        if let Some(t) = own { l.learned(vec![link(s, t)], 40); }
-        l.synced(60, reported, 40, false, first);                    // B + 2E = 140, 150 with the reported 70, 210 with the own vote
-        assert_eq!((l.may_vote_from(s), l.quarantine().is_none()), (free, free), "H {}, reported {}, own {:?}", first, reported, own);
-        assert_eq!(open(&d).may_vote_from(s), free, "kept over a restart");
-    }
-}
-
 fn torn_files(d: &Path) -> Vec<String> {
     let mut l: Vec<String> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains(".torn-")).collect();
     l.sort();

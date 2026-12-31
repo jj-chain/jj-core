@@ -12,7 +12,7 @@
 //!   5. the peer's blocks on top, fully verified, and then the claim: the claimed block must be final on that chain.
 //! A block or claim that does not verify is the peer's lie (`Fail::Lie`); limits, timeouts, silence and a block from the future are not
 //! (`Fail::Later`). What the branch means (follow, ignore, halt) is not decided here but by `judge_conflict` and `reorg_allowed` after `attach`.
-use crate::chain::{block_hash, block_hash_legacy, Branch, Chain, Config, RX_EPOCH, RX_LAG, WINDOW};
+use crate::chain::{form_then_hash, Branch, Chain, Config, Room, RX_EPOCH, RX_LAG, WINDOW};
 use crate::finality::{BlockTree, Checkpoint};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -104,9 +104,14 @@ pub fn attempt(config: &Config, src: &mut dyn Source, own: &mut dyn Own, goal: &
         let Some(l) = src.blocks(&want) else { return later("blocks missing") };
         if l.is_empty() { return later("blocks missing"); }
         for b in l {
-            if hash_of(&b) != want || (block_hash(&b) != want && block_hash_legacy(&b) != want) { return lie("a block without the hash it was asked for"); }
-            if side.last().map_or(height_of(&b) < 1, |above| height_of(&b) != height_of(above) - 1) { return lie("heights do not go down by one"); }
-            bytes += b.to_string().len();
+            if hash_of(&b) != want { return lie("a block without the hash it was asked for"); }
+            let height = side.last().map_or(height_of(&b).max(1), |above| height_of(above) - 1);
+            match form_then_hash(&b, Some(height), &Room::at(config, height)) {
+                Ok(c) => bytes += c.text.len(),
+                Err("hash") => return lie("a block without the hash it was asked for"),
+                Err("height") => return lie("heights do not go down by one"),
+                Err(why) => return lie(format!("block {}: {}", height, why)),
+            }
             if side.len() >= limits.blocks || bytes > limits.bytes { return later(format!("over the limit of {} blocks or {} bytes", limits.blocks, limits.bytes)); }
             want = b["onceki"].as_str().unwrap_or("").to_string();
             side.push(b);
@@ -124,7 +129,7 @@ pub fn attempt(config: &Config, src: &mut dyn Source, own: &mut dyn Own, goal: &
     let last = Checkpoint::new(height_of(side.last().unwrap()), &tip);
 
     // 3. headers and proof of work, on as many of our own blocks below the fork as the rules look back
-    let back = (config.window.unwrap_or(WINDOW) as i64 + 2).max(if config.randomx_height.is_some() { config.randomx_epoch.unwrap_or(RX_EPOCH) + config.randomx_lag.unwrap_or(RX_LAG) + 2 } else { 0 });
+    let back = (config.window.unwrap_or(WINDOW) as i64 + 2).max(config.randomx_epoch.unwrap_or(RX_EPOCH) + config.randomx_lag.unwrap_or(RX_LAG) + 2);
     let mut heads = Chain::new_(config.clone());
     let mut from = (fork - back).max(1);
     while from <= fork {
@@ -201,4 +206,37 @@ impl Pauses {
         if self.liars.len() > REMEMBERED { self.liars.pop_front(); }
     }
     pub fn worked(&mut self, id: &str) { self.until.remove(id); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chain::tests::{changed, hashes, wrong_forms};
+    use serde_json::json;
+    /// a peer with one block, and a node that has none
+    struct One(Value);
+    impl Source for One {
+        fn tip(&mut self) -> Option<(String, Option<Checkpoint>)> { Some((hash_of(&self.0).into(), Some(Checkpoint::new(1, "")))) }
+        fn blocks(&mut self, _: &str) -> Option<Vec<Value>> { Some(vec![self.0.clone()]) }
+    }
+    struct Nothing;
+    impl Own for Nothing {
+        fn known(&mut self, _: &str) -> Option<(i64, bool)> { None }
+        fn chain(&mut self, _: &str, _: i64) -> Option<Vec<Value>> { None }
+        fn settled(&mut self) -> Option<Checkpoint> { None }
+        fn settled_fork(&mut self, _: &str) -> Option<Checkpoint> { None }
+        fn final_age(&mut self, _: i64) -> Option<(i64, i64)> { None }
+    }
+    /// A deep resync leaves a peer with such a block before anything is hashed
+    #[test]
+    fn a_block_with_a_wrong_form_is_a_lie_before_it_is_hashed() {
+        let good = changed(&json!({ "yukseklik": 5, "onceki": "cd".repeat(32), "kazan": "m", "zorluk": 1, "txler": [], "odeme": {}, "nonce": 0, "zaman": 1, "is": 1 }), |_| {});
+        let config = Config::from_rules(&json!({ "network": "n", "params": [{ "height": 5, "values": { "blockMaxTxs": 1 } }] }));
+        let says = |b: Value| hashes(|| match attempt(&config, &mut One(b), &mut Nothing, &Goal::Claim, &Limits::default(), &|| 0, &AtomicBool::new(false), &mut |_| true) { Err(e) => e, Ok(_) => panic!("taken") });
+        for (why, b) in wrong_forms(&good) { assert_eq!(says(b), (Fail::Lie(if why == "height" { "heights do not go down by one".into() } else { format!("block 5: {why}") }), 0)); }
+        assert_eq!(says(changed(&good, |b| { b.insert("txler".into(), json!([1, 2])); })), (Fail::Lie("block 5: too-large".into()), 0));
+        assert_eq!(says(changed(&good, |b| { b.insert("yukseklik".into(), json!(0)); })), (Fail::Lie("heights do not go down by one".into()), 0));
+        // the right one is asked for what is below it, and the peer gives the same again
+        assert_eq!(says(good), (Fail::Lie("a block without the hash it was asked for".into()), 1));
+    }
 }

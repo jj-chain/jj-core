@@ -6,7 +6,7 @@
 //! Everything behind those bytes, and everything if the file does not fit, is verified in full.
 //!
 //! Why this is sound. Whether a proof of work holds depends on the block, on the blocks before it (they give the key) and on the rules in
-//! `pow_rules`, and on nothing else (a later `finalityV2Height` changes what a block's hash covers, but then the hash check refuses the block). The running hash fixes the blocks, so a file that was swapped, edited, cut or restored from elsewhere does
+//! `pow_rules`, and on nothing else. The running hash fixes the blocks, so a file that was swapped, edited, cut or restored from elsewhere does
 //! not fit. Lines the chain did not take were not verified: `refused` names them, and they get the full check each time.
 //!
 //! What the identity adds. A hash alone anyone can compute: whoever hands over a chain file could hand over the matching statement. `mac` is keyed with
@@ -34,7 +34,7 @@ const CHECK: i64 = 1;
 
 /// the rules the proof of work of a stored block depends on, besides the blocks themselves
 fn pow_rules(root: &str, c: &Config) -> String {
-    json!([CHECK, root, c.timed_height, c.randomx_height, c.randomx_version == 2, c.randomx_epoch.unwrap_or(RX_EPOCH), c.randomx_lag.unwrap_or(RX_LAG)]).to_string()
+    json!([CHECK, root, c.randomx_version == 2, c.randomx_epoch.unwrap_or(RX_EPOCH), c.randomx_lag.unwrap_or(RX_LAG)]).to_string()
 }
 
 pub struct Verified {
@@ -49,10 +49,9 @@ pub struct Verified {
     lost: bool,
 }
 impl Verified {
-    /// Reads the chain file once, after `chain_file::check` and before it is loaded. None: nothing to save here, the rules have no RandomX.
+    /// Reads the chain file once, after `chain_file::check` and before it is loaded.
     /// `recheck`: the statement is not used (--recheck); a new one is written. Returns also a line for the log. Err: the file cannot be read.
-    pub fn open(chain: &Path, identity: &Identity, root: &str, config: &Config, recheck: bool) -> std::io::Result<Option<(Verified, String)>> {
-        if config.randomx_height.is_none() { return Ok(None); }
+    pub fn open(chain: &Path, identity: &Identity, root: &str, config: &Config, recheck: bool) -> std::io::Result<(Verified, String)> {
         let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&identity.seed()).expect("any key length");
         m.update(b"jj verified chain");
         let mut v = Verified { chain: chain.to_path_buf(), mark: chain.with_file_name(FILE), key: m.finalize().into_bytes().into(), rules: pow_rules(root, config), now: Content::default(), refused: vec![], known: 0, marked: 0, failed: false, lost: false };
@@ -64,7 +63,7 @@ impl Verified {
         };
         if let Ok((c, refused)) = found { (v.known, v.marked, v.refused) = (c.lines, c.bytes, refused); }
         v.now = whole;
-        Ok(Some((v, said)))
+        Ok((v, said))
     }
     fn mac(&self, bytes: u64, sha256: &str, refused: &[usize]) -> String {
         let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&self.key).expect("any key length");

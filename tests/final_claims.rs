@@ -7,30 +7,29 @@ use jj_core::wallet::{account_from_seed, Account};
 use serde_json::{json, Value};
 #[path = "common/net.rs"]
 mod net;
-use net::{block_with, put, root};
+use net::{block_with, root};
 
 const GRACE: i64 = 120_000;
 fn acct(n: u8) -> Account { account_from_seed([n; 32]) }
 fn add(z: &mut Chain, parent: &str, txs: Vec<Value>, records: Vec<Value>, who: u8) -> String {
     let b = block_with(z, parent, &acct(who).address, txs, Some(records).filter(|r| !r.is_empty()));
-    put(z, &b).unwrap();
+    z.add_block(&b, i64::MAX).unwrap();
     b["hash"].as_str().unwrap().to_string()
 }
-/// three members, start block 2, blocks 1..=6, final block 3; and a fork block at height 3
+/// three members, blocks 1..=6, final block 3; and a fork block at height 3
 fn chain() -> (Chain, Vec<String>, String) {
     let (p, m) = (acct(9), [acct(100), acct(101), acct(102)]);
-    let r = json!({ "probers": [p.address], "stateDepth": 7, "finalityV2Height": 3, "finalityV2Start": { "height": 2, "hash": "0".repeat(64) }, "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
+    let r = json!({ "probers": [p.address], "stateDepth": 7, "firstMembers": m.iter().map(|a| a.address.as_str()).collect::<Vec<_>>(), "params": [{ "height": 0, "values": { "finalityEpochBlocks": 8, "finalityInactivityBlocks": 16 } }] });
     let mut z = net::chain(r);
-    let txs = m.iter().enumerate().map(|(i, a)| net::probe(&p, &a.address, "mesaj", true, i as i64)).collect();
     let votes = |z: &Chain, s: &str, t: &str| -> Vec<Value> { m.iter().map(|a| {
         let link = Link::new(&root(), Checkpoint::new(z.height_at(s), s), Checkpoint::new(z.height_at(t), t));
         vote_record(&Vote { voter: a.address.clone(), sig: a.sign_(link.text().as_bytes()), link })
     }).collect() };
-    let b1 = add(&mut z, &root(), txs, vec![], 1);
+    let b1 = add(&mut z, &root(), vec![], vec![], 1);
     let b2 = add(&mut z, &b1, vec![], vec![], 1);
     let b3 = add(&mut z, &b2, vec![], vec![], 1);
     let side = add(&mut z, &b2, vec![], vec![], 2);
-    let v = votes(&z, &b2, &b3); let b4 = add(&mut z, &b3, vec![], v, 1);
+    let v = votes(&z, &root(), &b3); let b4 = add(&mut z, &b3, vec![], v, 1);
     let v = votes(&z, &b3, &b4); let b5 = add(&mut z, &b4, vec![], v, 1);
     let b6 = add(&mut z, &b5, vec![], vec![], 1);
     assert_eq!(own_final(&z), Some(Checkpoint::new(3, &b3)));
@@ -51,8 +50,8 @@ fn a_claim_is_judged_against_our_highest_final() {
         ("an unknown block below our final", cp(2, &unknown), Some(Kind::Conflicting)),
         ("a known block with a false height", cp(900, &b[4]), Some(Kind::Conflicting)),
     ] { assert_eq!(judge(&z, &claim.unwrap()), want, "{name}"); }
-    let off = net::chain(json!({}));
-    assert_eq!(judge(&off, &Checkpoint::new(5, &unknown)), None, "no finality v2: no claims");
+    let new = net::chain(json!({}));
+    assert_eq!((own_final(&new), judge(&new, &Checkpoint::new(5, &unknown)), judge(&new, &Checkpoint::new(0, &root()))), (cp(0, &root()), Some(Kind::Higher), None), "a chain without a block has its root");
 }
 
 #[test]

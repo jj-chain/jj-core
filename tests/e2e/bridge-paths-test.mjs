@@ -41,7 +41,7 @@ const tool = (...a) => spawnSync(TOOL, a, { encoding: 'utf8' }).stdout.trim();
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const until = async (cond, timeout) => { const t = Date.now(); while (Date.now() - t < timeout) { if (await cond()) return Date.now() - t; await sleep(300); } return -1; };
 const ready = (port) => until(async () => !!(await get(u(port) + '/tip')), 30000);
-const start = (port, options, dir = 'v' + port) => { const d = join(tmp, dir); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--discovery-interval', '2', '--peer-interval', '2', '--difficulty', '8', ...options], { stdio: 'ignore' }); procs.set(port, s); return s; };
+const start = (port, options, dir = 'v' + port) => { const d = join(tmp, dir); mkdirSync(d, { recursive: true }); const s = spawn(NODE, ['--port', String(port), '--name', 'd' + port, '--data', d, '--discovery-interval', '2', '--peer-interval', '2', '--randomx-initial-work', '16', ...options], { stdio: 'ignore' }); procs.set(port, s); return s; };
 // wallet commands through the one program (jjnet). Asynchronous on purpose: the mock RPCs live in this process and must keep answering meanwhile.
 const PASSWORD = 'test-password\n';
 const cli = (keystore, node, ...a) => new Promise((resolve) => {

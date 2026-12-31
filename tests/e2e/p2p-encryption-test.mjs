@@ -32,7 +32,7 @@ const post = async (url, body) => { try { const r = await fetch(url, { method: '
 const until = async (cond, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await cond()) return Date.now() - t; await sleep(400); } return -1; };
 const start = (port, options) => {
   const d = join(temp, 'v' + port); mkdirSync(d, { recursive: true });
-  const p = spawn(NODE, ['--port', String(port), '--name', 'e' + port, '--data', d, '--difficulty', '8', '--discovery-interval', '2', ...options], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(NODE, ['--port', String(port), '--name', 'e' + port, '--data', d, '--randomx-initial-work', '16', '--discovery-interval', '2', ...options], { stdio: ['ignore', 'pipe', 'pipe'] });
   logs.set(port, ''); p.stdout.on('data', (x) => logs.set(port, logs.get(port) + x)); p.stderr.on('data', (x) => logs.set(port, logs.get(port) + x));
   procs.set(port, p); return p;
 };

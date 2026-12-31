@@ -28,7 +28,7 @@ const send = async (url, body, headers) => {
 const until = async (cond, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await cond()) return true; await sleep(400); } return false; };
 const start = (port, options) => {
   const dir = join(temp, 'v' + port); mkdirSync(dir, { recursive: true });
-  const p = spawn(NODE, ['--port', String(port), '--name', 'f' + port, '--data', dir, '--network', 'faucet-1', '--block-time', '2', '--difficulty', '8', '--rate', '4000', ...options], { stdio: 'ignore' });
+  const p = spawn(NODE, ['--port', String(port), '--name', 'f' + port, '--data', dir, '--network', 'faucet-1', '--block-time', '2', '--randomx-initial-work', '16', '--rate', '4000', ...options], { stdio: 'ignore' });
   procs.push(p); return p;
 };
 // the node's own (mining) balance: the faucet can only pay once the node has mined something

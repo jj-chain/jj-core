@@ -113,10 +113,10 @@ fn ordinary_side_branches_never_warn() {
     grow(&mut z, &f, 3);
     let side = { let mut y = short(); for l in std::fs::read_to_string(&f).unwrap().lines() { y.add_block(&serde_json::from_str(l).unwrap(), i64::MAX).unwrap(); }
         (0..3).map(|_| { let b = block_on(&y, &y.tip, OTHER, vec![]); y.add_block(&b, i64::MAX).unwrap(); b }).collect::<Vec<_>>() };
-    grow(&mut z, &f, 1);
+    grow(&mut z, &f, 2);
     z.add_block(&side[0], i64::MAX).unwrap(); append(&f, &side[0]);               // stored while it was near the tip
     assert_ne!(z.tip, side[0]["hash"].as_str().unwrap());
-    grow(&mut z, &f, 19);
+    grow(&mut z, &f, 18);
     append(&f, &side[0]); append(&f, &side[1]); append(&f, &side[2]);             // a duplicate, a block on a pruned state, and its child
     let (y, said) = start_on(short(), &f).unwrap();
     assert_eq!((height(&y), y.tip, said), (23, z.tip, None));

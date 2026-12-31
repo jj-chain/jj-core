@@ -24,7 +24,7 @@ const get = async (url) => { try { const r = await fetch(url, { signal: AbortSig
 const post = async (url, body) => { try { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) }); return { code: r.status, ...(await r.json()) }; } catch (e) { return { code: 0, hata: String(e) }; } };
 const u = (port) => 'http://127.0.0.1:' + port;
 const dirOf = (port) => join(temp, 'd' + port);
-const start = (port, options) => { mkdirSync(dirOf(port), { recursive: true }); const p = spawn(JJNET, ['node', '--port', String(port), '--name', 'n' + port, '--data', dirOf(port), '--discovery-interval', '2', '--peer-interval', '2', '--difficulty', '8', '--rate', '4000', ...options], { stdio: 'ignore' }); processes.set(port, p); };
+const start = (port, options) => { mkdirSync(dirOf(port), { recursive: true }); const p = spawn(JJNET, ['node', '--port', String(port), '--name', 'n' + port, '--data', dirOf(port), '--discovery-interval', '2', '--peer-interval', '2', '--randomx-initial-work', '16', '--rate', '4000', ...options], { stdio: 'ignore' }); processes.set(port, p); };
 const stop = async (port) => { processes.get(port)?.kill(); processes.delete(port); await sleep(700); };
 const until = async (condition, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await condition()) return Date.now() - t; await sleep(300); } return -1; };
 const ready = (port) => started(processes.get(port), port, async () => !!(await get(u(port) + '/tip')));
@@ -46,7 +46,7 @@ try {
   const oldMail = newMail(false, 300000);
   mkdirSync(dirOf(A), { recursive: true });
   writeFileSync(join(dirOf(A), 'hizmet.jsonl'), JSON.stringify({ t: 'mail', e: oldMail.etiket, zarf: oldMail.zarf, zaman: Date.now() - 3600000 }) + '\n');
-  start(A, ['--network', 'mail-1', '--block-time', '1', '--fee-height', '1']); await ready(A);
+  start(A, ['--network', 'mail-1', '--block-time', '1']); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--mine', '0']); await ready(B);
   check('A loaded the old unstamped mail from its disk', await hasMail(A, oldMail));
   check('unstamped mail and messages are not accepted on this network (it requires a stamp)', (await post(u(A) + '/mail', newMail(false))).hata === 'stamp' && (await post(u(A) + '/envelope', newEnvelope(false))).hata === 'stamp');

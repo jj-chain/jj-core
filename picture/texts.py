@@ -359,7 +359,7 @@ if len(patterns) != 27:
     bad.append(f'purchase.h: {len(patterns)} patterns for the lines of a purchase, not 27')
 # and what is said about them. Not looked at: the order of the pieces, and whether it is this sentence of the wallet program and not another one that they stand in
 translated = (here / 'wallet.h').read_text(encoding='utf-8')
-for table, begins, ends, many in (('HATA_CUMLE', '*.jj belongs to *: it expires', '*.jj was registered first by *', 29), ('SONUC_CUMLE', 'step 1/2: *', 'step 2/2: *', 16)):
+for table, begins, ends, many in (('HATA_CUMLE', '*.jj belongs to *: it expires', '*.jj was registered first by *', 28), ('SONUC_CUMLE', 'step 1/2: *', 'step 2/2: *', 16)):
     keys = [k.replace('\\"', '"') for k in re.findall(r'\{"((?:[^"\\]|\\.)*)",', re.search(r'(?s)static const Ceviri ' + table + r'\[\] = \{(.*?)\n\};', translated)[1])]
     first, last = (next(i for i, k in enumerate(keys) if k.startswith(x)) for x in (begins, ends))
     if last - first + 1 != many:

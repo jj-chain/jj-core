@@ -29,7 +29,7 @@ const SCENARIOS = [
   { name: 'one block of an unreachable miner is lost', seen: '17.12.2026', since: '0.2.0', story: 'blocks 10, cut miner, blocks 1 miner, mend miner' },
   { name: 'a node is 476 blocks behind on a slow line', seen: '21.12.2026', since: '0.2.0', lines: { follower: [60, 25] }, story: 'blocks 10, off follower, blocks 476, on follower', within: 90 },
   { name: 'the miner is alone for 472 blocks', seen: '21.12.2026', since: '0.2.0', story: 'blocks 10, cut miner, blocks 472 miner, mend miner', within: 300 },
-  { name: 'a long weekend: a node is off for 2900 blocks', lines: { follower: [60, 25] }, block: 200, story: 'blocks 10, off follower, blocks 2900, on follower', within: 240 },
+  { name: 'a long weekend: a node is off for 2900 blocks', lines: { follower: [60, 25] }, block: 200, story: 'blocks 10, off follower, blocks 2900, on follower', within: 360 },
   { name: 'the seed restarts again and again', story: 'blocks 10, off seed, blocks 2 miner, on seed, blocks 5, off seed, blocks 1 miner, on seed, wait 3, off seed, blocks 8 miner, on seed' },
   { name: 'the power fails while a node catches up', lines: { follower: [60, 25] }, story: 'blocks 10, off follower, blocks 400, on follower, wait 6, off follower, wait 2, on follower, wait 4, off follower, on follower' },
   { name: 'the miner stops right after a lost block', homes: { miner: 1, second: 1, follower: 0 }, story: 'blocks 10, cut miner, blocks 3 miner, off miner, mend miner, blocks 5, on miner' },
@@ -59,9 +59,11 @@ class World {
     this.running = new Map();
     this.logs = new Map(this.names.map((n) => [n, '']));
     this.broken = 0;
-    const RATE = 4000, shares = Object.values(this.homes).reduce((a, b) => a + b, 0);
+    // tries a second of all miners together. RandomX gives about 30 for one thread, so the work is small, and `window: 2` keeps it as it is.
+    // The program from before the fixes is of 0.1.0: it mines with SHA-256 here and asks for more keys, which this one refuses.
+    const RATE = OLD ? 4000 : 20, work = Math.round(RATE * this.block / 1000), shares = Object.values(this.homes).reduce((a, b) => a + b, 0);
     this.rate = (n) => RATE * this.homes[n] / shares;
-    this.rules = JSON.stringify({ network: 'bad-day', networkSigHeight: 1, difficulty: 8, timedHeight: 1, blockTime: this.block, window: 20, initialWork: Math.round(RATE * this.block / 1000), feeHeight: 1, strictBlockHeight: 1 });
+    this.rules = JSON.stringify({ network: 'bad-day', blockTime: this.block, ...(OLD ? { difficulty: 8, window: 20, initialWork: work, networkSigHeight: 1, feeHeight: 1, timedHeight: 1, strictBlockHeight: 1 } : { window: 2, randomxInitialWork: work }) });
     this.ways = Object.keys(this.homes).map((n, i) => this.lineOf(n, PORTS[1 + HOMES + i]));
   }
   /** the way of one home to the seed */

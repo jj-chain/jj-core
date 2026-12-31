@@ -35,7 +35,7 @@ const SURE: i64 = 6;
 pub(super) fn path(keystore: &Path) -> PathBuf {
     keystore.parent().map(|p| p.join("name-commits.json")).unwrap_or_else(|| PathBuf::from("name-commits.json"))
 }
-/// One entry. `network`: None in a file of an earlier version, which did not write it; Some(""): the chain without a name. The heights are those of the node's
+/// One entry. `network`: None in a file of an earlier version, which did not write it; Some(""): the first chain of jjnet 0.2, which had no name. The heights are those of the node's
 /// chain when this program did something: `made`: it sent the commitment (last), or the block in which it saw it, if that is lower; `refused`: it was given a
 /// reason of the chain instead, and the commitment had not been sent before (that a node said so only chooses the words, and nothing is decided by it); `unsent`:
 /// there was no connection, so no commitment of this entry ever left this computer. That is this program's own knowledge: no deposit can be locked, at any age.
@@ -106,19 +106,19 @@ pub(super) fn change(p: &Path, f: impl FnOnce(&mut Vec<Begun>)) -> Outcome<()> {
 }
 pub(super) fn mark(p: &Path, key: &str, f: impl Fn(&mut Begun)) -> Outcome<()> { change(p, |l| l.iter_mut().filter(|b| b.key == key).for_each(f)) }
 /// A new salt: written before the commitment is sent, beside what is there
-pub(super) fn keep(p: &Path, address: &str, name: &str, network: Option<&str>, salt: &str, sig: &str, deposit: i64, tip: i64) -> Outcome<Begun> {
-    let mut b = Begun { key: String::new(), address: address.into(), name: name.into(), salt: salt.to_string().into(), sig: sig.into(), network: Some(network.unwrap_or("").into()), deposit, odd: None, made: Some(tip), refused: None, unsent: None, sent: None };
+pub(super) fn keep(p: &Path, address: &str, name: &str, network: &str, salt: &str, sig: &str, deposit: i64, tip: i64) -> Outcome<Begun> {
+    let mut b = Begun { key: String::new(), address: address.into(), name: name.into(), salt: salt.to_string().into(), sig: sig.into(), network: Some(network.into()), deposit, odd: None, made: Some(tip), refused: None, unsent: None, sent: None };
     change(p, |l| {
-        let (first, second) = (format!("{}|{}", address, name), format!("{}|{}|{}", address, name, network.unwrap_or("")));
+        let (first, second) = (format!("{}|{}", address, name), format!("{}|{}|{}", address, name, network));
         b.key = [first, second.clone()].into_iter().chain((2..).map(|n| format!("{}|{}", second, n))).find(|k| l.iter().all(|x| x.key != *k)).unwrap();
         l.push(b.clone());
     })?;
     Ok(b)
 }
 /// An entry that names no network is of the keystore's: a keystore works with its own network only (`Net::keystore`)
-fn here(b: &Begun, network: Option<&str>) -> bool { b.network.as_deref().map_or(true, |n| n == network.unwrap_or("")) }
+fn here(b: &Begun, network: &str) -> bool { b.network.as_deref().map_or(true, |n| n == network) }
 /// All of this account here; one that names this network goes first
-pub(super) fn of(p: &Path, address: &str, network: Option<&str>) -> Outcome<Vec<Begun>> {
+pub(super) fn of(p: &Path, address: &str, network: &str) -> Outcome<Vec<Begun>> {
     sweep(p);
     let mut l: Vec<Begun> = load(p)?.into_iter().filter(|b| b.address == address && here(b, network)).collect();
     l.sort_by_key(|b| b.network.is_none());
@@ -128,10 +128,10 @@ pub(super) fn of(p: &Path, address: &str, network: Option<&str>) -> Outcome<Vec<
 // ---------------------------------------------------------------- one run at a time
 /// Held while `name-register` works on this name for this account. The system lets go of it when the program ends, however it ends; the empty file stays
 pub(super) struct Held(#[allow(dead_code)] File);
-fn held_path(p: &Path, address: &str, name: &str, network: Option<&str>) -> PathBuf {
-    p.with_file_name(format!("name-{}.lock", &sha(&format!("{}|{}|{}", address, name, network.unwrap_or("")))[..16]))
+fn held_path(p: &Path, address: &str, name: &str, network: &str) -> PathBuf {
+    p.with_file_name(format!("name-{}.lock", &sha(&format!("{}|{}|{}", address, name, network))[..16]))
 }
-pub(super) fn hold(p: &Path, address: &str, name: &str, network: Option<&str>) -> Outcome<Held> {
+pub(super) fn hold(p: &Path, address: &str, name: &str, network: &str) -> Outcome<Held> {
     let f = lock_file(&held_path(p, address, name, network))?;
     let end = Instant::now() + Duration::from_secs(2);              // `names-unfinished` takes it for a moment to see whether it is free
     loop {
@@ -143,7 +143,7 @@ pub(super) fn hold(p: &Path, address: &str, name: &str, network: Option<&str>) -
         }
     }
 }
-fn is_held(p: &Path, b: &Begun, network: Option<&str>) -> bool {
+fn is_held(p: &Path, b: &Begun, network: &str) -> bool {
     File::open(held_path(p, &b.address, &b.name, network)).map_or(false, |f| matches!(f.try_lock_shared(), Err(TryLockError::WouldBlock)))
 }
 
@@ -220,7 +220,7 @@ pub(super) fn look(node_: &str, rules: &Value, l: &[Begun]) -> Outcome<(i64, Vec
 }
 /// None: a block came meanwhile, and the answers do not belong together
 fn look_once(node_: &str, rules: &Value, l: &[Begun]) -> Outcome<Option<(i64, Vec<Look>)>> {
-    let config = Config::from_rules(rules, 0);
+    let config = Config::from_rules(rules);
     let waiting = array(node_, "/pending")?;         // before the tip: what a block takes from the queue after this is in the blocks that are looked through
     let full_queue = waiting.len() >= QUEUE_SHOWN;
     let tip_now = || get_json(&format!("{}/tip", node_)).ok_or_else(|| format!("cannot reach node: {}", node_));
@@ -317,7 +317,7 @@ pub(super) fn already_sent(node_: &str, address: &str, name: &str) -> Outcome<Op
 
 // ---------------------------------------------------------------- names-unfinished
 /// Asks for no password and changes nothing
-pub(super) fn list(keystore: &Path, k: &Value, node_: &str, rules: &Value, network: Option<&str>, data: bool, command: &dyn Fn(&str, usize, bool) -> String) -> Outcome<()> {
+pub(super) fn list(keystore: &Path, k: &Value, node_: &str, rules: &Value, network: &str, data: bool, command: &dyn Fn(&str, usize, bool) -> String) -> Outcome<()> {
     let (p, accounts) = (path(keystore), accounts_of(k));
     sweep(&p);
     let l: Vec<Begun> = load(&p)?.into_iter().filter(|b| here(b, network) && accounts.contains(&b.address.as_str())).collect();
@@ -362,7 +362,7 @@ pub(super) fn list(keystore: &Path, k: &Value, node_: &str, rules: &Value, netwo
     }
     if data { println!("{}", json!({ "type": "names-unfinished", "network": network, "height": tip, "names": out })); }
     else if shown.is_empty() { println!("no unfinished purchase of a name"); }
-    else { println!("network {} · chain height {}", network.unwrap_or("without a name"), tip); }
+    else { println!("network {} · chain height {}", network, tip); }
     Ok(())
 }
 
@@ -397,17 +397,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (p, a) = (path(&dir.join("cuzdan.json")), crate::wallet::account(&[7; 64], 0).address);
-        let add = |name: &str, network: Option<&str>| keep(&p, &a, name, network, &"ab".repeat(16), &"cd".repeat(64), 5, 9).unwrap();
-        let first = add("one", None);
+        let add = |name: &str, network: &str| keep(&p, &a, name, network, &"ab".repeat(16), &"cd".repeat(64), 5, 9).unwrap();
+        let first = add("one", "n-1");
         std::fs::hard_link(&p, dir.join("old")).unwrap();
-        std::thread::scope(|s| for n in 0..8 { let add = &add; s.spawn(move || add(&format!("n{n}"), None)); });
+        std::thread::scope(|s| for n in 0..8 { let add = &add; s.spawn(move || add(&format!("n{n}"), "n-1")); });
         assert_eq!((load(&p).unwrap().len(), load(&dir.join("old")).unwrap().len()), (9, 1), "the old version was not written over");
         // the same words on another network: each network finds its own purchase, and a second purchase of one stands beside the first
-        let there = add("one", Some("a-net"));
+        let there = add("one", "a-net");
         assert_ne!(first.key, there.key);
-        let found = |n: Option<&str>| of(&p, &a, n).unwrap().into_iter().find(|b| b.name == "one").map(|b| b.key);
-        assert_eq!((found(None), found(Some("a-net")), found(Some("b-net"))), (Some(first.key.clone()), Some(there.key.clone()), None));
-        let more: Vec<String> = (0..3).map(|_| add("one", Some("a-net")).key).collect();
+        let found = |n: &str| of(&p, &a, n).unwrap().into_iter().find(|b| b.name == "one").map(|b| b.key);
+        assert_eq!((found("n-1"), found("a-net"), found("b-net")), (Some(first.key.clone()), Some(there.key.clone()), None));
+        let more: Vec<String> = (0..3).map(|_| add("one", "a-net").key).collect();
         assert_eq!(more, [2, 3, 4].map(|n| format!("{a}|one|a-net|{n}")));
         assert_eq!(load(&p).unwrap().len(), 13, "and the file is read again with all of them");
         // nothing takes a salt out of the file or writes another one over it
@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(load(&p).unwrap().iter().find(|b| b.key == first.key).unwrap().sent, Some(7));
         // a file that is no list is not written over
         std::fs::write(&p, "{").unwrap();
-        assert!(mark(&p, "x", |_| ()).is_err() && of(&p, &a, None).is_err());
+        assert!(mark(&p, "x", |_| ()).is_err() && of(&p, &a, "n-1").is_err());
         assert_eq!(std::fs::read(&p).unwrap(), b"{");
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -10,7 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
-fn rules() -> Value { json!({ "timedHeight": 1, "blockTime": 200, "window": 20, "initialWork": 256, "p2pEncryption": "require", "network": "join-1", "strictBlockHeight": 1, "feeHeight": 1 }) }
+/// Two hashes to a block, however fast the blocks come (that is what a window of 2 does): real RandomX makes some 30 in a second
+fn rules() -> Value { json!({ "blockTime": 200, "window": 2, "randomxInitialWork": 2, "p2pEncryption": "require", "network": "join-1" }) }
 fn id(b: &Value) -> &str { b["hash"].as_str().unwrap() }
 /// A port whose gateway port (10 above) is free too. No number is given out twice in one run, so a test keeps its own, also while nobody listens there
 fn free_port() -> u16 {
@@ -72,22 +73,38 @@ fn the_program_knows_no_network_and_accepts_no_checkpoint() {
     assert!(code == 3 && out.contains("CHECKPOINT REFUSED") && out.contains("no checkpoint key built in"), "{out}");
 }
 
+/// A peer that gives these rules, and nothing else
+fn serves(rules: Value) -> String {
+    let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", peer.local_addr().unwrap());
+    std::thread::spawn(move || for mut s in peer.incoming().flatten() {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
+        let v = if line.contains(" /rules ") { rules.to_string() } else { "{}".into() };
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
+    });
+    url
+}
+/// Everything in a folder, to see whether a start left it as it was
+fn all(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut l = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { l.push((p.clone(), None)); l.extend(all(&p)); } else { let b = std::fs::read(&p).unwrap(); l.push((p, Some(b))); } }
+    l.sort();
+    l
+}
 /// A folder of a network that this program does not open: the node says so and ends, and the folder stays as it is, byte for byte, for the program that can
 #[test]
 fn a_folder_with_rules_that_are_refused_is_not_touched() {
-    fn all(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-        let mut l = Vec::new();
-        for e in std::fs::read_dir(dir).unwrap() { let p = e.unwrap().path(); if p.is_dir() { l.push((p.clone(), None)); l.extend(all(&p)); } else { let b = std::fs::read(&p).unwrap(); l.push((p, Some(b))); } }
-        l.sort();
-        l
-    }
     let d = Dir::new("old");
     let with = |k: &str, v: Value| { let mut r = rules(); r[k] = v; r };
+    let old = "RULES INVALID: these rules are of a network of jjnet 0.2 (they have timedHeight). This program does not open it; use jjnet 0.2 for that network";
     let unnamed = "RULES INVALID: these rules name no network, so they are of a network of jjnet 0.2. This program does not open it; use jjnet 0.2 for that network";
     for (i, (rules, says, whole)) in [
         // the network that was there first
-        (json!({ "timedHeight": 3000, "blockTime": 60000, "window": 20, "initialWork": 65536, "scoreHeight": 3100, "feeHeight": 5000 }), unnamed, true),
-        (json!({ "timedHeight": 3000, "blockTime": 60000 }), unnamed, false),
+        (json!({ "timedHeight": 3000, "blockTime": 60000, "window": 20, "initialWork": 65536, "scoreHeight": 3100, "feeHeight": 5000 }), old, true),
+        // one with a name and all that jjnet 0.2 asked for
+        (json!({ "network": "join-1", "timedHeight": 1, "strictBlockHeight": 1, "blockLimitHeight": 1, "blockTime": 1000 }), old, true),
+        (json!({ "blockTime": 60000 }), unnamed, false),
         (with("p2pEncryption", json!("prefer")), "RULES INVALID: rules: p2pEncryption must be \"require\" or \"off\", not \"prefer\"", true),
         (with("aRuleOfALaterProgram", json!(1)), "RULES INVALID: rules: unknown key 'aRuleOfALaterProgram'", true),
     ].into_iter().enumerate() {
@@ -100,7 +117,7 @@ fn a_folder_with_rules_that_are_refused_is_not_touched() {
         if whole { jj_core::services::Identity::from_file(&dir.join("kimlik.json")).unwrap(); std::fs::write(dir.join("dosya/x"), "x").unwrap(); }
         let before = all(&dir);
         let port = free_port().to_string();
-        for more in [&[][..], &["--network", "join-1"], &["--block-time", "1"], &["--difficulty", "8", "--peers", "http://127.0.0.1:9"]] {
+        for more in [&[][..], &["--network", "join-1"], &["--block-time", "1"], &["--randomx-initial-work", "8", "--peers", "http://127.0.0.1:9"]] {
             let (code, out) = jjnet(&[&["node", "--port", &port, "--data", &dir.to_string_lossy()], more].concat(), &d.0);
             assert!(code == 3 && out.contains(says) && out.contains(". Nothing was changed"), "{more:?}: {code} {out}");
             assert!(all(&dir) == before, "{more:?}: something changed in the folder");
@@ -113,15 +130,8 @@ fn a_folder_with_rules_that_are_refused_is_not_touched() {
     let (code, out) = jjnet(&["node", "--port", &free_port().to_string(), "--data", &dir], &d.0);
     assert!(code == 3 && out.contains("RULES MISSING") && !Path::new(&dir).join("rules.json").exists() && !Path::new(&dir).join("zincir.jsonl").exists(), "{out}");
     // rules without a name from a peer, by their hash: refused too, and not kept. The folder is not as before then (the node has made its key), so the node does not say that it is
-    let r = json!({ "timedHeight": 3000, "blockTime": 60000 });
-    let (hash, peer) = (jj_core::rules::hash(&r), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
-    let from = format!("http://{}", peer.local_addr().unwrap());
-    std::thread::spawn(move || for mut s in peer.incoming().flatten() {
-        let mut line = String::new();
-        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(&s), &mut line);
-        let v = if line.contains(" /rules ") { r.to_string() } else { "{}".into() };
-        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", v.len(), v);
-    });
+    let r = json!({ "blockTime": 60000 });
+    let (hash, from) = (jj_core::rules::hash(&r), serves(r));
     let (code, out) = jjnet(&["node", "--port", &free_port().to_string(), "--data", &dir, "--rules-hash", &hash, "--peers", &from], &d.0);
     assert!(code == 3 && out.contains(unnamed) && !out.contains("Nothing was changed") && !Path::new(&dir).join("rules.json").exists() && !Path::new(&dir).join("zincir.jsonl").exists(), "{out}");
     // a mode of jjnet 0.2, given as an option: before the folder is made, and before a peer is asked
@@ -153,7 +163,7 @@ impl Node {
         // `start-time` is no option of the node: it goes into the catalogue
         let start = options.iter().find(|x| x.0 == "start-time").map(|x| x.1.parse::<i64>().unwrap());
         let catalogue = json!({ "networks": [{ "name": "join-1", "label": "Test", "state": "open", "rulesHash": jj_core::rules::hash(&serde_json::from_str(&std::fs::read_to_string(data.join("rules.json")).unwrap_or(rules().to_string())).unwrap()), "seeds": seeds, "checkpoint": checkpoint, "startTime": start }] });
-        let mut o = json!({ "port": port.to_string(), "data": data.to_string_lossy(), "difficulty": "8", "discovery-interval": "1", "rate": "200" });
+        let mut o = json!({ "port": port.to_string(), "data": data.to_string_lossy(), "discovery-interval": "1", "rate": "2" });
         for (k, v) in options.iter().filter(|x| x.0 != "start-time") { o[*k] = json!(v); }
         let state = d.0.join("state");
         if options.contains(&("check-entry", "1")) { jj_core::own_folders::yes(&state.join(if cfg!(windows) { "JJ" } else { "jj" }).join("folders.json"), data, &jj_core::join::Decides::read(data).unwrap().digest(), true).unwrap(); }
@@ -194,7 +204,7 @@ fn a_node_calls_whom_its_folder_was_said_to_call() {
     assert_eq!((said.iter().filter(|s| **s).count(), &v["peersInvalid"]), (4, &json!(5)), "{v}");
     let p = free_port();
     let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-    c.args(["node", "--discovery", "0", "--difficulty", "8", "--mine", "0", "--port", &p.to_string(), "--data"]).arg(&dir).env("LOCALAPPDATA", d.0.join("state")).env("XDG_STATE_HOME", d.0.join("state"));
+    c.args(["node", "--discovery", "0", "--mine", "0", "--port", &p.to_string(), "--data"]).arg(&dir).env("LOCALAPPDATA", d.0.join("state")).env("XDG_STATE_HOME", d.0.join("state"));
     let n = Node::start(c, p, &d);
     let mut called = vec![false; 9];
     let (mut look, t) = (|| for (i, l) in doors.iter().enumerate() { while l.accept().is_ok() { called[i] = true; } }, Instant::now());
@@ -212,12 +222,12 @@ fn a_new_node_follows_only_the_chain_with_the_signed_block() {
         std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
         // no discovery: through the new node the two would find each other, and the lighter chain would be given up
-        c.args(["node", "--discovery", "0", "--difficulty", "8", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
+        c.args(["node", "--discovery", "0", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
         Node::start(c, port, &d)
     };
     let x = miner(free_port(), "3000");
     until("X has blocks", 120, || x.height() >= 60);
-    let a = miner(free_port(), "200");
+    let a = miner(free_port(), "2");
     until("A has blocks", 40, || a.height() >= 6);
     // X's chain file as it is now: later it also gets A's blocks, as a side branch, from the new node
     let foreign = std::fs::read(d.0.join(x.port.to_string()).join("zincir.jsonl")).unwrap();
@@ -258,7 +268,7 @@ fn a_new_node_follows_only_the_chain_with_the_signed_block() {
 fn the_start_of_the_network_limits_what_a_new_node_follows() {
     let d = Dir::new("start");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
-    for (name, start, height, why) in [("listed", Some((now + 3_600_000).to_string()), 1002, "height"), ("low", Some((now + 3_600_000).to_string()), 1000, "hash"), ("unlisted", None, 1002, "hash")] {
+    for (name, start, height, why) in [("listed", Some((now + 3_600_000).to_string()), 1002, "height"), ("low", Some((now + 3_600_000).to_string()), 1000, "format"), ("unlisted", None, 1002, "format")] {
         let dir = d.0.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
@@ -307,12 +317,13 @@ fn lead(outside: std::net::TcpListener, port: u16) -> String {
     });
     url
 }
-/// A node that wants to mine, off for 400 s: 2000 block times, its last block is number 100. It waits until it knows how far the others are. In parts, which run
+/// A node that wants to mine, off for 400 s, which is 2000 block times: its last block is number 100, and the others have made 30 since. It waits until it knows how far the others are. In parts, which run
 /// side by side
 fn old_miner(part: &str) {
     let d = Dir::new(&format!("hold-{part}"));
-    let (mut z, miner, end) = (jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules(), 8)), jj_core::services::Identity::new_().address, now());
-    let lines: Vec<String> = (0..2100).map(|i| { let b = z.decode_(&miner, 0, end - (2100 - i) * 200); z.add_block(&b, end).unwrap(); b.to_string() }).collect();
+    let (mut z, miner, end) = (jj_core::chain::Chain::new_(jj_core::chain::Config::from_rules(&rules())), jj_core::services::Identity::new_().address, now());
+    let time = |i: i64| end - (130 - i) * 200 - if i < 100 { 400_000 } else { 0 };
+    let lines: Vec<String> = (0..130).map(|i| { let b = z.decode_(&miner, 0, time(i)); z.add_block(&b, end).unwrap(); b.to_string() }).collect();
     let block = |i: usize| -> Value { serde_json::from_str(&lines[i - 1]).unwrap() };
     let start = |name: &str, port: u16, blocks: usize, rules: &Value, options: &[(&str, &str)]| {
         let dir = d.0.join(name);
@@ -337,9 +348,9 @@ fn old_miner(part: &str) {
         quiet(&n, 100);
         assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 0 }));
         drop(closed);
-        let honest = start("honest", port, 2100, &r, &[("mine", "0")]);
-        until("it mines on the chain of the others", 90, || n.height() > 2100);
-        assert!(n.chain()[2099]["hash"] == block(2100)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
+        let honest = start("honest", port, 130, &r, &[("mine", "0")]);
+        until("it mines on the chain of the others", 90, || n.height() > 130);
+        assert!(n.chain()[129]["hash"] == block(130)["hash"] && n.log().contains("MINING GOES ON") && !waits(&n), "{}", n.log());
         drop((n, honest));
     }
     let (port, _closed) = silent();
@@ -395,16 +406,20 @@ fn old_miner(part: &str) {
     assert_eq!(n.get("/status").unwrap()["miningHeldAsked"], json!({ "asked": 1, "answered": 1 }));
     drop(n);
     // a miner beside the node is told why it gets no work
-    let mut rx = rules();
-    rx["randomxHeight"] = json!(1); rx["randomxInitialWork"] = json!(16);
     let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let n = start("beside", free_port(), 0, &rx, &[("peers", &gone), ("start-time", &long_ago), ("stratum", &own.to_string())]);
+    let n = start("beside", free_port(), 0, &r, &[("peers", &gone), ("start-time", &long_ago), ("stratum", &own.to_string())]);
     until("it waits", 10, || waits(&n));
-    let mut c = std::net::TcpStream::connect(("127.0.0.1", own)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    writeln!(c, "{}", json!({ "id": 1, "method": "login", "params": { "login": miner } })).unwrap();
-    let mut answer = String::new();
-    let _ = c.read_to_string(&mut answer);
+    let ask = || {
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", own)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        writeln!(c, "{}", json!({ "id": 1, "method": "login", "params": { "login": miner } })).unwrap();
+        let mut answer = String::new();
+        let _ = c.read_to_string(&mut answer);
+        answer
+    };
+    // in the first 10 seconds the reason is another one: its clock
+    let first = ask();
+    let answer = if first.contains("The clock of this node is not compared with its peers yet") { std::thread::sleep(Duration::from_secs(11)); ask() } else { first };
     assert!(answer.contains("Mining waits: the newest block of this node is old"), "{answer}\n{}", n.log());
 }
 /// A peer names a tip that is higher than the network can be by its listed start: the log of the node says why it does not follow
@@ -463,39 +478,34 @@ fn a_wrong_start_in_the_list_shows_itself_at_the_next_start() {
         assert_eq!(n.log().contains("START TIME DIFFERS"), differs, "{}", n.log());
     }
 }
-/// A node that followed X's chain before there was a checkpoint: it gets A's chain, leaves X's, and says so
+/// A node that followed X's chain before there was a checkpoint: it gets A's chain, leaves X's, and says so. The statement about the verified part of the
+/// chain file (src/verified.rs) follows when the branch leaves the file
 #[test]
-fn a_node_on_another_branch_leaves_it_loudly_when_the_checkpoint_comes() { leaves("leaves", rules()); }
-/// The same with RandomX: the statement about the verified part of the chain file (src/verified.rs) follows when the branch leaves the file
-#[test]
-fn with_randomx_the_verified_part_follows_when_a_branch_is_left() {
-    let mut r = rules();
-    r["randomxHeight"] = json!(1); r["randomxInitialWork"] = json!(16);
-    let xdir_files = leaves("leaves-rx", r);
-    let (chain, statement, log) = (xdir_files.0, xdir_files.1.unwrap(), xdir_files.2);
+fn a_node_on_another_branch_leaves_it_loudly_when_the_checkpoint_comes() {
+    let (chain, statement, log) = leaves("leaves", rules());
     let part = &chain[..statement["bytes"].as_u64().unwrap() as usize];
     assert_eq!(statement["sha256"], json!(jj_core::chain::sha(part)), "it speaks of the file without the branch");
     let (all, known) = (chain.lines().count(), part.lines().count());
     assert!(known > 0 && log.contains(&format!("the first {known} lines were verified by this node before")) && log.contains(&format!("{all} lines read, the proof of work of {} blocks computed", all - known)), "{all} {known} {log}");
 }
 /// returns the chain file and the statement as the first run left them, and the log of the next one
-fn leaves(name: &str, rules: Value) -> (String, Option<Value>, String) {
+fn leaves(name: &str, rules: Value) -> (String, Value, String) {
     let d = Dir::new(name);
     let miner = |port: u16, rate: &str| {
         let dir = d.0.join(port.to_string());
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("rules.json"), rules.to_string()).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
-        c.args(["node", "--discovery", "0", "--difficulty", "8", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
+        c.args(["node", "--discovery", "0", "--rate", rate, "--port", &port.to_string(), "--data"]).arg(&dir);
         Node::start(c, port, &d)
     };
-    // X stops at a few blocks; A goes on to more
-    let x = miner(free_port(), "3000");
+    // X stops at a few blocks; A goes on to more, but no faster than another node verifies them
+    let x = miner(free_port(), "6");
     until("X has blocks", 60, || x.height() >= 3);
     let xdir = d.0.join(x.port.to_string());
     drop(x);
     let foreign: Vec<String> = std::fs::read_to_string(xdir.join("zincir.jsonl")).unwrap().lines().map(String::from).collect();
-    let a = miner(free_port(), "3000");
+    let a = miner(free_port(), "6");
     let n = foreign.len() as i64;
     until("A has more blocks", 120, || a.height() >= n + 4);
     let block = a.chain()[n as usize + 2].clone();
@@ -512,7 +522,7 @@ fn leaves(name: &str, rules: Value) -> (String, Option<Value>, String) {
     assert_eq!(std::fs::read_to_string(xdir.join(&name)).unwrap().lines().map(String::from).collect::<Vec<_>>(), foreign, "nothing is deleted");
     let kept = std::fs::read_to_string(xdir.join("zincir.jsonl")).unwrap();
     assert!(foreign.iter().all(|l| !kept.contains(l.as_str())));
-    let statement = std::fs::read(xdir.join(jj_core::verified::FILE)).ok().map(|s| serde_json::from_slice(&s).unwrap());
+    let statement = serde_json::from_slice(&std::fs::read(xdir.join(jj_core::verified::FILE)).unwrap()).unwrap();
     // started again: the chain file loads without a warning, and the branch is still named
     let node = Node::known(&d, port, &xdir, &k, &[&a.url()], Some(&file), &[("mine", "0")]);
     until("started again", 30, || node.reached());
@@ -538,6 +548,47 @@ fn the_explicit_option_starts_without_a_checkpoint() {
     }
 }
 /// The first start writes the node's key into the folder. If the start then ends, because another program has the port, the yes of its user still counts for the next one
+/// `--prober` names the prober of a new network. It goes into the rules, so a start without the option follows the same ones. Where rules are there already it has to
+/// agree with them: else one start of one node would judge records by a rule of its own
+#[test]
+fn the_prober_of_a_new_network_stands_in_its_rules() {
+    let d = Dir::new("prober");
+    let (dir, port) = (d.0.join("n"), free_port());
+    let (dir_text, port_text) = (dir.to_string_lossy().to_string(), port.to_string());
+    let [a, b] = [1, 2].map(|n| jj_core::wallet::account_from_seed([n; 32]).address);
+    let new = ["node", "--port", &port_text, "--data", &dir_text, "--network", "join-1", "--block-time", "1", "--discovery", "0", "--mine", "0"];
+    // the hash of the rules that a node with these options follows
+    let follows = |more: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
+        c.args(new).args(more).env("JJ_DATA", &d.0).env_remove("JJ_INPUT");
+        let n = Node::start(c, port, &d);
+        until("the node answers", 30, || n.get("/status").is_some());
+        n.get("/status").unwrap()["rulesHash"].as_str().unwrap().to_string()
+    };
+    // a wrong address: before there is a folder
+    let (code, out) = jjnet(&[&new[..], &["--prober", &a[1..]]].concat(), &d.0);
+    assert!(code == 3 && out.contains("not a JJ address") && !dir.exists(), "{code} {out}");
+    let with = follows(&["--prober", &a]);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("rules.json")).unwrap()).unwrap();
+    assert_eq!((&kept["probers"], jj_core::rules::hash(&kept)), (&json!([a]), with.clone()));
+    assert_eq!([follows(&[]), follows(&["--prober", &a])], [with.clone(), with], "without the option, and with it once more");
+    // another one is refused, and the folder stays byte for byte; so where the rules name nobody
+    let refused = |dir: &Path| {
+        let before = all(dir);
+        let (code, out) = jjnet(&["node", "--port", &port_text, "--data", &dir.to_string_lossy(), "--prober", &b], &d.0);
+        assert!(code == 3 && out.contains(&format!("PROBER MISMATCH: the rules of this network do not name the prober {b}")) && out.contains(". Nothing was changed"), "{code} {out}");
+        assert!(all(dir) == before, "something changed in {}", dir.display());
+    };
+    refused(&dir);
+    let other = d.0.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("rules.json"), rules().to_string()).unwrap();
+    refused(&other);
+    // rules that come from a peer by their hash: the same, and they are not kept
+    let third = d.0.join("third");
+    let (code, out) = jjnet(&["node", "--port", &port_text, "--data", &third.to_string_lossy(), "--rules-hash", &jj_core::rules::hash(&rules()), "--peers", &serves(rules()), "--prober", &b], &d.0);
+    assert!(code == 3 && out.contains("PROBER MISMATCH") && !third.join("rules.json").exists() && !third.join("zincir.jsonl").exists(), "{code} {out}");
+}
 #[test]
 fn a_yes_outlives_a_first_start_that_finds_its_port_taken() {
     let d = Dir::new("taken");
@@ -560,7 +611,7 @@ fn a_chain_in_a_foreign_folder_does_not_skip_the_first_checks() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("rules.json"), rules().to_string()).unwrap();
     // a chain with one block, made by a node that was told to trust its peers; then the folder forgets that
-    let n = Node::known(&d, port, &dir, &k, &[], None, &[("mine", "1"), ("rate", "20000"), ("trust-peers-from-genesis", "1")]);
+    let n = Node::known(&d, port, &dir, &k, &[], None, &[("mine", "1"), ("trust-peers-from-genesis", "1")]);
     until("a block", 60, || n.height() > 0);
     drop(n);
     let join = dir.join("join.json");
@@ -590,9 +641,9 @@ fn a_chain_in_a_foreign_folder_does_not_skip_the_first_checks() {
     let n = Node::known(&d, port, &dir, &k, &[], None, &[("mine", "0")]);
     until("running", 20, || n.height() > 0);
 }
-/// a named network has times, the strict block form and the fee rule from block 1: a new one gets them, and rules without them start nothing
+/// a new network gets no key of jjnet 0.2, and rules with one of them start nothing
 #[test]
-fn a_named_network_starts_only_with_the_three_rules() {
+fn a_network_starts_only_without_the_keys_of_jjnet_0_2() {
     let d = Dir::new("three");
     let start = |dir: &Path, more: &[&str]| {
         let port = free_port().to_string();
@@ -611,19 +662,15 @@ fn a_named_network_starts_only_with_the_three_rules() {
     let _ = p.kill(); let _ = p.wait();
     assert!(runs, "the new network runs");
     let r: Value = serde_json::from_slice(&std::fs::read(made.join("rules.json")).unwrap()).unwrap();
-    for k in ["timedHeight", "strictBlockHeight", "feeHeight"] { assert_eq!(r[k], 1, "{k}"); }
-    // options that contradict it: refused, and no rules file stays that would stop the next start too
-    let not = d.0.join("not");
-    refused(&mut start(&not, &["--network", "three-1", "--block-time", "1", "--fee-height", "5"]), "needs feeHeight 1 (it is 5)");
-    assert!(!not.join("rules.json").exists());
-    // a rules file without one of them
-    for k in ["timedHeight", "strictBlockHeight", "feeHeight"] {
+    const OLD: [&str; 18] = ["timedHeight", "timeHeight", "strictBlockHeight", "blockLimitHeight", "feeHeight", "networkSigHeight", "transferHeight", "nameCommitHeight", "finalityMembers", "finalityMin", "finalityV2Height", "finalityV2Start", "scoreHeight", "proberSetHeight", "proberRecordHeight", "randomxHeight", "difficulty", "initialWork"];
+    for k in OLD { assert!(r.get(k).is_none(), "{k}"); }
+    for k in OLD {
         let dir = d.0.join(k);
         std::fs::create_dir_all(&dir).unwrap();
         let mut old = r.clone();
-        old.as_object_mut().unwrap().remove(k);
+        old[k] = json!(1);
         std::fs::write(dir.join("rules.json"), old.to_string()).unwrap();
-        refused(&mut start(&dir, &[]), &format!("needs {k} 1 (it is not set)"));
+        refused(&mut start(&dir, &[]), &format!("these rules are of a network of jjnet 0.2 (they have {k})"));
     }
 }
 /// `finality-halt.json` can hold a decision, and the block in it limits the chain like a checkpoint. In a folder of somebody else it is not our decision
@@ -632,7 +679,7 @@ fn a_decided_halt_in_a_foreign_folder_decides_nothing() {
     let d = Dir::new("halt");
     let (port, dir, k) = (free_port(), d.0.join("n"), Key::throwaway());
     let mut r = rules();
-    for (n, v) in [("probers", json!([])), ("stateDepth", json!(7)), ("finalityV2Height", json!(8)), ("finalityV2Start", json!({ "height": 2, "hash": "0".repeat(64) }))] { r[n] = v; }
+    for (n, v) in [("probers", json!([])), ("stateDepth", json!(7))] { r[n] = v; }
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("rules.json"), r.to_string()).unwrap();
     std::fs::write(dir.join("finality-halt.json"), json!({ "reason": "conflicting finals", "fork": 3, "time": 5, "resolved": "c".repeat(64) }).to_string()).unwrap();

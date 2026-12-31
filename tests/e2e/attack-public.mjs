@@ -48,7 +48,7 @@ const height = async () => (await request(MAIN, '/tip')).j?.yukseklik ?? -1;
 try {
   mkdirSync(dataDir, { recursive: true });
   const w = wallet();
-  proc = spawn(NODE, ['--port', String(MAIN), '--name', 'target', '--data', dataDir, '--difficulty', '8', '--rate', '4000', '--network', 'attack-1', '--block-time', '1', '--fee-height', '1', '--reward', w.address,
+  proc = spawn(NODE, ['--port', String(MAIN), '--name', 'target', '--data', dataDir, '--randomx-initial-work', '16', '--rate', '4000', '--network', 'attack-1', '--block-time', '1', '--reward', w.address,
     '--public-port', String(PUBLIC), '--public-ip', '127.0.0.1', '--discovery-interval', '2'], { stdio: 'ignore' });
   await until(async () => (await height()) >= 0, 30000);
   // source address check: can we connect from 127.0.0.2 (loopback addresses)

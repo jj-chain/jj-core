@@ -1,6 +1,8 @@
 // A whole swap of JJ against NIM between two people (src/swap_run.rs), on a real JJ chain in memory and a small model of Nimiq's chain that follows the
 // rules of its locks. Every way to stop in the middle has to end with both paid or both refunded. Run: cargo test --release --test swap_run
-use jj_core::chain::{Chain, Config, MIN_FEE, UNIT};
+#[path = "common/work.rs"]
+mod work;
+use jj_core::chain::{Chain, MIN_FEE, UNIT};
 use jj_core::deal::*;
 use jj_core::nimiq::{self, read_address, write_address, Nimiq};
 use jj_core::swap_run::*;
@@ -21,15 +23,14 @@ const NIM: u64 = 100_000;
 struct Node { z: RefCell<Chain>, now: Cell<i64>, hides: Cell<i64> }
 impl Node {
     fn new() -> Node {
-        let r = json!({ "network": "jj-x", "networkSigHeight": 1, "timedHeight": 1, "initialWork": 2, "feeHeight": 1, "strictBlockHeight": 1, "swapHeight": 1 });
-        Node { z: RefCell::new(Chain::new_(Config::from_rules(&r, 1))), now: Cell::new(1_800_000_000_000), hides: Cell::new(0) }
+        let r = json!({ "network": "jj-x", "randomxInitialWork": 2, "swapHeight": 1 });
+        Node { z: RefCell::new(Chain::new_(work::by(&r))), now: Cell::new(1_800_000_000_000), hides: Cell::new(0) }
     }
     fn block(&self, miner: &str) {
         let mut z = self.z.borrow_mut();
         let tip = z.tip.clone();
-        // the difficulty is not what is tried here
-        let (mut b, work) = z.candidate(miner, 500, self.now.get());
-        jj_core::chain::find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        let (mut b, _) = z.candidate(miner, 500, self.now.get());
+        work::find(&mut b);
         z.add_block(&b, i64::MAX).unwrap_or_else(|e| panic!("{} on {}", e, tip));
     }
 }
@@ -658,7 +659,7 @@ fn test_coins_and_real_ones_are_kept_apart() {
 fn an_address_with_something_waiting_is_refused() {
     let b = Both::new("NIM");
     let a = b.asked();
-    let t = jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, 5, MIN_FEE, 0, Some("jj-x"));
+    let t = jj_core::wallet::transfer_tx_(&b.seller.keys.jj, &b.buyer.keys.jj.address, 5, MIN_FEE, 0, "jj-x");
     assert_eq!(b.jj.send(&t).unwrap()["sonuc"], json!(null));
     assert!(b.with(&b.seller, |w| lock(&a, &b.seller.keys, w, None, None)).unwrap_err().contains("waiting"));
 }

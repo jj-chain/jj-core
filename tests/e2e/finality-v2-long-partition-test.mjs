@@ -3,7 +3,7 @@
 // through small TCP links in this process; cutting the links makes three sides without stopping any node:
 //   {A,B,C}: 3 of 5, they mine          {D}: mines alone          {I}: --mine 0, so its tip stays at the cut
 // Every node runs with --discovery 0. Test-chain values: E = 40, L = 40, K = 2, stateDepth 30, one block per second;
-// finality v2 starts from a block of the running chain at a future height H (lib/finality-start.mjs).
+// the rules name the five as first members (lib/first-members.mjs).
 //
 // What the rules say (src/finality.rs, README "--allow-deep-reorg"):
 //   1. During the cut nobody finalizes at first: 3 of 5 is not more than 2/3. Members without a vote record for L blocks leave the
@@ -26,8 +26,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
-import { pinFinalityStart } from './lib/finality-start.mjs';
 import { freePorts } from './lib/ports.mjs';
+import { addresses, allScored } from './lib/first-members.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -42,7 +42,6 @@ const U = (port) => 'http://127.0.0.1:' + port;
 const until = async (condition, s) => { const end = Date.now() + s * 1000; while (Date.now() < end) { if (await condition()) return true; await sleep(250); } return false; };
 
 const E = 40;
-let H = 0;                                        // finalityV2Height, set once the start block is known
 const [A, B, C, D, I, A_TO_D, D_TO_A, A_TO_I, I_TO_A] = await freePorts(9);
 const ALL = [A, B, C, D, I], SIDE = [A, B, C];
 const NAMES = new Map([[A, 'A'], [B, 'B'], [C, 'C'], [D, 'D'], [I, 'I']]);
@@ -72,10 +71,11 @@ const heal = () => { linked = true; };
 const PEERS = { [A]: [B, C, A_TO_D, A_TO_I], [B]: [A, C], [C]: [A, B], [D]: [D_TO_A], [I]: [I_TO_A] };
 const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address'], { encoding: 'utf8' }).stdout?.trim();
 const rewards = new Map(ALL.map((p) => [p, wallet().address]));
+const FIRST = addresses(JJNET, ALL.map((p) => join(temp, 'd' + p)));
 const start = (port, mine) => {
-  const p = spawn(NODE, ['--port', String(port), '--name', NAMES.get(port), '--peers', PEERS[port].map(U).join(','), '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
+  const p = spawn(NODE, ['--port', String(port), '--name', NAMES.get(port), '--peers', PEERS[port].map(U).join(','), '--randomx-initial-work', '16', '--rate', '10', '--prober', proberAddress,
     '--data', join(temp, 'd' + port), '--reward', rewards.get(port), '--network', 'finality-4', '--block-time', '1', '--finality-epoch-blocks', String(E),
-    '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2', '--state-depth', '30', '--discovery', '0', ...(mine ? [] : ['--mine', '0'])], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2', '--state-depth', '30', '--discovery', '0', '--first-members', FIRST.join(','), ...(mine ? [] : ['--mine', '0'])], { stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
   processes.set(port, p);
 };
@@ -97,11 +97,7 @@ try {
   let st = [];
   await until(async () => (await status(ALL)).every(Boolean), 40);
   processes.set('prober', spawn(JJNET, ['prober', '--nodes', ALL.map(U).join(','), '--key', proberKey, '--interval', '2'], { stdio: 'ignore' }));
-  const stop = async (ports) => { for (const p of ports) { processes.get(p)?.kill(); processes.delete(p); } await sleep(1000); };
-  const pin = await pinFinalityStart({ ports: ALL, members: ALL, get, url: U, dataDir: (p) => join(temp, 'd' + p), stop, start: (p) => start(p, p !== I) });
-  need('the start block is set and the nodes run again', pin !== null);
-  H = pin.H;
-  const up = await until(async () => { st = await status(ALL); return st.every((s) => s?.finalityV2?.active && fin(s) >= H + 2 && s.finalityV2.epochSetSize === 5); }, 240);
+  const up = await until(async () => { st = await status(ALL); return st.every((s) => s?.finalityV2?.active && fin(s) >= 4 && s.finalityV2.epochSetSize === 5) && allScored(st); }, 240);
   need(`start: five members, v2 finality on every node (finals ${st.map(fin)})`, up, brief(st));
 
   // ---- 1. the cut, until A B C have a RECOVERY final and D's own branch is deeper than E

@@ -1,12 +1,13 @@
 // Locked swaps (rules key `swapHeight`; docs/SPECIFICATION.md, 5.6): the rules, the attacks that the rules answer, and a simple second model of the
 // whole ledger for random histories with reorganizations. Run: cargo test --release --test swap_rules
-use jj_core::chain::{apply_tx, find_work, payouts_sorted, sha, tx_fee, Chain, Config, MIN_FEE, UNIT};
+use jj_core::chain::{apply_tx, payouts_sorted, sha, tx_fee, Chain, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 #[path = "common/net.rs"]
 mod net;
+use net::work;
 use net::{signed, NET};
 
 const MINUTE: i64 = 60_000;
@@ -19,7 +20,7 @@ fn rules(values: Value) -> Value {
 /// a chain with its own clock
 struct Net { z: Chain, time: i64 }
 impl Net {
-    fn new(r: Value) -> Net { let c = Config::from_rules(&r, 1); c.check_params().expect("rules"); Net { z: Chain::new_(c), time: 1_000_000_000_000 } }
+    fn new(r: Value) -> Net { let c = work::by(&r); c.check_params().expect("rules"); Net { z: Chain::new_(c), time: 1_000_000_000_000 } }
     /// with coins for these accounts
     fn funded(r: Value, who: &[&Account]) -> Net { let mut n = Net::new(r); for a in who { n.mine(a, vec![]); } n }
     fn make(&self, parent: &str, miner: &str, txs: Vec<Value>, time: i64) -> Value {
@@ -27,8 +28,8 @@ impl Net {
         let fees: i64 = txs.iter().map(tx_fee).sum();
         let payouts: Map<String, Value> = payouts_sorted(&self.z.states[parent], &self.z.config, height, miner, fees).into_iter().map(|(k, v)| (k, json!(v))).collect();
         let work = self.z.next_work(parent) as i64;
-        let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": self.z.config.difficulty, "txler": txs, "odeme": payouts, "nonce": 0, "zaman": time, "is": work });
-        find_work(&mut b, Some(work), self.z.config.difficulty, 0, u64::MAX).expect("work");
+        let mut b = json!({ "yukseklik": height, "onceki": parent, "kazan": miner, "zorluk": 0, "txler": txs, "odeme": payouts, "nonce": 0, "zaman": time, "is": work });
+        work::find(&mut b);
         b
     }
     fn give(&mut self, b: &Value) -> Result<(), &'static str> { let r = self.z.add_block(b, i64::MAX); if r.is_ok() { balanced(&self.z, b["hash"].as_str().unwrap()); } r }
@@ -389,8 +390,7 @@ fn below_the_height_nothing_changes_and_the_rules_have_to_fit() {
     n.mine(&a, vec![]);
     n.mine(&a, vec![]);
     assert_eq!(n.check(&l(&n)), None, "block 4");
-    let wrong = |k: &str, v: Value| { let mut r = rules(json!({})); r[k] = v; Config::from_rules(&r, 1).check_params().is_err() };
-    for k in ["timedHeight", "feeHeight", "strictBlockHeight"] { assert!(wrong(k, json!(2)) && wrong(k, json!(0)), "{}", k); }
+    let wrong = |k: &str, v: Value| { let mut r = rules(json!({})); r[k] = v; work::by(&r).check_params().is_err() };
     assert!(wrong("params", json!([{ "height": 0, "values": { "swapMinBlocks": 5, "swapMaxBlocks": 4 } }])));
     assert!(wrong("params", json!([{ "height": 9, "values": { "swapMin": MIN_FEE - 1 } }])));
     assert!(!wrong("params", json!([{ "height": 0, "values": { "swapMin": MIN_FEE } }])));

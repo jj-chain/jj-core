@@ -3,7 +3,9 @@
 //
 // The real program runs against a real chain (jj_core::chain::Chain) behind a small node of our own, so what the wallet says about a name can be compared
 // with what the chain then does with it. Every run of the program is also searched for the salts: they may stand in the file next to the keystore only.
-use jj_core::chain::{find_work, name_end, name_taken, Chain, Config, MIN_FEE, UNIT};
+#[path = "common/work.rs"]
+mod work;
+use jj_core::chain::{name_end, name_taken, Chain, MIN_FEE, UNIT};
 use jj_core::wallet::{account, account_from_seed, name_commit_tx, name_reveal_tx, seed, write_keystore, Account};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -33,7 +35,7 @@ impl World {
         for t in &txs { assert_eq!(self.z.add_tx(t), None, "{t}"); }
         let (mut b, _) = self.z.candidate(&self.miner, 200, 0);
         assert_eq!(b["txler"].as_array().unwrap().len(), txs.len(), "every transaction is in the block");
-        find_work(&mut b, None, self.z.config.difficulty, 0, u64::MAX).expect("pow");
+        work::find(&mut b);
         self.z.add_block(&b, i64::MAX).expect("the block is accepted");
         self.height()
     }
@@ -64,8 +66,7 @@ impl World {
             if self.echo && t["tuz"].is_string() { return Some(json!({ "sonuc": t["tuz"] })); }
             // `jjnet raise`: the same terms with a higher fee take the place of the old one (chain.rs, replace_tx)
             if let Some(w) = self.waiting.iter_mut().find(|w| w["gon"] == t["gon"] && w["sira"] == t["sira"] && w["ucret"].as_i64() < t["ucret"].as_i64()) { assert_eq!(w["ozet"], t["ozet"]); *w = t; return Some(json!({ "sonuc": null })); }
-            let mut try_ = self.z.config.clone();
-            try_.difficulty = 1;
+            let try_ = self.z.config.clone();
             let mut d = self.z.state().clone();
             d.height += 1;
             for w in &self.waiting { jj_core::chain::apply_tx(&mut d, w, &try_); }
@@ -121,8 +122,8 @@ struct Run(Option<Child>, bool);
 impl Run { fn kill(&mut self) { self.0.as_mut().unwrap().kill().unwrap(); self.1 = true; } }
 impl Drop for Run { fn drop(&mut self) { if let Some(p) = &mut self.0 { let _ = p.kill(); let _ = p.wait(); } } }
 fn salt(n: u8) -> String { hex::encode([n; 16]) }
-fn commit(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_commit_tx(a, name, &salt(n), 2 * UNIT, MIN_FEE, seq, Some(NET)) }
-fn reveal(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_reveal_tx(a, name, &salt(n), seq, Some(NET)) }
+fn commit(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_commit_tx(a, name, &salt(n), 2 * UNIT, MIN_FEE, seq, NET) }
+fn reveal(a: &Account, name: &str, n: u8, seq: i64) -> Value { name_reveal_tx(a, name, &salt(n), seq, NET) }
 /// as an earlier version wrote it
 fn entry(name: &str, n: u8, tx: &Value) -> Value { json!({ "isim": name, "tuz": salt(n), "depozito": tx["depozito"], "imza": tx["imza"] }) }
 impl Setup {
@@ -131,12 +132,12 @@ impl Setup {
         let dir = std::env::temp_dir().join(format!("jj-names-unfinished-{}-{}", std::process::id(), NO.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
         let words = jj_core::wallet::new_mnemonic();
-        let mut k = write_keystore(&words, PASSWORD, 2).unwrap();
-        k["network"] = json!(NET);
+        let k = write_keystore(&words, PASSWORD, 2, NET).unwrap();
         std::fs::write(dir.join("k.json"), k.to_string()).unwrap();
         let me: Vec<Account> = (0..2).map(|n| account(&seed(&words, ""), n)).collect();
-        let rules = json!({ "network": NET, "networkSigHeight": 1, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
-        let z = Chain::new_(Config::from_rules(&rules, 1));
+        // (with a window of 2 the required work never changes, however fast the blocks come)
+        let rules = json!({ "network": NET, "window": 2, "params": [{ "height": 1, "values": { "nameCommitMaxAge": OLDEST } }] });
+        let z = Chain::new_(work::by(&rules));
         let w = Arc::new(Mutex::new(World { z, rules, miner: me[0].address.clone(), waiting: Vec::new(), given: 0, mines: false, oldest: 0, shift: 0, mute: None, next: None, tip_asked: false, later: Vec::new(), crowd: 0, echo: false, shut: false, below: false, odd: "", asks: Vec::new(), rounds: 0, then: None }));
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let (node, seen) = (format!("http://{}", l.local_addr().unwrap()), w.clone());
@@ -404,7 +405,7 @@ fn an_entry_of_another_network_or_another_wallet_is_not_shown_and_not_lost() {
     let s = Setup::new();
     let (a, b) = (&s.me[0], account_from_seed([2; 32]));
     s.fund(a, 3);
-    let there = |name: &str, n: u8, network: &str| { let mut e = entry(name, n, &name_commit_tx(a, name, &salt(n), UNIT, MIN_FEE, 0, Some("other-test-1"))); e["ag"] = json!(network); e };
+    let there = |name: &str, n: u8, network: &str| { let mut e = entry(name, n, &name_commit_tx(a, name, &salt(n), UNIT, MIN_FEE, 0, "other-test-1")); e["ag"] = json!(network); e };
     let foreign = entry("carol", 3, &commit(&b, "carol", 3, 0));
     s.keep(&[(a, "alice", there("alice", 1, "other-test-1")), (a, "bobby", there("bobby", 2, "")), (&b, "carol", foreign.clone())]);
     let before = s.kept();
@@ -646,7 +647,7 @@ fn a_node_that_is_behind_or_shows_a_part_of_its_queue_stops_nothing() {
     let s = Setup::new();
     begun(&s, true);
     let rules = s.w.lock().unwrap().rules.clone();
-    let old = { let mut w = s.w.lock().unwrap(); let old = std::mem::replace(&mut w.z, Chain::new_(Config::from_rules(&rules, 1))); for _ in 0..4 { w.mine(vec![]); } old };
+    let old = { let mut w = s.w.lock().unwrap(); let old = std::mem::replace(&mut w.z, Chain::new_(work::by(&rules))); for _ in 0..4 { w.mine(vec![]); } old };
     let is = |s: &Setup, why: &str, says: &str| {
         let l = s.list();
         assert_eq!((l["alice"]["state"].as_str(), l["alice"]["why"].as_str(), l["alice"]["height"].as_i64()), (Some("unknown"), Some(why), None));
@@ -762,7 +763,7 @@ fn a_purchase_that_the_file_calls_finished_is_looked_at_all_the_same() {
     let o = s.run(&["name-register", "alice", "--finish"]);
     assert!(o.ok && o.all.contains("step 2/2"), "{}", o.all);
     // its block is some blocks deep on one branch, and on the one that counts it is in none
-    let begin = |s: &Setup| { let mut w = s.w.lock().unwrap(); let z = Chain::new_(Config::from_rules(&w.rules, 1)); std::mem::replace(&mut w.z, z) };
+    let begin = |s: &Setup| { let mut w = s.w.lock().unwrap(); let z = Chain::new_(work::by(&w.rules)); std::mem::replace(&mut w.z, z) };
     let s = Setup::new();
     let tx = begun(&s, true);
     { let mut w = s.w.lock().unwrap(); let t = reveal(&s.me[0], "alice", 1, 1); w.mine(vec![t]); for _ in 0..6 { w.mine(vec![]); } }
@@ -850,7 +851,7 @@ fn a_node_that_starts_anew_between_the_two_steps() {
 #[test]
 fn a_name_that_somebody_got_while_the_node_said_nothing() {
     let b = account_from_seed([2; 32]);
-    // --finish asks for the name before the password, after it, with the look, and before the second step; after the look it asks twice for the height, and a block that came earlier would be seen
+    // --finish asks for the name before the password, after it, with the look, and before the second step; after the look it asks once for the height, and a block that came earlier would be seen
     let gone: fn(&mut World) = |w| { let l = std::mem::take(&mut w.later); w.mine(l); };
     for (what, then) in [
         ("before the second step", (|w| { let l = std::mem::take(&mut w.later); w.mine(l); w.mute = Some(("/name/", 2, "silent")); }) as fn(&mut World)),
@@ -868,7 +869,7 @@ fn a_name_that_somebody_got_while_the_node_said_nothing() {
         let s = Setup::new();
         s.fund(&b, 3);
         begun(&s, true);
-        { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 2, f)))); w.next = Some(then); }
+        { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 1, f)))); w.next = Some(then); }
         let before = s.w.lock().unwrap().balance(&s.me[0]);
         let o = s.run(&["name-register", "alice", "--finish"]);
         assert!(!o.ok && !o.all.contains("step 2/2"), "{what}: {}", o.all);
@@ -906,7 +907,7 @@ fn a_name_that_somebody_got_while_the_node_said_nothing() {
         let mute: fn(&mut World) = |w| w.mute = Some(("/", 9999, "silent"));
         { let mut w = s.w.lock().unwrap();
             // as above: after the look, before the owner is asked for
-            if sent { w.then = Some(("/tx", 1, mute)); } else { w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 2, f)))); w.next = Some(|w| w.mute = Some(("/name/", 9999, "silent"))); } }
+            if sent { w.then = Some(("/tx", 1, mute)); } else { w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 1, f)))); w.next = Some(|w| w.mute = Some(("/name/", 9999, "silent"))); } }
         if sent { s.w.lock().unwrap().mute = Some(("/seq/", 1, "silent")); }
         let o = s.end_within(s.start(&["name-register", "alice", "--finish"]), 180);
         assert!(!o.ok && !o.all.contains("step 2/2") && s.w.lock().unwrap().given == usize::from(sent), "{}", o.all);
@@ -916,7 +917,7 @@ fn a_name_that_somebody_got_while_the_node_said_nothing() {
     let s = Setup::new();
     s.fund(&b, 3);
     begun(&s, true);
-    { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 2, f)))); w.next = Some(gone); }
+    { let mut w = s.w.lock().unwrap(); w.mine(vec![commit(&b, "alice", 20, 0)]); for _ in 0..3 { w.mine(vec![]); } w.later = vec![reveal(&b, "alice", 20, 1)]; w.then = Some(("/name/", 3, |w| w.then = w.next.take().map(|f| ("/tip", 1, f)))); w.next = Some(gone); }
     let o = s.run(&["name-register", "alice", "--finish"]);
     assert!(!o.ok && o.all.contains("alice.jj was registered first by") && !o.all.contains("asked again"), "{}", o.all);
 }
@@ -1053,7 +1054,7 @@ fn a_node_that_is_behind_does_not_make_a_purchase_older() {
     let s = Setup::new();
     let tx = begun(&s, true);
     let made = s.kept()[format!("{}|alice", s.me[0].address)]["yapildi"].clone();
-    let old = { let mut w = s.w.lock().unwrap(); let z = Chain::new_(Config::from_rules(&w.rules, 1)); std::mem::replace(&mut w.z, z) };
+    let old = { let mut w = s.w.lock().unwrap(); let z = Chain::new_(work::by(&w.rules)); std::mem::replace(&mut w.z, z) };
     s.fund(&s.me[0], 4);
     let o = s.run(&["name-register", "alice"]);
     assert!(!o.ok && o.all.contains("No new deposit was locked") && s.w.lock().unwrap().waiting.is_empty(), "{}", o.all);
@@ -1329,7 +1330,7 @@ fn somebody_else_is_faster() {
     let s = Setup::new();
     s.fund(&b, 3);
     let tx = begun(&s, false);
-    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); w.mine(vec![commit(&b, "alice", 20, 0)]); w.mine(vec![]); w.mine(vec![tx]); w.mine(vec![reveal(&b, "alice", 20, 1)]); w.rules["params"][0]["values"]["nameCommitMinAge"] = json!(4); let c = Config::from_rules(&w.rules, 1); w.z.config = c; }
+    { let mut w = s.w.lock().unwrap(); w.waiting.clear(); w.mine(vec![commit(&b, "alice", 20, 0)]); w.mine(vec![]); w.mine(vec![tx]); w.mine(vec![reveal(&b, "alice", 20, 1)]); w.rules["params"][0]["values"]["nameCommitMinAge"] = json!(4); let c = work::by(&w.rules); w.z.config = c; }
     assert_eq!((s.list()["alice"]["depositBack"].as_bool(), s.list()["alice"]["wait"].as_i64()), (Some(true), Some(2)));
     assert!(s.run(&["names-unfinished"]).all.contains("comes back after 2 more blocks with: name-register alice"));
     let (before, p) = (s.w.lock().unwrap().balance(&s.me[0]), s.start(&["name-register", "alice", "--finish"]));

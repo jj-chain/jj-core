@@ -28,7 +28,7 @@ node tests/e2e/<name>.mjs
 | `rules-source-test.mjs` | A joining node takes the rules of a network only from a rules file or with the right `--rules-hash`, and drops peers with other rules. | |
 | `data-dir-test.mjs` | What a node does at the start when its data directory is damaged or incomplete. | |
 | `activation-test.mjs` | New rules become active at a future height on a running network, also for a node that gets the rules file late. | |
-| `mining-test.mjs` | A RandomX chain grows from the blocks of miners that are connected to the miner endpoint. | `[version]`: a plain argument, the RandomX version, 1 if left out |
+| `mining-test.mjs` | A chain grows from the blocks of miners that are connected to the miner endpoint. | `[version]`: a plain argument, the RandomX version, 1 if left out |
 | `fee-test.mjs` | Sites need their stake all the time, a higher fee gets into a full queue, and it comes first in a block. | |
 | `faucet-test.mjs` | The test faucet is off by default and refuses requests that come from a web page of another site. | |
 
@@ -54,12 +54,12 @@ node tests/e2e/<name>.mjs
 
 | Suite | What it checks | Options |
 |---|---|---|
-| `finality-v2-test.mjs` | Finality v2 starts at a future height on a running chain of three nodes and advances. | |
+| `finality-v2-test.mjs` | Finality v2 on three nodes that the rules name as first members: nothing is final while one is missing, then it advances. | |
 | `finality-v2-partition-test.mjs` | Finality v2 during and after short partitions, and the removal of a member that votes twice for one height. | |
 | `finality-v2-long-partition-test.mjs` | What each side of a partition longer than an epoch does, during the cut and after it. | |
 | `finality-v2-resync-test.mjs` | A node that was cut off for long loads the chain of the others as a whole, or refuses if the cut was too long. | |
-| `rx-finality-test.mjs` | Finality goes on when a chain switches from SHA-256 to RandomX. | |
-| `prober-record-test.mjs` | Compact prober records keep every round once and in order while the prober runs across the height at which they start. | |
+| `rx-finality-test.mjs` | Finality goes on when the key of RandomX changes. | |
+| `prober-record-test.mjs` | The records of a prober keep every round once and in order, and a node's results are those that it gave. | |
 
 ### Wallet, mail, sites and offers
 
@@ -94,7 +94,7 @@ node tests/e2e/<name>.mjs
 
 | Suite | What it checks | Options |
 |---|---|---|
-| `two-versions-test.mjs` | A network keeps one chain while its nodes are upgraded one after the other, and on the way back. | `--old <jjnet>` (required), `--new <jjnet>`: the programs of the earlier and of the newer version; without `--new` it takes the one in `target/release` |
+| `two-versions-test.mjs` | A network keeps one chain while its nodes are upgraded one after the other, and on the way back. With an earlier version of 0.2: each program refuses the folder and the rules of the other, and changes nothing in it. | `--old <jjnet>` (required), `--new <jjnet>`: the programs of the earlier and of the newer version; without `--new` it takes the one in `target/release` |
 
 ## When they run
 
@@ -106,7 +106,7 @@ node tests/e2e/<name>.mjs
 |---|---|
 | `lib/address.mjs` | Converts between the readable address (`jj1...`) and the public key on the chain. |
 | `lib/bip39-english.txt` | The English list of 2048 words for the wallet's mnemonics, read by `lib/keystore.mjs`. |
-| `lib/finality-start.mjs` | Switches a running test network to finality v2 the way a real one is switched. |
+| `lib/first-members.mjs` | The identities of the nodes of a new test network before its first block, for `firstMembers` in the rules. |
 | `lib/keystore.mjs` | Makes wallet keys from a mnemonic, and the keystore file encrypted with a password. For tests only. |
 | `lib/mailbox.mjs` | Builds signed site manifests, mailboxes, and sealed mail and messages. |
 | `lib/ports.mjs` | Chooses free ports for the nodes of a suite and notices when a node does not start. |

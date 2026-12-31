@@ -23,13 +23,14 @@ const line = net.createServer((a) => {
   const b = net.connect(MINER, '127.0.0.1');
   for (const [from, to] of [[a, b], [b, a]]) { from.on('data', (d) => setTimeout(() => { if (!to.destroyed) to.write(d); }, DELAY)); from.on('end', () => setTimeout(() => to.end(), DELAY)); from.on('error', () => to.destroy()); }
 }).listen(LINE, '127.0.0.1');
-const rules = JSON.stringify({ network: 'catch-up-test', networkSigHeight: 1, difficulty: 8, timedHeight: 1, blockTime: 150, window: 20, initialWork: 1000, feeHeight: 1, strictBlockHeight: 1 });
+// each block needs work 1, so the miner's --rate says how many blocks a second it finds
+const rules = JSON.stringify({ network: 'catch-up-test', blockTime: 150, window: 2, randomxInitialWork: 1 });
 const run = new Map();
 const start = (port, extra) => { const d = join(temp, 'n' + port); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'rules.json'), rules); const p = spawn(EXE, ['node', '--port', String(port), '--name', 'n' + port, '--data', d, ...extra]); p.log = ''; p.stdout.on('data', (x) => { p.log += x; }); p.stderr.on('data', (x) => { p.log += x; }); p.gone = new Promise((r) => p.on('exit', r)); run.set(port, p); };
 const stop = async (port) => { run.get(port).kill(); await run.get(port).gone; };
 const home = () => start(HOME, ['--mine', '0', '--peers', u(LINE), '--address', 'http://127.0.0.1:9']);
 try {
-  start(MINER, ['--mine', '1', '--rate', '8000']);
+  start(MINER, ['--mine', '1', '--rate', '8']);
   home();
   check('the node at home follows', await waitUntil(async () => (await height(HOME)) >= 10, { most: 90 }));
   await stop(HOME);
@@ -37,7 +38,7 @@ try {
   check('it is off while 700 blocks are found', await waitUntil(async () => (await height(MINER)) >= off + 700, { most: 300 }), String(await height(MINER)));
   await stop(MINER);
   start(MINER, ['--mine', '0']);
-  await waitUntil(async () => !!(await tip(MINER)), { most: 30 });
+  await waitUntil(async () => !!(await tip(MINER)), { most: 90 });
   const begun = Date.now(), before = connections;
   home();
   const back = await waitUntil(async () => { const [a, b] = [await tip(MINER), await tip(HOME)]; return !!a?.tepe && a.tepe === b?.tepe; }, { most: 90 });

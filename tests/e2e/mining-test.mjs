@@ -1,5 +1,5 @@
-// End-to-end test of a RandomX chain (Rust nodes + the test miner; free ports, also for the miner endpoint; temporary folder; never touches a live network).
-// The chain starts with the RandomX rule from the first block. The nodes do not mine themselves: blocks come from miners connected to the miner endpoint.
+// End-to-end test of mining (Rust nodes + the test miner; free ports, also for the miner endpoint; temporary folder; never touches a live network).
+// The nodes do not mine themselves: blocks come from miners connected to the miner endpoint.
 // Usage: node tests/e2e/mining-test.mjs [version=1]
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const get = async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(5000) }); return r.ok ? await r.json() : null; } catch { return null; } };
 const post = async (url, body) => { try { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) }); return await r.json(); } catch { return null; } };
 const u = (port) => 'http://127.0.0.1:' + port;
-const start = (port, options) => { const dir = join(temp, 'd' + port); mkdirSync(dir, { recursive: true }); const p = spawn(NODE, ['--port', String(port), '--name', 'n' + port, '--data', dir, '--discovery-interval', '2', '--difficulty', '8', ...options], { stdio: 'ignore' }); processes.set(port, p); return p; };
+const start = (port, options) => { const dir = join(temp, 'd' + port); mkdirSync(dir, { recursive: true }); const p = spawn(NODE, ['--port', String(port), '--name', 'n' + port, '--data', dir, '--discovery-interval', '2', '--randomx-initial-work', '16', ...options], { stdio: 'ignore' }); processes.set(port, p); return p; };
 const until = async (condition, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await condition()) return Date.now() - t; await sleep(400); } return -1; };
 const ready = (port) => started(processes.get(port), port, async () => !!(await get(u(port) + '/tip')));
 // runs the test miner: (exit code, output)
@@ -35,10 +35,10 @@ const [A, B, C, MINERS] = await freePorts(4);
 try {
   console.log('RandomX v' + VERSION);
   const k1 = wallet(), k2 = wallet(), k3 = wallet(), x = wallet();
-  start(A, ['--network', 'mining-1', '--block-time', '3', '--randomx-height', '1', '--randomx-version', VERSION, '--randomx-initial-work', '16', '--randomx-epoch', '4', '--randomx-lag', '1', '--mine', '0', '--stratum', String(MINERS)]); await ready(A);
+  start(A, ['--network', 'mining-1', '--block-time', '3', '--randomx-version', VERSION, '--randomx-epoch', '4', '--randomx-lag', '1', '--mine', '0', '--stratum', String(MINERS)]); await ready(A);
   start(B, ['--peers', u(A), ...await joinArgs(u(A)), '--mine', '0']); await ready(B);
   const rulesB = await get(u(B) + '/rules');
-  check('the second node learned the RandomX rule from its peer', rulesB?.randomxHeight === 1 && String(rulesB?.randomxVersion) === VERSION, JSON.stringify(rulesB));
+  check('the second node learned the RandomX rules from its peer', rulesB?.randomxEpoch === 4 && String(rulesB?.randomxVersion) === VERSION, JSON.stringify(rulesB));
   const bad = await rawRequest({ id: 1, jsonrpc: '2.0', method: 'login', params: { login: 'invalid-address', pass: 'x' } });
   check('a miner with an invalid reward address is not let in', !!bad?.error && !bad?.result, JSON.stringify(bad));
 

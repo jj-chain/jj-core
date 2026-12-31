@@ -50,7 +50,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/finality.rs`, `src/votelog.rs`, `src/bond.rs` | Finality v2: its rules, the log of the votes that this node signed, the bonds of the members. |
 | `src/rules.rs` | Where the rules of a node come from, and how the rules of a peer are compared with them. |
 | `src/chain_file.rs`, `src/appends.rs`, `src/verified.rs` | Files that must be whole after a crash; the files that only grow; which part of the chain file this node has verified before. |
-| `src/resync.rs`, `src/final_claims.rs`, `src/early_sigs.rs` | Loading a fork that is deeper than `stateDepth`; finals that peers claim; finality signatures that arrive before their block. |
+| `src/resync.rs`, `src/final_claims.rs` | Loading a fork that is deeper than `stateDepth`; finals that peers claim. |
 | `src/p2p.rs`, `src/peers.rs`, `src/names.rs` | The encrypted transport between nodes; which peers a node chooses; looking up the name of a peer. |
 | `src/randomx.rs` | The bindings to the RandomX library. |
 | `src/probes.rs` | The compact records of the probers. |
@@ -102,13 +102,13 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
 
 - `--network` names a new chain; it has block times, the strict block form and fees from block 1. A node refuses to start, or to talk to peers, if the network name does not match.
 - `--block-time` (in seconds) is only needed when the data directory is new. The node writes the chain's rules to
-  `rules.json` there, the start difficulty (`--difficulty`, 16) included. A `--difficulty` that contradicts the rules stops the start.
+  `rules.json` there, with the work of the first blocks (`--randomx-initial-work`, 1000: about half a minute for one thread).
 - The node mines by default; `--mine 0` turns mining off. `--reward <address>` sets where block rewards go.
   A program on the same computer can start and stop it while the node runs (`POST /mine`, PROTOCOL.md); the node keeps that choice in `join.json`,
   and an option on the command line still wins. An address that is not a JJ address stops the start.
 - `--mining-thread <n>` sets how many threads mine (1; a node made by the setup starts with half the cores), always at the lowest priority.
   `--mine-only-idle 1` mines only while nobody uses mouse or keyboard. `--mine-low-priority 1` goes on at a quarter of the speed meanwhile. Both work on Windows only.
-- `--stratum 1` lets a miner such as xmrig work for the node, once the chain's rules have RandomX (`randomxHeight`): it listens on `127.0.0.1`, at `--port + 20` or at the port given instead of `1`, and only this computer reaches it.
+- `--stratum 1` lets a miner such as xmrig work for the node: it listens on `127.0.0.1`, at `--port + 20` or at the port given instead of `1`, and only this computer reaches it.
   The miner's user name is the JJ address that the rewards go to. `--mining-thread 0` leaves the mining to it alone. It gets work with `--mine 0` too, but none while mining waits (next point).
 - At its start, and after the computer slept for more than 500 block times, a node whose newest block is older than that does not mine until it has newer blocks or a peer names a block that it has. The log says
   `MINING WAITS`. This keeps it from staying alone on a chain of its own. Without an answering peer the wait has no end: look for a peer that runs (`--peers`), or, only if the others do not come back, start it with
@@ -123,21 +123,17 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   `rules.json` in the new data directory, or `--rules-hash <hash>`, which takes exactly that file from a peer. The first node
   prints the hash at start and shows it in `/status` as `rulesHash`. With neither, a joining node does not start. Get the hash
   from someone you trust, not from the peer itself. `--block-time` makes a new chain; do not use it to join one.
-- Finality v2 (rules key `finalityV2Height`): a member node signs votes on its own, keeps every signed vote in
+- Finality v2, from the first block on: a member node signs votes on its own, keeps every signed vote in
   `oy-kaydi.jsonl` (written and fsynced before the vote is sent; with a broken log it does not vote), and gossips votes and
   slashing evidence (`POST /vote`, `/evidence`). `/status` has a `finalityV2` part; `/confirmed` reports the highest "kilit"
   block, and `/confirmed?h=<height>` the lock mark of one block (`open`, `kilit` or `recovery`). On CONFLICTING FINALITY the
   node stops mining and signing and says so in its log and `/status`; the operator picks the chain to follow and restarts with
   `--finality-checkpoint <a block hash on it, above the fork>`. The halt is stored in `finality-halt.json` and stays in force over restarts until
   such a block is on the node's chain; the decision is stored there too, so the option is needed only once.
-- Switching a running network to finality v2: pick a block S that is already on the chain and will not be reorganized, and at which the
-  nodes that should be members are scored (`puan.mesaj` at least 0.6; the program needs 3, run at least 5; the goal is that they belong to at least 3 operators).
-  The order of the steps is in [`docs/UPGRADING.md`](docs/UPGRADING.md), "Activating finality v2". Give every operator a `rules.json` with
-  `"finalityV2Start": { "height": S, "hash": "<hash of block S>" }`, and a FUTURE
-  `"finalityV2Height": H`, far enough ahead for everyone to restart (days). `"strictBlockHeight"` must be at or below H: if the network does
-  not have it yet, set it to the same H. (What the rules demand: [specification](docs/SPECIFICATION.md), 9.3 and 10.2.) Peers of this release or later without the new keys stay connected until H; older ones drop out at once. Do the same on a new
-  network once it has members. `--finality-v2-height 1` starts a new test chain with finality from its first block, but such a chain
-  has no members at first: its first final comes after about 4 epochs and is RECOVERY, and forks from that time keep the limits of RECOVERY.
+- The rules of a new network name its first members (`firstMembers`): the nodes whose votes make blocks final in the first two epochs, about a day. After that the members are the nodes with the scores. `jjnet node --data <dir> --print-address` prints
+  the address of the node that will run in that folder, and makes its key if there is none. The first node of the network then gets all of them once, for its new chain:
+  `jjnet node --data <dir> --network <name> --block-time 60 --first-members <address>,<address>,<address>`. At least 3 are needed; run at least 5. The steps are in [`docs/UPGRADING.md`](docs/UPGRADING.md), "Starting a network with finality".
+  Without first members the node warns: the first final block comes after about 4 epochs and is RECOVERY, and forks from that time keep the limits of RECOVERY.
 - When a node has itself verified two branches with conflicting finals, it either ignores the other branch, with a warning in the log and in `/status`
   (`finalityV2.ignoredBranches`), or stops as CONFLICTING FINALITY: [specification](docs/SPECIFICATION.md), section 14. The message shows the total work of both
   branches for information; the decision does not use it. Slashing evidence found in the two branches is submitted in all cases.
@@ -155,11 +151,9 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
     disk image or a copy of the whole directory carries it along: delete the marker after restoring one. If you forget, the node
     still notices when the chain is more than 2E above the tip noted in the marker; a younger image looks like a log that simply
     went on. A node that was only switched off for longer than 2E is quarantined too; it had left the set for inactivity anyway.
-  - An identity made by the node itself starts with an empty marker and votes at once. Any other identity without a marker is
-    quarantined, also a node updated from a version without it: start it
-    with `finalityV2Height` H in its rules while the chain is still more than 2E blocks below H (a day and more with the default
-    values), with peers connected. No vote can exist before H, so the quarantine ends as soon as the node has synced. With a closer
-    H ALL such members would be quarantined together and finality could not start without `--finality-vote-now`.
+  - An identity made by the node itself, also with `--print-address`, starts with an empty marker and votes at once. Any other identity without a marker is
+    quarantined, also one that was made in another folder and copied. **On a new network that can stop finality:** if a third or more of the first members are quarantined, no block becomes final until enough of them have left the set. That takes
+    days and gives a RECOVERY final; with three members it never happens. Make each first member's key in the folder where its node will run. If it is too late for that, start such a node once with `--finality-vote-now`; for a key that has never voted this is safe.
   - After a crash a half-written last line of the log is cut off and kept as `oy-kaydi.jsonl.torn-<offset>`; the node goes on, because
     the log is synced before a vote is sent, so that vote never left it. With damage anywhere else in the log the node does not
     vote, and `/status` names the line and the offset.
@@ -175,18 +169,18 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
     before using bonds (PROTOCOL.md, "Bonded membership", has the numbers).
   - `--finality-vote-now` skips the quarantine. Dangerous with a bond: use it once, only if you know that no vote was forgotten
     or accept the loss, and never leave it in a start script.
-- Probers (`jjnet prober`) test every 900 s by default. **On a network without finality v2 start them with `--interval 300`**:
+- Probers (`jjnet prober`) test every 900 s by default:
 
   | | 300 s | 900 s |
   |---|---|---|
   | A new node is scored as a member after | 10 minutes | 30 minutes |
   | A dead node loses its membership and its part of the rewards after | 25 minutes | 75 minutes |
 
-  Before finality v2 a dead member of a small set holds up finality for that time. [`docs/PROBERS.md`](docs/PROBERS.md), "Interval", has the reasons.
+  [`docs/PROBERS.md`](docs/PROBERS.md), "Interval", has the reasons.
 - Bonded membership (rules key `bondHeight`): a member also needs a bond. Send JJ to the node's own address (`adres` in `/status`), then
   `jjnet bond --identity <data>/kimlik.json --expect-network <name>`; `jjnet unbond --identity ...` asks for it back. `/status` shows the bond under
   `finalityV2.bonds`. Never run one identity in two nodes of a network: conflicting votes cost half the bond.
-- `--allow-deep-reorg` (off by default) lifts the finality v2 depth rule ([specification](docs/SPECIFICATION.md), 13.3), which keeps a node from leaving its highest
+- `--allow-deep-reorg` (off by default) lifts the depth rule ([specification](docs/SPECIFICATION.md), 13.2), which keeps a node from leaving its highest
   final block or more than an epoch of its chain. Use the flag only as a deliberate operator decision, for example to follow a
   chain chosen after a CONFLICTING FINALITY halt; it applies to that node only and is not a consensus rule.
 - **After a long partition.** Block by block a node follows forks down to `stateDepth` (300 blocks by default). When a peer claims a final block that
@@ -266,7 +260,7 @@ them, the wallet says so first.
 
 `create --network <name>` (and `restore --network <name>`) makes a keystore for one network only. With a node of any other network the wallet
 refuses it before it asks for the password. A keystore without a network is one of jjnet 0.2; with a node of this
-program the wallet refuses it with `OTHER NETWORK`. Make a new one from its words with `restore --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
+program the wallet refuses it with `OTHER NETWORK`. Only `mnemonic` shows its words, in a terminal. Make a new one with `create --network <name>`. Let every keystore have words of its own: the same 24 words give the same addresses on every network.
 A program that calls the wallet can add `--expect-network <name>`: then nothing is done if the node or the
 keystore is of another network. The wallet asks the node for its network once per run, and signs with the name in the keystore.
 

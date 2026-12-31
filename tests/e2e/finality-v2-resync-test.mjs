@@ -1,6 +1,7 @@
 // Deep resync on real nodes (src/resync.rs, src/node/resync_run.rs). Runs only in .github/workflows/long-e2e.yml (about 12 minutes), not in ci.yml.
 // Four member nodes A B C D, on free ports. A B C are linked directly; D and A reach each other only through small TCP links in
 // this process. Test-chain values: E = 100, L = 100, K = 2, stateDepth 30, one block per second, so W = 2E = 200 blocks or seconds.
+// The rules name the four as first members (lib/first-members.mjs).
 //   1. A cut longer than stateDepth, shorter than W: A B C (3 of 4) go on finalizing, D mines alone. After the merge D cannot sync block by
 //      block; it warns about A's final, loads A's chain as a whole, adopts it without a restart, and its chain file holds that chain.
 //   2. A cut longer than W: D refuses, with a warning and without a halt. A halt stored on disk stops D at the next start; with
@@ -14,8 +15,8 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wallet } from './lib/protocol.mjs';
 import { waitUntil } from './lib/wait.mjs';
-import { pinFinalityStart } from './lib/finality-start.mjs';
 import { freePorts } from './lib/ports.mjs';
+import { addresses, allScored } from './lib/first-members.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..');
 const bin = (name) => join(ROOT, 'target', 'release', name + (process.platform === 'win32' ? '.exe' : ''));
@@ -53,10 +54,11 @@ const heal = () => { linked = true; };
 const proberAddress = spawnSync(JJNET, ['prober', '--key', proberKey, '--address'], { encoding: 'utf8' }).stdout?.trim();
 const rewards = new Map(ALL.map((p) => [p, wallet().address]));
 const dir = (port) => join(temp, 'd' + port);
+const FIRST = addresses(JJNET, ALL.map(dir));
 const start = (port, extra = []) => {
-  const p = spawn(NODE, ['--port', String(port), '--name', NAMES.get(port), '--peers', PEERS[port].map(U).join(','), '--difficulty', '12', '--rate', '3000', '--prober', proberAddress,
+  const p = spawn(NODE, ['--port', String(port), '--name', NAMES.get(port), '--peers', PEERS[port].map(U).join(','), '--randomx-initial-work', '16', '--rate', '10', '--prober', proberAddress,
     '--data', dir(port), '--reward', rewards.get(port), '--network', 'finality-3', '--block-time', '1', '--finality-epoch-blocks', String(E), '--finality-inactivity-blocks', String(E), '--finality-span-epochs', '2',
-    '--state-depth', String(DEPTH), '--discovery', '0', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '--state-depth', String(DEPTH), '--discovery', '0', '--first-members', FIRST.join(','), ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => outputs.set(port, (outputs.get(port) || '') + d));
   processes.set(port, p);
 };
@@ -89,9 +91,7 @@ try {
   let st = [];
   await until(async () => (await status(ALL)).every(Boolean), 40);
   processes.set('prober', spawn(JJNET, ['prober', '--nodes', ALL.map(U).join(','), '--key', proberKey, '--interval', '2'], { stdio: 'ignore' }));
-  const pin = await pinFinalityStart({ ports: ALL, members: ALL, get, url: U, dataDir: dir, stop, start: (p) => start(p) });
-  need('the start block is set and the nodes run again', pin !== null);
-  const up = await until(async () => { st = await status(ALL); return st.every((s) => fin(s) >= pin.H + 3 && s.finalityV2.epochSetSize === 4); }, 150);
+  const up = await until(async () => { st = await status(ALL); return st.every((s) => fin(s) >= 12 && s.finalityV2.epochSetSize === 4) && allScored(st); }, 150);
   need(`start: four members, finality on every node (finals ${st.map(fin)})`, up, brief(st));
   const run = await get(U(A) + '/blocks/' + st[0].tepe);
   check(`/blocks: a run of linked blocks, highest first (${run?.length})`, run?.length > 10 && run[0].hash === st[0].tepe && run.every((b, i) => i === 0 || (run[i - 1].onceki === b.hash && run[i - 1].yukseklik === b.yukseklik + 1)));

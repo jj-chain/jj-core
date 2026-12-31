@@ -1,24 +1,14 @@
-// Fixed hashes check the leading zero bits counted by both work checks.
+// Fixed hashes check the leading zero bits that a stamp is counted by.
 // Run: cargo test --release --test work_bits
 
-use jj_core::chain::{work_ok, work_ok_bytes};
-
-fn hash_bytes(hash: &str) -> [u8; 32] {
-    hex::decode(hash).unwrap().try_into().unwrap()
-}
+use jj_core::chain::work_ok;
 
 fn check_boundary(hash: &str, bits: i64) {
-    let bytes = hash_bytes(hash);
     for (difficulty, expected) in [(bits, true), (bits + 1, false)] {
         assert_eq!(
             work_ok(hash, difficulty),
             expected,
             "work_ok({hash}, {difficulty})"
-        );
-        assert_eq!(
-            work_ok_bytes(&bytes, difficulty),
-            expected,
-            "work_ok_bytes({hash}, {difficulty})"
         );
     }
 }
